@@ -1,0 +1,38 @@
+namespace Seblang.Lexing;
+
+internal enum TokenKind
+{
+  // Values
+  Identifier,
+  Int,
+  String,
+
+  // Keywords
+  Fn, For, If, Else,
+  While, Continue,
+  True, False,
+
+  // Operators
+  Pipe,
+  Arrow,
+  DotDot,
+  DotDotEqual,
+  EqualEqual,
+  AmpAmp,
+  BarBar,
+  Bang,
+  Percent,
+  Plus, Minus, Star, Slash,
+  Less, Greater, LessEqual, GreaterEqual, BangEqual,
+
+  // Punctuation
+  LeftParen, RightParen,
+  LeftBrace, RightBrace,
+  LeftBracket, RightBracket,
+  Colon, Comma,
+
+  // Special
+  Newline,
+  Terminator,
+  EOF
+}
