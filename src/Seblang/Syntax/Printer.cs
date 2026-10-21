@@ -18,6 +18,7 @@ internal static class Printer
       IfExpression ex => ex.Else is { } el ? Node("if", Print(ex.Condition), Print(ex.Then), Print(el)) : Node("if", Print(ex.Condition), Print(ex.Then)),
       ForExpression ex => Node("for", ex.Variable, Print(ex.Iterable), Print(ex.Body)),
       BlockExpression ex => Node("block", ex.Statements.Select(Print)),
+      ParenthesizedExpression ex => Node("paren", Print(ex.Inner)),
       _ => throw new Exception($"unknown expression: {expression.GetType().Name}")
     };
   }

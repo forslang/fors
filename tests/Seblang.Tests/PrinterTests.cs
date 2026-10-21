@@ -52,6 +52,15 @@ public class PrinterTests
   }
 
   [Fact]
+  public void Parenthesized_PrintsAsParenAroundItsInner()
+  {
+    Assert.Equal("(paren x)", Printer.Print(new ParenthesizedExpression(Name("x"), P)));
+    Assert.Equal(
+      "(paren (paren (call f)))",
+      Printer.Print(new ParenthesizedExpression(new ParenthesizedExpression(Call("f"), P), P)));
+  }
+
+  [Fact]
   public void EveryBinaryOperator_PrintsItsSourceSymbol()
   {
     var symbols = new Dictionary<BinaryOperator, string>

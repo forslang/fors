@@ -84,4 +84,35 @@ public class ParserSpanTests
     Assert.Equal(new Position(0, 1, 1), span.Start);
     Assert.Equal(new Position(7, 2, 4), span.End);
   }
+
+  [Fact]
+  public void Parenthesized_NodeIncludesTheParenthesesAndInnerDoesNot()
+  {
+    var source = "( 1 + 2 )";
+    var parens = Assert.IsType<ParenthesizedExpression>(Parse(source));
+
+    Assert.Equal(source, Covered(source, parens.Span));
+    Assert.Equal("1 + 2", Covered(source, parens.Inner.Span));
+  }
+
+  [Fact]
+  public void NestedParentheses_EachLevelCoversItsOwnPair()
+  {
+    var source = "((x))";
+    var outer = Assert.IsType<ParenthesizedExpression>(Parse(source));
+    var inner = Assert.IsType<ParenthesizedExpression>(outer.Inner);
+
+    Assert.Equal("(x)", Covered(source, inner.Span));
+    Assert.Equal("x", Covered(source, inner.Inner.Span));
+  }
+
+  [Theory]
+  [InlineData("(1 + 2) * 3")]
+  [InlineData("3 * (1 + 2)")]
+  [InlineData("-(x)")]
+  [InlineData("(0)..(n)")]
+  public void ParenthesizedOperand_OuterNodeIncludesTheParentheses(string source)
+  {
+    Assert.Equal(source, Covered(source, Parse(source).Span));
+  }
 }

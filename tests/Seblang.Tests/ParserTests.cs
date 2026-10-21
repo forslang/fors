@@ -52,7 +52,7 @@ public class ParserTests
   [InlineData("2 * -3", "(* 2 (- 3))")]
   [InlineData("!!x", "(! (! x))")]
   [InlineData("- -x", "(- (- x))")]
-  [InlineData("-(1 + 2)", "(- (+ 1 2))")]
+  [InlineData("-(1 + 2)", "(- (paren (+ 1 2)))")]
   [InlineData("!a || b", "(|| (! a) b)")]
   public void Unary_BindsTighterThanBinary(string source, string expected)
   {
@@ -60,10 +60,10 @@ public class ParserTests
   }
 
   [Theory]
-  [InlineData("(1 + 2) * 3", "(* (+ 1 2) 3)")]
-  [InlineData("((x))", "x")]
-  [InlineData("(a || b) && c", "(&& (|| a b) c)")]
-  public void Parentheses_GroupWithoutAddingANode(string source, string expected)
+  [InlineData("(1 + 2) * 3", "(* (paren (+ 1 2)) 3)")]
+  [InlineData("((x))", "(paren (paren x))")]
+  [InlineData("(a || b) && c", "(&& (paren (|| a b)) c)")]
+  public void Parentheses_GroupAndAreKeptAsANode(string source, string expected)
   {
     Assert.Equal(expected, Parse(source));
   }

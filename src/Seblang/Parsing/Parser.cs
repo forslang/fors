@@ -40,8 +40,8 @@ internal class Parser(IReadOnlyList<Token> tokens)
     if (Match(TokenKind.LeftParen))
     {
       var exp = ParseExpression();
-      Expect(TokenKind.RightParen, "expected ')'");
-      return exp;
+      var right = Expect(TokenKind.RightParen, "expected ')'");
+      return new ParenthesizedExpression(exp, Span.Join(t.Span, right.Span));
     }
     if (Match(TokenKind.Identifier))
     {

@@ -25,3 +25,5 @@ internal sealed record IfExpression(Expression Condition, BlockExpression Then, 
 internal sealed record ForExpression(Expression Iterable, string Variable, BlockExpression Body, Span Span) : Expression(Span);
 
 internal sealed record BlockExpression(IReadOnlyList<Statement> Statements, Span Span) : Expression(Span);
+
+internal sealed record ParenthesizedExpression(Expression Inner, Span Span) : Expression(Span);
