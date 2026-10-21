@@ -6,9 +6,9 @@ var filepath = args.FirstOrDefault((arg) => !arg.StartsWith("--"));
 var tokensFlag = args.Contains("--tokens");
 var astFlag = args.Contains("--ast");
 
-if (string.IsNullOrWhiteSpace(filepath))
+if (string.IsNullOrWhiteSpace(filepath) || (tokensFlag && astFlag))
 {
-  Console.Error.WriteLine("usage: seblang <file.sl> [--tokens]");
+  Console.Error.WriteLine("usage: seblang <file.sl> [--tokens | --ast]");
   return 1;
 }
 
@@ -51,7 +51,10 @@ try
 {
   var parser = new Parser(tokens);
   var exp = parser.Parse();
-  Console.Out.WriteLine(Printer.Print(exp));
+  if (astFlag)
+  {
+    Console.Out.WriteLine(Printer.Print(exp));
+  }
 }
 catch (ParseException ex)
 {
