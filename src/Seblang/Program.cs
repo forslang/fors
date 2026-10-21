@@ -39,6 +39,13 @@ if (tokensFlag)
   }
 }
 
+var parser = new Parser(tokens, diagnostics);
+var exp = parser.Parse();
+if (astFlag)
+{
+  Console.Out.WriteLine(Printer.Print(exp));
+}
+
 if (diagnostics.Any())
 {
   Console.ForegroundColor = ConsoleColor.Red;
@@ -49,23 +56,5 @@ if (diagnostics.Any())
   Console.ResetColor();
   return 1;
 }
-
-try
-{
-  var parser = new Parser(tokens);
-  var exp = parser.Parse();
-  if (astFlag)
-  {
-    Console.Out.WriteLine(Printer.Print(exp));
-  }
-}
-catch (ParseException ex)
-{
-  Console.ForegroundColor = ConsoleColor.Red;
-  Console.Error.WriteLine($"{filepath}:{ex.Span.Start.Line}:{ex.Span.Start.Column}: error: {ex.Message}");
-  Console.ResetColor();
-  return 1;
-}
-
 
 return 0;

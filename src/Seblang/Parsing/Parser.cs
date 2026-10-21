@@ -4,9 +4,13 @@ using Seblang.Syntax;
 
 namespace Seblang.Parsing;
 
-internal class Parser(IReadOnlyList<Token> tokens)
+internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
 {
   private readonly IReadOnlyList<Token> _tokens = tokens;
+
+  private readonly DiagnosticBag _diagnostics = diagnostics;
+
+  private bool _recovering = false;
 
   private int _current = 0;
 
@@ -14,7 +18,10 @@ internal class Parser(IReadOnlyList<Token> tokens)
   {
     var expression = ParseExpression();
     Match(TokenKind.Terminator);
-    Expect(TokenKind.EOF, $"unexpected '{Peek().Text}' after expression");
+    if (!IsAtEnd())
+    {
+      ReportError($"unexpected '{Peek().Text}' after expression", Peek().Span);
+    }
     return expression;
   }
 
@@ -47,8 +54,13 @@ internal class Parser(IReadOnlyList<Token> tokens)
     {
       return new NameExpression(t.Text, t.Span);
     }
+    if (Match(TokenKind.Error))
+    {
+      return new ErrorExpression(t.Span);
+    }
 
-    throw new ParseException("expected an expression", t.Span);
+    ReportError("expected an expression", t.Span);
+    return new ErrorExpression(Span.Empty(t.Span.Start));
   }
 
   private Expression ParseExpression()
@@ -178,7 +190,17 @@ internal class Parser(IReadOnlyList<Token> tokens)
       return Advance();
     }
 
-    throw new ParseException(message, Peek().Span);
+    ReportError(message, Peek().Span);
+    return new Token(kind, "", null, Span.Empty(Previous().Span.End));
+  }
+
+  private void ReportError(string message, Span span)
+  {
+    if (!_recovering && !Check(TokenKind.Error))
+    {
+      _diagnostics.Report(message, span);
+    }
+    _recovering = true;
   }
 
   private static BinaryOperator ToBinaryOperator(TokenKind kind) => kind switch

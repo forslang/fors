@@ -8,8 +8,12 @@ namespace Seblang.Tests;
 // easily than index pairs. One test checks lines and columns directly.
 public class ParserSpanTests
 {
-  private static Expression Parse(string source) =>
-    new Parser(Terminators.Insert(new Lexer(source, new DiagnosticBag()).Tokenize())).Parse();
+  // Errors are allowed: the error tests check the spans of made-up nodes.
+  private static Expression Parse(string source)
+  {
+    var diagnostics = new DiagnosticBag();
+    return new Parser(Terminators.Insert(new Lexer(source, diagnostics).Tokenize()), diagnostics).Parse();
+  }
 
   private static string Covered(string source, Span span) => source[span.Start.Index..span.End.Index];
 
@@ -114,5 +118,33 @@ public class ParserSpanTests
   public void ParenthesizedOperand_OuterNodeIncludesTheParentheses(string source)
   {
     Assert.Equal(source, Covered(source, Parse(source).Span));
+  }
+
+  [Fact]
+  public void MissingOperand_ErrorNodeIsEmptyInFrontOfTheTokenFound()
+  {
+    var add = Assert.IsType<BinaryExpression>(Parse("1 + )"));
+    var missing = Assert.IsType<ErrorExpression>(add.Right);
+
+    Assert.Equal(Span.Empty(new Position(4, 1, 5)), missing.Span);
+  }
+
+  [Fact]
+  public void ErrorToken_ErrorNodeCoversIt()
+  {
+    var source = "1 + @";
+    var add = Assert.IsType<BinaryExpression>(Parse(source));
+
+    Assert.Equal("@", Covered(source, Assert.IsType<ErrorExpression>(add.Right).Span));
+  }
+
+  // The made-up ')' sits right after the last real token, so the
+  // parenthesized node doesn't swallow the stray 3.
+  [Theory]
+  [InlineData("(1 + 2")]
+  [InlineData("(1 + 2 3")]
+  public void UnclosedParenthesis_EndsAfterTheLastRealToken(string source)
+  {
+    Assert.Equal("(1 + 2", Covered(source, Parse(source).Span));
   }
 }

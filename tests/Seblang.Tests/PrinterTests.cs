@@ -61,6 +61,13 @@ public class PrinterTests
   }
 
   [Fact]
+  public void Error_PrintsAsError()
+  {
+    Assert.Equal("(error)", Printer.Print(new ErrorExpression(P)));
+    Assert.Equal("(+ 1 (error))", Printer.Print(Binary(BinaryOperator.Add, Int(1), new ErrorExpression(P))));
+  }
+
+  [Fact]
   public void EveryBinaryOperator_PrintsItsSourceSymbol()
   {
     var symbols = new Dictionary<BinaryOperator, string>

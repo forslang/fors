@@ -8,11 +8,26 @@ namespace Seblang.Tests;
 // the printed S-expression, since record equality doesn't compare lists.
 public class ParserTests
 {
-  private static string Parse(string source) =>
-    Printer.Print(new Parser(Terminators.Insert(new Lexer(source, new DiagnosticBag()).Tokenize())).Parse());
+  // Parses source that must be free of errors.
+  private static string Parse(string source)
+  {
+    var (tree, diagnostics) = ParseWithDiagnostics(source);
+    Assert.Empty(diagnostics);
+    return tree;
+  }
 
-  private static ParseException ParseError(string source) =>
-    Assert.Throws<ParseException>(() => Parse(source));
+  // Lexer and parser share one bag, as in the CLI.
+  private static (string Tree, Diagnostic[] Diagnostics) ParseWithDiagnostics(string source)
+  {
+    var diagnostics = new DiagnosticBag();
+    var tokens = Terminators.Insert(new Lexer(source, diagnostics).Tokenize());
+    var tree = Printer.Print(new Parser(tokens, diagnostics).Parse());
+    return (tree, [.. diagnostics]);
+  }
+
+  // Parses source that must produce exactly one error.
+  private static Diagnostic ParseError(string source) =>
+    Assert.Single(ParseWithDiagnostics(source).Diagnostics);
 
   [Theory]
   [InlineData("9", "9")]
@@ -152,5 +167,48 @@ public class ParserTests
 
     Assert.Equal((1, 7), (error.Span.Start.Line, error.Span.Start.Column));
     Assert.Contains("')'", error.Message);
+  }
+
+  [Theory]
+  [InlineData("", "(error)")]
+  [InlineData("1 +", "(+ 1 (error))")]
+  [InlineData("* 2", "(* (error) 2)")]
+  [InlineData("-", "(- (error))")]
+  [InlineData("1 + )", "(+ 1 (error))")]
+  public void MissingOperand_BecomesAnErrorNodeAndTheTreeStaysComplete(string source, string expected)
+  {
+    Assert.Equal(expected, ParseWithDiagnostics(source).Tree);
+  }
+
+  [Theory]
+  [InlineData("(1 + 2")]
+  [InlineData("(1 + 2 3")]
+  public void UnclosedParenthesis_IsTreatedAsIfItWereClosed(string source)
+  {
+    Assert.Equal("(paren (+ 1 2))", ParseWithDiagnostics(source).Tree);
+  }
+
+  [Theory]
+  [InlineData("1 + * ) 2")]
+  [InlineData("(1 + ) )")]
+  [InlineData("* / %")]
+  public void AfterTheFirstError_FollowOnErrorsAreNotReported(string source)
+  {
+    Assert.Single(ParseWithDiagnostics(source).Diagnostics);
+  }
+
+  // The lexer already reported the bad character, so the parser stays quiet
+  // wherever it meets the Error token.
+  [Theory]
+  [InlineData("1 + @", "(+ 1 (error))")]
+  [InlineData("1 @", "1")]
+  [InlineData("(1 @", "(paren 1)")]
+  public void ErrorToken_IsReportedOnlyByTheLexer(string source, string expected)
+  {
+    var (tree, diagnostics) = ParseWithDiagnostics(source);
+
+    var error = Assert.Single(diagnostics);
+    Assert.Contains("'@'", error.Message);
+    Assert.Equal(expected, tree);
   }
 }
