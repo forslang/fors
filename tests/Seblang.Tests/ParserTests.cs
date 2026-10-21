@@ -9,7 +9,7 @@ namespace Seblang.Tests;
 public class ParserTests
 {
   private static string Parse(string source) =>
-    Printer.Print(new Parser(Terminators.Insert(new Lexer(source).Tokenize())).Parse());
+    Printer.Print(new Parser(Terminators.Insert(new Lexer(source, new DiagnosticBag()).Tokenize())).Parse());
 
   private static ParseException ParseError(string source) =>
     Assert.Throws<ParseException>(() => Parse(source));

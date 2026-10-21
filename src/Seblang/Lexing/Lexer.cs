@@ -2,9 +2,11 @@ using System.Collections.Frozen;
 
 namespace Seblang.Lexing;
 
-internal class Lexer(string source)
+internal class Lexer(string source, DiagnosticBag diagnostics)
 {
   private readonly string _source = source;
+
+  private readonly DiagnosticBag _diagnostics = diagnostics;
 
   private int _current;
 
@@ -104,15 +106,15 @@ internal class Lexer(string source)
         case '=':
           if (Match('=')) AddToken(TokenKind.EqualEqual);
           else if (Match('>')) AddToken(TokenKind.FatArrow);
-          else throw new LexerException("unexpected '='. Use '->' to bind, '=>' to reassign or '==' to compare", _tokenStart);
+          else ReportError("unexpected '='. Use '->' to bind, '=>' to reassign or '==' to compare");
           break;
         case '&':
           if (Match('&')) AddToken(TokenKind.AmpAmp);
-          else throw new LexerException("unexpected '&' (did you mean '&&'?)", _tokenStart);
+          else ReportError("unexpected '&' (did you mean '&&'?)");
           break;
         case '|':
           if (Match('|')) AddToken(TokenKind.BarBar);
-          else throw new LexerException("unexpected '|' (did you mean '||'?)", _tokenStart);
+          else ReportError("unexpected '|' (did you mean '||'?)");
           break;
         case '.':
           if (Match('.'))
@@ -120,7 +122,7 @@ internal class Lexer(string source)
             if (Match('=')) AddToken(TokenKind.DotDotEqual);
             else AddToken(TokenKind.DotDot);
           }
-          else throw new LexerException("unexpected '.' (did you mean '..'?)", _tokenStart);
+          else ReportError("unexpected '.' (did you mean '..'?)");
           break;
 
         case '"':
@@ -138,7 +140,8 @@ internal class Lexer(string source)
             ReadWord();
             break;
           }
-          throw new LexerException($"unexpected character '{c}'", _tokenStart);
+          ReportError($"unexpected character '{c}'");
+          break;
       }
     }
 
@@ -167,7 +170,8 @@ internal class Lexer(string source)
 
     if (Peek() == '\n' || IsAtEnd)
     {
-      throw new LexerException("unterminated string", _tokenStart);
+      ReportError("unterminated string", TokenKind.String, _source[(_tokenStart.Index + 1).._current]);
+      return;
     }
 
     // consume the closing "
@@ -188,7 +192,7 @@ internal class Lexer(string source)
     }
     else
     {
-      throw new LexerException($"number too large, max is {int.MaxValue}", _tokenStart);
+      ReportError($"number too large, max is {int.MaxValue}", TokenKind.Int, 0);
     }
   }
 
@@ -240,5 +244,11 @@ internal class Lexer(string source)
     if (Peek() != expected) return false;
     _ = Advance();
     return true;
+  }
+
+  private void ReportError(string message, TokenKind kind = TokenKind.Error, object? value = null)
+  {
+    _diagnostics.Report(message, new(_tokenStart, CurrentPosition));
+    AddToken(kind, value);
   }
 }

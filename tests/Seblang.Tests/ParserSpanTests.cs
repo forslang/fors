@@ -9,7 +9,7 @@ namespace Seblang.Tests;
 public class ParserSpanTests
 {
   private static Expression Parse(string source) =>
-    new Parser(Terminators.Insert(new Lexer(source).Tokenize())).Parse();
+    new Parser(Terminators.Insert(new Lexer(source, new DiagnosticBag()).Tokenize())).Parse();
 
   private static string Covered(string source, Span span) => source[span.Start.Index..span.End.Index];
 

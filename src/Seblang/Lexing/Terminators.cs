@@ -53,6 +53,7 @@ static internal class Terminators
       TokenKind.RightParen => true,
       TokenKind.RightBracket => true,
       TokenKind.RightBrace => true,
+      TokenKind.Error => true,
       _ => false,
     };
   }

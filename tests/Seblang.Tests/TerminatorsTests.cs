@@ -5,7 +5,7 @@ namespace Seblang.Tests;
 public class TerminatorsTests
 {
   private static TokenKind[] Kinds(string source) =>
-    [.. Terminators.Insert(new Lexer(source).Tokenize()).Select(t => t.Kind)];
+    [.. Terminators.Insert(new Lexer(source, new DiagnosticBag()).Tokenize()).Select(t => t.Kind)];
 
   [Fact]
   public void EmptySource_ProducesOnlyEof()
@@ -24,7 +24,7 @@ public class TerminatorsTests
   [Fact]
   public void Terminator_IsPlacedAtTheFirstNewlineOfARun()
   {
-    var tokens = Terminators.Insert(new Lexer("a\n\nb").Tokenize());
+    var tokens = Terminators.Insert(new Lexer("a\n\nb", new DiagnosticBag()).Tokenize());
 
     Assert.Equal(new Token(TokenKind.Terminator, "\n", null, new(new(1, 1, 2), new(2, 2, 1))), tokens[1]);
   }
@@ -56,6 +56,16 @@ public class TerminatorsTests
   public void TokenThatEndsAStatement_IsFollowedByATerminator(string first)
   {
     Assert.Equal(TokenKind.Terminator, Kinds(first + "\ny")[1]);
+  }
+
+  // An Error token ends its line, so a lexer error can't pull the next line
+  // into the broken statement.
+  [Theory]
+  [InlineData("x @")]
+  [InlineData("x &")]
+  public void ErrorToken_IsFollowedByATerminator(string first)
+  {
+    Assert.Equal(TokenKind.Terminator, Kinds(first + "\ny")[2]);
   }
 
   [Theory]

@@ -37,5 +37,6 @@ internal enum TokenKind
   // Special
   Newline,
   Terminator,
-  EOF
+  EOF,
+  Error,
 }

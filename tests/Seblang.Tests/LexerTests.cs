@@ -6,7 +6,20 @@ namespace Seblang.Tests;
 // signature. Theories pass kinds by name (nameof) and parse them instead.
 public class LexerTests
 {
-  private static IReadOnlyList<Token> Lex(string source) => new Lexer(source).Tokenize();
+  // Lexes source that must be free of errors.
+  private static IReadOnlyList<Token> Lex(string source)
+  {
+    var (tokens, diagnostics) = LexWithDiagnostics(source);
+    Assert.Empty(diagnostics);
+    return tokens;
+  }
+
+  private static (IReadOnlyList<Token> Tokens, Diagnostic[] Diagnostics) LexWithDiagnostics(string source)
+  {
+    var diagnostics = new DiagnosticBag();
+    var tokens = new Lexer(source, diagnostics).Tokenize();
+    return (tokens, [.. diagnostics]);
+  }
 
   private static TokenKind[] Kinds(string source) => [.. Lex(source).Select(t => t.Kind)];
 
@@ -144,12 +157,14 @@ public class LexerTests
   }
 
   [Fact]
-  public void IntTooLarge_IsAnErrorAtItsStart()
+  public void IntTooLarge_IsReportedAndKeptAsIntWithValueZero()
   {
-    var error = Assert.Throws<LexerException>(() => Lex("x 2147483648"));
+    var (tokens, diagnostics) = LexWithDiagnostics("x 2147483648");
 
-    Assert.Equal(At(2, 1, 3), error.Position);
+    var error = Assert.Single(diagnostics);
+    Assert.Equal(SpanAt(2, 1, 3, 10), error.Span);
     Assert.Contains("too large", error.Message);
+    Assert.Equal(new Token(TokenKind.Int, "2147483648", 0, SpanAt(2, 1, 3, 10)), tokens[1]);
   }
 
   [Theory]
@@ -172,15 +187,28 @@ public class LexerTests
   }
 
   [Theory]
-  [InlineData("\"")]
-  [InlineData("\"abc")]
-  [InlineData("\"ab\nc\"")]
-  public void UnterminatedString_IsAnErrorAtTheOpeningQuote(string source)
+  [InlineData("\"", "")]
+  [InlineData("\"abc", "abc")]
+  [InlineData("\"ab\nc", "ab")]
+  public void UnterminatedString_IsReportedAndKeptAsStringToTheEndOfTheLine(string source, string value)
   {
-    var error = Assert.Throws<LexerException>(() => Lex(source));
+    var (tokens, diagnostics) = LexWithDiagnostics(source);
+    var span = SpanAt(0, 1, 1, value.Length + 1);
 
-    Assert.Equal(At(0, 1, 1), error.Position);
+    var error = Assert.Single(diagnostics);
+    Assert.Equal(span, error.Span);
     Assert.Contains("unterminated string", error.Message);
+    Assert.Equal(new Token(TokenKind.String, "\"" + value, value, span), tokens[0]);
+  }
+
+  [Fact]
+  public void UnterminatedString_KeepsTheNewlineAfterIt()
+  {
+    var (tokens, _) = LexWithDiagnostics("\"ab\nc");
+
+    Assert.Equal(
+      [TokenKind.String, TokenKind.Newline, TokenKind.Identifier, TokenKind.EOF],
+      tokens.Select(t => t.Kind));
   }
 
   [Fact]
@@ -210,11 +238,24 @@ public class LexerTests
   [InlineData("x .", "'..'")]
   [InlineData("x @", "'@'")]
   [InlineData("x $", "'$'")]
-  public void UnexpectedCharacter_IsAnErrorWithPositionAndHint(string source, string expectedInMessage)
+  public void UnexpectedCharacter_IsReportedWithHintAndBecomesAnErrorToken(string source, string expectedInMessage)
   {
-    var error = Assert.Throws<LexerException>(() => Lex(source));
+    var (tokens, diagnostics) = LexWithDiagnostics(source);
 
-    Assert.Equal(At(2, 1, 3), error.Position);
+    var error = Assert.Single(diagnostics);
+    Assert.Equal(SpanAt(2, 1, 3, 1), error.Span);
     Assert.Contains(expectedInMessage, error.Message);
+    Assert.Equal(new Token(TokenKind.Error, source[2..], null, SpanAt(2, 1, 3, 1)), tokens[1]);
+  }
+
+  [Fact]
+  public void Errors_AreAllReportedAndLexingContinues()
+  {
+    var (tokens, diagnostics) = LexWithDiagnostics("@ x $\n\"y");
+
+    Assert.Equal([SpanAt(0, 1, 1, 1), SpanAt(4, 1, 5, 1), SpanAt(6, 2, 1, 2)], diagnostics.Select(d => d.Span));
+    Assert.Equal(
+      [TokenKind.Error, TokenKind.Identifier, TokenKind.Error, TokenKind.Newline, TokenKind.String, TokenKind.EOF],
+      tokens.Select(t => t.Kind));
   }
 }
