@@ -34,7 +34,7 @@ try
   {
     foreach (var token in tokens)
     {
-      var linecol = $"{token.Position.Line}:{token.Position.Column}";
+      var linecol = $"{token.Span.Start.Line}:{token.Span.Start.Column}";
       Console.Out.WriteLine($"{linecol,-8}{token.Kind,-16}{token.Text.Replace("\n", "\\n")}");
     }
   }

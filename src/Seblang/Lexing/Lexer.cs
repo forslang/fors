@@ -33,7 +33,7 @@ internal class Lexer(string source)
   {
     while (!IsAtEnd)
     {
-      _tokenStart = new(_current, _line, _column);
+      _tokenStart = CurrentPosition;
       var c = Advance();
       switch (c)
       {
@@ -142,7 +142,7 @@ internal class Lexer(string source)
       }
     }
 
-    _tokenStart = new(_current, _line, _column);
+    _tokenStart = CurrentPosition;
     AddToken(TokenKind.EOF);
     return [.. _tokens];
   }
@@ -151,9 +151,11 @@ internal class Lexer(string source)
 
   private char Peek() => IsAtEnd ? '\0' : _source[_current];
 
+  private Position CurrentPosition => new(_current, _line, _column);
+
   private void AddToken(TokenKind kind, object? value = null)
   {
-    _tokens.Add(new(kind, _source[_tokenStart.Index.._current], value, _tokenStart));
+    _tokens.Add(new(kind, _source[_tokenStart.Index.._current], value, new(_tokenStart, CurrentPosition)));
   }
 
   private void ReadString()

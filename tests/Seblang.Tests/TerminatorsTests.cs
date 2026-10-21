@@ -26,7 +26,7 @@ public class TerminatorsTests
   {
     var tokens = Terminators.Insert(new Lexer("a\n\nb").Tokenize());
 
-    Assert.Equal(new Token(TokenKind.Terminator, "\n", null, new(1, 1, 2)), tokens[1]);
+    Assert.Equal(new Token(TokenKind.Terminator, "\n", null, new(new(1, 1, 2), new(2, 2, 1))), tokens[1]);
   }
 
   [Fact]

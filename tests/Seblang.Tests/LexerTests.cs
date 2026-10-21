@@ -12,10 +12,14 @@ public class LexerTests
 
   private static Position At(int index, int line, int column) => new(index, line, column);
 
+  // A span that stays on one line. Spans end just past their last character.
+  private static Span SpanAt(int index, int line, int column, int length) =>
+    new(At(index, line, column), At(index + length, line, column + length));
+
   [Fact]
   public void EmptySource_ProducesOnlyEof()
   {
-    Assert.Equal([new Token(TokenKind.EOF, "", null, At(0, 1, 1))], Lex(""));
+    Assert.Equal([new Token(TokenKind.EOF, "", null, SpanAt(0, 1, 1, 0))], Lex(""));
   }
 
   [Fact]
@@ -67,10 +71,10 @@ public class LexerTests
   {
     Assert.Equal(
       [
-        new Token(TokenKind.Int, "1", 1, At(0, 1, 1)),
-        new Token(TokenKind.DotDotEqual, "..=", null, At(1, 1, 2)),
-        new Token(TokenKind.Identifier, "n", null, At(4, 1, 5)),
-        new Token(TokenKind.EOF, "", null, At(5, 1, 6)),
+        new Token(TokenKind.Int, "1", 1, SpanAt(0, 1, 1, 1)),
+        new Token(TokenKind.DotDotEqual, "..=", null, SpanAt(1, 1, 2, 3)),
+        new Token(TokenKind.Identifier, "n", null, SpanAt(4, 1, 5, 1)),
+        new Token(TokenKind.EOF, "", null, SpanAt(5, 1, 6, 0)),
       ],
       Lex("1..=n"));
   }
@@ -80,10 +84,10 @@ public class LexerTests
   {
     Assert.Equal(
       [
-        new Token(TokenKind.Identifier, "a", null, At(0, 1, 1)),
-        new Token(TokenKind.Newline, "\n", null, At(1, 1, 2)),
-        new Token(TokenKind.Identifier, "b", null, At(2, 2, 1)),
-        new Token(TokenKind.EOF, "", null, At(3, 2, 2)),
+        new Token(TokenKind.Identifier, "a", null, SpanAt(0, 1, 1, 1)),
+        new Token(TokenKind.Newline, "\n", null, new(At(1, 1, 2), At(2, 2, 1))),
+        new Token(TokenKind.Identifier, "b", null, SpanAt(2, 2, 1, 1)),
+        new Token(TokenKind.EOF, "", null, SpanAt(3, 2, 2, 0)),
       ],
       Lex("a\nb"));
   }
@@ -94,7 +98,7 @@ public class LexerTests
     var tokens = Lex("a\r\nb");
 
     Assert.Equal([TokenKind.Identifier, TokenKind.Newline, TokenKind.Identifier, TokenKind.EOF], tokens.Select(t => t.Kind));
-    Assert.Equal(At(3, 2, 1), tokens[2].Position);
+    Assert.Equal(At(3, 2, 1), tokens[2].Span.Start);
   }
 
   [Fact]
@@ -102,8 +106,8 @@ public class LexerTests
   {
     Assert.Equal(
       [
-        new Token(TokenKind.Identifier, "ab", null, At(0, 1, 1)),
-        new Token(TokenKind.EOF, "", null, At(2, 1, 3)),
+        new Token(TokenKind.Identifier, "ab", null, SpanAt(0, 1, 1, 2)),
+        new Token(TokenKind.EOF, "", null, SpanAt(2, 1, 3, 0)),
       ],
       Lex("ab"));
   }
@@ -159,6 +163,12 @@ public class LexerTests
     Assert.Equal(TokenKind.String, token.Kind);
     Assert.Equal(source, token.Text);
     Assert.Equal(value, token.Value);
+  }
+
+  [Fact]
+  public void String_SpanIncludesTheQuotes()
+  {
+    Assert.Equal(SpanAt(2, 1, 3, 4), Lex("x \"ab\"")[1].Span);
   }
 
   [Theory]

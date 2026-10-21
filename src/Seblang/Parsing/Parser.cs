@@ -23,19 +23,19 @@ internal class Parser(IReadOnlyList<Token> tokens)
     var t = Peek();
     if (Match(TokenKind.Int))
     {
-      return new IntLiteralExpression((int)t.Value!, t.Position);
+      return new IntLiteralExpression((int)t.Value!, t.Span.Start);
     }
     if (Match(TokenKind.String))
     {
-      return new StringLiteralExpression((string)t.Value!, t.Position);
+      return new StringLiteralExpression((string)t.Value!, t.Span.Start);
     }
     if (Match(TokenKind.True))
     {
-      return new BoolLiteralExpression(true, t.Position);
+      return new BoolLiteralExpression(true, t.Span.Start);
     }
     if (Match(TokenKind.False))
     {
-      return new BoolLiteralExpression(false, t.Position);
+      return new BoolLiteralExpression(false, t.Span.Start);
     }
     if (Match(TokenKind.LeftParen))
     {
@@ -45,10 +45,10 @@ internal class Parser(IReadOnlyList<Token> tokens)
     }
     if (Match(TokenKind.Identifier))
     {
-      return new NameExpression(t.Text, t.Position);
+      return new NameExpression(t.Text, t.Span.Start);
     }
 
-    throw new ParseException("expected an expression", t.Position);
+    throw new ParseException("expected an expression", t.Span.Start);
   }
 
   private Expression ParseExpression()
@@ -63,7 +63,7 @@ internal class Parser(IReadOnlyList<Token> tokens)
     {
       var op = Advance();
       var right = ParseUnary();
-      left = new BinaryExpression(ToBinaryOperator(op.Kind), left, right, op.Position);
+      left = new BinaryExpression(ToBinaryOperator(op.Kind), left, right, op.Span.Start);
     }
     return left;
   }
@@ -75,7 +75,7 @@ internal class Parser(IReadOnlyList<Token> tokens)
     {
       var op = Advance();
       var right = ParseMultiplicative();
-      left = new BinaryExpression(ToBinaryOperator(op.Kind), left, right, op.Position);
+      left = new BinaryExpression(ToBinaryOperator(op.Kind), left, right, op.Span.Start);
     }
     return left;
   }
@@ -86,7 +86,7 @@ internal class Parser(IReadOnlyList<Token> tokens)
     {
       var op = Advance();
       var operand = ParseUnary();
-      return new UnaryExpression(ToUnaryOperator(op.Kind), operand, op.Position);
+      return new UnaryExpression(ToUnaryOperator(op.Kind), operand, op.Span.Start);
     }
     return ParsePrimary();
   }
@@ -98,7 +98,7 @@ internal class Parser(IReadOnlyList<Token> tokens)
     {
       var op = Advance();
       var end = ParseAdditive();
-      return new RangeExpression(start, end, op.Kind == TokenKind.DotDotEqual, op.Position);
+      return new RangeExpression(start, end, op.Kind == TokenKind.DotDotEqual, op.Span.Start);
     }
     return start;
   }
@@ -110,7 +110,7 @@ internal class Parser(IReadOnlyList<Token> tokens)
     {
       var op = Advance();
       var right = ParseRange();
-      return new BinaryExpression(ToBinaryOperator(op.Kind), left, right, op.Position);
+      return new BinaryExpression(ToBinaryOperator(op.Kind), left, right, op.Span.Start);
     }
     return left;
   }
@@ -122,7 +122,7 @@ internal class Parser(IReadOnlyList<Token> tokens)
     {
       var op = Advance();
       var right = ParseComparison();
-      left = new BinaryExpression(ToBinaryOperator(op.Kind), left, right, op.Position);
+      left = new BinaryExpression(ToBinaryOperator(op.Kind), left, right, op.Span.Start);
     }
     return left;
   }
@@ -134,7 +134,7 @@ internal class Parser(IReadOnlyList<Token> tokens)
     {
       var op = Advance();
       var right = ParseAnd();
-      left = new BinaryExpression(ToBinaryOperator(op.Kind), left, right, op.Position);
+      left = new BinaryExpression(ToBinaryOperator(op.Kind), left, right, op.Span.Start);
     }
     return left;
   }
@@ -176,7 +176,7 @@ internal class Parser(IReadOnlyList<Token> tokens)
       return Advance();
     }
 
-    throw new ParseException(message, Peek().Position);
+    throw new ParseException(message, Peek().Span.Start);
   }
 
   private static BinaryOperator ToBinaryOperator(TokenKind kind) => kind switch
