@@ -30,6 +30,10 @@ public class ParserSpanTests
   [InlineData("1..=n")]
   [InlineData("a < b")]
   [InlineData("a && b || c")]
+  [InlineData("f()")]
+  [InlineData("f(1, 2)")]
+  [InlineData("f(1, 2,)")]
+  [InlineData("f(x)(y)")]
   public void Node_CoversItsWholeSource(string source)
   {
     Assert.Equal(source, Covered(source, Parse(source).Span));
@@ -78,6 +82,24 @@ public class ParserSpanTests
 
     Assert.Equal("a + 1", Covered(source, range.Start.Span));
     Assert.Equal("b * 2", Covered(source, range.End.Span));
+  }
+
+  [Fact]
+  public void ChainedCall_InnerCallCoversOnlyItsOwnParentheses()
+  {
+    var source = "f(1)(2)";
+    var outer = Assert.IsType<CallExpression>(Parse(source));
+
+    Assert.Equal("f(1)", Covered(source, outer.Callee.Span));
+  }
+
+  [Fact]
+  public void CallArguments_CoverTheirOwnExpressions()
+  {
+    var source = "f(1 + 2, g(x))";
+    var call = Assert.IsType<CallExpression>(Parse(source));
+
+    Assert.Equal(["1 + 2", "g(x)"], call.Arguments.Select(a => Covered(source, a.Span)));
   }
 
   [Fact]
@@ -146,5 +168,13 @@ public class ParserSpanTests
   public void UnclosedParenthesis_EndsAfterTheLastRealToken(string source)
   {
     Assert.Equal("(1 + 2", Covered(source, Parse(source).Span));
+  }
+
+  [Theory]
+  [InlineData("f(1")]
+  [InlineData("f(1 2)")]
+  public void UnclosedCall_EndsAfterTheLastRealToken(string source)
+  {
+    Assert.Equal("f(1", Covered(source, Parse(source).Span));
   }
 }

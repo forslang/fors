@@ -100,7 +100,7 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
       var operand = ParseUnary();
       return new UnaryExpression(ToUnaryOperator(op.Kind), operand, Span.Join(op.Span, operand.Span));
     }
-    return ParsePrimary();
+    return ParseCall();
   }
 
   private Expression ParseRange()
@@ -149,6 +149,42 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
       left = new BinaryExpression(ToBinaryOperator(op.Kind), left, right, Span.Join(left.Span, right.Span));
     }
     return left;
+  }
+
+  private Expression ParseCall()
+  {
+    var exp = ParsePrimary();
+    while (Match(TokenKind.LeftParen))
+    {
+      var args = ParseArguments();
+      var close = Expect(TokenKind.RightParen, "expected ')'");
+      exp = new CallExpression(exp, args, Span.Join(exp.Span, close.Span));
+    }
+
+    return exp;
+  }
+
+  private IReadOnlyList<Expression> ParseArguments()
+  {
+    var args = new List<Expression>();
+    if (Check(TokenKind.RightParen))
+    {
+      return [.. args];
+    }
+
+    while (true)
+    {
+      args.Add(ParseExpression());
+      if (!Match(TokenKind.Comma))
+      {
+        break;
+      }
+      if (Check(TokenKind.RightParen))
+      {
+        break;
+      }
+    }
+    return [.. args];
   }
 
   private Token Peek() => _tokens[_current];

@@ -133,6 +133,64 @@ public class ParserTests
   }
 
   [Theory]
+  [InlineData("f()", "(call f)")]
+  [InlineData("f(x)", "(call f x)")]
+  [InlineData("f(1, 2)", "(call f 1 2)")]
+  [InlineData("f(1, 2,)", "(call f 1 2)")]
+  [InlineData("f(1 + 2, g(x))", "(call f (+ 1 2) (call g x))")]
+  [InlineData("f(1)(2)", "(call (call f 1) 2)")]
+  [InlineData("f()()()", "(call (call (call f)))")]
+  [InlineData("(f)(x)", "(call (paren f) x)")]
+  public void Call_ParsesCalleeAndArguments(string source, string expected)
+  {
+    Assert.Equal(expected, Parse(source));
+  }
+
+  [Theory]
+  [InlineData("-f(x)", "(- (call f x))")]
+  [InlineData("!f()", "(! (call f))")]
+  [InlineData("f(x) * 2", "(* (call f x) 2)")]
+  [InlineData("a + f(b)..g(c)", "(.. (+ a (call f b)) (call g c))")]
+  [InlineData("f(a) == g(b)", "(== (call f a) (call g b))")]
+  public void Call_BindsTighterThanUnaryAndBinaryOperators(string source, string expected)
+  {
+    Assert.Equal(expected, Parse(source));
+  }
+
+  // A comma or an opening parenthesis never ends a statement, so this works
+  // whichever way newlines inside calls are handled.
+  [Fact]
+  public void MultiLineCall_WithTrailingCommas_Parses()
+  {
+    Assert.Equal("(call f 1 2)", Parse("f(\n  1,\n  2,\n)"));
+  }
+
+  [Theory]
+  [InlineData("f(1 2)", 1, 5, "')'")]
+  [InlineData("f(1", 1, 4, "')'")]
+  [InlineData("f(,)", 1, 3, "expected an expression")]
+  [InlineData("f(1,", 1, 5, "expected an expression")]
+  [InlineData("f(1, , 2)", 1, 6, "expected an expression")]
+  public void BrokenArgumentList_IsReportedOnce(string source, int line, int column, string expectedInMessage)
+  {
+    var error = ParseError(source);
+
+    Assert.Equal((line, column), (error.Span.Start.Line, error.Span.Start.Column));
+    Assert.Contains(expectedInMessage, error.Message);
+  }
+
+  [Theory]
+  [InlineData("f(1 2)", "(call f 1)")]
+  [InlineData("f(1", "(call f 1)")]
+  [InlineData("f(,)", "(call f (error))")]
+  [InlineData("f(1,", "(call f 1 (error))")]
+  [InlineData("f(1, , 2)", "(call f 1 (error) 2)")]
+  public void BrokenArgumentList_StillBuildsTheCall(string source, string expected)
+  {
+    Assert.Equal(expected, ParseWithDiagnostics(source).Tree);
+  }
+
+  [Theory]
   [InlineData("a < b < c", 1, 7)]
   [InlineData("1..2..3", 1, 5)]
   [InlineData("1 + 2 3", 1, 7)]
