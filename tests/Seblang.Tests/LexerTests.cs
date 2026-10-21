@@ -7,17 +7,21 @@ namespace Seblang.Tests;
 public class LexerTests
 {
   // Lexes source that must be free of errors.
-  private static IReadOnlyList<Token> Lex(string source)
+  private static IReadOnlyList<Token> Lex(string source) => LexWithComments(source).Tokens;
+
+  // Lexes source that must be free of errors, keeping the comment side list.
+  private static LexerResult LexWithComments(string source)
   {
-    var (tokens, diagnostics) = LexWithDiagnostics(source);
+    var diagnostics = new DiagnosticBag();
+    var result = new Lexer(source, diagnostics).Tokenize();
     Assert.Empty(diagnostics);
-    return tokens;
+    return result;
   }
 
   private static (IReadOnlyList<Token> Tokens, Diagnostic[] Diagnostics) LexWithDiagnostics(string source)
   {
     var diagnostics = new DiagnosticBag();
-    var tokens = new Lexer(source, diagnostics).Tokenize();
+    var tokens = new Lexer(source, diagnostics).Tokenize().Tokens;
     return (tokens, [.. diagnostics]);
   }
 
@@ -212,6 +216,16 @@ public class LexerTests
   }
 
   [Fact]
+  public void UnterminatedString_WithWindowsLineEnding_StopsBeforeTheCarriageReturn()
+  {
+    var (tokens, diagnostics) = LexWithDiagnostics("\"abc\r\nx");
+
+    Assert.Equal(SpanAt(0, 1, 1, 4), Assert.Single(diagnostics).Span);
+    Assert.Equal(new Token(TokenKind.String, "\"abc", "abc", SpanAt(0, 1, 1, 4)), tokens[0]);
+    Assert.Equal([TokenKind.String, TokenKind.Newline, TokenKind.Identifier, TokenKind.EOF], tokens.Select(t => t.Kind));
+  }
+
+  [Fact]
   public void Comment_ProducesNoTokenButKeepsTheNewline()
   {
     Assert.Equal(
@@ -223,6 +237,48 @@ public class LexerTests
   public void Comment_OnLastLineWithoutNewline_IsSkipped()
   {
     Assert.Equal([TokenKind.Identifier, TokenKind.EOF], Kinds("a # comment"));
+  }
+
+  [Fact]
+  public void Comment_IsKeptInTheSideListWithHashAndWithoutNewline()
+  {
+    var comment = Assert.Single(LexWithComments("a # note\nb").Comments);
+
+    Assert.Equal(new Token(TokenKind.Comment, "# note", null, SpanAt(2, 1, 3, 6)), comment);
+  }
+
+  [Theory]
+  [InlineData("# end", "# end")]
+  [InlineData("x # end", "# end")]
+  [InlineData("#", "#")]
+  [InlineData("#\n", "#")]
+  public void Comment_TextRunsToTheEndOfTheLine(string source, string text)
+  {
+    Assert.Equal(text, Assert.Single(LexWithComments(source).Comments).Text);
+  }
+
+  [Fact]
+  public void Comments_AreKeptInSourceOrder()
+  {
+    var result = LexWithComments("# one\nx # two\n\n# three");
+
+    Assert.Equal(["# one", "# two", "# three"], result.Comments.Select(c => c.Text));
+    Assert.DoesNotContain(TokenKind.Comment, result.Tokens.Select(t => t.Kind));
+  }
+
+  [Fact]
+  public void HashInsideAString_IsNotAComment()
+  {
+    Assert.Empty(LexWithComments("\"a # b\"").Comments);
+  }
+
+  [Fact]
+  public void Comment_WithWindowsLineEnding_StopsBeforeTheCarriageReturn()
+  {
+    var result = LexWithComments("# note\r\nx");
+
+    Assert.Equal(SpanAt(0, 1, 1, 6), Assert.Single(result.Comments).Span);
+    Assert.Equal([TokenKind.Newline, TokenKind.Identifier, TokenKind.EOF], result.Tokens.Select(t => t.Kind));
   }
 
   [Fact]

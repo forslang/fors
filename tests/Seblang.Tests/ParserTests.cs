@@ -20,7 +20,7 @@ public class ParserTests
   private static (string Tree, Diagnostic[] Diagnostics) ParseWithDiagnostics(string source)
   {
     var diagnostics = new DiagnosticBag();
-    var tokens = Terminators.Insert(new Lexer(source, diagnostics).Tokenize());
+    var tokens = Terminators.Insert(new Lexer(source, diagnostics).Tokenize().Tokens);
     var tree = Printer.Print(new Parser(tokens, diagnostics).Parse());
     return (tree, [.. diagnostics]);
   }

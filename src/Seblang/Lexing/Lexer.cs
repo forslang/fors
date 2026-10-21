@@ -16,6 +16,8 @@ internal class Lexer(string source, DiagnosticBag diagnostics)
 
   private readonly List<Token> _tokens = [];
 
+  private readonly List<Token> _comments = [];
+
   private Position _tokenStart = new(0, 1, 1);
 
   private static readonly FrozenDictionary<string, TokenKind> _keywords = new Dictionary<string, TokenKind>()
@@ -31,7 +33,7 @@ internal class Lexer(string source, DiagnosticBag diagnostics)
     { "mut", TokenKind.Mut }
   }.ToFrozenDictionary();
 
-  public IReadOnlyList<Token> Tokenize()
+  public LexerResult Tokenize()
   {
     while (!IsAtEnd)
     {
@@ -44,7 +46,7 @@ internal class Lexer(string source, DiagnosticBag diagnostics)
         case '\r':
           break;
         case '#':
-          SkipComment();
+          ReadComment();
           break;
         case '\n':
           AddToken(TokenKind.Newline);
@@ -147,7 +149,7 @@ internal class Lexer(string source, DiagnosticBag diagnostics)
 
     _tokenStart = CurrentPosition;
     AddToken(TokenKind.EOF);
-    return [.. _tokens];
+    return new LexerResult([.. _tokens], [.. _comments]);
   }
 
   private bool IsAtEnd => _current >= _source.Length;
@@ -158,17 +160,18 @@ internal class Lexer(string source, DiagnosticBag diagnostics)
 
   private void AddToken(TokenKind kind, object? value = null)
   {
-    _tokens.Add(new(kind, _source[_tokenStart.Index.._current], value, new(_tokenStart, CurrentPosition)));
+    var token = new Token(kind, _source[_tokenStart.Index.._current], value, new(_tokenStart, CurrentPosition));
+    (kind == TokenKind.Comment ? _comments : _tokens).Add(token);
   }
 
   private void ReadString()
   {
-    while (Peek() != '"' && Peek() != '\n' && !IsAtEnd)
+    while (Peek() != '"' && Peek() != '\n' && Peek() != '\r' && !IsAtEnd)
     {
       _ = Advance();
     }
 
-    if (Peek() == '\n' || IsAtEnd)
+    if (Peek() == '\n' || Peek() == '\r' || IsAtEnd)
     {
       ReportError("unterminated string", TokenKind.String, _source[(_tokenStart.Index + 1).._current]);
       return;
@@ -214,12 +217,13 @@ internal class Lexer(string source, DiagnosticBag diagnostics)
     }
   }
 
-  private void SkipComment()
+  private void ReadComment()
   {
-    while (Peek() != '\n' && !IsAtEnd)
+    while (Peek() != '\n' && Peek() != '\r' && !IsAtEnd)
     {
       _ = Advance();
     }
+    AddToken(TokenKind.Comment);
   }
 
   private char Advance()

@@ -29,7 +29,8 @@ catch (FileNotFoundException)
 var diagnostics = new DiagnosticBag();
 
 var lexer = new Lexer(source, diagnostics);
-var tokens = Terminators.Insert(lexer.Tokenize());
+var lexerResult = lexer.Tokenize();
+var tokens = Terminators.Insert(lexerResult.Tokens);
 if (tokensFlag)
 {
   foreach (var token in tokens)

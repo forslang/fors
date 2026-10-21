@@ -39,4 +39,5 @@ internal enum TokenKind
   Terminator,
   EOF,
   Error,
+  Comment,
 }

@@ -12,7 +12,7 @@ public class ParserSpanTests
   private static Expression Parse(string source)
   {
     var diagnostics = new DiagnosticBag();
-    return new Parser(Terminators.Insert(new Lexer(source, diagnostics).Tokenize()), diagnostics).Parse();
+    return new Parser(Terminators.Insert(new Lexer(source, diagnostics).Tokenize().Tokens), diagnostics).Parse();
   }
 
   private static string Covered(string source, Span span) => source[span.Start.Index..span.End.Index];

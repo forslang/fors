@@ -5,7 +5,7 @@ namespace Seblang.Tests;
 public class TerminatorsTests
 {
   private static TokenKind[] Kinds(string source) =>
-    [.. Terminators.Insert(new Lexer(source, new DiagnosticBag()).Tokenize()).Select(t => t.Kind)];
+    [.. Terminators.Insert(new Lexer(source, new DiagnosticBag()).Tokenize().Tokens).Select(t => t.Kind)];
 
   [Fact]
   public void EmptySource_ProducesOnlyEof()
@@ -24,7 +24,7 @@ public class TerminatorsTests
   [Fact]
   public void Terminator_IsPlacedAtTheFirstNewlineOfARun()
   {
-    var tokens = Terminators.Insert(new Lexer("a\n\nb", new DiagnosticBag()).Tokenize());
+    var tokens = Terminators.Insert(new Lexer("a\n\nb", new DiagnosticBag()).Tokenize().Tokens);
 
     Assert.Equal(new Token(TokenKind.Terminator, "\n", null, new(new(1, 1, 2), new(2, 2, 1))), tokens[1]);
   }
