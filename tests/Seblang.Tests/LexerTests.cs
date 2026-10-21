@@ -1,10 +1,210 @@
-﻿namespace Seblang.Tests;
+﻿using Seblang.Lexing;
 
+namespace Seblang.Tests;
+
+// TokenKind is internal, so it can't appear in a public test method's
+// signature. Theories pass kinds by name (nameof) and parse them instead.
 public class LexerTests
 {
-    [Fact]
-    public void Test1()
-    {
+  private static IReadOnlyList<Token> Lex(string source) => new Lexer(source).Tokenize();
 
-    }
+  private static TokenKind[] Kinds(string source) => [.. Lex(source).Select(t => t.Kind)];
+
+  private static Position At(int index, int line, int column) => new(index, line, column);
+
+  [Fact]
+  public void EmptySource_ProducesOnlyEof()
+  {
+    Assert.Equal([new Token(TokenKind.EOF, "", null, At(0, 1, 1))], Lex(""));
+  }
+
+  [Fact]
+  public void Brackets_AreLexedAsOpeningAndClosingPairs()
+  {
+    Assert.Equal(
+      [
+        TokenKind.LeftParen, TokenKind.RightParen,
+        TokenKind.LeftBracket, TokenKind.RightBracket,
+        TokenKind.LeftBrace, TokenKind.RightBrace,
+        TokenKind.EOF,
+      ],
+      Kinds("()[]{}"));
+  }
+
+  [Theory]
+  [InlineData(">>", nameof(TokenKind.Pipe))]
+  [InlineData(">=", nameof(TokenKind.GreaterEqual))]
+  [InlineData(">", nameof(TokenKind.Greater))]
+  [InlineData("<=", nameof(TokenKind.LessEqual))]
+  [InlineData("<", nameof(TokenKind.Less))]
+  [InlineData("->", nameof(TokenKind.Arrow))]
+  [InlineData("-", nameof(TokenKind.Minus))]
+  [InlineData("=>", nameof(TokenKind.FatArrow))]
+  [InlineData("==", nameof(TokenKind.EqualEqual))]
+  [InlineData("!=", nameof(TokenKind.BangEqual))]
+  [InlineData("!", nameof(TokenKind.Bang))]
+  [InlineData("&&", nameof(TokenKind.AmpAmp))]
+  [InlineData("||", nameof(TokenKind.BarBar))]
+  [InlineData("++", nameof(TokenKind.PlusPlus))]
+  [InlineData("+", nameof(TokenKind.Plus))]
+  [InlineData("..", nameof(TokenKind.DotDot))]
+  [InlineData("..=", nameof(TokenKind.DotDotEqual))]
+  [InlineData("*", nameof(TokenKind.Star))]
+  [InlineData("/", nameof(TokenKind.Slash))]
+  [InlineData("%", nameof(TokenKind.Percent))]
+  [InlineData(":", nameof(TokenKind.Colon))]
+  [InlineData(",", nameof(TokenKind.Comma))]
+  public void Operator_IsLexedAsOneToken(string source, string kind)
+  {
+    var tokens = Lex(source);
+
+    Assert.Equal([Enum.Parse<TokenKind>(kind), TokenKind.EOF], tokens.Select(t => t.Kind));
+    Assert.Equal(source, tokens[0].Text);
+  }
+
+  [Fact]
+  public void InclusiveRange_AfterNumber_IsNotADecimalPoint()
+  {
+    Assert.Equal(
+      [
+        new Token(TokenKind.Int, "1", 1, At(0, 1, 1)),
+        new Token(TokenKind.DotDotEqual, "..=", null, At(1, 1, 2)),
+        new Token(TokenKind.Identifier, "n", null, At(4, 1, 5)),
+        new Token(TokenKind.EOF, "", null, At(5, 1, 6)),
+      ],
+      Lex("1..=n"));
+  }
+
+  [Fact]
+  public void FirstTokenOnEachLine_IsAtColumnOne()
+  {
+    Assert.Equal(
+      [
+        new Token(TokenKind.Identifier, "a", null, At(0, 1, 1)),
+        new Token(TokenKind.Newline, "\n", null, At(1, 1, 2)),
+        new Token(TokenKind.Identifier, "b", null, At(2, 2, 1)),
+        new Token(TokenKind.EOF, "", null, At(3, 2, 2)),
+      ],
+      Lex("a\nb"));
+  }
+
+  [Fact]
+  public void WindowsLineEndings_CarriageReturnIsSkipped()
+  {
+    var tokens = Lex("a\r\nb");
+
+    Assert.Equal([TokenKind.Identifier, TokenKind.Newline, TokenKind.Identifier, TokenKind.EOF], tokens.Select(t => t.Kind));
+    Assert.Equal(At(3, 2, 1), tokens[2].Position);
+  }
+
+  [Fact]
+  public void LastToken_WithoutTrailingNewline_IsKept()
+  {
+    Assert.Equal(
+      [
+        new Token(TokenKind.Identifier, "ab", null, At(0, 1, 1)),
+        new Token(TokenKind.EOF, "", null, At(2, 1, 3)),
+      ],
+      Lex("ab"));
+  }
+
+  [Theory]
+  [InlineData("fn", nameof(TokenKind.Fn))]
+  [InlineData("for", nameof(TokenKind.For))]
+  [InlineData("if", nameof(TokenKind.If))]
+  [InlineData("else", nameof(TokenKind.Else))]
+  [InlineData("while", nameof(TokenKind.While))]
+  [InlineData("continue", nameof(TokenKind.Continue))]
+  [InlineData("true", nameof(TokenKind.True))]
+  [InlineData("false", nameof(TokenKind.False))]
+  [InlineData("mut", nameof(TokenKind.Mut))]
+  [InlineData("format", nameof(TokenKind.Identifier))]
+  [InlineData("fizz_buzz2", nameof(TokenKind.Identifier))]
+  [InlineData("_x", nameof(TokenKind.Identifier))]
+  [InlineData("int", nameof(TokenKind.Identifier))]
+  public void Word_IsKeywordOrIdentifier(string source, string kind)
+  {
+    var tokens = Lex(source);
+
+    Assert.Equal([Enum.Parse<TokenKind>(kind), TokenKind.EOF], tokens.Select(t => t.Kind));
+    Assert.Equal(source, tokens[0].Text);
+  }
+
+  [Fact]
+  public void LargestInt_IsLexedWithItsValue()
+  {
+    var token = Lex("2147483647")[0];
+
+    Assert.Equal(TokenKind.Int, token.Kind);
+    Assert.Equal(int.MaxValue, token.Value);
+  }
+
+  [Fact]
+  public void IntTooLarge_IsAnErrorAtItsStart()
+  {
+    var error = Assert.Throws<LexerException>(() => Lex("x 2147483648"));
+
+    Assert.Equal(At(2, 1, 3), error.Position);
+    Assert.Contains("too large", error.Message);
+  }
+
+  [Theory]
+  [InlineData("\"Fizz\"", "Fizz")]
+  [InlineData("\"\"", "")]
+  [InlineData("\"a # not a comment\"", "a # not a comment")]
+  public void String_TextKeepsQuotesAndValueDoesNot(string source, string value)
+  {
+    var token = Lex(source)[0];
+
+    Assert.Equal(TokenKind.String, token.Kind);
+    Assert.Equal(source, token.Text);
+    Assert.Equal(value, token.Value);
+  }
+
+  [Theory]
+  [InlineData("\"")]
+  [InlineData("\"abc")]
+  [InlineData("\"ab\nc\"")]
+  public void UnterminatedString_IsAnErrorAtTheOpeningQuote(string source)
+  {
+    var error = Assert.Throws<LexerException>(() => Lex(source));
+
+    Assert.Equal(At(0, 1, 1), error.Position);
+    Assert.Contains("unterminated string", error.Message);
+  }
+
+  [Fact]
+  public void Comment_ProducesNoTokenButKeepsTheNewline()
+  {
+    Assert.Equal(
+      [TokenKind.Identifier, TokenKind.Newline, TokenKind.Identifier, TokenKind.EOF],
+      Kinds("a # comment >> \"x\n b"));
+  }
+
+  [Fact]
+  public void Comment_OnLastLineWithoutNewline_IsSkipped()
+  {
+    Assert.Equal([TokenKind.Identifier, TokenKind.EOF], Kinds("a # comment"));
+  }
+
+  [Fact]
+  public void SpacesAndTabs_AreSkipped()
+  {
+    Assert.Equal([TokenKind.Identifier, TokenKind.Identifier, TokenKind.EOF], Kinds(" \ta \t b\t"));
+  }
+
+  [Theory]
+  [InlineData("x =", "'->'")]
+  [InlineData("x &", "'&&'")]
+  [InlineData("x |", "'||'")]
+  [InlineData("x .", "'..'")]
+  [InlineData("x @", "'@'")]
+  [InlineData("x $", "'$'")]
+  public void UnexpectedCharacter_IsAnErrorWithPositionAndHint(string source, string expectedInMessage)
+  {
+    var error = Assert.Throws<LexerException>(() => Lex(source));
+
+    Assert.Equal(At(2, 1, 3), error.Position);
+    Assert.Contains(expectedInMessage, error.Message);
+  }
 }
