@@ -33,7 +33,7 @@ IReadOnlyList<Token> tokens;
 try
 {
   var lexer = new Lexer(source);
-  tokens = lexer.Tokenize();
+  tokens = Terminators.Insert(lexer.Tokenize());
   if (tokensFlag)
   {
     foreach (var token in tokens)
