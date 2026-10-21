@@ -4,8 +4,8 @@ namespace Seblang.Tests;
 
 public class PrinterTests
 {
-  // The printer ignores positions, so every node shares one dummy position.
-  private static readonly Position P = new(0, 1, 1);
+  // The printer ignores spans, so every node shares one dummy span.
+  private static readonly Span P = new(new(0, 1, 1), new(0, 1, 1));
 
   private static NameExpression Name(string name) => new(name, P);
 

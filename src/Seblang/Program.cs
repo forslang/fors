@@ -59,7 +59,7 @@ try
 catch (ParseException ex)
 {
   Console.ForegroundColor = ConsoleColor.Red;
-  Console.Error.WriteLine($"{filepath}:{ex.Position.Line}:{ex.Position.Column}: error: {ex.Message}");
+  Console.Error.WriteLine($"{filepath}:{ex.Span.Start.Line}:{ex.Span.Start.Column}: error: {ex.Message}");
   Console.ResetColor();
   return 1;
 }

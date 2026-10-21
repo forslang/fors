@@ -2,15 +2,15 @@ namespace Seblang.Parsing;
 
 internal class ParseException : Exception
 {
-  public Position Position { get; }
+  public Span Span { get; }
 
-  public ParseException(string? message, Position position) : base(message)
+  public ParseException(string? message, Span span) : base(message)
   {
-    Position = position;
+    Span = span;
   }
 
-  public ParseException(string? message, Position position, Exception? innerException) : base(message, innerException)
+  public ParseException(string? message, Span span, Exception? innerException) : base(message, innerException)
   {
-    Position = position;
+    Span = span;
   }
 }

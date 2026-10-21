@@ -1,0 +1,87 @@
+using Seblang.Lexing;
+using Seblang.Parsing;
+using Seblang.Syntax;
+
+namespace Seblang.Tests;
+
+// Spans are checked through the source text they cover, which reads more
+// easily than index pairs. One test checks lines and columns directly.
+public class ParserSpanTests
+{
+  private static Expression Parse(string source) =>
+    new Parser(Terminators.Insert(new Lexer(source).Tokenize())).Parse();
+
+  private static string Covered(string source, Span span) => source[span.Start.Index..span.End.Index];
+
+  [Theory]
+  [InlineData("9")]
+  [InlineData("\"Fizz\"")]
+  [InlineData("true")]
+  [InlineData("fizz_buzz")]
+  [InlineData("-x")]
+  [InlineData("!!done")]
+  [InlineData("1 + 2 * 3")]
+  [InlineData("a ++ b")]
+  [InlineData("0..n")]
+  [InlineData("1..=n")]
+  [InlineData("a < b")]
+  [InlineData("a && b || c")]
+  public void Node_CoversItsWholeSource(string source)
+  {
+    Assert.Equal(source, Covered(source, Parse(source).Span));
+  }
+
+  [Fact]
+  public void Node_LeavesOutSurroundingWhitespaceAndComments()
+  {
+    var source = "  1 + 2  # sum";
+
+    Assert.Equal("1 + 2", Covered(source, Parse(source).Span));
+  }
+
+  [Fact]
+  public void LeftAssociative_InnerNodeCoversOnlyTheLeftPart()
+  {
+    var source = "1 - 2 - 3";
+    var outer = Assert.IsType<BinaryExpression>(Parse(source));
+
+    Assert.Equal("1 - 2", Covered(source, outer.Left.Span));
+  }
+
+  [Fact]
+  public void TighterOperator_NodeCoversOnlyItsOperands()
+  {
+    var source = "1 + 2 * 3";
+    var add = Assert.IsType<BinaryExpression>(Parse(source));
+
+    Assert.Equal("2 * 3", Covered(source, add.Right.Span));
+  }
+
+  [Fact]
+  public void Unary_CoversItsOperatorAndOperand()
+  {
+    var source = "-a * b";
+    var multiply = Assert.IsType<BinaryExpression>(Parse(source));
+
+    Assert.Equal("-a", Covered(source, multiply.Left.Span));
+  }
+
+  [Fact]
+  public void Range_BoundsCoverTheirWholeOperands()
+  {
+    var source = "a + 1..=b * 2";
+    var range = Assert.IsType<RangeExpression>(Parse(source));
+
+    Assert.Equal("a + 1", Covered(source, range.Start.Span));
+    Assert.Equal("b * 2", Covered(source, range.End.Span));
+  }
+
+  [Fact]
+  public void MultiLineExpression_EndsOnTheLastLine()
+  {
+    var span = Parse("1 +\n  2").Span;
+
+    Assert.Equal(new Position(0, 1, 1), span.Start);
+    Assert.Equal(new Position(7, 2, 4), span.End);
+  }
+}

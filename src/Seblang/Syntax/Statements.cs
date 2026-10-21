@@ -1,13 +1,13 @@
 namespace Seblang.Syntax;
 
-internal abstract record Statement(Position Position);
+internal abstract record Statement(Span Span);
 
-internal sealed record ExpressionStatement(Expression Expression, Position Position) : Statement(Position);
+internal sealed record ExpressionStatement(Expression Expression, Span Span) : Statement(Span);
 
-internal sealed record BindStatement(Expression Value, string Name, bool Mutable, Position Position) : Statement(Position);
+internal sealed record BindStatement(Expression Value, string Name, bool Mutable, Span Span) : Statement(Span);
 
-internal sealed record AssignStatement(Expression Value, string Name, Position Position) : Statement(Position);
+internal sealed record AssignStatement(Expression Value, string Name, Span Span) : Statement(Span);
 
-internal sealed record WhileStatement(Expression Condition, BlockExpression Body, Position Position) : Statement(Position);
+internal sealed record WhileStatement(Expression Condition, BlockExpression Body, Span Span) : Statement(Span);
 
-internal sealed record ContinueStatement(Position Position) : Statement(Position);
+internal sealed record ContinueStatement(Span Span) : Statement(Span);

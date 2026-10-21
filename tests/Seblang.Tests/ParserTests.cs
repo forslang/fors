@@ -126,7 +126,7 @@ public class ParserTests
   {
     var error = ParseError(source);
 
-    Assert.Equal((line, column), (error.Position.Line, error.Position.Column));
+    Assert.Equal((line, column), (error.Span.Start.Line, error.Span.Start.Column));
     Assert.StartsWith("unexpected", error.Message);
   }
 
@@ -141,7 +141,7 @@ public class ParserTests
   {
     var error = ParseError(source);
 
-    Assert.Equal((line, column), (error.Position.Line, error.Position.Column));
+    Assert.Equal((line, column), (error.Span.Start.Line, error.Span.Start.Column));
     Assert.Contains("expected an expression", error.Message);
   }
 
@@ -150,7 +150,7 @@ public class ParserTests
   {
     var error = ParseError("(1 + 2");
 
-    Assert.Equal((1, 7), (error.Position.Line, error.Position.Column));
+    Assert.Equal((1, 7), (error.Span.Start.Line, error.Span.Start.Column));
     Assert.Contains("')'", error.Message);
   }
 }

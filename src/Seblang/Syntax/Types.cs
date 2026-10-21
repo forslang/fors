@@ -1,9 +1,9 @@
 namespace Seblang.Syntax;
 
-internal abstract record TypeNode(Position Position);
+internal abstract record TypeNode(Span Span);
 
-internal sealed record NamedType(string Name, Position Position) : TypeNode(Position);
+internal sealed record NamedType(string Name, Span Span) : TypeNode(Span);
 
-internal sealed record ListType(TypeNode Element, Position Position) : TypeNode(Position);
+internal sealed record ListType(TypeNode Element, Span Span) : TypeNode(Span);
 
-internal sealed record MapType(TypeNode Key, TypeNode Value, Position Position) : TypeNode(Position);
+internal sealed record MapType(TypeNode Key, TypeNode Value, Span Span) : TypeNode(Span);
