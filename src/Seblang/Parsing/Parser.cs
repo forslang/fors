@@ -115,13 +115,36 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
     return left;
   }
 
-  private Expression ParseComparison()
+  private Expression ParsePipe()
   {
     var left = ParseRange();
+    while (Match(TokenKind.Pipe))
+    {
+      var right = ParseCall();
+      if (right is CallExpression ce)
+      {
+        left = ce with { Arguments = [left, .. ce.Arguments], Span = Span.Join(left.Span, right.Span) };
+      }
+      else if (right is NameExpression ne)
+      {
+        left = new CallExpression(ne, [left], Span.Join(left.Span, right.Span));
+      }
+      else
+      {
+        ReportError("expected a function name or call after '>>'", Span.Empty(right.Span.Start));
+        left = new ErrorExpression(Span.Join(left.Span, right.Span));
+      }
+    }
+    return left;
+  }
+
+  private Expression ParseComparison()
+  {
+    var left = ParsePipe();
     if (Check(TokenKind.Greater, TokenKind.GreaterEqual, TokenKind.Less, TokenKind.LessEqual, TokenKind.EqualEqual, TokenKind.BangEqual))
     {
       var op = Advance();
-      var right = ParseRange();
+      var right = ParsePipe();
       return new BinaryExpression(ToBinaryOperator(op.Kind), left, right, Span.Join(left.Span, right.Span));
     }
     return left;

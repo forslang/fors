@@ -34,6 +34,10 @@ public class ParserSpanTests
   [InlineData("f(1, 2)")]
   [InlineData("f(1, 2,)")]
   [InlineData("f(x)(y)")]
+  [InlineData("a >> f")]
+  [InlineData("a >> f(b)")]
+  [InlineData("a >> f >> g(1)")]
+  [InlineData("a\n  >> f")]
   public void Node_CoversItsWholeSource(string source)
   {
     Assert.Equal(source, Covered(source, Parse(source).Span));
@@ -100,6 +104,33 @@ public class ParserSpanTests
     var call = Assert.IsType<CallExpression>(Parse(source));
 
     Assert.Equal(["1 + 2", "g(x)"], call.Arguments.Select(a => Covered(source, a.Span)));
+  }
+
+  [Fact]
+  public void PipeChain_InnerCallCoversOnlyItsOwnPipe()
+  {
+    var source = "a >> f >> g";
+    var outer = Assert.IsType<CallExpression>(Parse(source));
+
+    Assert.Equal("a >> f", Covered(source, outer.Arguments[0].Span));
+  }
+
+  [Fact]
+  public void PipedCall_ArgumentsKeepTheirOwnSpans()
+  {
+    var source = "a + 1 >> f(b)";
+    var call = Assert.IsType<CallExpression>(Parse(source));
+
+    Assert.Equal(["a + 1", "b"], call.Arguments.Select(a => Covered(source, a.Span)));
+    Assert.Equal("f", Covered(source, call.Callee.Span));
+  }
+
+  [Fact]
+  public void BrokenPipe_ErrorNodeCoversTheWholePipe()
+  {
+    var source = "a >> 5";
+
+    Assert.Equal(source, Covered(source, Assert.IsType<ErrorExpression>(Parse(source)).Span));
   }
 
   [Fact]

@@ -194,6 +194,88 @@ public class ParserTests
   }
 
   [Theory]
+  [InlineData("a >> f", "(call f a)")]
+  [InlineData("a >> f()", "(call f a)")]
+  [InlineData("a >> f(b, c)", "(call f a b c)")]
+  [InlineData("a >> f >> g(1)", "(call g (call f a) 1)")]
+  [InlineData("f(a >> g)", "(call f (call g a))")]
+  [InlineData("(a >> f) + 1", "(+ (paren (call f a)) 1)")]
+  public void Pipe_IsRewrittenIntoAnOrdinaryCall(string source, string expected)
+  {
+    Assert.Equal(expected, Parse(source));
+  }
+
+  // The piped value goes into the outermost call after >>, as in Elixir.
+  [Fact]
+  public void Pipe_IntoAChainedCall_FillsTheOutermostCall()
+  {
+    Assert.Equal("(call (call f 1) a 2)", Parse("a >> f(1)(2)"));
+  }
+
+  [Theory]
+  [InlineData("1..=10 >> sum", "(call sum (..= 1 10))")]
+  [InlineData("a + 1 >> f", "(call f (+ a 1))")]
+  [InlineData("-a >> f", "(call f (- a))")]
+  [InlineData("out >> length == 0", "(== (call length out) 0)")]
+  [InlineData("a >> f && b >> g", "(&& (call f a) (call g b))")]
+  [InlineData("(x == y) >> print", "(call print (paren (== x y)))")]
+  public void Pipe_BindsBetweenRangeAndComparison(string source, string expected)
+  {
+    Assert.Equal(expected, Parse(source));
+  }
+
+  [Theory]
+  [InlineData("a\n  >> f\n  >> g")]
+  [InlineData("a\n  # comment\n\n  >> f\n  >> g")]
+  public void MultiLinePipe_Parses(string source)
+  {
+    Assert.Equal("(call g (call f a))", Parse(source));
+  }
+
+  [Theory]
+  [InlineData("a >> 5", 1, 6)]
+  [InlineData("a >> \"s\"", 1, 6)]
+  [InlineData("a >> (f)", 1, 6)]
+  [InlineData("a >> f >> 1", 1, 11)]
+  public void PipeIntoSomethingElse_IsReported(string source, int line, int column)
+  {
+    var error = ParseError(source);
+
+    Assert.Equal((line, column), (error.Span.Start.Line, error.Span.Start.Column));
+    Assert.Contains("after '>>'", error.Message);
+  }
+
+  [Theory]
+  [InlineData("a >> 5", "(error)")]
+  [InlineData("a >> 5 >> f", "(call f (error))")]
+  [InlineData("a >> f >> 1", "(error)")]
+  [InlineData("a >>", "(error)")]
+  public void BrokenPipe_BecomesAnErrorNodeAndTheChainContinues(string source, string expected)
+  {
+    var (tree, diagnostics) = ParseWithDiagnostics(source);
+
+    Assert.Single(diagnostics);
+    Assert.Equal(expected, tree);
+  }
+
+  [Fact]
+  public void PipeWithNothingAfterIt_IsReportedOnlyAsAMissingExpression()
+  {
+    Assert.Contains("expected an expression", ParseError("a >>").Message);
+  }
+
+  // + binds tighter than >>, so this would mean a >> (f + 1), which isn't a
+  // call; the + is left over.
+  [Fact]
+  public void PipeIntoAnOperatorExpression_LeavesTheOperatorOver()
+  {
+    var error = ParseError("x >> f + 1");
+
+    Assert.Equal((1, 8), (error.Span.Start.Line, error.Span.Start.Column));
+    Assert.StartsWith("unexpected '+'", error.Message);
+  }
+
+  [Theory]
   [InlineData("a < b < c", 1, 7)]
   [InlineData("1..2..3", 1, 5)]
   [InlineData("1 + 2 3", 1, 7)]
