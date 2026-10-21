@@ -7,5 +7,16 @@ fn fizz_buzz(n: int): [string] {
   }
 }
 
+fn fizz_buzz_alt(n: int): [string] {
+ 1..=n >> for i {
+   "" -> mut out
+   if i % 3 == 0 { "Fizz" => out }
+   if i % 5 == 0 { out ++ "Buzz" => out }
+   if out >> length == 0 { i >> string => out }
+   
+   out
+ }
+}
+
 9 >> fizz_buzz >> for s { s >> print }
-fizz_buzz(9) >> for s { s >> print }
+fizz_buzz_alt(9) >> for s { s >> print }
