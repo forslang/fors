@@ -41,10 +41,10 @@ if (tokensFlag)
 }
 
 var parser = new Parser(tokens, diagnostics);
-var exp = parser.Parse();
+var program = parser.Parse();
 if (astFlag)
 {
-  Console.Out.WriteLine(Printer.Print(exp));
+  Console.Out.WriteLine(Printer.Print(program));
 }
 
 if (diagnostics.Any())

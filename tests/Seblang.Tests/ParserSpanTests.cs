@@ -9,11 +9,15 @@ namespace Seblang.Tests;
 public class ParserSpanTests
 {
   // Errors are allowed: the error tests check the spans of made-up nodes.
-  private static Expression Parse(string source)
+  private static Statement ParseStatement(string source)
   {
     var diagnostics = new DiagnosticBag();
-    return new Parser(Terminators.Insert(new Lexer(source, diagnostics).Tokenize().Tokens), diagnostics).Parse();
+    var program = new Parser(Terminators.Insert(new Lexer(source, diagnostics).Tokenize().Tokens), diagnostics).Parse();
+    return Assert.Single(program.Statements);
   }
+
+  private static Expression Parse(string source) =>
+    Assert.IsType<ExpressionStatement>(ParseStatement(source)).Expression;
 
   private static string Covered(string source, Span span) => source[span.Start.Index..span.End.Index];
 
@@ -131,6 +135,24 @@ public class ParserSpanTests
     var source = "a >> 5";
 
     Assert.Equal(source, Covered(source, Assert.IsType<ErrorExpression>(Parse(source)).Span));
+  }
+
+  [Theory]
+  [InlineData("1 + 2 -> x")]
+  [InlineData("0 -> mut count")]
+  [InlineData("count + 1 => count")]
+  [InlineData("a\n  >> f\n  -> b")]
+  public void Statement_CoversFromValueToName(string source)
+  {
+    Assert.Equal(source, Covered(source, ParseStatement(source).Span));
+  }
+
+  [Fact]
+  public void ExpressionStatement_HasTheSpanOfItsExpression()
+  {
+    var source = "  f(x)  # call";
+
+    Assert.Equal("f(x)", Covered(source, ParseStatement(source).Span));
   }
 
   [Fact]

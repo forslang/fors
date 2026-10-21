@@ -14,15 +14,9 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
 
   private int _current = 0;
 
-  public Expression Parse()
+  public ProgramNode Parse()
   {
-    var expression = ParseExpression();
-    Match(TokenKind.Terminator);
-    if (!IsAtEnd())
-    {
-      ReportError($"unexpected '{Peek().Text}' after expression", Peek().Span);
-    }
-    return expression;
+    return new ProgramNode([], ParseStatements(TokenKind.EOF));
   }
 
   private Expression ParsePrimary()
@@ -56,6 +50,7 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
     }
     if (Match(TokenKind.Error))
     {
+      _recovering = true;
       return new ErrorExpression(t.Span);
     }
 
@@ -185,6 +180,63 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
     }
 
     return exp;
+  }
+
+  private Statement ParseStatement()
+  {
+    var exp = ParseExpression();
+    if (Match(TokenKind.Arrow))
+    {
+      var mutable = Match(TokenKind.Mut);
+      var name = Expect(TokenKind.Identifier, "expected identifier after '->'");
+      return new BindStatement(exp, name.Text, mutable, Span.Join(exp.Span, name.Span));
+    }
+    if (Match(TokenKind.FatArrow))
+    {
+      var name = Expect(TokenKind.Identifier, "expected identifier after '=>'");
+      return new AssignStatement(exp, name.Text, Span.Join(exp.Span, name.Span));
+    }
+
+    return new ExpressionStatement(exp, exp.Span);
+  }
+
+  private IReadOnlyList<Statement> ParseStatements(TokenKind stop)
+  {
+    var statements = new List<Statement>();
+    while (true)
+    {
+      while (Match(TokenKind.Terminator))
+      {
+        continue;
+      }
+      if (Check(stop) || IsAtEnd())
+      {
+        break;
+      }
+      statements.Add(ParseStatement());
+      if (Match(TokenKind.Terminator) || Check(stop))
+      {
+        _recovering = false;
+      }
+      else
+      {
+        ReportError("expected end of line", Peek().Span);
+        Synchronize(stop);
+      }
+    }
+
+    return [.. statements];
+  }
+
+  private void Synchronize(TokenKind stop)
+  {
+    while (!IsAtEnd() && !Check(stop) && !Check(TokenKind.Terminator))
+    {
+      _ = Advance();
+    }
+
+    _ = Match(TokenKind.Terminator);
+    _recovering = false;
   }
 
   private IReadOnlyList<Expression> ParseArguments()

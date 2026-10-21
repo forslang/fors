@@ -4,8 +4,9 @@ using Seblang.Syntax;
 
 namespace Seblang.Tests;
 
-// Parser.Parse() currently reads a single expression. These tests compare
-// the printed S-expression, since record equality doesn't compare lists.
+// These tests compare the printed S-expression, since record equality
+// doesn't compare lists. A program prints one statement per line, so a
+// single expression statement prints as just its expression.
 public class ParserTests
 {
   // Parses source that must be free of errors.
@@ -265,31 +266,30 @@ public class ParserTests
   }
 
   // + binds tighter than >>, so this would mean a >> (f + 1), which isn't a
-  // call; the + is left over.
+  // call; the + is left over at the end of the statement.
   [Fact]
   public void PipeIntoAnOperatorExpression_LeavesTheOperatorOver()
   {
     var error = ParseError("x >> f + 1");
 
     Assert.Equal((1, 8), (error.Span.Start.Line, error.Span.Start.Column));
-    Assert.StartsWith("unexpected '+'", error.Message);
+    Assert.Contains("end of line", error.Message);
   }
 
   [Theory]
   [InlineData("a < b < c", 1, 7)]
   [InlineData("1..2..3", 1, 5)]
   [InlineData("1 + 2 3", 1, 7)]
-  [InlineData("a\nb", 2, 1)]
-  public void LeftoverTokens_AreReportedWhereTheyStart(string source, int line, int column)
+  [InlineData("a )", 1, 3)]
+  public void LeftoverTokensOnALine_AreReportedWhereTheyStart(string source, int line, int column)
   {
     var error = ParseError(source);
 
     Assert.Equal((line, column), (error.Span.Start.Line, error.Span.Start.Column));
-    Assert.StartsWith("unexpected", error.Message);
+    Assert.Contains("end of line", error.Message);
   }
 
   [Theory]
-  [InlineData("", 1, 1)]
   [InlineData("1 +", 1, 4)]
   [InlineData("1 +\n", 2, 1)]
   [InlineData("* 2", 1, 1)]
@@ -313,7 +313,6 @@ public class ParserTests
   }
 
   [Theory]
-  [InlineData("", "(error)")]
   [InlineData("1 +", "(+ 1 (error))")]
   [InlineData("* 2", "(* (error) 2)")]
   [InlineData("-", "(- (error))")]
@@ -353,5 +352,84 @@ public class ParserTests
     var error = Assert.Single(diagnostics);
     Assert.Contains("'@'", error.Message);
     Assert.Equal(expected, tree);
+  }
+
+  [Theory]
+  [InlineData("")]
+  [InlineData("\n\n")]
+  [InlineData("# only a comment\n")]
+  public void EmptyProgram_HasNoStatementsAndNoErrors(string source)
+  {
+    Assert.Equal("", Parse(source));
+  }
+
+  [Theory]
+  [InlineData("a\nb", "a\nb")]
+  [InlineData("\n\na\n\n\nb\n\n", "a\nb")]
+  [InlineData("f(x)\n1 + 2", "(call f x)\n(+ 1 2)")]
+  public void Program_HasOneStatementPerLine(string source, string expected)
+  {
+    Assert.Equal(expected, Parse(source));
+  }
+
+  [Theory]
+  [InlineData("1 -> x", "(-> 1 x)")]
+  [InlineData("0 -> mut count", "(-> 0 mut count)")]
+  [InlineData("count + 1 => count", "(=> (+ count 1) count)")]
+  [InlineData("a >> f -> b", "(-> (call f a) b)")]
+  [InlineData("a\n  >> f\n  -> b", "(-> (call f a) b)")]
+  [InlineData("x\n  => y", "(=> x y)")]
+  public void BindAndAssign_PutTheNameAtTheEndOfTheFlow(string source, string expected)
+  {
+    Assert.Equal(expected, Parse(source));
+  }
+
+  [Theory]
+  [InlineData("1 ->", 1, 5, "'->'")]
+  [InlineData("1 -> 2", 1, 6, "'->'")]
+  [InlineData("1 -> mut", 1, 9, "'->'")]
+  [InlineData("1 =>", 1, 5, "'=>'")]
+  public void BindOrAssignWithoutAName_IsReported(string source, int line, int column, string expectedInMessage)
+  {
+    var error = ParseError(source);
+
+    Assert.Equal((line, column), (error.Span.Start.Line, error.Span.Start.Column));
+    Assert.Contains(expectedInMessage, error.Message);
+  }
+
+  // After an error, the parser skips to the end of the line and reports
+  // errors again from the next statement on.
+  [Fact]
+  public void ErrorsOnSeparateLines_AreEachReported()
+  {
+    var (tree, diagnostics) = ParseWithDiagnostics("a b\nc\nd e");
+
+    Assert.Equal([(1, 3), (3, 3)], diagnostics.Select(d => (d.Span.Start.Line, d.Span.Start.Column)));
+    Assert.Equal("a\nc\nd", tree);
+  }
+
+  // A statement can end cleanly despite an error inside it; the next line
+  // must not be skipped.
+  [Theory]
+  [InlineData("f(,)\ny", "(call f (error))\ny")]
+  [InlineData("1 +\n\n)\ny", "(+ 1 (error))\ny")]
+  [InlineData("@\ny", "(error)\ny")]
+  [InlineData("@ x\ny", "(error)\ny")]
+  [InlineData("}\ny", "(error)\ny")]
+  [InlineData("a ) )\ny", "a\ny")]
+  public void AfterABrokenStatement_TheNextLineIsStillParsed(string source, string expected)
+  {
+    var (tree, diagnostics) = ParseWithDiagnostics(source);
+
+    Assert.Single(diagnostics);
+    Assert.Equal(expected, tree);
+  }
+
+  [Fact]
+  public void AfterABrokenStatement_ErrorsOnTheNextLineAreReported()
+  {
+    var (_, diagnostics) = ParseWithDiagnostics("f(,)\ng(,)");
+
+    Assert.Equal([1, 2], diagnostics.Select(d => d.Span.Start.Line));
   }
 }
