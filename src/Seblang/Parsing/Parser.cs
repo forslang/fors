@@ -1,0 +1,207 @@
+using System.Diagnostics;
+using Seblang.Lexing;
+using Seblang.Syntax;
+
+namespace Seblang.Parsing;
+
+internal class Parser(IReadOnlyList<Token> tokens)
+{
+  private readonly IReadOnlyList<Token> _tokens = tokens;
+
+  private int _current = 0;
+
+  public Expression Parse()
+  {
+    var expression = ParseExpression();
+    Match(TokenKind.Terminator);
+    Expect(TokenKind.EOF, $"unexpected '{Peek().Text}' after expression");
+    return expression;
+  }
+
+  private Expression ParsePrimary()
+  {
+    var t = Peek();
+    if (Match(TokenKind.Int))
+    {
+      return new IntLiteralExpression((int)t.Value!, t.Position);
+    }
+    if (Match(TokenKind.String))
+    {
+      return new StringLiteralExpression((string)t.Value!, t.Position);
+    }
+    if (Match(TokenKind.True))
+    {
+      return new BoolLiteralExpression(true, t.Position);
+    }
+    if (Match(TokenKind.False))
+    {
+      return new BoolLiteralExpression(false, t.Position);
+    }
+    if (Match(TokenKind.LeftParen))
+    {
+      var exp = ParseExpression();
+      Expect(TokenKind.RightParen, "expected ')'");
+      return exp;
+    }
+    if (Match(TokenKind.Identifier))
+    {
+      return new NameExpression(t.Text, t.Position);
+    }
+
+    throw new ParseException("expected an expression", t.Position);
+  }
+
+  private Expression ParseExpression()
+  {
+    return ParseOr();
+  }
+
+  private Expression ParseMultiplicative()
+  {
+    var left = ParseUnary();
+    while (Check(TokenKind.Star, TokenKind.Slash, TokenKind.Percent))
+    {
+      var op = Advance();
+      var right = ParseUnary();
+      left = new BinaryExpression(ToBinaryOperator(op.Kind), left, right, op.Position);
+    }
+    return left;
+  }
+
+  private Expression ParseAdditive()
+  {
+    var left = ParseMultiplicative();
+    while (Check(TokenKind.Plus, TokenKind.Minus, TokenKind.PlusPlus))
+    {
+      var op = Advance();
+      var right = ParseMultiplicative();
+      left = new BinaryExpression(ToBinaryOperator(op.Kind), left, right, op.Position);
+    }
+    return left;
+  }
+
+  private Expression ParseUnary()
+  {
+    if (Check(TokenKind.Minus, TokenKind.Bang))
+    {
+      var op = Advance();
+      var operand = ParseUnary();
+      return new UnaryExpression(ToUnaryOperator(op.Kind), operand, op.Position);
+    }
+    return ParsePrimary();
+  }
+
+  private Expression ParseRange()
+  {
+    var start = ParseAdditive();
+    if (Check(TokenKind.DotDot, TokenKind.DotDotEqual))
+    {
+      var op = Advance();
+      var end = ParseAdditive();
+      return new RangeExpression(start, end, op.Kind == TokenKind.DotDotEqual, op.Position);
+    }
+    return start;
+  }
+
+  private Expression ParseComparison()
+  {
+    var left = ParseRange();
+    if (Check(TokenKind.Greater, TokenKind.GreaterEqual, TokenKind.Less, TokenKind.LessEqual, TokenKind.EqualEqual, TokenKind.BangEqual))
+    {
+      var op = Advance();
+      var right = ParseRange();
+      return new BinaryExpression(ToBinaryOperator(op.Kind), left, right, op.Position);
+    }
+    return left;
+  }
+
+  private Expression ParseAnd()
+  {
+    var left = ParseComparison();
+    while (Check(TokenKind.AmpAmp))
+    {
+      var op = Advance();
+      var right = ParseComparison();
+      left = new BinaryExpression(ToBinaryOperator(op.Kind), left, right, op.Position);
+    }
+    return left;
+  }
+
+  private Expression ParseOr()
+  {
+    var left = ParseAnd();
+    while (Check(TokenKind.BarBar))
+    {
+      var op = Advance();
+      var right = ParseAnd();
+      left = new BinaryExpression(ToBinaryOperator(op.Kind), left, right, op.Position);
+    }
+    return left;
+  }
+
+  private Token Peek() => _tokens[_current];
+
+  private bool IsAtEnd() => Peek().Kind == TokenKind.EOF;
+
+  private Token Advance()
+  {
+    var t = Peek();
+    if (IsAtEnd())
+    {
+      return t;
+    }
+
+    _current++;
+    return t;
+  }
+
+  private bool Check(params IEnumerable<TokenKind> kinds) => kinds.Contains(Peek().Kind);
+
+  private bool Match(params IEnumerable<TokenKind> kinds)
+  {
+    var t = Peek();
+    if (!kinds.Contains(t.Kind))
+    {
+      return false;
+    }
+
+    _ = Advance();
+    return true;
+  }
+
+  private Token Expect(TokenKind kind, string message)
+  {
+    if (Check(kind))
+    {
+      return Advance();
+    }
+
+    throw new ParseException(message, Peek().Position);
+  }
+
+  private static BinaryOperator ToBinaryOperator(TokenKind kind) => kind switch
+  {
+    TokenKind.AmpAmp => BinaryOperator.And,
+    TokenKind.BarBar => BinaryOperator.Or,
+    TokenKind.BangEqual => BinaryOperator.NotEqual,
+    TokenKind.EqualEqual => BinaryOperator.Equal,
+    TokenKind.Greater => BinaryOperator.Greater,
+    TokenKind.GreaterEqual => BinaryOperator.GreaterEqual,
+    TokenKind.Less => BinaryOperator.Less,
+    TokenKind.LessEqual => BinaryOperator.LessEqual,
+    TokenKind.Minus => BinaryOperator.Subtract,
+    TokenKind.Percent => BinaryOperator.Remainder,
+    TokenKind.Plus => BinaryOperator.Add,
+    TokenKind.PlusPlus => BinaryOperator.Concat,
+    TokenKind.Slash => BinaryOperator.Divide,
+    TokenKind.Star => BinaryOperator.Multiply,
+    _ => throw new UnreachableException($"not a binary operator: {kind}"),
+  };
+
+  private static UnaryOperator ToUnaryOperator(TokenKind kind) => kind switch
+  {
+    TokenKind.Minus => UnaryOperator.Negate,
+    TokenKind.Bang => UnaryOperator.Not,
+    _ => throw new UnreachableException($"not a unary operator: {kind}"),
+  };
+}
