@@ -1,3 +1,5 @@
+using System.Collections.Frozen;
+
 namespace Seblang.Lexing;
 
 internal class Lexer(string source)
@@ -10,9 +12,22 @@ internal class Lexer(string source)
 
   private int _column = 1;
 
-  private List<Token> _tokens = [];
+  private readonly List<Token> _tokens = [];
 
   private Position _tokenStart = new(0, 1, 1);
+
+  private static readonly FrozenDictionary<string, TokenKind> _keywords = new Dictionary<string, TokenKind>()
+  {
+    { "fn", TokenKind.Fn },
+    { "for", TokenKind.For },
+    { "if", TokenKind.If },
+    { "else", TokenKind.Else },
+    { "while", TokenKind.While },
+    { "continue", TokenKind.Continue },
+    { "true", TokenKind.True },
+    { "false", TokenKind.False },
+    { "mut", TokenKind.Mut }
+  }.ToFrozenDictionary();
 
   public IReadOnlyList<Token> Tokenize()
   {
@@ -25,6 +40,9 @@ internal class Lexer(string source)
         case ' ':
         case '\t':
         case '\r':
+          break;
+        case '#':
+          SkipComment();
           break;
         case '\n':
           AddToken(TokenKind.Newline);
@@ -57,7 +75,8 @@ internal class Lexer(string source)
           AddToken(TokenKind.Percent);
           break;
         case '+':
-          AddToken(TokenKind.Plus);
+          if (Match('+')) AddToken(TokenKind.PlusPlus);
+          else AddToken(TokenKind.Plus);
           break;
         case '*':
           AddToken(TokenKind.Star);
@@ -84,15 +103,16 @@ internal class Lexer(string source)
           break;
         case '=':
           if (Match('=')) AddToken(TokenKind.EqualEqual);
-          else throw new Exception();
+          else if (Match('>')) AddToken(TokenKind.FatArrow);
+          else throw new LexerException("unexpected '='. Use '->' to bind, '=>' to reassign or '==' to compare", _tokenStart);
           break;
         case '&':
           if (Match('&')) AddToken(TokenKind.AmpAmp);
-          else throw new Exception();
+          else throw new LexerException("unexpected '&' (did you mean '&&'?)", _tokenStart);
           break;
         case '|':
           if (Match('|')) AddToken(TokenKind.BarBar);
-          else throw new Exception();
+          else throw new LexerException("unexpected '|' (did you mean '||'?)", _tokenStart);
           break;
         case '.':
           if (Match('.'))
@@ -100,15 +120,30 @@ internal class Lexer(string source)
             if (Match('=')) AddToken(TokenKind.DotDotEqual);
             else AddToken(TokenKind.DotDot);
           }
-          else throw new LexerException("unexpected character");
+          else throw new LexerException("unexpected '.' (did you mean '..'?)", _tokenStart);
           break;
 
+        case '"':
+          ReadString();
+          break;
 
         default:
-          throw new LexerException("unexpected character");
+          if (char.IsAsciiDigit(c))
+          {
+            ReadNumber();
+            break;
+          }
+          else if (char.IsAsciiLetter(c) || c == '_')
+          {
+            ReadWord();
+            break;
+          }
+          throw new LexerException($"unexpected character '{c}'", _tokenStart);
       }
     }
 
+    _tokenStart = new(_current, _line, _column);
+    AddToken(TokenKind.EOF);
     return [.. _tokens];
   }
 
@@ -116,11 +151,69 @@ internal class Lexer(string source)
 
   private char Peek() => IsAtEnd ? '\0' : _source[_current];
 
-  private char PeekNext() => _current + 1 >= _source.Length ? '\0' : _source[_current + 1];
-
   private void AddToken(TokenKind kind, object? value = null)
   {
     _tokens.Add(new(kind, _source[_tokenStart.Index.._current], value, _tokenStart));
+  }
+
+  private void ReadString()
+  {
+    while (Peek() != '"' && Peek() != '\n' && !IsAtEnd)
+    {
+      _ = Advance();
+    }
+
+    if (Peek() == '\n' || IsAtEnd)
+    {
+      throw new LexerException("unterminated string", _tokenStart);
+    }
+
+    // consume the closing "
+    _ = Advance();
+    var val = _source[(_tokenStart.Index + 1)..(_current - 1)];
+    AddToken(TokenKind.String, val);
+  }
+
+  private void ReadNumber()
+  {
+    while (char.IsAsciiDigit(Peek()))
+    {
+      _ = Advance();
+    }
+    if (int.TryParse(_source[_tokenStart.Index.._current], out var val))
+    {
+      AddToken(TokenKind.Int, val);
+    }
+    else
+    {
+      throw new LexerException($"number too large, max is {int.MaxValue}", _tokenStart);
+    }
+  }
+
+  private void ReadWord()
+  {
+    while (char.IsAsciiLetter(Peek()) || char.IsAsciiDigit(Peek()) || Peek() == '_')
+    {
+      _ = Advance();
+    }
+
+    var word = _source[_tokenStart.Index.._current];
+    if (_keywords.TryGetValue(word, out var kind))
+    {
+      AddToken(kind);
+    }
+    else
+    {
+      AddToken(TokenKind.Identifier);
+    }
+  }
+
+  private void SkipComment()
+  {
+    while (Peek() != '\n' && !IsAtEnd)
+    {
+      _ = Advance();
+    }
   }
 
   private char Advance()
@@ -143,7 +236,7 @@ internal class Lexer(string source)
   {
     if (IsAtEnd) return false;
     if (Peek() != expected) return false;
-    Advance();
+    _ = Advance();
     return true;
   }
 }

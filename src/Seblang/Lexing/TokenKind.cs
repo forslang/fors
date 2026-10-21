@@ -11,6 +11,7 @@ internal enum TokenKind
   Fn, For, If, Else,
   While, Continue,
   True, False,
+  Mut,
 
   // Operators
   Pipe,
@@ -22,6 +23,8 @@ internal enum TokenKind
   BarBar,
   Bang,
   Percent,
+  PlusPlus,
+  FatArrow,
   Plus, Minus, Star, Slash,
   Less, Greater, LessEqual, GreaterEqual, BangEqual,
 

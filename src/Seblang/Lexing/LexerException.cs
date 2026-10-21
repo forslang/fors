@@ -1,16 +1,16 @@
 namespace Seblang.Lexing;
 
-public class LexerException : Exception
+internal class LexerException : Exception
 {
-  public LexerException() : base()
+  public Position Position { get; }
+
+  public LexerException(string? message, Position position) : base(message)
   {
+    Position = position;
   }
 
-  public LexerException(string? message) : base(message)
+  public LexerException(string? message, Position position, Exception? innerException) : base(message, innerException)
   {
-  }
-
-  public LexerException(string? message, Exception? innerException) : base(message, innerException)
-  {
+    Position = position;
   }
 }
