@@ -1,0 +1,76 @@
+namespace Seblang.Syntax;
+
+internal static class Printer
+{
+  public static string Print(Expression expression)
+  {
+    return expression switch
+    {
+      CallExpression ex => Node("call", [Print(ex.Callee), .. ex.Arguments.Select(Print)]),
+      IntLiteralExpression ex => ex.Value.ToString(),
+      StringLiteralExpression ex => $"\"{ex.Value}\"",
+      BoolLiteralExpression ex => ex.Value ? "true" : "false",
+      NameExpression ex => ex.Name,
+      UnaryExpression ex => Node(ex.Operator.Symbol(), Print(ex.Operand)),
+      BinaryExpression ex => Node(ex.Operator.Symbol(), Print(ex.Left), Print(ex.Right)),
+      RangeExpression ex => ex.Inclusive ? Node("..=", Print(ex.Start), Print(ex.End)) : Node("..", Print(ex.Start), Print(ex.End)),
+      ListLiteralExpression ex => Node("list", ex.Elements.Select(Print)),
+      IfExpression ex => ex.Else is { } el ? Node("if", Print(ex.Condition), Print(ex.Then), Print(el)) : Node("if", Print(ex.Condition), Print(ex.Then)),
+      ForExpression ex => Node("for", ex.Variable, Print(ex.Iterable), Print(ex.Body)),
+      BlockExpression ex => Node("block", ex.Statements.Select(Print)),
+      _ => throw new Exception($"unknown expression: {expression.GetType().Name}")
+    };
+  }
+
+  public static string Print(Statement statement)
+  {
+    return statement switch
+    {
+      ExpressionStatement st => Print(st.Expression),
+      BindStatement st => st.Mutable ? Node("->", Print(st.Value), "mut", st.Name) : Node("->", Print(st.Value), st.Name),
+      AssignStatement st => Node("=>", Print(st.Value), st.Name),
+      WhileStatement st => Node("while", Print(st.Condition), Print(st.Body)),
+      ContinueStatement => Node("continue"),
+      _ => throw new Exception($"unknown statement: {statement.GetType().Name}")
+    };
+  }
+
+  public static string Print(TypeNode typeNode)
+  {
+    return typeNode switch
+    {
+      NamedType tn => tn.Name,
+      ListType tn => $"[{Print(tn.Element)}]",
+      MapType tn => $"[{Print(tn.Key)}: {Print(tn.Value)}]",
+      _ => throw new Exception($"unknown type node: {typeNode.GetType().Name}")
+    };
+  }
+
+  public static string Print(ParameterDeclaration parameterDeclaration)
+  {
+    return Node(parameterDeclaration.Name, Print(parameterDeclaration.Type));
+  }
+
+  public static string Print(FunctionDeclaration fn)
+  {
+    return Node(
+      "fn",
+      fn.Name,
+      $"({string.Join(" ", fn.Parameters.Select(Print))})",
+      fn.ReturnType is { } t ? Print(t) : "none",
+      Print(fn.Body)
+    );
+  }
+
+  public static string Print(ProgramNode programNode)
+  {
+    var functions = programNode.Functions.Select(Print);
+    var statements = programNode.Statements.Select(Print);
+    return string.Join("\n", [.. functions, .. statements]);
+  }
+
+  private static string Node(string head, params IEnumerable<string> children)
+  {
+    return $"({string.Join(" ", [head, .. children])})";
+  }
+}

@@ -13,7 +13,7 @@ fn fizz_buzz_alt(n: int): [string] {
    if i % 3 == 0 { "Fizz" => out }
    if i % 5 == 0 { out ++ "Buzz" => out }
    if out >> length == 0 { i >> string => out }
-   
+
    out
  }
 }
