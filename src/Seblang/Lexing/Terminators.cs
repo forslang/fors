@@ -5,12 +5,22 @@ static internal class Terminators
   public static IReadOnlyList<Token> Insert(IReadOnlyList<Token> tokens)
   {
     var result = new List<Token>();
+    var stack = new Stack<TokenKind>();
     var i = 0;
     while (i < tokens.Count)
     {
       var t = tokens[i];
       if (t.Kind != TokenKind.Newline)
       {
+        if (t.Kind is TokenKind.LeftParen or TokenKind.LeftBracket or TokenKind.LeftBrace)
+        {
+          stack.Push(t.Kind);
+        }
+        else if (t.Kind is TokenKind.RightParen or TokenKind.RightBracket or TokenKind.RightBrace)
+        {
+          stack.TryPop(out _);
+        }
+
         if (t.Kind is TokenKind.EOF && result.Count != 0 && EndsStatement(result[^1].Kind))
         {
           result.Add(t with { Kind = TokenKind.Terminator });
@@ -22,6 +32,12 @@ static internal class Terminators
       }
 
       var j = i + 1;
+      if (stack.TryPeek(out var kind) && kind is TokenKind.LeftParen or TokenKind.LeftBracket)
+      {
+        i = j;
+        continue;
+      }
+
       while (j < tokens.Count && tokens[j].Kind is TokenKind.Newline)
       {
         j++;

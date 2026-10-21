@@ -157,12 +157,15 @@ public class ParserTests
     Assert.Equal(expected, Parse(source));
   }
 
-  // A comma or an opening parenthesis never ends a statement, so this works
-  // whichever way newlines inside calls are handled.
-  [Fact]
-  public void MultiLineCall_WithTrailingCommas_Parses()
+  [Theory]
+  [InlineData("f(\n  1,\n  2,\n)", "(call f 1 2)")]
+  [InlineData("f(\n  1,\n  2\n)", "(call f 1 2)")]
+  [InlineData("print(\n  \"Hello, \" ++\n  \"world!\"\n)", "(call print (++ \"Hello, \" \"world!\"))")]
+  [InlineData("print(\n  \"Hello, \"\n  ++ \"world!\"\n)", "(call print (++ \"Hello, \" \"world!\"))")]
+  [InlineData("(1\n+ 2)", "(paren (+ 1 2))")]
+  public void MultiLineExpressionInsideParentheses_Parses(string source, string expected)
   {
-    Assert.Equal("(call f 1 2)", Parse("f(\n  1,\n  2,\n)"));
+    Assert.Equal(expected, Parse(source));
   }
 
   [Theory]
