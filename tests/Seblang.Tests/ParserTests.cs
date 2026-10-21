@@ -432,4 +432,125 @@ public class ParserTests
 
     Assert.Equal([1, 2], diagnostics.Select(d => d.Span.Start.Line));
   }
+
+  [Theory]
+  [InlineData("{}", "(block)")]
+  [InlineData("{ 1 }", "(block 1)")]
+  [InlineData("{ a -> b }", "(block (-> a b))")]
+  [InlineData("{\n  a\n  b\n}", "(block a b)")]
+  [InlineData("{\n\n  a\n\n}", "(block a)")]
+  [InlineData("{\n  a -> b\n  b >> f\n}", "(block (-> a b) (call f b))")]
+  [InlineData("{ { 1 } }", "(block (block 1))")]
+  public void Block_HoldsItsStatements(string source, string expected)
+  {
+    Assert.Equal(expected, Parse(source));
+  }
+
+  // A bare block is an expression, so it can be used wherever a value can.
+  [Theory]
+  [InlineData("{ 1 + 2 } -> x", "(-> (block (+ 1 2)) x)")]
+  [InlineData("{ a } >> f", "(call f (block a))")]
+  [InlineData("-{ 1 }", "(- (block 1))")]
+  [InlineData("f({\n  1\n})", "(call f (block 1))")]
+  [InlineData("{ 1 }\nx", "(block 1)\nx")]
+  public void Block_IsAnExpression(string source, string expected)
+  {
+    Assert.Equal(expected, Parse(source));
+  }
+
+  [Theory]
+  [InlineData("{ 1", 1, 4)]
+  [InlineData("{\n  1\n", 3, 1)]
+  public void UnclosedBlock_IsReported(string source, int line, int column)
+  {
+    var error = ParseError(source);
+
+    Assert.Equal((line, column), (error.Span.Start.Line, error.Span.Start.Column));
+    Assert.Contains("'}'", error.Message);
+  }
+
+  // A ) or ] inside a block belongs to something outside it, so it ends the
+  // block: the missing } is reported there, once, and the outer construct
+  // still gets its closing bracket.
+  [Theory]
+  [InlineData("f({ 1)", 1, 6, "(call f (block 1))")]
+  [InlineData("(1 + { 2)", 1, 9, "(paren (+ 1 (block 2)))")]
+  [InlineData("f({\n  1\n)", 3, 1, "(call f (block 1))")]
+  public void UnclosedBlockInsideBrackets_IsReportedOnceAtTheClosingBracket(string source, int line, int column, string expected)
+  {
+    var (tree, diagnostics) = ParseWithDiagnostics(source);
+
+    var error = Assert.Single(diagnostics);
+    Assert.Equal((line, column), (error.Span.Start.Line, error.Span.Start.Column));
+    Assert.Contains("'}'", error.Message);
+    Assert.Equal(expected, tree);
+  }
+
+  [Fact]
+  public void EmptyUnclosedBlockInsideACall_IsReportedOnce()
+  {
+    var (tree, diagnostics) = ParseWithDiagnostics("f({)");
+
+    Assert.Contains("'}'", Assert.Single(diagnostics).Message);
+    Assert.Equal("(call f (block))", tree);
+  }
+
+  // With no ( open around the block, a ) inside it is just a stray token on
+  // the line: it is skipped and the block still ends at its own }.
+  [Theory]
+  [InlineData("{ a ) }\nb", "(block a)\nb")]
+  [InlineData("{\n  a )\n  c\n}", "(block a c)")]
+  public void StrayParenthesisInsideABlock_DoesNotEndTheBlock(string source, string expected)
+  {
+    var (tree, diagnostics) = ParseWithDiagnostics(source);
+
+    Assert.Contains("end of line", Assert.Single(diagnostics).Message);
+    Assert.Equal(expected, tree);
+  }
+
+  // a and the block can't stand side by side, so the { is left over; the
+  // nested block is skipped as a whole and c still lands in the outer block.
+  [Fact]
+  public void ExpressionFollowedByABlock_IsReportedAndTheBlockSkipped()
+  {
+    var (tree, diagnostics) = ParseWithDiagnostics("{\n  a {\n    b\n  }\n  c\n}");
+
+    var error = Assert.Single(diagnostics);
+    Assert.Equal((2, 5), (error.Span.Start.Line, error.Span.Start.Column));
+    Assert.Equal("(block a c)", tree);
+  }
+
+  [Theory]
+  [InlineData("{ 1", "(block 1)")]
+  [InlineData("{\n  1\n", "(block 1)")]
+  [InlineData("{ a b }", "(block a)")]
+  [InlineData("{ a } }", "(block a)")]
+  [InlineData("{\n  f(,)\n  y\n}", "(block (call f (error)) y)")]
+  public void BrokenBlock_IsReportedOnceAndStillBuilt(string source, string expected)
+  {
+    var (tree, diagnostics) = ParseWithDiagnostics(source);
+
+    Assert.Single(diagnostics);
+    Assert.Equal(expected, tree);
+  }
+
+  [Fact]
+  public void ErrorsOnSeparateLinesInsideABlock_AreEachReported()
+  {
+    var (tree, diagnostics) = ParseWithDiagnostics("{\n  a b\n  c d\n}");
+
+    Assert.Equal([2, 3], diagnostics.Select(d => d.Span.Start.Line));
+    Assert.Equal("(block a c)", tree);
+  }
+
+  // Skipping a broken line steps over a nested block as a whole, so its
+  // newlines and its } don't end the outer statement or the outer block.
+  [Fact]
+  public void RecoveryAfterAnError_SkipsNestedBlocksAsAWhole()
+  {
+    var (tree, diagnostics) = ParseWithDiagnostics("{\n  a ) {\n    b\n  }\n  c\n}\nd");
+
+    Assert.Single(diagnostics);
+    Assert.Equal("(block a c)\nd", tree);
+  }
 }

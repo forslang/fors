@@ -42,6 +42,9 @@ public class ParserSpanTests
   [InlineData("a >> f(b)")]
   [InlineData("a >> f >> g(1)")]
   [InlineData("a\n  >> f")]
+  [InlineData("{}")]
+  [InlineData("{ 1 }")]
+  [InlineData("{\n  a\n  b\n}")]
   public void Node_CoversItsWholeSource(string source)
   {
     Assert.Equal(source, Covered(source, Parse(source).Span));
@@ -221,6 +224,23 @@ public class ParserSpanTests
   public void UnclosedParenthesis_EndsAfterTheLastRealToken(string source)
   {
     Assert.Equal("(1 + 2", Covered(source, Parse(source).Span));
+  }
+
+  [Fact]
+  public void BlockStatements_KeepTheirOwnSpans()
+  {
+    var source = "{\n  1 + 2\n  x -> y\n}";
+    var block = Assert.IsType<BlockExpression>(Parse(source));
+
+    Assert.Equal(["1 + 2", "x -> y"], block.Statements.Select(s => Covered(source, s.Span)));
+  }
+
+  [Fact]
+  public void UnclosedBlock_EndsAfterTheLastRealToken()
+  {
+    var source = "{ 1";
+
+    Assert.Equal(source, Covered(source, Parse(source).Span));
   }
 
   [Theory]

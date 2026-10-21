@@ -12,6 +12,8 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
 
   private bool _recovering = false;
 
+  private int _openBrackets = 0;
+
   private int _current = 0;
 
   public ProgramNode Parse()
@@ -40,13 +42,21 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
     }
     if (Match(TokenKind.LeftParen))
     {
+      _openBrackets++;
       var exp = ParseExpression();
       var right = Expect(TokenKind.RightParen, "expected ')'");
+      _openBrackets--;
       return new ParenthesizedExpression(exp, Span.Join(t.Span, right.Span));
     }
     if (Match(TokenKind.Identifier))
     {
       return new NameExpression(t.Text, t.Span);
+    }
+    if (Match(TokenKind.LeftBrace))
+    {
+      var statements = ParseStatements(TokenKind.RightBrace);
+      var close = Expect(TokenKind.RightBrace, "expected '}'");
+      return new BlockExpression(statements, Span.Join(t.Span, close.Span));
     }
     if (Match(TokenKind.Error))
     {
@@ -174,8 +184,10 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
     var exp = ParsePrimary();
     while (Match(TokenKind.LeftParen))
     {
+      _openBrackets++;
       var args = ParseArguments();
       var close = Expect(TokenKind.RightParen, "expected ')'");
+      _openBrackets--;
       exp = new CallExpression(exp, args, Span.Join(exp.Span, close.Span));
     }
 
@@ -213,10 +225,21 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
       {
         break;
       }
+
+      if (ClosesEnclosingBracket(stop))
+      {
+        break;
+      }
+
       statements.Add(ParseStatement());
+
       if (Match(TokenKind.Terminator) || Check(stop))
       {
         _recovering = false;
+      }
+      else if (ClosesEnclosingBracket(stop))
+      {
+        break;
       }
       else
       {
@@ -230,13 +253,31 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
 
   private void Synchronize(TokenKind stop)
   {
-    while (!IsAtEnd() && !Check(stop) && !Check(TokenKind.Terminator))
+    var depth = 0;
+    while (!IsAtEnd())
     {
-      _ = Advance();
+      if (depth == 0 && (Check(stop) || Check(TokenKind.Terminator)))
+      {
+        break;
+      }
+      var t = Advance();
+      if (t.Kind == TokenKind.LeftBrace)
+      {
+        depth++;
+      }
+      else if (t.Kind == TokenKind.RightBrace && depth > 0)
+      {
+        depth--;
+      }
     }
 
     _ = Match(TokenKind.Terminator);
     _recovering = false;
+  }
+
+  private bool ClosesEnclosingBracket(TokenKind stop)
+  {
+    return stop == TokenKind.RightBrace && _openBrackets > 0 && (Check(TokenKind.RightParen) || Check(TokenKind.RightBracket));
   }
 
   private IReadOnlyList<Expression> ParseArguments()
