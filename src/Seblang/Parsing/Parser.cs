@@ -18,7 +18,9 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
 
   public ProgramNode Parse()
   {
-    return new ProgramNode([], ParseStatements(TokenKind.EOF));
+    var functions = new List<FunctionDeclaration>();
+    var statements = ParseStatements(TokenKind.EOF, functions);
+    return new ProgramNode([.. functions], statements);
   }
 
   private Expression ParsePrimary()
@@ -244,13 +246,66 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
     while (Match(TokenKind.LeftParen))
     {
       _openBrackets++;
-      var args = ParseArguments();
+      var args = ParseCommaList(TokenKind.RightParen, ParseExpression);
       var close = Expect(TokenKind.RightParen, "expected ')'");
       _openBrackets--;
       exp = new CallExpression(exp, args, Span.Join(exp.Span, close.Span));
     }
 
     return exp;
+  }
+
+  private TypeNode ParseType()
+  {
+    var t = Peek();
+    if (Match(TokenKind.Identifier))
+    {
+      return new NamedType(t.Text, t.Span);
+    }
+    if (Match(TokenKind.LeftBracket))
+    {
+      var first = ParseType();
+      if (Match(TokenKind.Colon))
+      {
+        var value = ParseType();
+        var mapClose = Expect(TokenKind.RightBracket, "expected ']'");
+        return new MapType(first, value, Span.Join(t.Span, mapClose.Span));
+      }
+      var listClose = Expect(TokenKind.RightBracket, "expected ']'");
+      return new ListType(first, Span.Join(t.Span, listClose.Span));
+    }
+
+    ReportError("expected a type", t.Span);
+    return new ErrorType(Span.Empty(t.Span.Start));
+  }
+
+  private FunctionDeclaration ParseFunction()
+  {
+    var fnToken = Expect(TokenKind.Fn, "expected 'fn'");
+    var name = Expect(TokenKind.Identifier, "expected a function name");
+
+    Expect(TokenKind.LeftParen, "expected '('");
+    _openBrackets++;
+    var parameters = ParseCommaList(TokenKind.RightParen, ParseParameter);
+    Expect(TokenKind.RightParen, "expected ')'");
+    _openBrackets--;
+
+    TypeNode? returnType = null;
+    if (Match(TokenKind.Colon))
+    {
+      returnType = ParseType();
+    }
+
+    var body = ParseBlock();
+    return new FunctionDeclaration(name.Text, parameters, returnType, body, Span.Join(fnToken.Span, body.Span));
+  }
+
+  private ParameterDeclaration ParseParameter()
+  {
+    var name = Expect(TokenKind.Identifier, "expected a parameter name");
+    _ = Expect(TokenKind.Colon, "expected ':' after parameter name");
+    var type = ParseType();
+    return new ParameterDeclaration(name.Text, type, Span.Join(name.Span, type.Span));
   }
 
   private Statement ParseStatement()
@@ -271,7 +326,7 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
     return new ExpressionStatement(exp, exp.Span);
   }
 
-  private IReadOnlyList<Statement> ParseStatements(TokenKind stop)
+  private IReadOnlyList<Statement> ParseStatements(TokenKind stop, List<FunctionDeclaration>? functions = null)
   {
     var statements = new List<Statement>();
     while (true)
@@ -290,7 +345,22 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
         break;
       }
 
-      statements.Add(ParseStatement());
+      if (Check(TokenKind.Fn))
+      {
+        if (functions != null)
+        {
+          functions.Add(ParseFunction());
+        }
+        else
+        {
+          ReportError("functions can only be declared at the top level", Peek().Span);
+          _ = ParseFunction();
+        }
+      }
+      else
+      {
+        statements.Add(ParseStatement());
+      }
 
       if (Match(TokenKind.Terminator) || Check(stop))
       {
@@ -308,6 +378,29 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
     }
 
     return [.. statements];
+  }
+
+  private IReadOnlyList<T> ParseCommaList<T>(TokenKind stop, Func<T> parseItem)
+  {
+    var items = new List<T>();
+    if (Check(stop))
+    {
+      return [.. items];
+    }
+
+    while (true)
+    {
+      items.Add(parseItem());
+      if (!Match(TokenKind.Comma))
+      {
+        break;
+      }
+      if (Check(stop))
+      {
+        break;
+      }
+    }
+    return [.. items];
   }
 
   private void Synchronize(TokenKind stop)
@@ -337,29 +430,6 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
   private bool ClosesEnclosingBracket(TokenKind stop)
   {
     return stop == TokenKind.RightBrace && _openBrackets > 0 && (Check(TokenKind.RightParen) || Check(TokenKind.RightBracket));
-  }
-
-  private IReadOnlyList<Expression> ParseArguments()
-  {
-    var args = new List<Expression>();
-    if (Check(TokenKind.RightParen))
-    {
-      return [.. args];
-    }
-
-    while (true)
-    {
-      args.Add(ParseExpression());
-      if (!Match(TokenKind.Comma))
-      {
-        break;
-      }
-      if (Check(TokenKind.RightParen))
-      {
-        break;
-      }
-    }
-    return [.. args];
   }
 
   private Token Peek() => _tokens[_current];

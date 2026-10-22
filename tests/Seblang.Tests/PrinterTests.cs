@@ -174,6 +174,9 @@ public class PrinterTests
     Assert.Equal("(-> 0 mut <missing>)", Printer.Print(new BindStatement(Int(0), "", true, P)));
     Assert.Equal("(=> 1 <missing>)", Printer.Print(new AssignStatement(Int(1), "", P)));
     Assert.Equal("(for <missing> xs (block))", Printer.Print(new ForExpression(Name("xs"), "", Block(), P)));
+    Assert.Equal(
+      "(fn <missing> ((<missing> int)) none (block))",
+      Printer.Print(new FunctionDeclaration("", [new ParameterDeclaration("", Type("int"), P)], null, Block(), P)));
   }
 
   [Fact]

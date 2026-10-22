@@ -684,6 +684,8 @@ public class ParserTests
   [InlineData("1 ->", "(-> 1 <missing>)")]
   [InlineData("1 -> mut", "(-> 1 mut <missing>)")]
   [InlineData("1 =>", "(=> 1 <missing>)")]
+  [InlineData("fn () {}", "(fn <missing> () none (block))")]
+  [InlineData("fn f(: int) {}", "(fn f ((<missing> int)) none (block))")]
   public void MissingName_StillBuildsTheNode(string source, string expected)
   {
     var (tree, diagnostics) = ParseWithDiagnostics(source);
@@ -711,6 +713,84 @@ public class ParserTests
     var error = Assert.Single(diagnostics);
     Assert.Equal((1, 1), (error.Span.Start.Line, error.Span.Start.Column));
     Assert.Contains(">> for", error.Message);
+    Assert.Equal(expected, tree);
+  }
+
+  [Theory]
+  [InlineData("fn f() {}", "(fn f () none (block))")]
+  [InlineData("fn f(): int { 1 }", "(fn f () int (block 1))")]
+  [InlineData("fn add(a: int, b: int): int { a + b }", "(fn add ((a int) (b int)) int (block (+ a b)))")]
+  [InlineData("fn f(a: int,) {}", "(fn f ((a int)) none (block))")]
+  [InlineData("fn f(\n  a: int,\n  b: int\n): int {\n  a\n}", "(fn f ((a int) (b int)) int (block a))")]
+  public void Function_ParsesNameParametersReturnTypeAndBody(string source, string expected)
+  {
+    Assert.Equal(expected, Parse(source));
+  }
+
+  [Theory]
+  [InlineData("int", "int")]
+  [InlineData("none", "none")]
+  [InlineData("[string]", "[string]")]
+  [InlineData("[[int]]", "[[int]]")]
+  [InlineData("[string: int]", "[string: int]")]
+  [InlineData("[string: [int]]", "[string: [int]]")]
+  [InlineData("[[string]: [int: bool]]", "[[string]: [int: bool]]")]
+  public void Types_ParseAsNamesListsAndMaps(string type, string expected)
+  {
+    Assert.Equal($"(fn f ((x {expected})) {expected} (block))", Parse($"fn f(x: {type}): {type} {{}}"));
+  }
+
+  // A program prints its functions first, then its statements, as the
+  // interpreter will register every function before running anything.
+  [Fact]
+  public void Program_KeepsFunctionsApartFromStatements()
+  {
+    var source = "x\nfn f() {}\ny\nfn g() {}";
+
+    Assert.Equal("(fn f () none (block))\n(fn g () none (block))\nx\ny", Parse(source));
+  }
+
+  [Theory]
+  [InlineData("fn f(a) {}", "':'")]
+  [InlineData("fn f(a:) {}", "expected a type")]
+  [InlineData("fn f(a: 5) {}", "expected a type")]
+  [InlineData("fn f(): {}", "expected a type")]
+  [InlineData("fn f(a: [int) {}", "']'")]
+  [InlineData("fn f(a: [int: ) {}", "expected a type")]
+  [InlineData("fn () {}", "function name")]
+  [InlineData("fn f(: int) {}", "parameter name")]
+  [InlineData("fn f {}", "'('")]
+  public void BrokenFunctionHeader_IsReportedOnce(string source, string expectedInMessage)
+  {
+    Assert.Contains(expectedInMessage, ParseError(source).Message);
+  }
+
+  [Theory]
+  [InlineData("fn f(a) {}", "(fn f ((a (error))) none (block))")]
+  [InlineData("fn f(): {}", "(fn f () (error) (block))")]
+  [InlineData("fn f()\nx", "(fn f () none (block))\nx")]
+  [InlineData("fn f() { a b }\nx", "(fn f () none (block a))\nx")]
+  public void BrokenFunction_StillBuildsTheDeclaration(string source, string expected)
+  {
+    var (tree, diagnostics) = ParseWithDiagnostics(source);
+
+    Assert.Single(diagnostics);
+    Assert.Equal(expected, tree);
+  }
+
+  // Functions are only allowed at the top level. One inside a block is
+  // reported, parsed anyway so its body doesn't cause more errors, and
+  // dropped.
+  [Theory]
+  [InlineData("{\n  fn f() { x }\n  y\n}", "(block y)")]
+  [InlineData("fn f() {\n  fn g() { a b }\n  y\n}", "(fn f () none (block y))")]
+  public void FunctionInsideABlock_IsReportedOnceAndDropped(string source, string expected)
+  {
+    var (tree, diagnostics) = ParseWithDiagnostics(source);
+
+    var error = Assert.Single(diagnostics);
+    Assert.Contains("top level", error.Message);
+    Assert.Equal((2, 3), (error.Span.Start.Line, error.Span.Start.Column));
     Assert.Equal(expected, tree);
   }
 

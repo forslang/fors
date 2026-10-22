@@ -44,20 +44,21 @@ internal static class Printer
       NamedType tn => tn.Name,
       ListType tn => $"[{Print(tn.Element)}]",
       MapType tn => $"[{Print(tn.Key)}: {Print(tn.Value)}]",
+      ErrorType tn => "(error)",
       _ => throw new Exception($"unknown type node: {typeNode.GetType().Name}")
     };
   }
 
   public static string Print(ParameterDeclaration parameterDeclaration)
   {
-    return Node(parameterDeclaration.Name, Print(parameterDeclaration.Type));
+    return Node(NameOrMissing(parameterDeclaration.Name), Print(parameterDeclaration.Type));
   }
 
   public static string Print(FunctionDeclaration fn)
   {
     return Node(
       "fn",
-      fn.Name,
+      NameOrMissing(fn.Name),
       $"({string.Join(" ", fn.Parameters.Select(Print))})",
       fn.ReturnType is { } t ? Print(t) : "none",
       Print(fn.Body)

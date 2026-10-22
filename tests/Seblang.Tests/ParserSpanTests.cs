@@ -19,6 +19,13 @@ public class ParserSpanTests
   private static Expression Parse(string source) =>
     Assert.IsType<ExpressionStatement>(ParseStatement(source)).Expression;
 
+  private static FunctionDeclaration ParseFunction(string source)
+  {
+    var diagnostics = new DiagnosticBag();
+    var program = new Parser(Terminators.Insert(new Lexer(source, diagnostics).Tokenize().Tokens), diagnostics).Parse();
+    return Assert.Single(program.Functions);
+  }
+
   private static string Covered(string source, Span span) => source[span.Start.Index..span.End.Index];
 
   [Theory]
@@ -289,6 +296,49 @@ public class ParserSpanTests
     var call = Assert.IsType<CallExpression>(Parse(source));
 
     Assert.Equal("xs >> for x { x }", Covered(source, Assert.Single(call.Arguments).Span));
+  }
+
+  [Theory]
+  [InlineData("fn f() {}")]
+  [InlineData("fn add(a: int, b: int): int { a + b }")]
+  [InlineData("fn f(\n  a: int\n): [string] {\n  a\n}")]
+  public void Function_CoversFromFnToTheEndOfItsBody(string source)
+  {
+    Assert.Equal(source, Covered(source, ParseFunction(source).Span));
+  }
+
+  [Fact]
+  public void Function_PartsKeepTheirOwnSpans()
+  {
+    var source = "fn f(a: int, b: [string: [int]]): [string] { a }";
+    var function = ParseFunction(source);
+
+    Assert.Equal(["a: int", "b: [string: [int]]"], function.Parameters.Select(p => Covered(source, p.Span)));
+    Assert.Equal(["int", "[string: [int]]"], function.Parameters.Select(p => Covered(source, p.Type.Span)));
+    Assert.Equal("[string]", Covered(source, function.ReturnType!.Span));
+    Assert.Equal("{ a }", Covered(source, function.Body.Span));
+  }
+
+  [Fact]
+  public void MapType_InnerTypesKeepTheirOwnSpans()
+  {
+    var source = "fn f(x: [string: [int]]) {}";
+    var map = Assert.IsType<MapType>(Assert.Single(ParseFunction(source).Parameters).Type);
+
+    Assert.Equal("string", Covered(source, map.Key.Span));
+    Assert.Equal("[int]", Covered(source, map.Value.Span));
+  }
+
+  // A missing type is an empty ErrorType in front of the token found, so
+  // the parameter ends right after its colon.
+  [Fact]
+  public void ParameterWithoutAType_EndsAfterTheColon()
+  {
+    var source = "fn f(a: ) {}";
+    var parameter = Assert.Single(ParseFunction(source).Parameters);
+
+    Assert.IsType<ErrorType>(parameter.Type);
+    Assert.Equal("a: ", Covered(source, parameter.Span));
   }
 
   [Fact]
