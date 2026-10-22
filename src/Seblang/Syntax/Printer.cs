@@ -19,6 +19,7 @@ internal static class Printer
       ForExpression ex => Node("for", NameOrMissing(ex.Variable), Print(ex.Iterable), Print(ex.Body)),
       BlockExpression ex => Node("block", ex.Statements.Select(Print)),
       ParenthesizedExpression ex => Node("paren", Print(ex.Inner)),
+      MapLiteralExpression ex => Node("map", ex.Entries.Select(Print)),
       ErrorExpression ex => Node("error"),
       _ => throw new Exception($"unknown expression: {expression.GetType().Name}")
     };
@@ -53,6 +54,11 @@ internal static class Printer
   public static string Print(ParameterDeclaration parameterDeclaration)
   {
     return Node(NameOrMissing(parameterDeclaration.Name), Print(parameterDeclaration.Type));
+  }
+
+  public static string Print(MapEntry mapEntry)
+  {
+    return Node(Print(mapEntry.Key), Print(mapEntry.Value));
   }
 
   public static string Print(FunctionDeclaration fn)

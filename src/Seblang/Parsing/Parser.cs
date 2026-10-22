@@ -50,13 +50,9 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
       _openBrackets--;
       return new ParenthesizedExpression(exp, Span.Join(t.Span, right.Span));
     }
-    if (Match(TokenKind.LeftBracket))
+    if (Check(TokenKind.LeftBracket))
     {
-      _openBrackets++;
-      var elements = ParseCommaList(TokenKind.RightBracket, ParseExpression);
-      var close = Expect(TokenKind.RightBracket, "expected ']' after list literal");
-      _openBrackets--;
-      return new ListLiteralExpression(elements, Span.Join(t.Span, close.Span));
+      return ParseListOrMap();
     }
     if (Match(TokenKind.Identifier))
     {
@@ -83,6 +79,55 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
 
     ReportError("expected an expression", t.Span);
     return new ErrorExpression(Span.Empty(t.Span.Start));
+  }
+
+  private Expression ParseListOrMap()
+  {
+    var open = Expect(TokenKind.LeftBracket, "expected '['");
+    _openBrackets++;
+    if (Match(TokenKind.Colon))
+    {
+      var mapClose = Expect(TokenKind.RightBracket, "expected ']' after map literal");
+      _openBrackets--;
+      return new MapLiteralExpression([], Span.Join(open.Span, mapClose.Span));
+    }
+    if (Check(TokenKind.RightBracket))
+    {
+      var listClose = Advance();
+      _openBrackets--;
+      return new ListLiteralExpression([], Span.Join(open.Span, listClose.Span));
+    }
+
+    var first = ParseExpression();
+    if (Match(TokenKind.Colon))
+    {
+      var firstValue = ParseExpression();
+      var entries = new List<MapEntry>() { new(first, firstValue, Span.Join(first.Span, firstValue.Span)) };
+      if (Match(TokenKind.Comma))
+      {
+        entries.AddRange(ParseCommaList(TokenKind.RightBracket, ParseMapEntry));
+      }
+      var mapClose = Expect(TokenKind.RightBracket, "expected ']' after map literal");
+      _openBrackets--;
+      return new MapLiteralExpression(entries, Span.Join(open.Span, mapClose.Span));
+    }
+
+    var elements = new List<Expression>() { first };
+    if (Match(TokenKind.Comma))
+    {
+      elements.AddRange(ParseCommaList(TokenKind.RightBracket, ParseExpression));
+    }
+    var close = Expect(TokenKind.RightBracket, "expected ']' after list literal");
+    _openBrackets--;
+    return new ListLiteralExpression(elements, Span.Join(open.Span, close.Span));
+  }
+
+  private MapEntry ParseMapEntry()
+  {
+    var key = ParseExpression();
+    _ = Expect(TokenKind.Colon, "expected ':' after key");
+    var value = ParseExpression();
+    return new MapEntry(key, value, Span.Join(key.Span, value.Span));
   }
 
   private BlockExpression ParseBlock()

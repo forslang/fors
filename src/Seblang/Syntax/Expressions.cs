@@ -20,6 +20,10 @@ internal sealed record RangeExpression(Expression Start, Expression End, bool In
 
 internal sealed record ListLiteralExpression(IReadOnlyList<Expression> Elements, Span Span) : Expression(Span);
 
+internal sealed record MapEntry(Expression Key, Expression Value, Span Span);
+
+internal sealed record MapLiteralExpression(IReadOnlyList<MapEntry> Entries, Span Span) : Expression(Span);
+
 internal sealed record IfExpression(Expression Condition, BlockExpression Then, Expression? Else, Span Span) : Expression(Span);
 
 internal sealed record ForExpression(Expression Iterable, string Variable, BlockExpression Body, Span Span) : Expression(Span);
