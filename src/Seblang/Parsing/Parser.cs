@@ -62,6 +62,10 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
     {
       return ParseBlock();
     }
+    if (Check(TokenKind.Fn))
+    {
+      return ParseLambda();
+    }
     if (Check(TokenKind.If))
     {
       return ParseIf();
@@ -79,6 +83,13 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
 
     ReportError("expected an expression", t.Span);
     return new ErrorExpression(Span.Empty(t.Span.Start));
+  }
+
+  private Expression ParseLambda()
+  {
+    var fnToken = Expect(TokenKind.Fn, "expected 'fn'");
+    var (parameters, returnType, body) = ParseFunctionRest();
+    return new LambdaExpression(parameters, returnType, body, Span.Join(fnToken.Span, body.Span));
   }
 
   private Expression ParseListOrMap()
@@ -351,12 +362,22 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
   {
     var fnToken = Expect(TokenKind.Fn, "expected 'fn'");
     var name = Expect(TokenKind.Identifier, "expected a function name");
+    var (parameters, returnType, body) = ParseFunctionRest();
+    return new FunctionDeclaration(name.Text, parameters, returnType, body, Span.Join(fnToken.Span, body.Span));
+  }
 
-    Expect(TokenKind.LeftParen, "expected '('");
-    _openBrackets++;
-    var parameters = ParseCommaList(TokenKind.RightParen, ParseParameter);
-    Expect(TokenKind.RightParen, "expected ')'");
-    _openBrackets--;
+  private (IReadOnlyList<ParameterDeclaration> Parameters, TypeNode? ReturnType, BlockExpression Body) ParseFunctionRest()
+  {
+    var open = Expect(TokenKind.LeftParen, "expected '('");
+    IReadOnlyList<ParameterDeclaration> parameters = [];
+    if (!IsMissing(open))
+    {
+      _openBrackets++;
+      parameters = ParseCommaList(TokenKind.RightParen, ParseParameter);
+      _ = Expect(TokenKind.RightParen, "expected ')'");
+      _openBrackets--;
+
+    }
 
     TypeNode? returnType = null;
     if (Match(TokenKind.Colon))
@@ -365,7 +386,7 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
     }
 
     var body = ParseBlock();
-    return new FunctionDeclaration(name.Text, parameters, returnType, body, Span.Join(fnToken.Span, body.Span));
+    return (parameters, returnType, body);
   }
 
   private ParameterDeclaration ParseParameter()
@@ -461,7 +482,7 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
         break;
       }
 
-      if (Check(TokenKind.Fn))
+      if (Check(TokenKind.Fn) && Peek(1).Kind == TokenKind.Identifier)
       {
         if (functions != null)
         {
@@ -548,7 +569,7 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
     return stop == TokenKind.RightBrace && _openBrackets > 0 && (Check(TokenKind.RightParen) || Check(TokenKind.RightBracket));
   }
 
-  private Token Peek() => _tokens[_current];
+  private Token Peek(int offset = 0) => _current + offset > (_tokens.Count - 1) ? _tokens[^1] : _tokens[_current + offset];
 
   private Token Previous() => _current == 0 ? _tokens[_current] : _tokens[_current - 1];
 

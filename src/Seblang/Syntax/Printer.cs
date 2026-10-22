@@ -22,6 +22,12 @@ internal static class Printer
       BlockExpression ex => Node("block", ex.Statements.Select(Print)),
       ParenthesizedExpression ex => Node("paren", Print(ex.Inner)),
       MapLiteralExpression ex => Node("map", ex.Entries.Select(Print)),
+      LambdaExpression ex => Node(
+        "lambda",
+        $"({string.Join(" ", ex.Parameters.Select(Print))})",
+        ReturnTypeOrNone(ex.ReturnType),
+        Print(ex.Body)
+      ),
       ErrorExpression ex => Node("error"),
       _ => throw new Exception($"unknown expression: {expression.GetType().Name}")
     };
@@ -76,7 +82,7 @@ internal static class Printer
       "fn",
       NameOrMissing(fn.Name),
       $"({string.Join(" ", fn.Parameters.Select(Print))})",
-      fn.ReturnType is { } t ? Print(t) : "none",
+      ReturnTypeOrNone(fn.ReturnType),
       Print(fn.Body)
     );
   }
@@ -98,4 +104,8 @@ internal static class Printer
     return string.IsNullOrEmpty(name) ? "<missing>" : name;
   }
 
+  private static string ReturnTypeOrNone(TypeNode? returnType)
+  {
+    return returnType is { } t ? Print(t) : "none";
+  }
 }

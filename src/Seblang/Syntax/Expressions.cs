@@ -32,4 +32,6 @@ internal sealed record BlockExpression(IReadOnlyList<Statement> Statements, Span
 
 internal sealed record ParenthesizedExpression(Expression Inner, Span Span) : Expression(Span);
 
+internal sealed record LambdaExpression(IReadOnlyList<ParameterDeclaration> Parameters, TypeNode? ReturnType, BlockExpression Body, Span Span) : Expression(Span);
+
 internal sealed record ErrorExpression(Span Span) : Expression(Span);
