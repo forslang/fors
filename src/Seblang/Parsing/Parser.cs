@@ -314,6 +314,10 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
     {
       return ParseWhile();
     }
+    if (Match(TokenKind.Continue))
+    {
+      return new ContinueStatement(Previous().Span);
+    }
     var exp = ParseExpression();
     if (Match(TokenKind.Arrow))
     {
