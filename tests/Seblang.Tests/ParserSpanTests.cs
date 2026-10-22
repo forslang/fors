@@ -409,4 +409,12 @@ public class ParserSpanTests
 
     Assert.Equal(source, Covered(source, ParseStatement(source).Span));
   }
+
+  [Fact]
+  public void Continue_CoversItsKeyword()
+  {
+    var source = "  continue  # skip";
+
+    Assert.Equal("continue", Covered(source, Assert.IsType<ContinueStatement>(ParseStatement(source)).Span));
+  }
 }

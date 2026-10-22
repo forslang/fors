@@ -892,4 +892,39 @@ public class ParserTests
     Assert.Single(diagnostics);
     Assert.Equal(expected, tree);
   }
+
+  [Theory]
+  [InlineData("xs >> for x { continue }", "(for x xs (block (continue)))")]
+  [InlineData("xs >> for x {\n  if x < 0 { continue }\n  x\n}", "(for x xs (block (if (< x 0) (block (continue))) x))")]
+  [InlineData("while a { continue }", "(while a (block (continue)))")]
+  [InlineData("continue\nx", "(continue)\nx")]
+  public void Continue_IsAStatement(string source, string expected)
+  {
+    Assert.Equal(expected, Parse(source));
+  }
+
+  // Whether a continue sits inside a loop is checked by a later stage, not
+  // the parser.
+  [Theory]
+  [InlineData("continue")]
+  [InlineData("fn f() { continue }")]
+  public void ContinueOutsideALoop_IsNotAParseError(string source)
+  {
+    Assert.Empty(ParseWithDiagnostics(source).Diagnostics);
+  }
+
+  // continue has no value to bind or to use in an expression.
+  [Theory]
+  [InlineData("continue -> x", 1, 10, "end of line", "(continue)")]
+  [InlineData("continue x", 1, 10, "end of line", "(continue)")]
+  [InlineData("1 + continue", 1, 5, "expected an expression", "(+ 1 (error))")]
+  public void Continue_HasNoValue(string source, int line, int column, string expectedInMessage, string expected)
+  {
+    var (tree, diagnostics) = ParseWithDiagnostics(source);
+
+    var error = Assert.Single(diagnostics);
+    Assert.Equal((line, column), (error.Span.Start.Line, error.Span.Start.Column));
+    Assert.Contains(expectedInMessage, error.Message);
+    Assert.Equal(expected, tree);
+  }
 }
