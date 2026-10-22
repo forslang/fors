@@ -1,0 +1,127 @@
+﻿using System.Diagnostics;
+using Seblang.Bytecode;
+using Seblang.Runtime;
+using Seblang.Syntax;
+
+namespace Seblang.Compiling;
+
+internal class Compiler(ProgramNode program, DiagnosticBag diagnostics)
+{
+  private readonly ProgramNode _program = program;
+
+  private readonly DiagnosticBag _diagnostics = diagnostics;
+
+  private readonly Chunk _chunk = new();
+
+  public Chunk Compile()
+  {
+    foreach (var statement in _program.Statements)
+    {
+      CompileStatement(statement);
+    }
+
+    if (_program.Functions.Any())
+    {
+      _diagnostics.Report("functions are not supported yet", _program.Functions[0].Span);
+    }
+
+    return _chunk;
+  }
+
+  private void CompileStatement(Statement statement)
+  {
+    switch (statement)
+    {
+      case ExpressionStatement s:
+        CompileExpression(s.Expression);
+        _chunk.Add(OpCode.Pop, s.Span);
+        break;
+      default:
+        _diagnostics.Report($"'{statement.GetType().Name[..^"Statement".Length]}' isn't supported yet",
+          statement.Span);
+        break;
+    }
+  }
+
+  private void CompileExpression(Expression expression)
+  {
+    switch (expression)
+    {
+      case IntLiteralExpression e:
+        EmitConstant(Value.Int(e.Value), e.Span);
+        break;
+      case StringLiteralExpression e:
+        EmitConstant(Value.String(e.Value), e.Span);
+        break;
+      case BoolLiteralExpression e:
+        EmitConstant(Value.Bool(e.Value), e.Span);
+        break;
+      case ParenthesizedExpression e:
+        // ReSharper disable once TailRecursiveCall
+        CompileExpression(e.Inner);
+        break;
+      case UnaryExpression e:
+        CompileExpression(e.Operand);
+        _chunk.Add(ToOpCode(e.Operator), e.Span);
+        break;
+      case BinaryExpression e:
+        if (e.Operator is BinaryOperator.And or BinaryOperator.Or)
+        {
+          _diagnostics.Report("'&&' and '||' operators are not supported yet", e.Span);
+          break;
+        }
+
+        CompileExpression(e.Left);
+        CompileExpression(e.Right);
+        _chunk.Add(ToOpCode(e.Operator), e.Span);
+        break;
+      case CallExpression { Callee: NameExpression { Name: "print" }, Arguments.Count: 1 } e:
+        CompileExpression(e.Arguments[0]);
+        _chunk.Add(OpCode.Print, e.Span);
+        break;
+
+      default:
+        _diagnostics.Report($"'{expression.GetType().Name[..^"Expression".Length]}' isn't supported yet",
+          expression.Span);
+        break;
+    }
+  }
+
+  private static OpCode ToOpCode(UnaryOperator op)
+  {
+    return op switch
+    {
+      UnaryOperator.Negate => OpCode.Negate,
+      UnaryOperator.Not => OpCode.Not,
+      _ => throw new UnreachableException($"unhandled unary operator: '{op.Symbol()}'"),
+    };
+  }
+
+  private static OpCode ToOpCode(BinaryOperator op)
+  {
+    return op switch
+    {
+      BinaryOperator.Add => OpCode.Add,
+      BinaryOperator.Subtract => OpCode.Subtract,
+      BinaryOperator.Multiply => OpCode.Multiply,
+      BinaryOperator.Divide => OpCode.Divide,
+      BinaryOperator.Equal => OpCode.Equal,
+      BinaryOperator.NotEqual => OpCode.NotEqual,
+      BinaryOperator.Greater => OpCode.Greater,
+      BinaryOperator.GreaterEqual => OpCode.GreaterEqual,
+      BinaryOperator.Less => OpCode.Less,
+      BinaryOperator.LessEqual => OpCode.LessEqual,
+      BinaryOperator.Concat => OpCode.Concat,
+      BinaryOperator.Remainder => OpCode.Remainder,
+      BinaryOperator.And => throw new UnreachableException($"unhandled binary operator: '{op.Symbol()}'"),
+      BinaryOperator.Or => throw new UnreachableException($"unhandled binary operator: '{op.Symbol()}'"),
+      _ => throw new UnreachableException($"unhandled binary operator: '{op.Symbol()}'"),
+    };
+  }
+
+  private void EmitConstant(Value value, Span span)
+  {
+    var index = _chunk.AddConstant(value);
+    _chunk.Add(OpCode.Constant, span, index);
+  }
+}
