@@ -543,6 +543,107 @@ public class ParserTests
     Assert.Equal("(block a c)", tree);
   }
 
+  // The printed form is positional: (if condition then else), and an
+  // else-condition chain is a nested if in the else position.
+  [Theory]
+  [InlineData("if a { 1 }", "(if a (block 1))")]
+  [InlineData("if a {}", "(if a (block))")]
+  [InlineData("if a { 1 } else { 2 }", "(if a (block 1) (block 2))")]
+  [InlineData("if a { 1 } else b { 2 }", "(if a (block 1) (if b (block 2)))")]
+  [InlineData("if a { 1 } else b { 2 } else { 3 }", "(if a (block 1) (if b (block 2) (block 3)))")]
+  [InlineData("if a { 1 } else b { 2 } else c { 3 } else { 4 }", "(if a (block 1) (if b (block 2) (if c (block 3) (block 4))))")]
+  [InlineData("if a < b && c { x }", "(if (&& (< a b) c) (block x))")]
+  [InlineData("if x >> isEmpty { 1 }", "(if (call isEmpty x) (block 1))")]
+  [InlineData("if { a } { b }", "(if (block a) (block b))")]
+  public void If_ParsesConditionAndBranches(string source, string expected)
+  {
+    Assert.Equal(expected, Parse(source));
+  }
+
+  [Theory]
+  [InlineData("if a {\n  1\n} else {\n  2\n}", "(if a (block 1) (block 2))")]
+  [InlineData("if a {\n  1\n}\nelse b {\n  2\n}\nelse {\n  3\n}", "(if a (block 1) (if b (block 2) (block 3)))")]
+  [InlineData("if a { 1 }\nb", "(if a (block 1))\nb")]
+  public void MultiLineIf_ElseMayStartALine(string source, string expected)
+  {
+    Assert.Equal(expected, Parse(source));
+  }
+
+  [Theory]
+  [InlineData("if a { 1 } else { 2 } -> x", "(-> (if a (block 1) (block 2)) x)")]
+  [InlineData("if a { 1 } else { 2 } >> print", "(call print (if a (block 1) (block 2)))")]
+  [InlineData("f(if a { 1 } else { 2 })", "(call f (if a (block 1) (block 2)))")]
+  [InlineData("{\n  if a {\n    b\n  } else {\n    c\n  } -> a\n  a\n}", "(block (-> (if a (block b) (block c)) a) a)")]
+  public void If_IsAnExpression(string source, string expected)
+  {
+    Assert.Equal(expected, Parse(source));
+  }
+
+  // -> ends the statement, so a bind can't sit between a branch and else.
+  [Fact]
+  public void BindBeforeElse_LeavesTheElseOver()
+  {
+    var error = ParseError("if a { b } -> x else { c }");
+
+    Assert.Equal((1, 17), (error.Span.Start.Line, error.Span.Start.Column));
+    Assert.Contains("end of line", error.Message);
+  }
+
+  // else if is not a synonym: it is reported with a hint, and the chain is
+  // still built as if the if weren't there.
+  [Theory]
+  [InlineData("if a { 1 } else if b { 2 }", "(if a (block 1) (if b (block 2)))")]
+  [InlineData("if a { 1 } else if b { 2 } else { 3 }", "(if a (block 1) (if b (block 2) (block 3)))")]
+  public void ElseIf_IsReportedWithAHintAndTheChainStillBuilt(string source, string expected)
+  {
+    var (tree, diagnostics) = ParseWithDiagnostics(source);
+
+    var error = Assert.Single(diagnostics);
+    Assert.Equal((1, 17), (error.Span.Start.Line, error.Span.Start.Column));
+    Assert.Contains("else if", error.Message);
+    Assert.Equal(expected, tree);
+  }
+
+  // Without its {, the if gets an empty block, and the next line is not
+  // swallowed into it.
+  [Theory]
+  [InlineData("if a\n  1\n", 1, 5, "(if a (block))\n1")]
+  [InlineData("if a\n{\n  1\n}", 1, 5, "(if a (block))\n(block 1)")]
+  [InlineData("if a { 1 } else\n  2", 2, 4, "(if a (block 1) (if 2 (block)))")]
+  public void IfWithoutItsBrace_IsReportedOnceAndTheNextLineKept(string source, int line, int column, string expected)
+  {
+    var (tree, diagnostics) = ParseWithDiagnostics(source);
+
+    var error = Assert.Single(diagnostics);
+    Assert.Equal((line, column), (error.Span.Start.Line, error.Span.Start.Column));
+    Assert.Contains("'{'", error.Message);
+    Assert.Equal(expected, tree);
+  }
+
+  [Theory]
+  [InlineData("if", "(if (error) (block))")]
+  [InlineData("if a { 1 } else", "(if a (block 1) (if (error) (block)))")]
+  [InlineData("if a { 1", "(if a (block 1))")]
+  [InlineData("if a {\n  f(,)\n  y\n}", "(if a (block (call f (error)) y))")]
+  public void BrokenIf_IsReportedOnceAndStillBuilt(string source, string expected)
+  {
+    var (tree, diagnostics) = ParseWithDiagnostics(source);
+
+    Assert.Single(diagnostics);
+    Assert.Equal(expected, tree);
+  }
+
+  // A block is an expression, so with the condition missing the then-block
+  // is taken as the condition and the real then-block is missing instead.
+  [Fact]
+  public void IfWithoutACondition_TakesTheBlockAsTheCondition()
+  {
+    var (tree, diagnostics) = ParseWithDiagnostics("if { 1 }");
+
+    Assert.Contains("'{'", Assert.Single(diagnostics).Message);
+    Assert.Equal("(if (block 1) (block))", tree);
+  }
+
   // Skipping a broken line steps over a nested block as a whole, so its
   // newlines and its } don't end the outer statement or the outer block.
   [Fact]

@@ -45,6 +45,10 @@ public class ParserSpanTests
   [InlineData("{}")]
   [InlineData("{ 1 }")]
   [InlineData("{\n  a\n  b\n}")]
+  [InlineData("if a { 1 }")]
+  [InlineData("if a { 1 } else { 2 }")]
+  [InlineData("if a { 1 } else b { 2 } else { 3 }")]
+  [InlineData("if a {\n  1\n}\nelse {\n  2\n}")]
   public void Node_CoversItsWholeSource(string source)
   {
     Assert.Equal(source, Covered(source, Parse(source).Span));
@@ -233,6 +237,45 @@ public class ParserSpanTests
     var block = Assert.IsType<BlockExpression>(Parse(source));
 
     Assert.Equal(["1 + 2", "x -> y"], block.Statements.Select(s => Covered(source, s.Span)));
+  }
+
+  [Fact]
+  public void If_PartsKeepTheirOwnSpans()
+  {
+    var source = "if a < b { 1 } else { 2 }";
+    var ifExpression = Assert.IsType<IfExpression>(Parse(source));
+
+    Assert.Equal("a < b", Covered(source, ifExpression.Condition.Span));
+    Assert.Equal("{ 1 }", Covered(source, ifExpression.Then.Span));
+    Assert.Equal("{ 2 }", Covered(source, ifExpression.Else!.Span));
+  }
+
+  // A nested if in an else chain starts at its own condition, without the
+  // else that belongs to the outer if.
+  [Fact]
+  public void ElseChain_NestedIfStartsAtItsCondition()
+  {
+    var source = "if a { 1 } else b { 2 } else { 3 }";
+    var ifExpression = Assert.IsType<IfExpression>(Parse(source));
+
+    Assert.Equal("b { 2 } else { 3 }", Covered(source, ifExpression.Else!.Span));
+  }
+
+  [Fact]
+  public void ElseIf_NestedIfStartsAtTheStrayIf()
+  {
+    var source = "if a { 1 } else if b { 2 }";
+    var ifExpression = Assert.IsType<IfExpression>(Parse(source));
+
+    Assert.Equal("if b { 2 }", Covered(source, ifExpression.Else!.Span));
+  }
+
+  [Fact]
+  public void IfWithoutItsBrace_EndsAfterTheCondition()
+  {
+    var source = "if a";
+
+    Assert.Equal(source, Covered(source, Parse(source).Span));
   }
 
   [Fact]

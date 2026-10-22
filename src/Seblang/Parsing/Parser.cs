@@ -52,11 +52,13 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
     {
       return new NameExpression(t.Text, t.Span);
     }
-    if (Match(TokenKind.LeftBrace))
+    if (Check(TokenKind.LeftBrace))
     {
-      var statements = ParseStatements(TokenKind.RightBrace);
-      var close = Expect(TokenKind.RightBrace, "expected '}'");
-      return new BlockExpression(statements, Span.Join(t.Span, close.Span));
+      return ParseBlock();
+    }
+    if (Check(TokenKind.If))
+    {
+      return ParseIf();
     }
     if (Match(TokenKind.Error))
     {
@@ -66,6 +68,49 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
 
     ReportError("expected an expression", t.Span);
     return new ErrorExpression(Span.Empty(t.Span.Start));
+  }
+
+  private BlockExpression ParseBlock()
+  {
+    var t = Expect(TokenKind.LeftBrace, "expected '{'");
+    if (IsMissing(t))
+    {
+      return new BlockExpression([], t.Span);
+    }
+    var statements = ParseStatements(TokenKind.RightBrace);
+    var close = Expect(TokenKind.RightBrace, "expected '}'");
+    return new BlockExpression(statements, Span.Join(t.Span, close.Span));
+  }
+
+  private Expression ParseIf()
+  {
+    var t = Expect(TokenKind.If, "expected 'if'");
+    return ParseIfRest(t.Span.Start);
+  }
+
+  private Expression ParseIfRest(Position start)
+  {
+    var condition = ParseExpression();
+    var thenBlock = ParseBlock();
+    Expression? elseExp = null;
+    if (Match(TokenKind.Else))
+    {
+      if (Check(TokenKind.LeftBrace))
+      {
+        elseExp = ParseBlock();
+      }
+      else if (Check(TokenKind.If))
+      {
+        var ifToken = Advance();
+        ReportError("write 'else x {', not 'else if x {'", ifToken.Span);
+        elseExp = ParseIfRest(ifToken.Span.Start);
+      }
+      else
+      {
+        elseExp = ParseIfRest(Peek().Span.Start);
+      }
+    }
+    return new IfExpression(condition, thenBlock, elseExp, new Span(start, (elseExp?.Span ?? thenBlock.Span).End));
   }
 
   private Expression ParseExpression()
@@ -353,6 +398,11 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
       _diagnostics.Report(message, span);
     }
     _recovering = true;
+  }
+
+  private static bool IsMissing(Token token)
+  {
+    return string.IsNullOrEmpty(token.Text);
   }
 
   private static BinaryOperator ToBinaryOperator(TokenKind kind) => kind switch
