@@ -644,6 +644,76 @@ public class ParserTests
     Assert.Equal("(if (block 1) (block))", tree);
   }
 
+  // for only exists after a pipe: the piped value is the collection, the
+  // name after for is the loop variable.
+  [Theory]
+  [InlineData("1..=3 >> for i { i * 2 }", "(for i (..= 1 3) (block (* i 2)))")]
+  [InlineData("xs >> for x {}", "(for x xs (block))")]
+  [InlineData("f(a) >> for x { x }", "(for x (call f a) (block x))")]
+  [InlineData("xs >> f >> for x { x }", "(for x (call f xs) (block x))")]
+  [InlineData("xs >> for x { x } >> sum", "(call sum (for x xs (block x)))")]
+  [InlineData("xs >> for x { x } >> for y { y }", "(for y (for x xs (block x)) (block y))")]
+  [InlineData("xs >> for x { x } -> ys", "(-> (for x xs (block x)) ys)")]
+  [InlineData("9 >> fizz_buzz >> for s { s >> print }", "(for s (call fizz_buzz 9) (block (call print s)))")]
+  public void PipeIntoFor_ParsesCollectionVariableAndBody(string source, string expected)
+  {
+    Assert.Equal(expected, Parse(source));
+  }
+
+  [Theory]
+  [InlineData("xs\n  >> for x {\n    x\n  }", "(for x xs (block x))")]
+  [InlineData("1..=n >> for i {\n  i -> j\n  j\n}", "(for i (..= 1 n) (block (-> i j) j))")]
+  public void MultiLineFor_Parses(string source, string expected)
+  {
+    Assert.Equal(expected, Parse(source));
+  }
+
+  [Theory]
+  [InlineData("xs >> for { 1 }", 1, 11)]
+  [InlineData("xs >> for 5 { 1 }", 1, 11)]
+  public void ForWithoutALoopVariable_IsReportedOnce(string source, int line, int column)
+  {
+    var error = ParseError(source);
+
+    Assert.Equal((line, column), (error.Span.Start.Line, error.Span.Start.Column));
+    Assert.Contains("'for'", error.Message);
+  }
+
+  [Theory]
+  [InlineData("xs >> for { 1 }", "(for <missing> xs (block 1))")]
+  [InlineData("1 ->", "(-> 1 <missing>)")]
+  [InlineData("1 -> mut", "(-> 1 mut <missing>)")]
+  [InlineData("1 =>", "(=> 1 <missing>)")]
+  public void MissingName_StillBuildsTheNode(string source, string expected)
+  {
+    var (tree, diagnostics) = ParseWithDiagnostics(source);
+
+    Assert.Single(diagnostics);
+    Assert.Equal(expected, tree);
+  }
+
+  [Fact]
+  public void ForWithoutItsBrace_GetsAnEmptyBodyAndTheNextLineIsKept()
+  {
+    var (tree, diagnostics) = ParseWithDiagnostics("xs >> for x\ny");
+
+    Assert.Contains("'{'", Assert.Single(diagnostics).Message);
+    Assert.Equal("(for x xs (block))\ny", tree);
+  }
+
+  [Theory]
+  [InlineData("for i { i }\ny", "(error)\ny")]
+  [InlineData("for", "(error)")]
+  public void ForWithoutAPipe_IsReportedWithAHint(string source, string expected)
+  {
+    var (tree, diagnostics) = ParseWithDiagnostics(source);
+
+    var error = Assert.Single(diagnostics);
+    Assert.Equal((1, 1), (error.Span.Start.Line, error.Span.Start.Column));
+    Assert.Contains(">> for", error.Message);
+    Assert.Equal(expected, tree);
+  }
+
   // Skipping a broken line steps over a nested block as a whole, so its
   // newlines and its } don't end the outer statement or the outer block.
   [Fact]

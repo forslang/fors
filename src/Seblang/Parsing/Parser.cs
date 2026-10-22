@@ -60,6 +60,11 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
     {
       return ParseIf();
     }
+    if (Match(TokenKind.For))
+    {
+      ReportError("`for` follows a pipe: write `xs >> for x { ... }`", t.Span);
+      return new ErrorExpression(t.Span);
+    }
     if (Match(TokenKind.Error))
     {
       _recovering = true;
@@ -170,19 +175,28 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
     var left = ParseRange();
     while (Match(TokenKind.Pipe))
     {
-      var right = ParseCall();
-      if (right is CallExpression ce)
+      if (Match(TokenKind.For))
       {
-        left = ce with { Arguments = [left, .. ce.Arguments], Span = Span.Join(left.Span, right.Span) };
-      }
-      else if (right is NameExpression ne)
-      {
-        left = new CallExpression(ne, [left], Span.Join(left.Span, right.Span));
+        var name = Expect(TokenKind.Identifier, "expected an identifier after 'for'");
+        var body = ParseBlock();
+        left = new ForExpression(left, name.Text, body, Span.Join(left.Span, body.Span));
       }
       else
       {
-        ReportError("expected a function name or call after '>>'", Span.Empty(right.Span.Start));
-        left = new ErrorExpression(Span.Join(left.Span, right.Span));
+        var right = ParseCall();
+        if (right is CallExpression ce)
+        {
+          left = ce with { Arguments = [left, .. ce.Arguments], Span = Span.Join(left.Span, right.Span) };
+        }
+        else if (right is NameExpression ne)
+        {
+          left = new CallExpression(ne, [left], Span.Join(left.Span, right.Span));
+        }
+        else
+        {
+          ReportError("expected a function name or call after '>>'", Span.Empty(right.Span.Start));
+          left = new ErrorExpression(Span.Join(left.Span, right.Span));
+        }
       }
     }
     return left;

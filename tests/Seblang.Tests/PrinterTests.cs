@@ -165,6 +165,17 @@ public class PrinterTests
     Assert.Equal("(call f)", Printer.Print(Stmt(Call("f"))));
   }
 
+  // A name the parser had to make up is empty; it prints as a placeholder
+  // that can't be mistaken for a real identifier.
+  [Fact]
+  public void MissingName_PrintsAsAPlaceholder()
+  {
+    Assert.Equal("(-> 0 <missing>)", Printer.Print(new BindStatement(Int(0), "", false, P)));
+    Assert.Equal("(-> 0 mut <missing>)", Printer.Print(new BindStatement(Int(0), "", true, P)));
+    Assert.Equal("(=> 1 <missing>)", Printer.Print(new AssignStatement(Int(1), "", P)));
+    Assert.Equal("(for <missing> xs (block))", Printer.Print(new ForExpression(Name("xs"), "", Block(), P)));
+  }
+
   [Fact]
   public void Types_PrintAsWrittenInSource()
   {

@@ -16,7 +16,7 @@ internal static class Printer
       RangeExpression ex => ex.Inclusive ? Node("..=", Print(ex.Start), Print(ex.End)) : Node("..", Print(ex.Start), Print(ex.End)),
       ListLiteralExpression ex => Node("list", ex.Elements.Select(Print)),
       IfExpression ex => ex.Else is { } el ? Node("if", Print(ex.Condition), Print(ex.Then), Print(el)) : Node("if", Print(ex.Condition), Print(ex.Then)),
-      ForExpression ex => Node("for", ex.Variable, Print(ex.Iterable), Print(ex.Body)),
+      ForExpression ex => Node("for", NameOrMissing(ex.Variable), Print(ex.Iterable), Print(ex.Body)),
       BlockExpression ex => Node("block", ex.Statements.Select(Print)),
       ParenthesizedExpression ex => Node("paren", Print(ex.Inner)),
       ErrorExpression ex => Node("error"),
@@ -29,8 +29,8 @@ internal static class Printer
     return statement switch
     {
       ExpressionStatement st => Print(st.Expression),
-      BindStatement st => st.Mutable ? Node("->", Print(st.Value), "mut", st.Name) : Node("->", Print(st.Value), st.Name),
-      AssignStatement st => Node("=>", Print(st.Value), st.Name),
+      BindStatement st => st.Mutable ? Node("->", Print(st.Value), "mut", NameOrMissing(st.Name)) : Node("->", Print(st.Value), NameOrMissing(st.Name)),
+      AssignStatement st => Node("=>", Print(st.Value), NameOrMissing(st.Name)),
       WhileStatement st => Node("while", Print(st.Condition), Print(st.Body)),
       ContinueStatement => Node("continue"),
       _ => throw new Exception($"unknown statement: {statement.GetType().Name}")
@@ -75,4 +75,10 @@ internal static class Printer
   {
     return $"({string.Join(" ", [head, .. children])})";
   }
+
+  private static string NameOrMissing(string name)
+  {
+    return string.IsNullOrEmpty(name) ? "<missing>" : name;
+  }
+
 }

@@ -49,6 +49,8 @@ public class ParserSpanTests
   [InlineData("if a { 1 } else { 2 }")]
   [InlineData("if a { 1 } else b { 2 } else { 3 }")]
   [InlineData("if a {\n  1\n}\nelse {\n  2\n}")]
+  [InlineData("1..=3 >> for i { i }")]
+  [InlineData("xs\n  >> for x {\n    x\n  }")]
   public void Node_CoversItsWholeSource(string source)
   {
     Assert.Equal(source, Covered(source, Parse(source).Span));
@@ -268,6 +270,25 @@ public class ParserSpanTests
     var ifExpression = Assert.IsType<IfExpression>(Parse(source));
 
     Assert.Equal("if b { 2 }", Covered(source, ifExpression.Else!.Span));
+  }
+
+  [Fact]
+  public void For_PartsKeepTheirOwnSpans()
+  {
+    var source = "a + 1..=n >> for i { i }";
+    var forExpression = Assert.IsType<ForExpression>(Parse(source));
+
+    Assert.Equal("a + 1..=n", Covered(source, forExpression.Iterable.Span));
+    Assert.Equal("{ i }", Covered(source, forExpression.Body.Span));
+  }
+
+  [Fact]
+  public void PipeAfterFor_InnerForCoversOnlyItsOwnPipe()
+  {
+    var source = "xs >> for x { x } >> sum";
+    var call = Assert.IsType<CallExpression>(Parse(source));
+
+    Assert.Equal("xs >> for x { x }", Covered(source, Assert.Single(call.Arguments).Span));
   }
 
   [Fact]
