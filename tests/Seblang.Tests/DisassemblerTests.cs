@@ -1,0 +1,134 @@
+using Seblang.Bytecode;
+using Seblang.Runtime;
+
+namespace Seblang.Tests;
+
+// Chunks are built by hand here, since there is no compiler yet. Lines are
+// compared with trailing spaces trimmed, so the tests check the content and
+// column layout rather than the padding after the last column.
+public class DisassemblerTests
+{
+  private static Span At(int line, int column) =>
+    new(new Position(column - 1, line, column), new Position(column, line, column + 1));
+
+  private static string[] Lines(Chunk chunk) =>
+    [.. Disassembler.Disassemble(chunk).Split('\n').SkipLast(1).Select(line => line.TrimEnd())];
+
+  private static void AddConstant(Chunk chunk, Value value, Span span) =>
+    chunk.Add(OpCode.Constant, span, chunk.AddConstant(value));
+
+  [Fact]
+  public void EmptyChunk_GivesEmptyText()
+  {
+    Assert.Equal("", Disassembler.Disassemble(new Chunk()));
+  }
+
+  [Fact]
+  public void EachInstruction_IsOneLineEndingInANewline()
+  {
+    var chunk = new Chunk();
+    chunk.Add(OpCode.Pop, At(1, 1));
+    chunk.Add(OpCode.Pop, At(2, 1));
+
+    var text = Disassembler.Disassemble(chunk);
+
+    Assert.EndsWith("\n", text);
+    Assert.Equal(2, text.Count(c => c == '\n'));
+  }
+
+  [Fact]
+  public void Line_ShowsIndexPositionAndOpcode()
+  {
+    var chunk = new Chunk();
+    chunk.Add(OpCode.Negate, At(3, 12));
+
+    Assert.Equal(["0000  3:12    Negate"], Lines(chunk));
+  }
+
+  [Fact]
+  public void Constant_ShowsItsPoolIndexAndValue()
+  {
+    var chunk = new Chunk();
+    AddConstant(chunk, Value.Int(5), At(1, 1));
+
+    Assert.Equal(["0000  1:1     Constant        0    (5)"], Lines(chunk));
+  }
+
+  [Fact]
+  public void InstructionWithoutOperand_ShowsNoOperand()
+  {
+    var chunk = new Chunk();
+    chunk.Add(OpCode.Add, At(1, 3));
+
+    Assert.Equal(["0000  1:3     Add"], Lines(chunk));
+  }
+
+  // The instruction index and the constant's pool index are different
+  // numbers: here the second constant is instruction 2 but pool entry 1.
+  [Fact]
+  public void Constant_UsesThePoolIndexNotTheInstructionIndex()
+  {
+    var chunk = new Chunk();
+    AddConstant(chunk, Value.Int(1), At(1, 2));
+    chunk.Add(OpCode.Negate, At(1, 1));
+    AddConstant(chunk, Value.Int(2), At(1, 6));
+
+    Assert.Equal("0002  1:6     Constant        1    (2)", Lines(chunk)[2]);
+  }
+
+  // What the compiler will produce for 1 + 2 * 3 >> print.
+  [Fact]
+  public void WholeExpression_ListsInstructionsInOrder()
+  {
+    var chunk = new Chunk();
+    AddConstant(chunk, Value.Int(1), At(1, 1));
+    AddConstant(chunk, Value.Int(2), At(1, 5));
+    AddConstant(chunk, Value.Int(3), At(1, 9));
+    chunk.Add(OpCode.Multiply, At(1, 5));
+    chunk.Add(OpCode.Add, At(1, 1));
+    chunk.Add(OpCode.Print, At(1, 1));
+
+    Assert.Equal(
+      [
+        "0000  1:1     Constant        0    (1)",
+        "0001  1:5     Constant        1    (2)",
+        "0002  1:9     Constant        2    (3)",
+        "0003  1:5     Multiply",
+        "0004  1:1     Add",
+        "0005  1:1     Print"
+      ],
+      Lines(chunk));
+  }
+
+  [Fact]
+  public void IndexGrowsPastFourDigitsWithoutBreaking()
+  {
+    var chunk = new Chunk();
+    for (var i = 0; i < 10001; i++)
+    {
+      chunk.Add(OpCode.Pop, At(1, 1));
+    }
+
+    Assert.StartsWith("10000 ", Lines(chunk)[10000]);
+  }
+
+  [Theory]
+  [InlineData(true, "(true)")]
+  [InlineData(false, "(false)")]
+  public void BoolConstant_ShowsItsValue(bool value, string expected)
+  {
+    var chunk = new Chunk();
+    AddConstant(chunk, Value.Bool(value), At(1, 1));
+
+    Assert.EndsWith(expected, Lines(chunk)[0]);
+  }
+
+  [Fact]
+  public void NoneConstant_ShowsNone()
+  {
+    var chunk = new Chunk();
+    AddConstant(chunk, Value.None, At(1, 1));
+
+    Assert.EndsWith("(none)", Lines(chunk)[0]);
+  }
+}
