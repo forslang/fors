@@ -50,6 +50,14 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
       _openBrackets--;
       return new ParenthesizedExpression(exp, Span.Join(t.Span, right.Span));
     }
+    if (Match(TokenKind.LeftBracket))
+    {
+      _openBrackets++;
+      var elements = ParseCommaList(TokenKind.RightBracket, ParseExpression);
+      var close = Expect(TokenKind.RightBracket, "expected ']' after list literal");
+      _openBrackets--;
+      return new ListLiteralExpression(elements, Span.Join(t.Span, close.Span));
+    }
     if (Match(TokenKind.Identifier))
     {
       return new NameExpression(t.Text, t.Span);
