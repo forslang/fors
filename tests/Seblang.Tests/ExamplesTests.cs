@@ -1,6 +1,4 @@
 using System.Runtime.CompilerServices;
-using Seblang.Lexing;
-using Seblang.Parsing;
 
 namespace Seblang.Tests;
 
@@ -31,22 +29,16 @@ public class ExamplesTests
   public void Example_ParsesWithoutDiagnostics(string name)
   {
     var source = File.ReadAllText(Path.Combine(ExamplesDirectory(), name));
-    var diagnostics = new DiagnosticBag();
 
-    var tokens = Terminators.Insert(new Lexer(source, diagnostics).Tokenize().Tokens);
-    new Parser(tokens, diagnostics).Parse();
-
-    Assert.Empty(diagnostics);
+    Assert.Empty(Pipeline.Parse(source).Diagnostics);
   }
 
   [Fact]
   public void FizzBuzz_HasBothFunctionsAndBothLoops()
   {
     var source = File.ReadAllText(Path.Combine(ExamplesDirectory(), "fizzbuzz.sl"));
-    var diagnostics = new DiagnosticBag();
 
-    var tokens = Terminators.Insert(new Lexer(source, diagnostics).Tokenize().Tokens);
-    var program = new Parser(tokens, diagnostics).Parse();
+    var program = Pipeline.Parse(source).Program;
 
     Assert.Equal(["fizz_buzz", "fizz_buzz_alt"], program.Functions.Select(f => f.Name));
     Assert.Equal(2, program.Statements.Count);

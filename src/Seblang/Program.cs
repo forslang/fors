@@ -1,7 +1,4 @@
 ﻿using Seblang;
-using Seblang.Lexing;
-using Seblang.Parsing;
-using Seblang.Syntax;
 
 var filepath = args.FirstOrDefault((arg) => !arg.StartsWith("--"));
 var tokensFlag = args.Contains("--tokens");
@@ -26,35 +23,18 @@ catch (FileNotFoundException)
   return 1;
 }
 
-var diagnostics = new DiagnosticBag();
-
-var lexer = new Lexer(source, diagnostics);
-var lexerResult = lexer.Tokenize();
-var tokens = Terminators.Insert(lexerResult.Tokens);
+var result = Pipeline.Parse(source);
 if (tokensFlag)
 {
-  foreach (var token in tokens)
-  {
-    var linecol = $"{token.Span.Start.Line}:{token.Span.Start.Column}";
-    Console.Out.WriteLine($"{linecol,-8}{token.Kind,-16}{token.Text.Replace("\n", "\\n")}");
-  }
+  Dump.Tokens(result.Tokens);
 }
-
-var parser = new Parser(tokens, diagnostics);
-var program = parser.Parse();
 if (astFlag)
 {
-  Console.Out.WriteLine(Printer.Print(program));
+  Dump.Ast(result.Program);
 }
-
-if (diagnostics.Any())
+if (result.Diagnostics.Any())
 {
-  Console.ForegroundColor = ConsoleColor.Red;
-  foreach (var d in diagnostics.OrderBy(d => d.Span.Start.Index))
-  {
-    Console.Error.WriteLine($"{filepath}:{d.Span.Start.Line}:{d.Span.Start.Column}: error: {d.Message}");
-  }
-  Console.ResetColor();
+  DiagnosticsReporter.Report(result.Diagnostics, filepath);
   return 1;
 }
 

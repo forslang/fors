@@ -1,5 +1,3 @@
-using Seblang.Lexing;
-using Seblang.Parsing;
 using Seblang.Syntax;
 
 namespace Seblang.Tests;
@@ -17,13 +15,11 @@ public class ParserTests
     return tree;
   }
 
-  // Lexer and parser share one bag, as in the CLI.
-  private static (string Tree, Diagnostic[] Diagnostics) ParseWithDiagnostics(string source)
+  // Runs the same pipeline as the CLI; diagnostics come sorted by position.
+  private static (string Tree, IReadOnlyList<Diagnostic> Diagnostics) ParseWithDiagnostics(string source)
   {
-    var diagnostics = new DiagnosticBag();
-    var tokens = Terminators.Insert(new Lexer(source, diagnostics).Tokenize().Tokens);
-    var tree = Printer.Print(new Parser(tokens, diagnostics).Parse());
-    return (tree, [.. diagnostics]);
+    var result = Pipeline.Parse(source);
+    return (Printer.Print(result.Program), result.Diagnostics);
   }
 
   // Parses source that must produce exactly one error.

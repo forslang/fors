@@ -1,5 +1,3 @@
-using Seblang.Lexing;
-using Seblang.Parsing;
 using Seblang.Syntax;
 
 namespace Seblang.Tests;
@@ -9,22 +7,14 @@ namespace Seblang.Tests;
 public class ParserSpanTests
 {
   // Errors are allowed: the error tests check the spans of made-up nodes.
-  private static Statement ParseStatement(string source)
-  {
-    var diagnostics = new DiagnosticBag();
-    var program = new Parser(Terminators.Insert(new Lexer(source, diagnostics).Tokenize().Tokens), diagnostics).Parse();
-    return Assert.Single(program.Statements);
-  }
+  private static Statement ParseStatement(string source) =>
+    Assert.Single(Pipeline.Parse(source).Program.Statements);
 
   private static Expression Parse(string source) =>
     Assert.IsType<ExpressionStatement>(ParseStatement(source)).Expression;
 
-  private static FunctionDeclaration ParseFunction(string source)
-  {
-    var diagnostics = new DiagnosticBag();
-    var program = new Parser(Terminators.Insert(new Lexer(source, diagnostics).Tokenize().Tokens), diagnostics).Parse();
-    return Assert.Single(program.Functions);
-  }
+  private static FunctionDeclaration ParseFunction(string source) =>
+    Assert.Single(Pipeline.Parse(source).Program.Functions);
 
   private static string Covered(string source, Span span) => source[span.Start.Index..span.End.Index];
 
