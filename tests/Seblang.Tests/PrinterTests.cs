@@ -115,6 +115,15 @@ public class PrinterTests
   }
 
   [Fact]
+  public void MapLiteral_PrintsEachEntryAsAPair()
+  {
+    var map = new MapLiteralExpression([new MapEntry(Str("a"), Int(1), P), new MapEntry(Str("b"), Int(2), P)], P);
+
+    Assert.Equal("(map (\"a\" 1) (\"b\" 2))", Printer.Print(map));
+    Assert.Equal("(map)", Printer.Print(new MapLiteralExpression([], P)));
+  }
+
+  [Fact]
   public void ListLiteral_PrintsElements()
   {
     Assert.Equal("(list 1 2 3)", Printer.Print(new ListLiteralExpression([Int(1), Int(2), Int(3)], P)));

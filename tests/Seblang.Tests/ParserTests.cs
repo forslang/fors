@@ -478,6 +478,7 @@ public class ParserTests
   [InlineData("f({\n  1\n)", 3, 1, "(call f (block 1))")]
   [InlineData("[{ 1 ]", 1, 6, "(list (block 1))")]
   [InlineData("[1, { 2 ]", 1, 9, "(list 1 (block 2))")]
+  [InlineData("[\"a\": { 1 ]", 1, 11, "(map (\"a\" (block 1)))")]
   public void UnclosedBlockInsideBrackets_IsReportedOnceAtTheClosingBracket(string source, int line, int column, string expected)
   {
     var (tree, diagnostics) = ParseWithDiagnostics(source);
@@ -983,6 +984,9 @@ public class ParserTests
   // in a later block is taken to close a bracket that is long gone.
   [Theory]
   [InlineData("[1]\n{\n  a )\n  c\n}", "(list 1)\n(block a c)")]
+  [InlineData("[]\n{\n  a )\n  c\n}", "(list)\n(block a c)")]
+  [InlineData("[:]\n{\n  a )\n  c\n}", "(map)\n(block a c)")]
+  [InlineData("[\"a\": 1]\n{\n  a )\n  c\n}", "(map (\"a\" 1))\n(block a c)")]
   [InlineData("(1)\n{\n  a )\n  c\n}", "(paren 1)\n(block a c)")]
   [InlineData("f(1)\n{\n  a )\n  c\n}", "(call f 1)\n(block a c)")]
   public void StrayParenthesisInABlockAfterBrackets_DoesNotEndTheBlock(string source, string expected)
@@ -1039,6 +1043,52 @@ public class ParserTests
   [InlineData("[1, , 2]", 1, 5, "expected an expression", "(list 1 (error) 2)")]
   [InlineData("f([1, 2)", 1, 8, "']'", "(call f (list 1 2))")]
   public void BrokenList_IsReportedOnceAndStillBuilt(string source, int line, int column, string expectedInMessage, string expected)
+  {
+    var (tree, diagnostics) = ParseWithDiagnostics(source);
+
+    var error = Assert.Single(diagnostics);
+    Assert.Equal((line, column), (error.Span.Start.Line, error.Span.Start.Column));
+    Assert.Contains(expectedInMessage, error.Message);
+    Assert.Equal(expected, tree);
+  }
+
+  // A map is a list of key: value pairs; the first element decides whether
+  // [ starts a list or a map. [] is always a list and [:] always a map.
+  [Theory]
+  [InlineData("[:]", "(map)")]
+  [InlineData("[\"a\": 1]", "(map (\"a\" 1))")]
+  [InlineData("[\"a\": 1, \"b\": 2]", "(map (\"a\" 1) (\"b\" 2))")]
+  [InlineData("[\"a\": 1, \"b\": 2,]", "(map (\"a\" 1) (\"b\" 2))")]
+  [InlineData("[k: v]", "(map (k v))")]
+  [InlineData("[f(x): y + 1, [1]: [2]]", "(map ((call f x) (+ y 1)) ((list 1) (list 2)))")]
+  [InlineData("[\"a\": [\"b\": 1], \"c\": [:]]", "(map (\"a\" (map (\"b\" 1))) (\"c\" (map)))")]
+  [InlineData("[[\"a\": 1], [:]]", "(list (map (\"a\" 1)) (map))")]
+  public void MapLiteral_ParsesItsEntries(string source, string expected)
+  {
+    Assert.Equal(expected, Parse(source));
+  }
+
+  [Theory]
+  [InlineData("[\"a\": 1] >> keys", "(call keys (map (\"a\" 1)))")]
+  [InlineData("[:] -> mut counts", "(-> (map) mut counts)")]
+  [InlineData("f([\"a\": 1])", "(call f (map (\"a\" 1)))")]
+  [InlineData("[\n  \"a\": 1,\n  \"b\": 2\n]", "(map (\"a\" 1) (\"b\" 2))")]
+  [InlineData("[\n  \"a\":\n    1\n]", "(map (\"a\" 1))")]
+  public void MapLiteral_IsAnExpressionAndMaySpanLines(string source, string expected)
+  {
+    Assert.Equal(expected, Parse(source));
+  }
+
+  // After the first element, a list stays a list and a map stays a map.
+  [Theory]
+  [InlineData("[\"a\": 1, 2]", 1, 11, "':'", "(map (\"a\" 1) (2 (error)))")]
+  [InlineData("[1, \"a\": 2]", 1, 8, "']'", "(list 1 \"a\")")]
+  [InlineData("[\"a\" 1]", 1, 6, "']'", "(list \"a\")")]
+  [InlineData("[\"a\":]", 1, 6, "expected an expression", "(map (\"a\" (error)))")]
+  [InlineData("[\"a\": 1", 1, 8, "']'", "(map (\"a\" 1))")]
+  [InlineData("[:", 1, 3, "']'", "(map)")]
+  [InlineData("[: 1]", 1, 4, "']'", "(map)")]
+  public void BrokenMap_IsReportedOnceAndStillBuilt(string source, int line, int column, string expectedInMessage, string expected)
   {
     var (tree, diagnostics) = ParseWithDiagnostics(source);
 

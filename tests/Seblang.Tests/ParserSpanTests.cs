@@ -61,6 +61,8 @@ public class ParserSpanTests
   [InlineData("[]")]
   [InlineData("[1, 2,]")]
   [InlineData("[\n  1,\n  2\n]")]
+  [InlineData("[:]")]
+  [InlineData("[\"a\": 1, \"b\": 2,]")]
   public void Node_CoversItsWholeSource(string source)
   {
     Assert.Equal(source, Covered(source, Parse(source).Span));
@@ -453,5 +455,16 @@ public class ParserSpanTests
   public void UnclosedList_EndsAfterTheLastRealToken(string source)
   {
     Assert.Equal("[1, 2", Covered(source, Parse(source).Span));
+  }
+
+  [Fact]
+  public void MapEntries_CoverFromKeyToValue()
+  {
+    var source = "[\"a\": 1 + 2, f(x): [y]]";
+    var map = Assert.IsType<MapLiteralExpression>(Parse(source));
+
+    Assert.Equal(["\"a\": 1 + 2", "f(x): [y]"], map.Entries.Select(e => Covered(source, e.Span)));
+    Assert.Equal(["\"a\"", "f(x)"], map.Entries.Select(e => Covered(source, e.Key.Span)));
+    Assert.Equal(["1 + 2", "[y]"], map.Entries.Select(e => Covered(source, e.Value.Span)));
   }
 }
