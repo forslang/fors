@@ -314,9 +314,13 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
     {
       return ParseWhile();
     }
-    if (Match(TokenKind.Continue))
+    if (Check(TokenKind.Continue))
     {
-      return new ContinueStatement(Previous().Span);
+      return ParseContinue();
+    }
+    if (Check(TokenKind.Break))
+    {
+      return ParseBreak();
     }
     var exp = ParseExpression();
     if (Match(TokenKind.Arrow))
@@ -334,12 +338,29 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
     return new ExpressionStatement(exp, exp.Span);
   }
 
+  private Statement ParseContinue()
+  {
+    var continueToken = Expect(TokenKind.Continue, "expected 'continue'");
+    return new ContinueStatement(continueToken.Span);
+  }
+
+  private Statement ParseBreak()
+  {
+    var breakToken = Expect(TokenKind.Break, "expected 'break'");
+    Expression? value = null;
+    if (!Check(TokenKind.Terminator, TokenKind.RightBrace, TokenKind.EOF, TokenKind.Arrow, TokenKind.FatArrow))
+    {
+      value = ParseExpression();
+    }
+    return new BreakStatement(value, Span.Join(breakToken.Span, value?.Span ?? breakToken.Span));
+  }
+
   private Statement ParseWhile()
   {
-    var t = Expect(TokenKind.While, "expected 'while'");
+    var whileToken = Expect(TokenKind.While, "expected 'while'");
     var cond = ParseCondition("while");
     var body = ParseBlock();
-    return new WhileStatement(cond, body, Span.Join(t.Span, body.Span));
+    return new WhileStatement(cond, body, Span.Join(whileToken.Span, body.Span));
   }
 
   private Expression ParseCondition(string keyword)
