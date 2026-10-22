@@ -7,11 +7,17 @@ namespace Seblang.Compiling;
 
 internal class Compiler(ProgramNode program, DiagnosticBag diagnostics)
 {
+  private sealed record Global(int Slot, bool Mutable);
+
   private readonly ProgramNode _program = program;
 
   private readonly DiagnosticBag _diagnostics = diagnostics;
 
   private readonly Chunk _chunk = new();
+
+  private readonly Dictionary<string, Global> _globals = new();
+
+  private int _globalCount = 0;
 
   public Chunk Compile()
   {
@@ -25,6 +31,7 @@ internal class Compiler(ProgramNode program, DiagnosticBag diagnostics)
       _diagnostics.Report("functions are not supported yet", _program.Functions[0].Span);
     }
 
+    _chunk.GlobalCount = _globalCount;
     return _chunk;
   }
 
@@ -36,6 +43,33 @@ internal class Compiler(ProgramNode program, DiagnosticBag diagnostics)
         CompileExpression(s.Expression);
         _chunk.Add(OpCode.Pop, s.Span);
         break;
+      case BindStatement s:
+      {
+        CompileExpression(s.Value);
+        var slot = _globalCount;
+        _globalCount++;
+        _globals[s.Name] = new Global(slot, s.Mutable);
+        _chunk.Add(OpCode.SetGlobal, s.Span, slot);
+        break;
+      }
+      case AssignStatement s:
+      {
+        CompileExpression(s.Value);
+        if (!_globals.TryGetValue(s.Name, out var global))
+        {
+          _diagnostics.Report($"'{s.Name}' is not defined", s.Span);
+        }
+        else if (!global.Mutable)
+        {
+          _diagnostics.Report($"'{s.Name}' is not mutable", s.Span);
+        }
+        else
+        {
+          _chunk.Add(OpCode.SetGlobal, s.Span, global.Slot);
+        }
+
+        break;
+      }
       default:
         _diagnostics.Report($"'{statement.GetType().Name[..^"Statement".Length]}' isn't supported yet",
           statement.Span);
@@ -79,6 +113,19 @@ internal class Compiler(ProgramNode program, DiagnosticBag diagnostics)
         CompileExpression(e.Arguments[0]);
         _chunk.Add(OpCode.Print, e.Span);
         break;
+      case NameExpression e:
+      {
+        if (!_globals.TryGetValue(e.Name, out var global))
+        {
+          _diagnostics.Report($"'{e.Name}' is not defined", e.Span);
+        }
+        else
+        {
+          _chunk.Add(OpCode.GetGlobal, e.Span, global.Slot);
+        }
+
+        break;
+      }
 
       default:
         _diagnostics.Report($"'{expression.GetType().Name[..^"Expression".Length]}' isn't supported yet",

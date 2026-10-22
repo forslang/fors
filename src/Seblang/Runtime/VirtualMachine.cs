@@ -10,6 +10,8 @@ internal class VirtualMachine(Chunk chunk, TextWriter writer)
   private readonly TextWriter _writer = writer;
 
   private readonly Value[] _stack = new Value[256];
+  
+  private readonly Value[] _globals = new Value[chunk.GlobalCount];
 
   private int _top;
 
@@ -104,6 +106,12 @@ internal class VirtualMachine(Chunk chunk, TextWriter writer)
           case OpCode.Print:
             _writer.WriteLine(Pop());
             Push(Value.None);
+            break;
+          case OpCode.GetGlobal:
+            Push(_globals[instruction.Operand]);
+            break;
+          case OpCode.SetGlobal:
+            _globals[instruction.Operand] = Pop();
             break;
           default:
             throw new UnreachableException($"unhandled opcode: {instruction.Op}");

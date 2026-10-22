@@ -16,6 +16,8 @@ internal class Chunk
 
   public IReadOnlyList<Span> Spans => _spans;
 
+  public int GlobalCount { get; set; }
+
   public int Add(OpCode op, Span span, int operand = 0)
   {
     var index = _instructions.Count;

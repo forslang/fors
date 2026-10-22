@@ -3,9 +3,9 @@ using Seblang.Compiling;
 
 namespace Seblang.Tests;
 
-// Each instruction is shown as its opcode, and a Constant also with the
-// value it pushes, so the tests read like the stack machine runs:
-// "Constant 1", "Constant 2", "Add", "Pop".
+// Each instruction is shown as its opcode, a Constant also with the value
+// it pushes and a global with its slot, so the tests read like the stack
+// machine runs: "Constant 1", "Constant 2", "Add", "SetGlobal 0".
 public class CompilerTests
 {
   private static (Chunk Chunk, Diagnostic[] Diagnostics) CompileWithDiagnostics(string source)
@@ -33,13 +33,17 @@ public class CompilerTests
 
   private static string Show(Chunk chunk, Instruction instruction)
   {
-    if (instruction.Op != OpCode.Constant)
+    switch (instruction.Op)
     {
-      return instruction.Op.ToString();
+      case OpCode.Constant:
+        var value = chunk.Constants[instruction.Operand];
+        return value.IsString ? $"Constant \"{value}\"" : $"Constant {value}";
+      case OpCode.GetGlobal:
+      case OpCode.SetGlobal:
+        return $"{instruction.Op} {instruction.Operand}";
+      default:
+        return instruction.Op.ToString();
     }
-
-    var value = chunk.Constants[instruction.Operand];
-    return value.IsString ? $"Constant \"{value}\"" : $"Constant {value}";
   }
 
   private static Diagnostic CompileError(string source) =>
@@ -207,7 +211,6 @@ public class CompilerTests
   }
 
   [Theory]
-  [InlineData("x", "'Name'")]
   [InlineData("[1, 2]", "'ListLiteral'")]
   [InlineData("[\"a\": 1]", "'MapLiteral'")]
   [InlineData("1..3", "'Range'")]
@@ -216,8 +219,6 @@ public class CompilerTests
   [InlineData("foo(1)", "'Call'")]
   [InlineData("print()", "'Call'")]
   [InlineData("print(1, 2)", "'Call'")]
-  [InlineData("1 -> x", "'Bind'")]
-  [InlineData("1 -> mut x", "'Bind'")]
   [InlineData("while true {}", "'While'")]
   public void UnsupportedNode_IsReportedByName(string source, string expectedInMessage)
   {
@@ -239,8 +240,88 @@ public class CompilerTests
   [Fact]
   public void UnsupportedNode_IsReportedWhereItStands()
   {
-    var error = CompileError("1 + x");
+    var error = CompileError("1 + [2]");
 
     Assert.Equal((1, 5), (error.Span.Start.Line, error.Span.Start.Column));
+  }
+
+  // A bind is a statement: SetGlobal takes the value off the stack, so
+  // there is no Pop after it.
+  [Fact]
+  public void Bind_StoresTheValueInANewSlot()
+  {
+    Assert.Equal(["Constant 5", "SetGlobal 0"], Code("5 -> x"));
+  }
+
+  [Fact]
+  public void Name_PushesItsSlot()
+  {
+    Assert.Equal(["Constant 5", "SetGlobal 0", "GetGlobal 0", "Pop"], Code("5 -> x\nx"));
+  }
+
+  [Fact]
+  public void EachBind_GetsTheNextSlot()
+  {
+    Assert.Equal(
+      ["Constant 1", "SetGlobal 0", "Constant 2", "SetGlobal 1", "GetGlobal 0", "GetGlobal 1", "Add", "Pop"],
+      Code("1 -> a\n2 -> b\na + b"));
+  }
+
+  // Binding a name again shadows it with a new slot rather than overwriting
+  // the old one; later uses see the new slot.
+  [Fact]
+  public void RebindingAName_ShadowsItWithANewSlot()
+  {
+    Assert.Equal(
+      ["Constant 1", "SetGlobal 0", "Constant 2", "SetGlobal 1", "GetGlobal 1", "Pop"],
+      Code("1 -> x\n2 -> x\nx"));
+  }
+
+  // The value is compiled before the name is bound, so it still sees the
+  // old x.
+  [Fact]
+  public void RebindingWithTheOldValue_ReadsTheOldSlot()
+  {
+    Assert.Equal(
+      ["Constant 1", "SetGlobal 0", "GetGlobal 0", "Constant 1", "Add", "SetGlobal 1"],
+      Code("1 -> x\nx + 1 -> x"));
+  }
+
+  [Fact]
+  public void Assign_WritesTheExistingSlot()
+  {
+    Assert.Equal(
+      ["Constant 0", "SetGlobal 0", "GetGlobal 0", "Constant 1", "Add", "SetGlobal 0"],
+      Code("0 -> mut count\ncount + 1 => count"));
+  }
+
+  [Theory]
+  [InlineData("", 0)]
+  [InlineData("1 -> a", 1)]
+  [InlineData("1 -> a\n2 -> b\n3 -> c", 3)]
+  [InlineData("1 -> x\n2 -> x", 2)]
+  [InlineData("0 -> mut x\n1 => x\n2 => x", 1)]
+  public void GlobalCount_IsTheNumberOfSlotsHandedOut(string source, int count)
+  {
+    Assert.Equal(count, Compile(source).GlobalCount);
+  }
+
+  [Theory]
+  [InlineData("x", "'x' is not defined")]
+  [InlineData("x >> print\n1 -> x", "'x' is not defined")]
+  [InlineData("1 => x", "'x' is not defined")]
+  [InlineData("1 -> x\n2 => x", "'x' is not mutable")]
+  [InlineData("1 -> mut x\n2 -> x\n3 => x", "'x' is not mutable")]
+  public void NameErrors_AreCompileErrors(string source, string message)
+  {
+    Assert.Equal(message, CompileError(source).Message);
+  }
+
+  [Fact]
+  public void UndefinedName_IsReportedWhereItIsUsed()
+  {
+    var error = CompileError("1 -> a\n2 + b");
+
+    Assert.Equal((2, 5), (error.Span.Start.Line, error.Span.Start.Column));
   }
 }

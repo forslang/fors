@@ -283,6 +283,73 @@ public class VirtualMachineTests
     Assert.Contains("expected an expression", Assert.Single(diagnostics).Message);
   }
 
+  [Fact]
+  public void Variable_HoldsItsValue()
+  {
+    Assert.Equal("hello, world!\n", Run("\"world\" -> name\n\"hello, \" ++ name ++ \"!\" >> print"));
+  }
+
+  [Fact]
+  public void Variable_CanBeReadManyTimes()
+  {
+    Assert.Equal("10\n", Run("5 -> x\nx + x >> print"));
+  }
+
+  [Fact]
+  public void MutableVariable_CanBeReassigned()
+  {
+    Assert.Equal("3\n", Run("0 -> mut count\ncount + 1 => count\ncount + 1 => count\ncount + 1 => count\ncount >> print"));
+  }
+
+  [Fact]
+  public void Reassignment_IsSeenByLaterReads()
+  {
+    Assert.Equal("1\n2\n", Run("1 -> mut x\nx >> print\n2 => x\nx >> print"));
+  }
+
+  // A read copies the value, so binding x to y and then changing x leaves y
+  // as it was.
+  [Fact]
+  public void Reassignment_DoesNotChangeACopyTakenEarlier()
+  {
+    Assert.Equal("1\n", Run("1 -> mut x\nx -> y\n2 => x\ny >> print"));
+  }
+
+  [Fact]
+  public void Shadowing_UsesTheOldValueAndThenTheNewOne()
+  {
+    Assert.Equal("1\n2\n", Run("1 -> x\nx >> print\nx + 1 -> x\nx >> print"));
+  }
+
+  [Fact]
+  public void Shadowing_CanChangeTheKind()
+  {
+    Assert.Equal("5\nfive\n", Run("5 -> x\nx >> print\n\"five\" -> x\nx >> print"));
+  }
+
+  [Fact]
+  public void ManyVariables_DoNotUseTheStack()
+  {
+    var binds = string.Join("\n", Enumerable.Range(0, 300).Select(i => $"{i} -> v{i}"));
+
+    Assert.Equal("299\n", Run(binds + "\nv299 >> print"));
+  }
+
+  [Fact]
+  public void NameError_RunsNothing()
+  {
+    var (output, diagnostics) = RunWithDiagnostics("\"first\" >> print\n1 -> x\n2 => x");
+
+    Assert.Equal("", output);
+    Assert.Equal("'x' is not mutable", Assert.Single(diagnostics).Message);
+  }
+
+  [Fact]
+  public void WrongKindInAVariable_IsARuntimeError()
+  {
+    Assert.Equal("expected int, found string", RunError("\"a\" -> x\nx + 1").Message);
+  }
+
   // The compiler reports functions after the statements; the pipeline still
   // returns the diagnostics in file order.
   [Fact]

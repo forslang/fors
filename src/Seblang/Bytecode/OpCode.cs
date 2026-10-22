@@ -19,4 +19,6 @@ internal enum OpCode
   Not,
   Pop,
   Print,
+  SetGlobal,
+  GetGlobal,
 }
