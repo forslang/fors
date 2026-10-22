@@ -1,6 +1,6 @@
 ﻿using System.Diagnostics.CodeAnalysis;
 
-namespace Seblang;
+namespace Seblang.Cli;
 
 public enum DumpKind
 {

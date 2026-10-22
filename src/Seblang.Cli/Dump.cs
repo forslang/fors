@@ -1,7 +1,7 @@
 ﻿using Seblang.Lexing;
 using Seblang.Syntax;
 
-namespace Seblang;
+namespace Seblang.Cli;
 
 public static class Dump
 {

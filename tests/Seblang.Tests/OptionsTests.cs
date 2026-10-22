@@ -1,3 +1,5 @@
+using Seblang.Cli;
+
 namespace Seblang.Tests;
 
 public class OptionsTests

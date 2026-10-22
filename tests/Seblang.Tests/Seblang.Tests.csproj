@@ -20,6 +20,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\Seblang\Seblang.csproj" />
+    <ProjectReference Include="..\..\src\Seblang.Cli\Seblang.Cli.csproj" />
   </ItemGroup>
 
 </Project>

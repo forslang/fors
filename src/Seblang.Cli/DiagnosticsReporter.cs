@@ -1,4 +1,4 @@
-﻿namespace Seblang;
+﻿namespace Seblang.Cli;
 
 public static class DiagnosticsReporter
 {

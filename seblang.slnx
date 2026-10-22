@@ -1,5 +1,6 @@
 <Solution>
   <Folder Name="/src/">
+    <Project Path="src/Seblang.Cli/Seblang.Cli.csproj" />
     <Project Path="src/Seblang/Seblang.csproj" />
   </Folder>
   <Folder Name="/tests/">

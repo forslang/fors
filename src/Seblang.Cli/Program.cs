@@ -1,4 +1,5 @@
 ﻿using Seblang;
+using Seblang.Cli;
 
 if (!Options.TryParse(args, out var options, out var error))
 {
