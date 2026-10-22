@@ -200,6 +200,15 @@ public class PrinterTests
   }
 
   [Fact]
+  public void FunctionType_PrintsAsWrittenInSource()
+  {
+    Assert.Equal("fn()", Printer.Print(new FunctionType([], null, P)));
+    Assert.Equal("fn(int)", Printer.Print(new FunctionType([Type("int")], null, P)));
+    Assert.Equal("fn(int, string): bool", Printer.Print(new FunctionType([Type("int"), Type("string")], Type("bool"), P)));
+    Assert.Equal("[fn(int): int]", Printer.Print(new ListType(new FunctionType([Type("int")], Type("int"), P), P)));
+  }
+
+  [Fact]
   public void Function_WithoutParametersOrReturnType_PrintsEmptyListAndNone()
   {
     var main = new FunctionDeclaration("main", [], null, Block(), P);

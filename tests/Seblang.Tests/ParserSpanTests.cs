@@ -334,6 +334,29 @@ public class ParserSpanTests
     Assert.Equal("[int]", Covered(source, map.Value.Span));
   }
 
+  [Theory]
+  [InlineData("fn(int)")]
+  [InlineData("fn(int, [string]): bool")]
+  [InlineData("fn(fn(int): int): fn(): int")]
+  [InlineData("fn(\n  int\n): bool")]
+  public void FunctionType_CoversFromFnToItsReturnTypeOrParenthesis(string type)
+  {
+    var source = $"fn f(x: {type}) {{}}";
+    var parameter = Assert.Single(ParseFunction(source).Parameters);
+
+    Assert.Equal(type, Covered(source, parameter.Type.Span));
+  }
+
+  [Fact]
+  public void FunctionType_PartsKeepTheirOwnSpans()
+  {
+    var source = "fn f(x: fn(int, [string]): [bool]) {}";
+    var type = Assert.IsType<FunctionType>(Assert.Single(ParseFunction(source).Parameters).Type);
+
+    Assert.Equal(["int", "[string]"], type.Parameters.Select(p => Covered(source, p.Span)));
+    Assert.Equal("[bool]", Covered(source, type.ReturnType!.Span));
+  }
+
   // A missing type is an empty ErrorType in front of the token found, so
   // the parameter ends right after its colon.
   [Fact]

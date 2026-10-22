@@ -766,6 +766,42 @@ public class ParserTests
     Assert.Equal($"(fn f ((x {expected})) {expected} (block))", Parse($"fn f(x: {type}): {type} {{}}"));
   }
 
+  // Function types list their parameter types without names; without a
+  // return type the function returns none.
+  [Theory]
+  [InlineData("fn()", "fn()")]
+  [InlineData("fn(int)", "fn(int)")]
+  [InlineData("fn(int): string", "fn(int): string")]
+  [InlineData("fn(int, [string]): bool", "fn(int, [string]): bool")]
+  [InlineData("fn(int,)", "fn(int)")]
+  [InlineData("fn(fn(int): int): [string]", "fn(fn(int): int): [string]")]
+  [InlineData("fn(int): fn(int): int", "fn(int): fn(int): int")]
+  [InlineData("[string: fn(int): bool]", "[string: fn(int): bool]")]
+  [InlineData("fn(\n  int,\n  string\n): bool", "fn(int, string): bool")]
+  public void FunctionTypes_ParseAsWritten(string type, string expected)
+  {
+    Assert.Equal($"(fn f ((x {expected})) {expected} (block))", Parse($"fn f(x: {type}): {type} {{}}"));
+  }
+
+  // The inner function type takes the : as its return type, so this is a
+  // list of functions, not a map keyed by functions (which can't be
+  // compared anyway). An explicit return type gives the map.
+  [Theory]
+  [InlineData("[fn(int): int]", "(fn f ((x [fn(int): int])) none (block))")]
+  [InlineData("[fn(int): none: int]", "(fn f ((x [fn(int): none: int])) none (block))")]
+  public void ColonAfterAFunctionType_IsItsReturnType(string type, string expected)
+  {
+    Assert.Equal(expected, Parse($"fn f(x: {type}) {{}}"));
+  }
+
+  [Fact]
+  public void FunctionTypeInAParameter_IsTheTypeOfAFunctionValue()
+  {
+    Assert.Equal(
+      "(fn apply ((f fn(int): int) (x int)) int (block (call f x)))",
+      Parse("fn apply(f: fn(int): int, x: int): int { x >> f }"));
+  }
+
   // A program prints its functions first, then its statements, as the
   // interpreter will register every function before running anything.
   [Fact]
@@ -786,6 +822,10 @@ public class ParserTests
   [InlineData("fn () {}", "function name")]
   [InlineData("fn f(: int) {}", "parameter name")]
   [InlineData("fn f {}", "'('")]
+  [InlineData("fn f(g: fn int) {}", "'(' after 'fn'")]
+  [InlineData("fn f(g: fn(int) {}", "')'")]
+  [InlineData("fn f(g: fn(int):) {}", "expected a type")]
+  [InlineData("fn f(g: fn(5)) {}", "expected a type")]
   public void BrokenFunctionHeader_IsReportedOnce(string source, string expectedInMessage)
   {
     Assert.Contains(expectedInMessage, ParseError(source).Message);
@@ -794,6 +834,8 @@ public class ParserTests
   [Theory]
   [InlineData("fn f(a) {}", "(fn f ((a (error))) none (block))")]
   [InlineData("fn f(): {}", "(fn f () (error) (block))")]
+  [InlineData("fn f(g: fn int) {}", "(fn f ((g fn(int))) none (block))")]
+  [InlineData("fn f(g: fn(int):) {}", "(fn f ((g fn(int): (error))) none (block))")]
   [InlineData("fn f()\nx", "(fn f () none (block))\nx")]
   [InlineData("fn f() { a b }\nx", "(fn f () none (block a))\nx")]
   public void BrokenFunction_StillBuildsTheDeclaration(string source, string expected)
