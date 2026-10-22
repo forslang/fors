@@ -1,5 +1,3 @@
-using System.Text;
-
 namespace Seblang.Syntax;
 
 public static class Printer
@@ -15,9 +13,13 @@ public static class Printer
       NameExpression ex => ex.Name,
       UnaryExpression ex => Node(ex.Operator.Symbol(), Print(ex.Operand)),
       BinaryExpression ex => Node(ex.Operator.Symbol(), Print(ex.Left), Print(ex.Right)),
-      RangeExpression ex => ex.Inclusive ? Node("..=", Print(ex.Start), Print(ex.End)) : Node("..", Print(ex.Start), Print(ex.End)),
+      RangeExpression ex => ex.Inclusive
+        ? Node("..=", Print(ex.Start), Print(ex.End))
+        : Node("..", Print(ex.Start), Print(ex.End)),
       ListLiteralExpression ex => Node("list", ex.Elements.Select(Print)),
-      IfExpression ex => ex.Else is { } el ? Node("if", Print(ex.Condition), Print(ex.Then), Print(el)) : Node("if", Print(ex.Condition), Print(ex.Then)),
+      IfExpression ex => ex.Else is { } el
+        ? Node("if", Print(ex.Condition), Print(ex.Then), Print(el))
+        : Node("if", Print(ex.Condition), Print(ex.Then)),
       ForExpression ex => Node("for", NameOrMissing(ex.Variable), Print(ex.Iterable), Print(ex.Body)),
       BlockExpression ex => Node("block", ex.Statements.Select(Print)),
       ParenthesizedExpression ex => Node("paren", Print(ex.Inner)),
@@ -38,7 +40,9 @@ public static class Printer
     return statement switch
     {
       ExpressionStatement st => Print(st.Expression),
-      BindStatement st => st.Mutable ? Node("->", Print(st.Value), "mut", NameOrMissing(st.Name)) : Node("->", Print(st.Value), NameOrMissing(st.Name)),
+      BindStatement st => st.Mutable
+        ? Node("->", Print(st.Value), "mut", NameOrMissing(st.Name))
+        : Node("->", Print(st.Value), NameOrMissing(st.Name)),
       AssignStatement st => Node("=>", Print(st.Value), NameOrMissing(st.Name)),
       WhileStatement st => Node("while", Print(st.Condition), Print(st.Body)),
       ContinueStatement => Node("continue"),

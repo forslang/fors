@@ -475,7 +475,8 @@ public class ParserTests
   [InlineData("[{ 1 ]", 1, 6, "(list (block 1))")]
   [InlineData("[1, { 2 ]", 1, 9, "(list 1 (block 2))")]
   [InlineData("[\"a\": { 1 ]", 1, 11, "(map (\"a\" (block 1)))")]
-  public void UnclosedBlockInsideBrackets_IsReportedOnceAtTheClosingBracket(string source, int line, int column, string expected)
+  public void UnclosedBlockInsideBrackets_IsReportedOnceAtTheClosingBracket(string source, int line, int column,
+    string expected)
   {
     var (tree, diagnostics) = ParseWithDiagnostics(source);
 
@@ -550,7 +551,8 @@ public class ParserTests
   [InlineData("if a { 1 } else { 2 }", "(if a (block 1) (block 2))")]
   [InlineData("if a { 1 } else b { 2 }", "(if a (block 1) (if b (block 2)))")]
   [InlineData("if a { 1 } else b { 2 } else { 3 }", "(if a (block 1) (if b (block 2) (block 3)))")]
-  [InlineData("if a { 1 } else b { 2 } else c { 3 } else { 4 }", "(if a (block 1) (if b (block 2) (if c (block 3) (block 4))))")]
+  [InlineData("if a { 1 } else b { 2 } else c { 3 } else { 4 }",
+    "(if a (block 1) (if b (block 2) (if c (block 3) (block 4))))")]
   [InlineData("if a < b && c { x }", "(if (&& (< a b) c) (block x))")]
   [InlineData("if x >> isEmpty { 1 }", "(if (call isEmpty x) (block 1))")]
   [InlineData("if ({ a }) { b }", "(if (paren (block a)) (block b))")]
@@ -637,7 +639,8 @@ public class ParserTests
   [Theory]
   [InlineData("if { 1 }", 1, 4, "'if'", "(if (error) (block 1))")]
   [InlineData("while { 1 }", 1, 7, "'while'", "(while (error) (block 1))")]
-  public void MissingCondition_IsReportedAtTheBraceAndTheBodyKept(string source, int line, int column, string expectedInMessage, string expected)
+  public void MissingCondition_IsReportedAtTheBraceAndTheBodyKept(string source, int line, int column,
+    string expectedInMessage, string expected)
   {
     var (tree, diagnostics) = ParseWithDiagnostics(source);
 
@@ -974,7 +977,8 @@ public class ParserTests
   [InlineData("break x", "(break x)")]
   [InlineData("break x * 2", "(break (* x 2))")]
   [InlineData("break f(x) >> g", "(break (call g (call f x)))")]
-  [InlineData("xs >> for x {\n  if x > 10 { break x }\n  continue\n}", "(for x xs (block (if (> x 10) (block (break x))) (continue)))")]
+  [InlineData("xs >> for x {\n  if x > 10 { break x }\n  continue\n}",
+    "(for x xs (block (if (> x 10) (block (break x))) (continue)))")]
   [InlineData("while a { break }", "(while a (block (break)))")]
   [InlineData("f({ break })", "(call f (block (break)))")]
   public void Break_IsAStatementWithAnOptionalValue(string source, string expected)
@@ -1078,7 +1082,8 @@ public class ParserTests
   [InlineData("[,]", 1, 2, "expected an expression", "(list (error))")]
   [InlineData("[1, , 2]", 1, 5, "expected an expression", "(list 1 (error) 2)")]
   [InlineData("f([1, 2)", 1, 8, "']'", "(call f (list 1 2))")]
-  public void BrokenList_IsReportedOnceAndStillBuilt(string source, int line, int column, string expectedInMessage, string expected)
+  public void BrokenList_IsReportedOnceAndStillBuilt(string source, int line, int column, string expectedInMessage,
+    string expected)
   {
     var (tree, diagnostics) = ParseWithDiagnostics(source);
 
@@ -1124,7 +1129,8 @@ public class ParserTests
   [InlineData("[\"a\": 1", 1, 8, "']'", "(map (\"a\" 1))")]
   [InlineData("[:", 1, 3, "']'", "(map)")]
   [InlineData("[: 1]", 1, 4, "']'", "(map)")]
-  public void BrokenMap_IsReportedOnceAndStillBuilt(string source, int line, int column, string expectedInMessage, string expected)
+  public void BrokenMap_IsReportedOnceAndStillBuilt(string source, int line, int column, string expectedInMessage,
+    string expected)
   {
     var (tree, diagnostics) = ParseWithDiagnostics(source);
 
@@ -1141,14 +1147,16 @@ public class ParserTests
   [InlineData("fn(a: int, b: [string],) { a }", "(lambda ((a int) (b [string])) none (block a))")]
   [InlineData("fn(f: fn(int): int): fn(int): int { f }", "(lambda ((f fn(int): int)) fn(int): int (block f))")]
   [InlineData("fn(x: int): int {\n  x -> y\n  y\n}", "(lambda ((x int)) int (block (-> x y) y))")]
-  [InlineData("fn(x: int): fn(int): int { fn(y: int): int { x + y } }", "(lambda ((x int)) fn(int): int (block (lambda ((y int)) int (block (+ x y)))))")]
+  [InlineData("fn(x: int): fn(int): int { fn(y: int): int { x + y } }",
+    "(lambda ((x int)) fn(int): int (block (lambda ((y int)) int (block (+ x y)))))")]
   public void Lambda_ParsesParametersReturnTypeAndBody(string source, string expected)
   {
     Assert.Equal(expected, Parse(source));
   }
 
   [Theory]
-  [InlineData("[\"a\", \"b\"] >> foreach(fn(s: string) { \"> \" ++ s >> print })", "(call foreach (list \"a\" \"b\") (lambda ((s string)) none (block (call print (++ \"> \" s)))))")]
+  [InlineData("[\"a\", \"b\"] >> foreach(fn(s: string) { \"> \" ++ s >> print })",
+    "(call foreach (list \"a\" \"b\") (lambda ((s string)) none (block (call print (++ \"> \" s)))))")]
   [InlineData("xs >> map(fn(x: int): int { x * 2 })", "(call map xs (lambda ((x int)) int (block (* x 2))))")]
   [InlineData("fn(x: int) { x } >> apply", "(call apply (lambda ((x int)) none (block x)))")]
   [InlineData("fn(x: int): int { x }(5)", "(call (lambda ((x int)) int (block x)) 5)")]
@@ -1164,9 +1172,12 @@ public class ParserTests
   [Theory]
   [InlineData("fn(x: int): int { x * 2 } -> double", "(-> (lambda ((x int)) int (block (* x 2))) double)")]
   [InlineData("fn(x: int): int {\n  x * 2\n} -> double", "(-> (lambda ((x int)) int (block (* x 2))) double)")]
-  [InlineData("{\n  fn(x: int): int { x * 2 } -> double\n  5 >> double\n}", "(block (-> (lambda ((x int)) int (block (* x 2))) double) (call double 5))")]
-  [InlineData("fn f() {\n  fn(x: int) { x } -> g\n}", "(fn f () none (block (-> (lambda ((x int)) none (block x)) g)))")]
-  [InlineData("fn add(a: int, b: int): int { a + b }\nfn(x: int) { x } -> id", "(fn add ((a int) (b int)) int (block (+ a b)))\n(-> (lambda ((x int)) none (block x)) id)")]
+  [InlineData("{\n  fn(x: int): int { x * 2 } -> double\n  5 >> double\n}",
+    "(block (-> (lambda ((x int)) int (block (* x 2))) double) (call double 5))")]
+  [InlineData("fn f() {\n  fn(x: int) { x } -> g\n}",
+    "(fn f () none (block (-> (lambda ((x int)) none (block x)) g)))")]
+  [InlineData("fn add(a: int, b: int): int { a + b }\nfn(x: int) { x } -> id",
+    "(fn add ((a int) (b int)) int (block (+ a b)))\n(-> (lambda ((x int)) none (block x)) id)")]
   public void LambdaAtTheStartOfALine_IsAnExpressionNotADeclaration(string source, string expected)
   {
     Assert.Equal(expected, Parse(source));
@@ -1191,7 +1202,8 @@ public class ParserTests
   [InlineData("fn(x) { x }", 1, 5, "':'", "(lambda ((x (error))) none (block x))")]
   [InlineData("fn(x: int): { x }", 1, 13, "expected a type", "(lambda ((x int)) (error) (block x))")]
   [InlineData("fn(x: int)\n{ x }", 1, 11, "'{'", "(lambda ((x int)) none (block))\n(block x)")]
-  public void BrokenLambdaOrFunctionHeader_IsReportedOnceAndStillBuilt(string source, int line, int column, string expectedInMessage, string expected)
+  public void BrokenLambdaOrFunctionHeader_IsReportedOnceAndStillBuilt(string source, int line, int column,
+    string expectedInMessage, string expected)
   {
     var (tree, diagnostics) = ParseWithDiagnostics(source);
 

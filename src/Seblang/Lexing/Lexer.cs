@@ -126,6 +126,7 @@ internal class Lexer(string source, DiagnosticBag diagnostics)
             else AddToken(TokenKind.DotDot);
           }
           else ReportError("unexpected '.' (did you mean '..'?)");
+
           break;
 
         case '"':
@@ -143,6 +144,7 @@ internal class Lexer(string source, DiagnosticBag diagnostics)
             ReadWord();
             break;
           }
+
           ReportError($"unexpected character '{c}'");
           break;
       }
@@ -190,6 +192,7 @@ internal class Lexer(string source, DiagnosticBag diagnostics)
     {
       _ = Advance();
     }
+
     if (int.TryParse(_source[_tokenStart.Index.._current], out var val))
     {
       AddToken(TokenKind.Int, val);
@@ -224,6 +227,7 @@ internal class Lexer(string source, DiagnosticBag diagnostics)
     {
       _ = Advance();
     }
+
     AddToken(TokenKind.Comment);
   }
 

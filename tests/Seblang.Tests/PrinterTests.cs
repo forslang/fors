@@ -21,7 +21,8 @@ public class PrinterTests
 
   private static CallExpression Call(string callee, params Expression[] arguments) => new(Name(callee), arguments, P);
 
-  private static BinaryExpression Binary(BinaryOperator op, Expression left, Expression right) => new(op, left, right, P);
+  private static BinaryExpression Binary(BinaryOperator op, Expression left, Expression right) =>
+    new(op, left, right, P);
 
   private static NamedType Type(string name) => new(name, P);
 
@@ -141,7 +142,8 @@ public class PrinterTests
   public void If_WithAndWithoutElse()
   {
     Assert.Equal("(if c (block 1))", Printer.Print(new IfExpression(Name("c"), Block(Int(1)), null, P)));
-    Assert.Equal("(if c (block 1) (block 2))", Printer.Print(new IfExpression(Name("c"), Block(Int(1)), Block(Int(2)), P)));
+    Assert.Equal("(if c (block 1) (block 2))",
+      Printer.Print(new IfExpression(Name("c"), Block(Int(1)), Block(Int(2)), P)));
   }
 
   [Fact]
@@ -170,7 +172,8 @@ public class PrinterTests
     Assert.Equal("(-> 0 count)", Printer.Print(new BindStatement(Int(0), "count", false, P)));
     Assert.Equal("(-> 0 mut count)", Printer.Print(new BindStatement(Int(0), "count", true, P)));
     Assert.Equal("(=> 1 count)", Printer.Print(new AssignStatement(Int(1), "count", P)));
-    Assert.Equal("(while c (block (continue)))", Printer.Print(new WhileStatement(Name("c"), Block(new ContinueStatement(P)), P)));
+    Assert.Equal("(while c (block (continue)))",
+      Printer.Print(new WhileStatement(Name("c"), Block(new ContinueStatement(P)), P)));
     Assert.Equal("(break)", Printer.Print(new BreakStatement(null, P)));
     Assert.Equal("(break x)", Printer.Print(new BreakStatement(Name("x"), P)));
     Assert.Equal("(call f)", Printer.Print(Stmt(Call("f"))));
@@ -204,7 +207,8 @@ public class PrinterTests
   {
     Assert.Equal("fn()", Printer.Print(new FunctionType([], null, P)));
     Assert.Equal("fn(int)", Printer.Print(new FunctionType([Type("int")], null, P)));
-    Assert.Equal("fn(int, string): bool", Printer.Print(new FunctionType([Type("int"), Type("string")], Type("bool"), P)));
+    Assert.Equal("fn(int, string): bool",
+      Printer.Print(new FunctionType([Type("int"), Type("string")], Type("bool"), P)));
     Assert.Equal("[fn(int): int]", Printer.Print(new ListType(new FunctionType([Type("int")], Type("int"), P), P)));
   }
 
@@ -219,7 +223,8 @@ public class PrinterTests
   [Fact]
   public void Lambda_PrintsLikeAFunctionWithoutAName()
   {
-    var lambda = new LambdaExpression([new ParameterDeclaration("x", Type("int"), P)], Type("int"), Block(Name("x")), P);
+    var lambda =
+      new LambdaExpression([new ParameterDeclaration("x", Type("int"), P)], Type("int"), Block(Name("x")), P);
 
     Assert.Equal("(lambda ((x int)) int (block x))", Printer.Print(lambda));
     Assert.Equal("(lambda () none (block))", Printer.Print(new LambdaExpression([], null, Block(), P)));
@@ -230,7 +235,9 @@ public class PrinterTests
   {
     var join = new FunctionDeclaration(
       "join",
-      [new ParameterDeclaration("a", Type("int"), P), new ParameterDeclaration("b", new ListType(Type("string"), P), P)],
+      [
+        new ParameterDeclaration("a", Type("int"), P), new ParameterDeclaration("b", new ListType(Type("string"), P), P)
+      ],
       Type("string"),
       Block(),
       P);
@@ -294,9 +301,9 @@ public class PrinterTests
 
     Assert.Equal(
       "(fn fizz_buzz ((n int)) [string] (block (for i (..= 1 n) (block "
-        + "(if (&& (== (% i 3) 0) (== (% i 5) 0)) (block \"FizzBuzz\") "
-        + "(if (== (% i 3) 0) (block \"Fizz\") "
-        + "(if (== (% i 5) 0) (block \"Buzz\") (block (call string i)))))))))",
+      + "(if (&& (== (% i 3) 0) (== (% i 5) 0)) (block \"FizzBuzz\") "
+      + "(if (== (% i 3) 0) (block \"Fizz\") "
+      + "(if (== (% i 5) 0) (block \"Buzz\") (block (call string i)))))))))",
       Printer.Print(fizzBuzz));
   }
 }

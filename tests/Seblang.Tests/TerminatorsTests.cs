@@ -95,13 +95,13 @@ public class TerminatorsTests
   public void MultiLinePipe_WithCommentAndBlankLines_StaysOneStatement()
   {
     var source = """
-      [1, 2]
-        # double everything
+                 [1, 2]
+                   # double everything
 
-        >> map(double)
-        >> sum
-        -> total
-      """;
+                   >> map(double)
+                   >> sum
+                   -> total
+                 """;
 
     Assert.Single(Kinds(source), k => k == TokenKind.Terminator);
   }
@@ -110,10 +110,10 @@ public class TerminatorsTests
   public void ElseChain_OnSeparateLines_HasNoTerminatorsInside()
   {
     var source = """
-      if a { 1 }
-      else b { 2 }
-      else { 3 }
-      """;
+                 if a { 1 }
+                 else b { 2 }
+                 else { 3 }
+                 """;
 
     Assert.Equal(TokenKind.Terminator, Kinds(source)[^2]);
     Assert.Single(Kinds(source), k => k == TokenKind.Terminator);
@@ -180,7 +180,8 @@ public class TerminatorsTests
   [InlineData("f(]\na")]
   public void UnbalancedBrackets_DoNotCrashAndNewlinesStillCount(string source)
   {
-    Assert.Equal([TokenKind.Terminator, TokenKind.Identifier, TokenKind.Terminator, TokenKind.EOF], Kinds(source)[^4..]);
+    Assert.Equal([TokenKind.Terminator, TokenKind.Identifier, TokenKind.Terminator, TokenKind.EOF],
+      Kinds(source)[^4..]);
   }
 
   // Known downside of the stack: an unclosed ( drops every later newline, so

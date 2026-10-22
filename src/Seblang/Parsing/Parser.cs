@@ -30,18 +30,22 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
     {
       return new IntLiteralExpression((int)t.Value!, t.Span);
     }
+
     if (Match(TokenKind.String))
     {
       return new StringLiteralExpression((string)t.Value!, t.Span);
     }
+
     if (Match(TokenKind.True))
     {
       return new BoolLiteralExpression(true, t.Span);
     }
+
     if (Match(TokenKind.False))
     {
       return new BoolLiteralExpression(false, t.Span);
     }
+
     if (Match(TokenKind.LeftParen))
     {
       _openBrackets++;
@@ -50,31 +54,38 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
       _openBrackets--;
       return new ParenthesizedExpression(exp, Span.Join(t.Span, right.Span));
     }
+
     if (Check(TokenKind.LeftBracket))
     {
       return ParseListOrMap();
     }
+
     if (Match(TokenKind.Identifier))
     {
       return new NameExpression(t.Text, t.Span);
     }
+
     if (Check(TokenKind.LeftBrace))
     {
       return ParseBlock();
     }
+
     if (Check(TokenKind.Fn))
     {
       return ParseLambda();
     }
+
     if (Check(TokenKind.If))
     {
       return ParseIf();
     }
+
     if (Match(TokenKind.For))
     {
       ReportError("`for` follows a pipe: write `xs >> for x { ... }`", t.Span);
       return new ErrorExpression(t.Span);
     }
+
     if (Match(TokenKind.Error))
     {
       _recovering = true;
@@ -102,6 +113,7 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
       _openBrackets--;
       return new MapLiteralExpression([], Span.Join(open.Span, mapClose.Span));
     }
+
     if (Check(TokenKind.RightBracket))
     {
       var listClose = Advance();
@@ -118,6 +130,7 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
       {
         entries.AddRange(ParseCommaList(TokenKind.RightBracket, ParseMapEntry));
       }
+
       var mapClose = Expect(TokenKind.RightBracket, "expected ']' after map literal");
       _openBrackets--;
       return new MapLiteralExpression(entries, Span.Join(open.Span, mapClose.Span));
@@ -128,6 +141,7 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
     {
       elements.AddRange(ParseCommaList(TokenKind.RightBracket, ParseExpression));
     }
+
     var close = Expect(TokenKind.RightBracket, "expected ']' after list literal");
     _openBrackets--;
     return new ListLiteralExpression(elements, Span.Join(open.Span, close.Span));
@@ -148,6 +162,7 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
     {
       return new BlockExpression([], t.Span);
     }
+
     var statements = ParseStatements(TokenKind.RightBrace);
     var close = Expect(TokenKind.RightBrace, "expected '}'");
     return new BlockExpression(statements, Span.Join(t.Span, close.Span));
@@ -181,6 +196,7 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
         elseExp = ParseIfRest(Peek().Span.Start);
       }
     }
+
     return new IfExpression(condition, thenBlock, elseExp, new Span(start, (elseExp?.Span ?? thenBlock.Span).End));
   }
 
@@ -198,6 +214,7 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
       var right = ParseUnary();
       left = new BinaryExpression(ToBinaryOperator(op.Kind), left, right, Span.Join(left.Span, right.Span));
     }
+
     return left;
   }
 
@@ -210,6 +227,7 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
       var right = ParseMultiplicative();
       left = new BinaryExpression(ToBinaryOperator(op.Kind), left, right, Span.Join(left.Span, right.Span));
     }
+
     return left;
   }
 
@@ -221,6 +239,7 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
       var operand = ParseUnary();
       return new UnaryExpression(ToUnaryOperator(op.Kind), operand, Span.Join(op.Span, operand.Span));
     }
+
     return ParseCall();
   }
 
@@ -233,6 +252,7 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
       var right = ParseAdditive();
       return new RangeExpression(left, right, op.Kind == TokenKind.DotDotEqual, Span.Join(left.Span, right.Span));
     }
+
     return left;
   }
 
@@ -265,18 +285,21 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
         }
       }
     }
+
     return left;
   }
 
   private Expression ParseComparison()
   {
     var left = ParsePipe();
-    if (Check(TokenKind.Greater, TokenKind.GreaterEqual, TokenKind.Less, TokenKind.LessEqual, TokenKind.EqualEqual, TokenKind.BangEqual))
+    if (Check(TokenKind.Greater, TokenKind.GreaterEqual, TokenKind.Less, TokenKind.LessEqual, TokenKind.EqualEqual,
+          TokenKind.BangEqual))
     {
       var op = Advance();
       var right = ParsePipe();
       return new BinaryExpression(ToBinaryOperator(op.Kind), left, right, Span.Join(left.Span, right.Span));
     }
+
     return left;
   }
 
@@ -289,6 +312,7 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
       var right = ParseComparison();
       left = new BinaryExpression(ToBinaryOperator(op.Kind), left, right, Span.Join(left.Span, right.Span));
     }
+
     return left;
   }
 
@@ -301,6 +325,7 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
       var right = ParseAnd();
       left = new BinaryExpression(ToBinaryOperator(op.Kind), left, right, Span.Join(left.Span, right.Span));
     }
+
     return left;
   }
 
@@ -326,6 +351,7 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
     {
       return new NamedType(t.Text, t.Span);
     }
+
     if (Match(TokenKind.LeftBracket))
     {
       var first = ParseType();
@@ -335,9 +361,11 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
         var mapClose = Expect(TokenKind.RightBracket, "expected ']'");
         return new MapType(first, value, Span.Join(t.Span, mapClose.Span));
       }
+
       var listClose = Expect(TokenKind.RightBracket, "expected ']'");
       return new ListType(first, Span.Join(t.Span, listClose.Span));
     }
+
     if (Check(TokenKind.Fn))
     {
       var fnToken = Advance();
@@ -351,6 +379,7 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
       {
         returnType = ParseType();
       }
+
       return new FunctionType(parameters, returnType, Span.Join(fnToken.Span, returnType?.Span ?? fnClose.Span));
     }
 
@@ -366,7 +395,8 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
     return new FunctionDeclaration(name.Text, parameters, returnType, body, Span.Join(fnToken.Span, body.Span));
   }
 
-  private (IReadOnlyList<ParameterDeclaration> Parameters, TypeNode? ReturnType, BlockExpression Body) ParseFunctionRest()
+  private (IReadOnlyList<ParameterDeclaration> Parameters, TypeNode? ReturnType, BlockExpression Body)
+    ParseFunctionRest()
   {
     var open = Expect(TokenKind.LeftParen, "expected '('");
     IReadOnlyList<ParameterDeclaration> parameters = [];
@@ -376,7 +406,6 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
       parameters = ParseCommaList(TokenKind.RightParen, ParseParameter);
       _ = Expect(TokenKind.RightParen, "expected ')'");
       _openBrackets--;
-
     }
 
     TypeNode? returnType = null;
@@ -403,14 +432,17 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
     {
       return ParseWhile();
     }
+
     if (Check(TokenKind.Continue))
     {
       return ParseContinue();
     }
+
     if (Check(TokenKind.Break))
     {
       return ParseBreak();
     }
+
     var exp = ParseExpression();
     if (Match(TokenKind.Arrow))
     {
@@ -418,6 +450,7 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
       var name = Expect(TokenKind.Identifier, "expected identifier after '->'");
       return new BindStatement(exp, name.Text, mutable, Span.Join(exp.Span, name.Span));
     }
+
     if (Match(TokenKind.FatArrow))
     {
       var name = Expect(TokenKind.Identifier, "expected identifier after '=>'");
@@ -441,6 +474,7 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
     {
       value = ParseExpression();
     }
+
     return new BreakStatement(value, Span.Join(breakToken.Span, value?.Span ?? breakToken.Span));
   }
 
@@ -472,6 +506,7 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
       {
         continue;
       }
+
       if (Check(stop) || IsAtEnd())
       {
         break;
@@ -532,11 +567,13 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
       {
         break;
       }
+
       if (Check(stop))
       {
         break;
       }
     }
+
     return [.. items];
   }
 
@@ -549,6 +586,7 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
       {
         break;
       }
+
       var t = Advance();
       if (t.Kind == TokenKind.LeftBrace)
       {
@@ -566,10 +604,12 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
 
   private bool ClosesEnclosingBracket(TokenKind stop)
   {
-    return stop == TokenKind.RightBrace && _openBrackets > 0 && (Check(TokenKind.RightParen) || Check(TokenKind.RightBracket));
+    return stop == TokenKind.RightBrace && _openBrackets > 0 &&
+           (Check(TokenKind.RightParen) || Check(TokenKind.RightBracket));
   }
 
-  private Token Peek(int offset = 0) => _current + offset > (_tokens.Count - 1) ? _tokens[^1] : _tokens[_current + offset];
+  private Token Peek(int offset = 0) =>
+    _current + offset > (_tokens.Count - 1) ? _tokens[^1] : _tokens[_current + offset];
 
   private Token Previous() => _current == 0 ? _tokens[_current] : _tokens[_current - 1];
 
@@ -618,6 +658,7 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
     {
       _diagnostics.Report(message, span);
     }
+
     _recovering = true;
   }
 

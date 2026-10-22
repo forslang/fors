@@ -114,7 +114,8 @@ public class LexerTests
   {
     var tokens = Lex("a\r\nb");
 
-    Assert.Equal([TokenKind.Identifier, TokenKind.Newline, TokenKind.Identifier, TokenKind.EOF], tokens.Select(t => t.Kind));
+    Assert.Equal([TokenKind.Identifier, TokenKind.Newline, TokenKind.Identifier, TokenKind.EOF],
+      tokens.Select(t => t.Kind));
     Assert.Equal(At(3, 2, 1), tokens[2].Span.Start);
   }
 
@@ -223,7 +224,8 @@ public class LexerTests
 
     Assert.Equal(SpanAt(0, 1, 1, 4), Assert.Single(diagnostics).Span);
     Assert.Equal(new Token(TokenKind.String, "\"abc", "abc", SpanAt(0, 1, 1, 4)), tokens[0]);
-    Assert.Equal([TokenKind.String, TokenKind.Newline, TokenKind.Identifier, TokenKind.EOF], tokens.Select(t => t.Kind));
+    Assert.Equal([TokenKind.String, TokenKind.Newline, TokenKind.Identifier, TokenKind.EOF],
+      tokens.Select(t => t.Kind));
   }
 
   [Fact]

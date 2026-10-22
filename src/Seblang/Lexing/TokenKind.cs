@@ -8,9 +8,15 @@ public enum TokenKind
   String,
 
   // Keywords
-  Fn, For, If, Else,
-  While, Continue, Break,
-  True, False,
+  Fn,
+  For,
+  If,
+  Else,
+  While,
+  Continue,
+  Break,
+  True,
+  False,
   Mut,
 
   // Operators
@@ -25,14 +31,25 @@ public enum TokenKind
   Percent,
   PlusPlus,
   FatArrow,
-  Plus, Minus, Star, Slash,
-  Less, Greater, LessEqual, GreaterEqual, BangEqual,
+  Plus,
+  Minus,
+  Star,
+  Slash,
+  Less,
+  Greater,
+  LessEqual,
+  GreaterEqual,
+  BangEqual,
 
   // Punctuation
-  LeftParen, RightParen,
-  LeftBrace, RightBrace,
-  LeftBracket, RightBracket,
-  Colon, Comma,
+  LeftParen,
+  RightParen,
+  LeftBrace,
+  RightBrace,
+  LeftBracket,
+  RightBracket,
+  Colon,
+  Comma,
 
   // Special
   Newline,

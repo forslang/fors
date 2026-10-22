@@ -3,5 +3,6 @@ root = true
 [*.cs]
 indent_style = space
 indent_size = 2
+insert_final_newline = true
 dotnet_style_allow_multiple_blank_lines_experimental = false
 dotnet_diagnostic.IDE2000.severity = warning
