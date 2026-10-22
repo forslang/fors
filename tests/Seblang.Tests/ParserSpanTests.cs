@@ -490,4 +490,32 @@ public class ParserSpanTests
     Assert.Equal(["\"a\"", "f(x)"], map.Entries.Select(e => Covered(source, e.Key.Span)));
     Assert.Equal(["1 + 2", "[y]"], map.Entries.Select(e => Covered(source, e.Value.Span)));
   }
+
+  [Theory]
+  [InlineData("fn() {}")]
+  [InlineData("fn(x: int): int { x * 2 }")]
+  [InlineData("fn(x: int) {\n  x\n}")]
+  public void Lambda_CoversFromFnToTheEndOfItsBody(string source)
+  {
+    Assert.Equal(source, Covered(source, Parse(source).Span));
+  }
+
+  [Fact]
+  public void Lambda_PartsKeepTheirOwnSpans()
+  {
+    var source = "fn(a: int, b: [string]): fn(int): int { a }";
+    var lambda = Assert.IsType<LambdaExpression>(Parse(source));
+
+    Assert.Equal(["a: int", "b: [string]"], lambda.Parameters.Select(p => Covered(source, p.Span)));
+    Assert.Equal("fn(int): int", Covered(source, lambda.ReturnType!.Span));
+    Assert.Equal("{ a }", Covered(source, lambda.Body.Span));
+  }
+
+  [Fact]
+  public void BoundLambda_StatementCoversFromFnToTheName()
+  {
+    var source = "fn(x: int): int { x } -> id";
+
+    Assert.Equal(source, Covered(source, ParseStatement(source).Span));
+  }
 }

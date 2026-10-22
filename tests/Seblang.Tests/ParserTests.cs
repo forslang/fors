@@ -710,7 +710,6 @@ public class ParserTests
   [InlineData("1 ->", "(-> 1 <missing>)")]
   [InlineData("1 -> mut", "(-> 1 mut <missing>)")]
   [InlineData("1 =>", "(=> 1 <missing>)")]
-  [InlineData("fn () {}", "(fn <missing> () none (block))")]
   [InlineData("fn f(: int) {}", "(fn f ((<missing> int)) none (block))")]
   public void MissingName_StillBuildsTheNode(string source, string expected)
   {
@@ -819,7 +818,6 @@ public class ParserTests
   [InlineData("fn f(): {}", "expected a type")]
   [InlineData("fn f(a: [int) {}", "']'")]
   [InlineData("fn f(a: [int: ) {}", "expected a type")]
-  [InlineData("fn () {}", "function name")]
   [InlineData("fn f(: int) {}", "parameter name")]
   [InlineData("fn f {}", "'('")]
   [InlineData("fn f(g: fn int) {}", "'(' after 'fn'")]
@@ -1131,6 +1129,73 @@ public class ParserTests
   [InlineData("[:", 1, 3, "']'", "(map)")]
   [InlineData("[: 1]", 1, 4, "']'", "(map)")]
   public void BrokenMap_IsReportedOnceAndStillBuilt(string source, int line, int column, string expectedInMessage, string expected)
+  {
+    var (tree, diagnostics) = ParseWithDiagnostics(source);
+
+    var error = Assert.Single(diagnostics);
+    Assert.Equal((line, column), (error.Span.Start.Line, error.Span.Start.Column));
+    Assert.Contains(expectedInMessage, error.Message);
+    Assert.Equal(expected, tree);
+  }
+
+  // A lambda is a function without a name, used as an expression.
+  [Theory]
+  [InlineData("fn() {}", "(lambda () none (block))")]
+  [InlineData("fn(x: int): int { x * 2 }", "(lambda ((x int)) int (block (* x 2)))")]
+  [InlineData("fn(a: int, b: [string],) { a }", "(lambda ((a int) (b [string])) none (block a))")]
+  [InlineData("fn(f: fn(int): int): fn(int): int { f }", "(lambda ((f fn(int): int)) fn(int): int (block f))")]
+  [InlineData("fn(x: int): int {\n  x -> y\n  y\n}", "(lambda ((x int)) int (block (-> x y) y))")]
+  [InlineData("fn(x: int): fn(int): int { fn(y: int): int { x + y } }", "(lambda ((x int)) fn(int): int (block (lambda ((y int)) int (block (+ x y)))))")]
+  public void Lambda_ParsesParametersReturnTypeAndBody(string source, string expected)
+  {
+    Assert.Equal(expected, Parse(source));
+  }
+
+  [Theory]
+  [InlineData("[\"a\", \"b\"] >> foreach(fn(s: string) { \"> \" ++ s >> print })", "(call foreach (list \"a\" \"b\") (lambda ((s string)) none (block (call print (++ \"> \" s)))))")]
+  [InlineData("xs >> map(fn(x: int): int { x * 2 })", "(call map xs (lambda ((x int)) int (block (* x 2))))")]
+  [InlineData("fn(x: int) { x } >> apply", "(call apply (lambda ((x int)) none (block x)))")]
+  [InlineData("fn(x: int): int { x }(5)", "(call (lambda ((x int)) int (block x)) 5)")]
+  [InlineData("[fn() {}, fn() {}]", "(list (lambda () none (block)) (lambda () none (block)))")]
+  [InlineData("f(fn(x: int) {\n  x >> print\n})", "(call f (lambda ((x int)) none (block (call print x))))")]
+  public void Lambda_IsAnExpression(string source, string expected)
+  {
+    Assert.Equal(expected, Parse(source));
+  }
+
+  // fn followed by a name is a declaration; fn followed by anything else is
+  // a lambda, so a local function is a lambda bound with ->, in a block too.
+  [Theory]
+  [InlineData("fn(x: int): int { x * 2 } -> double", "(-> (lambda ((x int)) int (block (* x 2))) double)")]
+  [InlineData("fn(x: int): int {\n  x * 2\n} -> double", "(-> (lambda ((x int)) int (block (* x 2))) double)")]
+  [InlineData("{\n  fn(x: int): int { x * 2 } -> double\n  5 >> double\n}", "(block (-> (lambda ((x int)) int (block (* x 2))) double) (call double 5))")]
+  [InlineData("fn f() {\n  fn(x: int) { x } -> g\n}", "(fn f () none (block (-> (lambda ((x int)) none (block x)) g)))")]
+  [InlineData("fn add(a: int, b: int): int { a + b }\nfn(x: int) { x } -> id", "(fn add ((a int) (b int)) int (block (+ a b)))\n(-> (lambda ((x int)) none (block x)) id)")]
+  public void LambdaAtTheStartOfALine_IsAnExpressionNotADeclaration(string source, string expected)
+  {
+    Assert.Equal(expected, Parse(source));
+  }
+
+  // A declaration with its name forgotten is a valid lambda that is thrown
+  // away; reporting that is left to a later stage.
+  [Fact]
+  public void DeclarationWithoutAName_IsALambdaStatement()
+  {
+    Assert.Equal("(lambda () none (block))", Parse("fn () {}"));
+  }
+
+  // Without its (, the parameter list is skipped, but the return type and
+  // body are still parsed, so no parameter is made up.
+  [Theory]
+  [InlineData("fn", 1, 3, "'('", "(lambda () none (block))")]
+  [InlineData("fn 5", 1, 4, "'('", "(lambda () none (block))")]
+  [InlineData("fn f {\n  x\n}", 1, 6, "'('", "(fn f () none (block x))")]
+  [InlineData("fn f: int { 1 }", 1, 5, "'('", "(fn f () int (block 1))")]
+  [InlineData("fn(x: int { x }", 1, 11, "')'", "(lambda ((x int)) none (block x))")]
+  [InlineData("fn(x) { x }", 1, 5, "':'", "(lambda ((x (error))) none (block x))")]
+  [InlineData("fn(x: int): { x }", 1, 13, "expected a type", "(lambda ((x int)) (error) (block x))")]
+  [InlineData("fn(x: int)\n{ x }", 1, 11, "'{'", "(lambda ((x int)) none (block))\n(block x)")]
+  public void BrokenLambdaOrFunctionHeader_IsReportedOnceAndStillBuilt(string source, int line, int column, string expectedInMessage, string expected)
   {
     var (tree, diagnostics) = ParseWithDiagnostics(source);
 

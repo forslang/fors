@@ -217,6 +217,15 @@ public class PrinterTests
   }
 
   [Fact]
+  public void Lambda_PrintsLikeAFunctionWithoutAName()
+  {
+    var lambda = new LambdaExpression([new ParameterDeclaration("x", Type("int"), P)], Type("int"), Block(Name("x")), P);
+
+    Assert.Equal("(lambda ((x int)) int (block x))", Printer.Print(lambda));
+    Assert.Equal("(lambda () none (block))", Printer.Print(new LambdaExpression([], null, Block(), P)));
+  }
+
+  [Fact]
   public void Function_WithSeveralParameters()
   {
     var join = new FunctionDeclaration(
