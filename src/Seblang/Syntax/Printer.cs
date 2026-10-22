@@ -33,6 +33,7 @@ internal static class Printer
       AssignStatement st => Node("=>", Print(st.Value), NameOrMissing(st.Name)),
       WhileStatement st => Node("while", Print(st.Condition), Print(st.Body)),
       ContinueStatement => Node("continue"),
+      BreakStatement st => st.Value is { } value ? Node("break", Print(value)) : Node("break"),
       _ => throw new Exception($"unknown statement: {statement.GetType().Name}")
     };
   }

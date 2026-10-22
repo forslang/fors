@@ -28,6 +28,7 @@ internal class Lexer(string source, DiagnosticBag diagnostics)
     { "else", TokenKind.Else },
     { "while", TokenKind.While },
     { "continue", TokenKind.Continue },
+    { "break", TokenKind.Break },
     { "true", TokenKind.True },
     { "false", TokenKind.False },
     { "mut", TokenKind.Mut }

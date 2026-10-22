@@ -9,7 +9,7 @@ internal enum TokenKind
 
   // Keywords
   Fn, For, If, Else,
-  While, Continue,
+  While, Continue, Break,
   True, False,
   Mut,
 
