@@ -123,6 +123,33 @@ public class DisassemblerTests
     Assert.EndsWith(expected, Lines(chunk)[0]);
   }
 
+  // Strings are quoted in the listing only, so the string "5" and the number
+  // 5 look different; Value.ToString itself stays unquoted for print.
+  [Theory]
+  [InlineData("Fizz", "(\"Fizz\")")]
+  [InlineData("", "(\"\")")]
+  [InlineData("5", "(\"5\")")]
+  public void StringConstant_IsQuoted(string text, string expected)
+  {
+    var chunk = new Chunk();
+    AddConstant(chunk, Value.String(text), At(1, 1));
+
+    Assert.EndsWith(expected, Lines(chunk)[0]);
+  }
+
+  [Fact]
+  public void StringAndNumber_LookDifferent()
+  {
+    var chunk = new Chunk();
+    AddConstant(chunk, Value.String("5"), At(1, 1));
+    AddConstant(chunk, Value.Int(5), At(1, 5));
+
+    var lines = Lines(chunk);
+
+    Assert.EndsWith("(\"5\")", lines[0]);
+    Assert.EndsWith("(5)", lines[1]);
+  }
+
   [Fact]
   public void NoneConstant_ShowsNone()
   {

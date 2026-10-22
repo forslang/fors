@@ -16,7 +16,8 @@ internal static class Disassembler
       if (instruction.Op == OpCode.Constant)
       {
         var constant = chunk.Constants[instruction.Operand];
-        builder.Append($"{instruction.Operand,-4} ({constant})");
+        var text = constant.IsString ? $"\"{constant}\"" : $"{constant}";
+        builder.Append($"{instruction.Operand,-4} ({text})");
       }
       builder.Append('\n');
     }
