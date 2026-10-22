@@ -1,40 +1,42 @@
 ﻿using Seblang;
 
-var filepath = args.FirstOrDefault((arg) => !arg.StartsWith("--"));
-var tokensFlag = args.Contains("--tokens");
-var astFlag = args.Contains("--ast");
-
-if (string.IsNullOrWhiteSpace(filepath) || (tokensFlag && astFlag))
+if (!Options.TryParse(args, out var options, out var error))
 {
+  Console.Error.WriteLine($"error: {error}");
   Console.Error.WriteLine("usage: seblang <file.sl> [--tokens | --ast]");
-  return 1;
+  return 2;
 }
 
 string source;
 try
 {
-  source = File.ReadAllText(filepath);
+  source = File.ReadAllText(options.File);
 }
 catch (FileNotFoundException)
 {
   Console.ForegroundColor = ConsoleColor.Red;
-  Console.Error.WriteLine($"error: file not found: '{filepath}'");
+  Console.Error.WriteLine($"error: file not found: '{options.File}'");
   Console.ResetColor();
   return 1;
 }
 
 var result = Pipeline.Parse(source);
-if (tokensFlag)
+switch (options.Kind)
 {
-  Dump.Tokens(result.Tokens);
+  case DumpKind.Ast:
+    Dump.Ast(result.Program);
+    break;
+  case DumpKind.Tokens:
+    Dump.Tokens(result.Tokens);
+    break;
+  case DumpKind.None:
+  default:
+    break;
 }
-if (astFlag)
-{
-  Dump.Ast(result.Program);
-}
+
 if (result.Diagnostics.Any())
 {
-  DiagnosticsReporter.Report(result.Diagnostics, filepath);
+  DiagnosticsReporter.Report(result.Diagnostics, options.File);
   return 1;
 }
 
