@@ -476,6 +476,8 @@ public class ParserTests
   [InlineData("f({ 1)", 1, 6, "(call f (block 1))")]
   [InlineData("(1 + { 2)", 1, 9, "(paren (+ 1 (block 2)))")]
   [InlineData("f({\n  1\n)", 3, 1, "(call f (block 1))")]
+  [InlineData("[{ 1 ]", 1, 6, "(list (block 1))")]
+  [InlineData("[1, { 2 ]", 1, 9, "(list 1 (block 2))")]
   public void UnclosedBlockInsideBrackets_IsReportedOnceAtTheClosingBracket(string source, int line, int column, string expected)
   {
     var (tree, diagnostics) = ParseWithDiagnostics(source);
@@ -968,6 +970,75 @@ public class ParserTests
   [InlineData("1 + break", 1, 5, "expected an expression", "(+ 1 (error))")]
   [InlineData("break break", 1, 7, "expected an expression", "(break (error))")]
   public void BrokenBreak_IsReportedOnce(string source, int line, int column, string expectedInMessage, string expected)
+  {
+    var (tree, diagnostics) = ParseWithDiagnostics(source);
+
+    var error = Assert.Single(diagnostics);
+    Assert.Equal((line, column), (error.Span.Start.Line, error.Span.Start.Column));
+    Assert.Contains(expectedInMessage, error.Message);
+    Assert.Equal(expected, tree);
+  }
+
+  // Every bracket that opens must be counted as closed again, or a stray )
+  // in a later block is taken to close a bracket that is long gone.
+  [Theory]
+  [InlineData("[1]\n{\n  a )\n  c\n}", "(list 1)\n(block a c)")]
+  [InlineData("(1)\n{\n  a )\n  c\n}", "(paren 1)\n(block a c)")]
+  [InlineData("f(1)\n{\n  a )\n  c\n}", "(call f 1)\n(block a c)")]
+  public void StrayParenthesisInABlockAfterBrackets_DoesNotEndTheBlock(string source, string expected)
+  {
+    var (tree, diagnostics) = ParseWithDiagnostics(source);
+
+    Assert.Contains("end of line", Assert.Single(diagnostics).Message);
+    Assert.Equal(expected, tree);
+  }
+
+  [Theory]
+  [InlineData("[]", "(list)")]
+  [InlineData("[1]", "(list 1)")]
+  [InlineData("[1, 2, 3]", "(list 1 2 3)")]
+  [InlineData("[1, 2,]", "(list 1 2)")]
+  [InlineData("[\"a\", x, f(1)]", "(list \"a\" x (call f 1))")]
+  [InlineData("[1 + 2, -x, a >> f]", "(list (+ 1 2) (- x) (call f a))")]
+  [InlineData("[[1, 2], [3], []]", "(list (list 1 2) (list 3) (list))")]
+  [InlineData("[if a { 1 } else { 2 }, { 3 }]", "(list (if a (block 1) (block 2)) (block 3))")]
+  public void ListLiteral_ParsesItsElements(string source, string expected)
+  {
+    Assert.Equal(expected, Parse(source));
+  }
+
+  [Theory]
+  [InlineData("[1, 2] ++ [3]", "(++ (list 1 2) (list 3))")]
+  [InlineData("[1, 2] >> sum", "(call sum (list 1 2))")]
+  [InlineData("xs >> f([1])", "(call f xs (list 1))")]
+  [InlineData("[] -> mut words", "(-> (list) mut words)")]
+  [InlineData("words ++ [\"hi\"] => words", "(=> (++ words (list \"hi\")) words)")]
+  [InlineData("[1, 2] >> for x { x }", "(for x (list 1 2) (block x))")]
+  public void ListLiteral_IsAnExpression(string source, string expected)
+  {
+    Assert.Equal(expected, Parse(source));
+  }
+
+  // Inside [ newlines don't count, so a list can span lines; the commas are
+  // still needed.
+  [Theory]
+  [InlineData("[\n  1,\n  2\n]", "(list 1 2)")]
+  [InlineData("[\n  1,\n  2,\n]", "(list 1 2)")]
+  [InlineData("[1,\n 2] >> sum", "(call sum (list 1 2))")]
+  [InlineData("[\n  [1, 2],\n  [3]\n]", "(list (list 1 2) (list 3))")]
+  public void MultiLineList_Parses(string source, string expected)
+  {
+    Assert.Equal(expected, Parse(source));
+  }
+
+  [Theory]
+  [InlineData("[1 2]", 1, 4, "']'", "(list 1)")]
+  [InlineData("[\n  1\n  2\n]", 3, 3, "']'", "(list 1)")]
+  [InlineData("[1, 2", 1, 6, "']'", "(list 1 2)")]
+  [InlineData("[,]", 1, 2, "expected an expression", "(list (error))")]
+  [InlineData("[1, , 2]", 1, 5, "expected an expression", "(list 1 (error) 2)")]
+  [InlineData("f([1, 2)", 1, 8, "']'", "(call f (list 1 2))")]
+  public void BrokenList_IsReportedOnceAndStillBuilt(string source, int line, int column, string expectedInMessage, string expected)
   {
     var (tree, diagnostics) = ParseWithDiagnostics(source);
 

@@ -58,6 +58,9 @@ public class ParserSpanTests
   [InlineData("if a {\n  1\n}\nelse {\n  2\n}")]
   [InlineData("1..=3 >> for i { i }")]
   [InlineData("xs\n  >> for x {\n    x\n  }")]
+  [InlineData("[]")]
+  [InlineData("[1, 2,]")]
+  [InlineData("[\n  1,\n  2\n]")]
   public void Node_CoversItsWholeSource(string source)
   {
     Assert.Equal(source, Covered(source, Parse(source).Span));
@@ -433,5 +436,22 @@ public class ParserSpanTests
     var breakStatement = Assert.IsType<BreakStatement>(ParseStatement(source));
 
     Assert.Equal("a + 1", Covered(source, breakStatement.Value!.Span));
+  }
+
+  [Fact]
+  public void ListElements_KeepTheirOwnSpans()
+  {
+    var source = "[1 + 2, [x], f(y)]";
+    var list = Assert.IsType<ListLiteralExpression>(Parse(source));
+
+    Assert.Equal(["1 + 2", "[x]", "f(y)"], list.Elements.Select(e => Covered(source, e.Span)));
+  }
+
+  [Theory]
+  [InlineData("[1, 2")]
+  [InlineData("[1, 2 3")]
+  public void UnclosedList_EndsAfterTheLastRealToken(string source)
+  {
+    Assert.Equal("[1, 2", Covered(source, Parse(source).Span));
   }
 }
