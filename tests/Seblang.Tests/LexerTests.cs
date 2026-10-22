@@ -136,6 +136,7 @@ public class LexerTests
   [InlineData("else", nameof(TokenKind.Else))]
   [InlineData("while", nameof(TokenKind.While))]
   [InlineData("continue", nameof(TokenKind.Continue))]
+  [InlineData("break", nameof(TokenKind.Break))]
   [InlineData("true", nameof(TokenKind.True))]
   [InlineData("false", nameof(TokenKind.False))]
   [InlineData("mut", nameof(TokenKind.Mut))]

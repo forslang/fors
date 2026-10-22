@@ -162,6 +162,8 @@ public class PrinterTests
     Assert.Equal("(-> 0 mut count)", Printer.Print(new BindStatement(Int(0), "count", true, P)));
     Assert.Equal("(=> 1 count)", Printer.Print(new AssignStatement(Int(1), "count", P)));
     Assert.Equal("(while c (block (continue)))", Printer.Print(new WhileStatement(Name("c"), Block(new ContinueStatement(P)), P)));
+    Assert.Equal("(break)", Printer.Print(new BreakStatement(null, P)));
+    Assert.Equal("(break x)", Printer.Print(new BreakStatement(Name("x"), P)));
     Assert.Equal("(call f)", Printer.Print(Stmt(Call("f"))));
   }
 

@@ -417,4 +417,21 @@ public class ParserSpanTests
 
     Assert.Equal("continue", Covered(source, Assert.IsType<ContinueStatement>(ParseStatement(source)).Span));
   }
+
+  [Theory]
+  [InlineData("  break  # stop", "break")]
+  [InlineData("  break x * 2  # stop", "break x * 2")]
+  public void Break_CoversItsKeywordAndValue(string source, string expected)
+  {
+    Assert.Equal(expected, Covered(source, Assert.IsType<BreakStatement>(ParseStatement(source)).Span));
+  }
+
+  [Fact]
+  public void BreakValue_KeepsItsOwnSpan()
+  {
+    var source = "break a + 1";
+    var breakStatement = Assert.IsType<BreakStatement>(ParseStatement(source));
+
+    Assert.Equal("a + 1", Covered(source, breakStatement.Value!.Span));
+  }
 }

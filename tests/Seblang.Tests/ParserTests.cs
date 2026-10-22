@@ -927,4 +927,53 @@ public class ParserTests
     Assert.Contains(expectedInMessage, error.Message);
     Assert.Equal(expected, tree);
   }
+
+  // Plain break stops before the current item; break x adds x as the last
+  // item and then stops.
+  [Theory]
+  [InlineData("xs >> for x { break }", "(for x xs (block (break)))")]
+  [InlineData("break x", "(break x)")]
+  [InlineData("break x * 2", "(break (* x 2))")]
+  [InlineData("break f(x) >> g", "(break (call g (call f x)))")]
+  [InlineData("xs >> for x {\n  if x > 10 { break x }\n  continue\n}", "(for x xs (block (if (> x 10) (block (break x))) (continue)))")]
+  [InlineData("while a { break }", "(while a (block (break)))")]
+  [InlineData("f({ break })", "(call f (block (break)))")]
+  public void Break_IsAStatementWithAnOptionalValue(string source, string expected)
+  {
+    Assert.Equal(expected, Parse(source));
+  }
+
+  // A newline ends the break, so the next line is never taken as its value.
+  [Fact]
+  public void BreakAtTheEndOfALine_HasNoValue()
+  {
+    Assert.Equal("(break)\nx", Parse("break\nx"));
+  }
+
+  // break x inside a while, or outside a loop, is checked by a later stage.
+  [Theory]
+  [InlineData("break")]
+  [InlineData("while a { break x }")]
+  public void BreakOutsideAFor_IsNotAParseError(string source)
+  {
+    Assert.Empty(ParseWithDiagnostics(source).Diagnostics);
+  }
+
+  // The arrows end a break like a newline does, so a bind after it is a
+  // leftover token, as after continue, rather than a missing value.
+  [Theory]
+  [InlineData("break -> x", 1, 7, "end of line", "(break)")]
+  [InlineData("break => x", 1, 7, "end of line", "(break)")]
+  [InlineData("break x -> y", 1, 9, "end of line", "(break x)")]
+  [InlineData("1 + break", 1, 5, "expected an expression", "(+ 1 (error))")]
+  [InlineData("break break", 1, 7, "expected an expression", "(break (error))")]
+  public void BrokenBreak_IsReportedOnce(string source, int line, int column, string expectedInMessage, string expected)
+  {
+    var (tree, diagnostics) = ParseWithDiagnostics(source);
+
+    var error = Assert.Single(diagnostics);
+    Assert.Equal((line, column), (error.Span.Start.Line, error.Span.Start.Column));
+    Assert.Contains(expectedInMessage, error.Message);
+    Assert.Equal(expected, tree);
+  }
 }
