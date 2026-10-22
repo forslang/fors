@@ -2,22 +2,12 @@
 
 if (!Options.TryParse(args, out var options, out var error))
 {
-  Console.Error.WriteLine($"error: {error}");
-  Console.Error.WriteLine("usage: seblang <file.sl> [--tokens | --ast]");
-  return 2;
+  return UsageError(error);
 }
 
-string source;
-try
+if (!Source.TryRead(options.File, out var source, out error))
 {
-  source = File.ReadAllText(options.File);
-}
-catch (FileNotFoundException)
-{
-  Console.ForegroundColor = ConsoleColor.Red;
-  Console.Error.WriteLine($"error: file not found: '{options.File}'");
-  Console.ResetColor();
-  return 1;
+  return Fail(error);
 }
 
 var result = Pipeline.Parse(source);
@@ -41,3 +31,23 @@ if (result.Diagnostics.Any())
 }
 
 return 0;
+
+static int UsageError(string message)
+{
+  WriteError(message);
+  Console.Error.WriteLine("usage: seblang <file.sl> [--tokens | --ast]");
+  return 2;
+}
+
+static int Fail(string message)
+{
+  WriteError(message);
+  return 1;
+}
+
+static void WriteError(string message)
+{
+  Console.ForegroundColor = ConsoleColor.Red;
+  Console.Error.WriteLine($"error: {message}");
+  Console.ResetColor();
+}
