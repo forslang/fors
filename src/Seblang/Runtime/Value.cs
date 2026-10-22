@@ -1,0 +1,93 @@
+using System.Diagnostics;
+using System.Diagnostics.CodeAnalysis;
+using System.Globalization;
+
+namespace Seblang.Runtime;
+
+internal readonly struct Value : IEquatable<Value>
+{
+  private readonly ValueKind _kind;
+
+  private readonly int _number;
+
+  private readonly object? _ref;
+
+  private Value(ValueKind kind, int number, object? reference)
+  {
+    _kind = kind;
+    _number = number;
+    _ref = reference;
+  }
+
+  public static readonly Value None = new(ValueKind.None, 0, null);
+
+  public ValueKind Kind => _kind;
+
+  public bool IsInt => _kind is ValueKind.Int;
+
+  public bool IsString => _kind is ValueKind.String;
+
+  public bool IsBool => _kind is ValueKind.Bool;
+
+  public bool IsNone => _kind is ValueKind.None;
+
+  public int AsInt => IsInt ? _number : throw new RuntimeError($"expected int, found {_kind.Name()}");
+
+  public string AsString => IsString ? (string)_ref! : throw new RuntimeError($"expected string, found {_kind.Name()}");
+
+  public bool AsBool => IsBool ? _number != 0 : throw new RuntimeError($"expected bool, found {_kind.Name()}");
+
+  public static Value Int(int number) => new(ValueKind.Int, number, null);
+
+  public static Value String(string text) => new(ValueKind.String, 0, text);
+
+  public static Value Bool(bool value) => new(ValueKind.Bool, value ? 1 : 0, null);
+
+  public bool Equals(Value other)
+  {
+    if (_kind != other._kind)
+    {
+      return false;
+    }
+
+    return _kind switch
+    {
+      ValueKind.Int or ValueKind.Bool => _number == other._number,
+      ValueKind.String => _ref!.Equals(other._ref),
+      ValueKind.None => true,
+      _ => throw new UnreachableException($"unhandled value kind: '{_kind.Name()}'")
+    };
+  }
+
+  public static bool operator ==(Value a, Value b)
+  {
+    return a.Equals(b);
+  }
+
+  public static bool operator !=(Value a, Value b)
+  {
+    return !a.Equals(b);
+  }
+
+  public override bool Equals([NotNullWhen(true)] object? obj)
+  {
+    return obj is Value v && Equals(v);
+  }
+
+  public override int GetHashCode()
+  {
+    return HashCode.Combine(_kind, _number, _ref);
+  }
+
+  public override string ToString()
+  {
+    return _kind switch
+    {
+      ValueKind.Int => _number.ToString(CultureInfo.InvariantCulture),
+      ValueKind.String => (string)_ref!,
+      ValueKind.Bool => _number != 0 ? "true" : "false",
+      ValueKind.None => "none",
+      _ => throw new UnreachableException($"unhandled value kind: '{_kind.Name()}'")
+    };
+  }
+}
