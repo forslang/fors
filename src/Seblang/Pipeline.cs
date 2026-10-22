@@ -1,4 +1,5 @@
-﻿using Seblang.Compiling;
+﻿using Seblang.Bytecode;
+using Seblang.Compiling;
 using Seblang.Lexing;
 using Seblang.Parsing;
 using Seblang.Runtime;
@@ -33,5 +34,25 @@ public static class Pipeline
     var vm = new VirtualMachine(chunk, output);
     var diagnostic = vm.Run();
     return diagnostic is not null ? [diagnostic] : [];
+  }
+
+  public static CompileResult Compile(string source)
+  {
+    var diagnostics = TryCompile(source, out var chunk);
+    var text = chunk is null ? "" : Disassembler.Disassemble(chunk);
+    return new CompileResult(text, diagnostics);
+  }
+
+  private static IReadOnlyList<Diagnostic> TryCompile(string source, out Chunk? chunk)
+  {
+    chunk = null;
+    var parsed = Parse(source);
+    if (parsed.Diagnostics.Any()) return parsed.Diagnostics;
+    var diagnostics = new DiagnosticBag();
+    var compiler = new Compiler(parsed.Program, diagnostics);
+    var compiled = compiler.Compile();
+    if (diagnostics.Any()) return [.. diagnostics.OrderBy(d => d.Span.Start.Index)];
+    chunk = compiled;
+    return [];
   }
 }

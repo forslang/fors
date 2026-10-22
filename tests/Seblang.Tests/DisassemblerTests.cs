@@ -150,6 +150,17 @@ public class DisassemblerTests
     Assert.EndsWith("(5)", lines[1]);
   }
 
+  [Theory]
+  [InlineData(nameof(OpCode.SetGlobal))]
+  [InlineData(nameof(OpCode.GetGlobal))]
+  public void Global_ShowsItsSlot(string op)
+  {
+    var chunk = new Chunk();
+    chunk.Add(Enum.Parse<OpCode>(op), At(2, 1), 7);
+
+    Assert.Equal([$"0000  2:1     {op,-16}7"], Lines(chunk));
+  }
+
   [Fact]
   public void NoneConstant_ShowsNone()
   {

@@ -13,11 +13,18 @@ internal static class Disassembler
       var span = chunk.Spans[i];
       var linecol = $"{span.Start.Line}:{span.Start.Column}";
       builder.Append($"{i,-6:D4}{linecol,-8}{instruction.Op,-16}");
-      if (instruction.Op == OpCode.Constant)
+      switch (instruction.Op)
       {
-        var constant = chunk.Constants[instruction.Operand];
-        var text = constant.IsString ? $"\"{constant}\"" : $"{constant}";
-        builder.Append($"{instruction.Operand,-4} ({text})");
+        case OpCode.Constant:
+        {
+          var constant = chunk.Constants[instruction.Operand];
+          var text = constant.IsString ? $"\"{constant}\"" : $"{constant}";
+          builder.Append($"{instruction.Operand,-4} ({text})");
+          break;
+        }
+        case OpCode.SetGlobal or OpCode.GetGlobal:
+          builder.Append($"{instruction.Operand}");
+          break;
       }
       builder.Append('\n');
     }

@@ -7,6 +7,7 @@ public enum DumpKind
   None,
   Tokens,
   Ast,
+  Bytecode,
 }
 
 public record Options(string File, DumpKind Kind)
@@ -24,6 +25,7 @@ public record Options(string File, DumpKind Kind)
         {
           "tokens" => DumpKind.Tokens,
           "ast" => DumpKind.Ast,
+          "bytecode" => DumpKind.Bytecode,
           _ => null
         };
 
@@ -37,7 +39,7 @@ public record Options(string File, DumpKind Kind)
         if (dump != DumpKind.None)
         {
           options = null;
-          error = "use only one of --tokens and --ast";
+          error = "use only one of --tokens, --ast and --bytecode";
           return false;
         }
 

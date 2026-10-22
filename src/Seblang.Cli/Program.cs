@@ -23,6 +23,19 @@ if (options.Kind == DumpKind.None)
   return 0;
 }
 
+if (options.Kind == DumpKind.Bytecode)
+{
+  var compiled = Pipeline.Compile(source);
+  Dump.Bytecode(compiled.Disassembly);
+  if (compiled.Diagnostics.Any())
+  {
+    DiagnosticsReporter.Report(compiled.Diagnostics, options.File);
+    return 1;
+  }
+
+  return 0;
+}
+
 var result = Pipeline.Parse(source);
 switch (options.Kind)
 {

@@ -26,6 +26,7 @@ public class OptionsTests
   [Theory]
   [InlineData("--tokens", DumpKind.Tokens)]
   [InlineData("--ast", DumpKind.Ast)]
+  [InlineData("--bytecode", DumpKind.Bytecode)]
   public void DumpFlag_WorksBeforeOrAfterTheFile(string flag, DumpKind kind)
   {
     Assert.Equal(new Options("a.sl", kind), Parse("a.sl", flag));
@@ -47,6 +48,7 @@ public class OptionsTests
   [Theory]
   [InlineData("--ast")]
   [InlineData("--tokens")]
+  [InlineData("--bytecode")]
   public void OnlyAFlag_IsAnError(string flag)
   {
     Assert.Equal("no file given", Error(flag));
@@ -73,9 +75,11 @@ public class OptionsTests
   [InlineData("--ast", "--tokens")]
   [InlineData("--tokens", "--ast")]
   [InlineData("--ast", "--ast")]
+  [InlineData("--bytecode", "--ast")]
+  [InlineData("--tokens", "--bytecode")]
   public void TwoDumps_AreAnError(string first, string second)
   {
-    Assert.Equal("use only one of --tokens and --ast", Error("a.sl", first, second));
+    Assert.Equal("use only one of --tokens, --ast and --bytecode", Error("a.sl", first, second));
   }
 
   [Fact]

@@ -18,4 +18,9 @@ public static class Dump
   {
     Console.Out.WriteLine(Printer.Print(program));
   }
+
+  public static void Bytecode(string disassembly)
+  {
+    Console.Out.Write(disassembly);
+  }
 }
