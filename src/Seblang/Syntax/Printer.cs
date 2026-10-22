@@ -1,3 +1,5 @@
+using System.Text;
+
 namespace Seblang.Syntax;
 
 internal static class Printer
@@ -46,9 +48,16 @@ internal static class Printer
       NamedType tn => tn.Name,
       ListType tn => $"[{Print(tn.Element)}]",
       MapType tn => $"[{Print(tn.Key)}: {Print(tn.Value)}]",
-      ErrorType tn => "(error)",
+      FunctionType tn => Print(tn),
+      ErrorType => "(error)",
       _ => throw new Exception($"unknown type node: {typeNode.GetType().Name}")
     };
+  }
+
+  public static string Print(FunctionType fn)
+  {
+    var ret = fn.ReturnType is { } r ? $": {Print(r)}" : "";
+    return $"fn({string.Join(", ", fn.Parameters.Select(Print))}){ret}";
   }
 
   public static string Print(ParameterDeclaration parameterDeclaration)

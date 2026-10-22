@@ -327,6 +327,21 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
       var listClose = Expect(TokenKind.RightBracket, "expected ']'");
       return new ListType(first, Span.Join(t.Span, listClose.Span));
     }
+    if (Check(TokenKind.Fn))
+    {
+      var fnToken = Advance();
+      _ = Expect(TokenKind.LeftParen, "expected '(' after 'fn'");
+      _openBrackets++;
+      var parameters = ParseCommaList(TokenKind.RightParen, ParseType);
+      var fnClose = Expect(TokenKind.RightParen, "expected ')'");
+      _openBrackets--;
+      TypeNode? returnType = null;
+      if (Match(TokenKind.Colon))
+      {
+        returnType = ParseType();
+      }
+      return new FunctionType(parameters, returnType, Span.Join(fnToken.Span, returnType?.Span ?? fnClose.Span));
+    }
 
     ReportError("expected a type", t.Span);
     return new ErrorType(Span.Empty(t.Span.Start));
