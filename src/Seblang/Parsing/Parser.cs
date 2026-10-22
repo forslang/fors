@@ -97,7 +97,7 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
 
   private Expression ParseIfRest(Position start)
   {
-    var condition = ParseExpression();
+    var condition = ParseCondition("if");
     var thenBlock = ParseBlock();
     Expression? elseExp = null;
     if (Match(TokenKind.Else))
@@ -310,6 +310,10 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
 
   private Statement ParseStatement()
   {
+    if (Check(TokenKind.While))
+    {
+      return ParseWhile();
+    }
     var exp = ParseExpression();
     if (Match(TokenKind.Arrow))
     {
@@ -324,6 +328,25 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
     }
 
     return new ExpressionStatement(exp, exp.Span);
+  }
+
+  private Statement ParseWhile()
+  {
+    var t = Expect(TokenKind.While, "expected 'while'");
+    var cond = ParseCondition("while");
+    var body = ParseBlock();
+    return new WhileStatement(cond, body, Span.Join(t.Span, body.Span));
+  }
+
+  private Expression ParseCondition(string keyword)
+  {
+    if (Check(TokenKind.LeftBrace))
+    {
+      ReportError($"expected a condition after '{keyword}'", Peek().Span);
+      return new ErrorExpression(Span.Empty(Peek().Span.Start));
+    }
+
+    return ParseExpression();
   }
 
   private IReadOnlyList<Statement> ParseStatements(TokenKind stop, List<FunctionDeclaration>? functions = null)
