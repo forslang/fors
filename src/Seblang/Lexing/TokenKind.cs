@@ -1,6 +1,6 @@
 namespace Seblang.Lexing;
 
-internal enum TokenKind
+public enum TokenKind
 {
   // Values
   Identifier,

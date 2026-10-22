@@ -1,3 +1,3 @@
 namespace Seblang;
 
-internal record Diagnostic(string Message, Span Span);
+public record Diagnostic(string Message, Span Span);

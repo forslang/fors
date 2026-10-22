@@ -1,6 +1,6 @@
 namespace Seblang.Syntax;
 
-internal enum BinaryOperator
+public enum BinaryOperator
 {
   Add,
   Subtract,
@@ -18,7 +18,7 @@ internal enum BinaryOperator
   Or,
 }
 
-internal static class BinaryOperatorExtensions
+public static class BinaryOperatorExtensions
 {
   extension(BinaryOperator op)
   {
@@ -43,13 +43,13 @@ internal static class BinaryOperatorExtensions
   }
 }
 
-internal enum UnaryOperator
+public enum UnaryOperator
 {
   Negate,
   Not,
 }
 
-internal static class UnaryOperatorExtensions
+public static class UnaryOperatorExtensions
 {
   extension(UnaryOperator op)
   {

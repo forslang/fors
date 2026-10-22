@@ -2,7 +2,7 @@ using System.Text;
 
 namespace Seblang.Syntax;
 
-internal static class Printer
+public static class Printer
 {
   public static string Print(Expression expression)
   {
