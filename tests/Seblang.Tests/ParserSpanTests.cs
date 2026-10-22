@@ -364,4 +364,49 @@ public class ParserSpanTests
   {
     Assert.Equal("f(1", Covered(source, Parse(source).Span));
   }
+
+  [Theory]
+  [InlineData("while a { 1 }")]
+  [InlineData("while a < b {\n  x + 1 => x\n}")]
+  public void While_CoversFromWhileToTheEndOfItsBody(string source)
+  {
+    Assert.Equal(source, Covered(source, ParseStatement(source).Span));
+  }
+
+  [Fact]
+  public void While_PartsKeepTheirOwnSpans()
+  {
+    var source = "while a < b { 1 }";
+    var whileStatement = Assert.IsType<WhileStatement>(ParseStatement(source));
+
+    Assert.Equal("a < b", Covered(source, whileStatement.Condition.Span));
+    Assert.Equal("{ 1 }", Covered(source, whileStatement.Body.Span));
+  }
+
+  // The made-up condition covers no text, so it doesn't overlap the body.
+  [Fact]
+  public void IfWithoutACondition_ErrorNodeIsEmptyInFrontOfTheBrace()
+  {
+    var ifExpression = Assert.IsType<IfExpression>(Parse("if { 1 }"));
+
+    Assert.IsType<ErrorExpression>(ifExpression.Condition);
+    Assert.Equal(Span.Empty(new Position(3, 1, 4)), ifExpression.Condition.Span);
+  }
+
+  [Fact]
+  public void WhileWithoutACondition_ErrorNodeIsEmptyInFrontOfTheBrace()
+  {
+    var whileStatement = Assert.IsType<WhileStatement>(ParseStatement("while { 1 }"));
+
+    Assert.IsType<ErrorExpression>(whileStatement.Condition);
+    Assert.Equal(Span.Empty(new Position(6, 1, 7)), whileStatement.Condition.Span);
+  }
+
+  [Fact]
+  public void WhileWithoutItsBrace_EndsAfterTheCondition()
+  {
+    var source = "while a";
+
+    Assert.Equal(source, Covered(source, ParseStatement(source).Span));
+  }
 }

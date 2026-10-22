@@ -554,7 +554,7 @@ public class ParserTests
   [InlineData("if a { 1 } else b { 2 } else c { 3 } else { 4 }", "(if a (block 1) (if b (block 2) (if c (block 3) (block 4))))")]
   [InlineData("if a < b && c { x }", "(if (&& (< a b) c) (block x))")]
   [InlineData("if x >> isEmpty { 1 }", "(if (call isEmpty x) (block 1))")]
-  [InlineData("if { a } { b }", "(if (block a) (block b))")]
+  [InlineData("if ({ a }) { b }", "(if (paren (block a)) (block b))")]
   public void If_ParsesConditionAndBranches(string source, string expected)
   {
     Assert.Equal(expected, Parse(source));
@@ -633,15 +633,38 @@ public class ParserTests
     Assert.Equal(expected, tree);
   }
 
-  // A block is an expression, so with the condition missing the then-block
-  // is taken as the condition and the real then-block is missing instead.
-  [Fact]
-  public void IfWithoutACondition_TakesTheBlockAsTheCondition()
+  // A condition can't start with {, so the { is the body and the condition
+  // is missing. A bare block as a condition needs parentheses.
+  [Theory]
+  [InlineData("if { 1 }", 1, 4, "'if'", "(if (error) (block 1))")]
+  [InlineData("while { 1 }", 1, 7, "'while'", "(while (error) (block 1))")]
+  public void MissingCondition_IsReportedAtTheBraceAndTheBodyKept(string source, int line, int column, string expectedInMessage, string expected)
   {
-    var (tree, diagnostics) = ParseWithDiagnostics("if { 1 }");
+    var (tree, diagnostics) = ParseWithDiagnostics(source);
 
-    Assert.Contains("'{'", Assert.Single(diagnostics).Message);
-    Assert.Equal("(if (block 1) (block))", tree);
+    var error = Assert.Single(diagnostics);
+    Assert.Equal((line, column), (error.Span.Start.Line, error.Span.Start.Column));
+    Assert.Contains(expectedInMessage, error.Message);
+    Assert.Equal(expected, tree);
+  }
+
+  [Fact]
+  public void MissingCondition_ErrorUnderlinesTheBrace()
+  {
+    var error = ParseError("if { 1 }");
+
+    Assert.Equal((3, 4), (error.Span.Start.Index, error.Span.End.Index));
+  }
+
+  // The else-if error is already reported, so the missing condition after
+  // it is silent.
+  [Fact]
+  public void ElseIfWithoutACondition_ReportsOnlyTheElseIf()
+  {
+    var (tree, diagnostics) = ParseWithDiagnostics("if a { 1 } else if { 2 }");
+
+    Assert.Contains("else if", Assert.Single(diagnostics).Message);
+    Assert.Equal("(if a (block 1) (if (error) (block 2)))", tree);
   }
 
   // for only exists after a pipe: the piped value is the collection, the
@@ -803,5 +826,70 @@ public class ParserTests
 
     Assert.Single(diagnostics);
     Assert.Equal("(block a c)\nd", tree);
+  }
+
+  [Theory]
+  [InlineData("while a { 1 }", "(while a (block 1))")]
+  [InlineData("while a {}", "(while a (block))")]
+  [InlineData("while x < 10 { x + 1 => x }", "(while (< x 10) (block (=> (+ x 1) x)))")]
+  [InlineData("while !done && x >> ok { step() }", "(while (&& (! done) (call ok x)) (block (call step)))")]
+  [InlineData("while a {\n  1\n  2\n}", "(while a (block 1 2))")]
+  [InlineData("while a { while b { 1 } }", "(while a (block (while b (block 1))))")]
+  [InlineData("0 -> mut x\nwhile x < 3 { x + 1 => x }\nx", "(-> 0 mut x)\n(while (< x 3) (block (=> (+ x 1) x)))\nx")]
+  public void While_ParsesConditionAndBody(string source, string expected)
+  {
+    Assert.Equal(expected, Parse(source));
+  }
+
+  [Theory]
+  [InlineData("{\n  while a { b }\n  c\n}", "(block (while a (block b)) c)")]
+  [InlineData("fn f() {\n  while a { b }\n}", "(fn f () none (block (while a (block b))))")]
+  [InlineData("1..=3 >> for i {\n  while a { b }\n}", "(for i (..= 1 3) (block (while a (block b))))")]
+  public void While_CanBeUsedInsideBlocks(string source, string expected)
+  {
+    Assert.Equal(expected, Parse(source));
+  }
+
+  // while is a statement: it has no value to bind or to use in an
+  // expression.
+  [Theory]
+  [InlineData("while a {} -> x", 1, 12, "end of line", "(while a (block))")]
+  [InlineData("while a {} >> f", 1, 12, "end of line", "(while a (block))")]
+  [InlineData("1 + while a {}", 1, 5, "expected an expression", "(+ 1 (error))")]
+  public void While_HasNoValue(string source, int line, int column, string expectedInMessage, string expected)
+  {
+    var (tree, diagnostics) = ParseWithDiagnostics(source);
+
+    var error = Assert.Single(diagnostics);
+    Assert.Equal((line, column), (error.Span.Start.Line, error.Span.Start.Column));
+    Assert.Contains(expectedInMessage, error.Message);
+    Assert.Equal(expected, tree);
+  }
+
+  // Without its {, the while gets an empty body, and the next line is not
+  // swallowed into it.
+  [Theory]
+  [InlineData("while a\n  1\n", "(while a (block))\n1")]
+  [InlineData("while a\n{\n  1\n}", "(while a (block))\n(block 1)")]
+  public void WhileWithoutItsBrace_IsReportedOnceAndTheNextLineKept(string source, string expected)
+  {
+    var (tree, diagnostics) = ParseWithDiagnostics(source);
+
+    var error = Assert.Single(diagnostics);
+    Assert.Equal((1, 8), (error.Span.Start.Line, error.Span.Start.Column));
+    Assert.Contains("'{'", error.Message);
+    Assert.Equal(expected, tree);
+  }
+
+  [Theory]
+  [InlineData("while", "(while (error) (block))")]
+  [InlineData("while a { 1", "(while a (block 1))")]
+  [InlineData("while a {\n  f(,)\n  y\n}", "(while a (block (call f (error)) y))")]
+  public void BrokenWhile_IsReportedOnceAndStillBuilt(string source, string expected)
+  {
+    var (tree, diagnostics) = ParseWithDiagnostics(source);
+
+    Assert.Single(diagnostics);
+    Assert.Equal(expected, tree);
   }
 }
