@@ -1,5 +1,7 @@
-﻿using Seblang.Lexing;
+﻿using Seblang.Compiling;
+using Seblang.Lexing;
 using Seblang.Parsing;
+using Seblang.Runtime;
 
 namespace Seblang;
 
@@ -18,5 +20,18 @@ public static class Pipeline
       [
         .. diagnostics.OrderBy(d => d.Span.Start.Index)
       ]);
+  }
+
+  public static IReadOnlyList<Diagnostic> Run(string source, TextWriter output)
+  {
+    var parsed = Parse(source);
+    if (parsed.Diagnostics.Any()) return parsed.Diagnostics;
+    var diagnostics = new DiagnosticBag();
+    var compiler = new Compiler(parsed.Program, diagnostics);
+    var chunk = compiler.Compile();
+    if (diagnostics.Any()) return [.. diagnostics.OrderBy(d => d.Span.Start.Index)];
+    var vm = new VirtualMachine(chunk, output);
+    var diagnostic = vm.Run();
+    return diagnostic is not null ? [diagnostic] : [];
   }
 }

@@ -1,0 +1,144 @@
+﻿using System.Diagnostics;
+using Seblang.Bytecode;
+
+namespace Seblang.Runtime;
+
+internal class VirtualMachine(Chunk chunk, TextWriter writer)
+{
+  private readonly Chunk _chunk = chunk;
+
+  private readonly TextWriter _writer = writer;
+
+  private readonly Value[] _stack = new Value[256];
+
+  private int _top;
+
+  private int _ip;
+
+  public Diagnostic? Run()
+  {
+    try
+    {
+      for (_ip = 0; _ip < _chunk.Instructions.Count; _ip++)
+      {
+        var instruction = _chunk.Instructions[_ip];
+        switch (instruction.Op)
+        {
+          case OpCode.Constant:
+            Push(_chunk.Constants[instruction.Operand]);
+            break;
+          case OpCode.Add:
+          case OpCode.Subtract:
+          case OpCode.Multiply:
+          {
+            var b = Pop().AsInt;
+            var a = Pop().AsInt;
+            Push(Value.Int(instruction.Op switch
+            {
+              OpCode.Add => checked(a + b),
+              OpCode.Subtract => checked(a - b),
+              _ => checked(a * b),
+            }));
+            break;
+          }
+          case OpCode.Divide:
+          case OpCode.Remainder:
+          {
+            var b = Pop().AsInt;
+            var a = Pop().AsInt;
+            Push(Value.Int(instruction.Op switch
+            {
+              OpCode.Divide => a / b,
+              OpCode.Remainder => a % b,
+              _ => throw new UnreachableException("unhandled opcode"),
+            }));
+            break;
+          }
+          case OpCode.Concat:
+          {
+            var b = Pop().AsString;
+            var a = Pop().AsString;
+            Push(Value.String(a + b));
+            break;
+          }
+          case OpCode.Equal:
+          case OpCode.NotEqual:
+          {
+            var b = Pop();
+            var a = Pop();
+            Push(Value.Bool(instruction.Op == OpCode.Equal ? a == b : a != b));
+            break;
+          }
+          case OpCode.Less:
+          case OpCode.LessEqual:
+          case OpCode.Greater:
+          case OpCode.GreaterEqual:
+          {
+            var b = Pop().AsInt;
+            var a = Pop().AsInt;
+            Push(Value.Bool(instruction.Op switch
+            {
+              OpCode.Less => a < b,
+              OpCode.LessEqual => a <= b,
+              OpCode.Greater => a > b,
+              OpCode.GreaterEqual => a >= b,
+              _ => throw new UnreachableException("unhandled opcode"),
+            }));
+            break;
+          }
+          case OpCode.Negate:
+          case OpCode.Not:
+          {
+            var a = Pop();
+            Push(instruction.Op switch
+            {
+              OpCode.Negate => Value.Int(checked(-a.AsInt)),
+              OpCode.Not => Value.Bool(!a.AsBool),
+              _ => throw new UnreachableException("unhandled opcode"),
+            });
+            break;
+          }
+          case OpCode.Pop:
+            _ = Pop();
+            break;
+          case OpCode.Print:
+            _writer.WriteLine(Pop());
+            Push(Value.None);
+            break;
+          default:
+            throw new UnreachableException($"unhandled opcode: {instruction.Op}");
+        }
+      }
+
+      return null;
+    }
+    catch (RuntimeError ex)
+    {
+      return new Diagnostic(ex.Message, _chunk.Spans[_ip]);
+    }
+    catch (OverflowException)
+    {
+      return new Diagnostic("integer overflow", _chunk.Spans[_ip]);
+    }
+    catch (DivideByZeroException)
+    {
+      return new Diagnostic("division by zero", _chunk.Spans[_ip]);
+    }
+  }
+  
+  private void Push(Value value)
+  {
+    if (_top >= _stack.Length)
+    {
+      throw new RuntimeError("stack overflow");
+    }
+
+    _stack[_top++] = value;
+  }
+
+  private Value Pop()
+  {
+    _top--;
+    return _stack[_top];
+  }
+}

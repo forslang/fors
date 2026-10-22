@@ -11,6 +11,18 @@ if (!Source.TryRead(options.File, out var source, out error))
   return Fail(error);
 }
 
+if (options.Kind == DumpKind.None)
+{
+  var diagnostics = Pipeline.Run(source, Console.Out);
+  if (diagnostics.Any())
+  {
+    DiagnosticsReporter.Report(diagnostics, options.File);
+    return 1;
+  }
+
+  return 0;
+}
+
 var result = Pipeline.Parse(source);
 switch (options.Kind)
 {

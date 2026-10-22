@@ -1,0 +1,295 @@
+namespace Seblang.Tests;
+
+// Programs run end to end through Pipeline.Run, the way the CLI runs them,
+// and the tests compare what they print. Output uses "\n" line endings so
+// the expected text is the same on every system.
+public class VirtualMachineTests
+{
+  private static (string Output, IReadOnlyList<Diagnostic> Diagnostics) RunWithDiagnostics(string source)
+  {
+    var output = new StringWriter { NewLine = "\n" };
+    var diagnostics = Pipeline.Run(source, output);
+    return (output.ToString(), diagnostics);
+  }
+
+  // Runs a program that must not fail and returns what it printed.
+  private static string Run(string source)
+  {
+    var (output, diagnostics) = RunWithDiagnostics(source);
+    Assert.Empty(diagnostics);
+    return output;
+  }
+
+  // Runs a program that must fail with exactly one error.
+  private static Diagnostic RunError(string source) =>
+    Assert.Single(RunWithDiagnostics(source).Diagnostics);
+
+  private static string Covered(string source, Span span) => source[span.Start.Index..span.End.Index];
+
+  [Fact]
+  public void EmptyProgram_PrintsNothing()
+  {
+    Assert.Equal("", Run(""));
+  }
+
+  [Fact]
+  public void ProgramWithoutPrint_PrintsNothing()
+  {
+    Assert.Equal("", Run("1 + 2\n\"a\" ++ \"b\""));
+  }
+
+  [Theory]
+  [InlineData("1 + 2 * 3", "7")]
+  [InlineData("(1 + 2) * 3", "9")]
+  [InlineData("2 * 3 + 4 * 5", "26")]
+  [InlineData("10 - 4", "6")]
+  [InlineData("4 - 10", "-6")]
+  [InlineData("10 - 4 - 3", "3")]
+  [InlineData("100 / 10 / 5", "2")]
+  [InlineData("7 % 3", "1")]
+  [InlineData("-5", "-5")]
+  [InlineData("- -5", "5")]
+  [InlineData("-(2 + 3)", "-5")]
+  [InlineData("0", "0")]
+  public void Arithmetic_PrintsTheResult(string expression, string expected)
+  {
+    Assert.Equal(expected + "\n", Run($"{expression} >> print"));
+  }
+
+  // Division and remainder follow C#: division truncates toward zero, and
+  // the remainder takes the sign of the left operand.
+  [Theory]
+  [InlineData("7 / 2", "3")]
+  [InlineData("-7 / 2", "-3")]
+  [InlineData("7 / -2", "-3")]
+  [InlineData("-7 % 2", "-1")]
+  [InlineData("7 % -2", "1")]
+  [InlineData("0 / 5", "0")]
+  [InlineData("0 % 5", "0")]
+  public void Division_TruncatesTowardZero(string expression, string expected)
+  {
+    Assert.Equal(expected + "\n", Run($"{expression} >> print"));
+  }
+
+  [Theory]
+  [InlineData("\"a\" ++ \"b\"", "ab")]
+  [InlineData("\"b\" ++ \"a\"", "ba")]
+  [InlineData("\"Fizz\" ++ \"Buzz\" ++ \"!\"", "FizzBuzz!")]
+  [InlineData("\"\" ++ \"x\"", "x")]
+  public void Concat_JoinsLeftThenRight(string expression, string expected)
+  {
+    Assert.Equal(expected + "\n", Run($"{expression} >> print"));
+  }
+
+  // >> binds tighter than the comparisons, so they need parentheses before
+  // being piped into print.
+  [Theory]
+  [InlineData("1 < 2", "true")]
+  [InlineData("2 < 1", "false")]
+  [InlineData("2 < 2", "false")]
+  [InlineData("2 <= 2", "true")]
+  [InlineData("3 > 2", "true")]
+  [InlineData("2 > 3", "false")]
+  [InlineData("2 >= 2", "true")]
+  [InlineData("1 >= 2", "false")]
+  [InlineData("1 + 1 == 2", "true")]
+  [InlineData("1 != 1", "false")]
+  public void Comparison_PrintsABool(string expression, string expected)
+  {
+    Assert.Equal(expected + "\n", Run($"({expression}) >> print"));
+  }
+
+  [Theory]
+  [InlineData("\"x\" == \"x\"", "true")]
+  [InlineData("\"x\" == \"y\"", "false")]
+  [InlineData("\"a\" ++ \"b\" == \"ab\"", "true")]
+  [InlineData("true == true", "true")]
+  [InlineData("true != false", "true")]
+  [InlineData("1 == \"1\"", "false")]
+  [InlineData("1 != \"1\"", "true")]
+  [InlineData("0 == false", "false")]
+  public void Equality_ComparesValuesOfAnyKind(string expression, string expected)
+  {
+    Assert.Equal(expected + "\n", Run($"({expression}) >> print"));
+  }
+
+  [Theory]
+  [InlineData("!true", "false")]
+  [InlineData("!false", "true")]
+  [InlineData("!!true", "true")]
+  [InlineData("!(1 < 2)", "false")]
+  public void Not_FlipsABool(string expression, string expected)
+  {
+    Assert.Equal(expected + "\n", Run($"{expression} >> print"));
+  }
+
+  [Fact]
+  public void Print_WritesStringsWithoutQuotes()
+  {
+    Assert.Equal("Fizz\n", Run("\"Fizz\" >> print"));
+  }
+
+  [Fact]
+  public void Print_OfTheEmptyString_WritesAnEmptyLine()
+  {
+    Assert.Equal("\n", Run("\"\" >> print"));
+  }
+
+  // print pushes none after printing, so its own result can be printed.
+  [Fact]
+  public void Print_ReturnsNone()
+  {
+    Assert.Equal("1\nnone\n", Run("1 >> print >> print"));
+  }
+
+  [Fact]
+  public void Print_BothCallForms_PrintTheSame()
+  {
+    Assert.Equal("7\n7\n", Run("print(1 + 2 * 3)\n1 + 2 * 3 >> print"));
+  }
+
+  [Fact]
+  public void Statements_RunInOrder()
+  {
+    Assert.Equal("1\n2\n3\n", Run("1 >> print\n2 >> print\n3 >> print"));
+  }
+
+  // Each statement pops its value, so a long program never fills the stack.
+  [Fact]
+  public void ManyStatements_KeepTheStackBalanced()
+  {
+    var source = string.Join("\n", Enumerable.Repeat("1 + 2", 1000)) + "\n\"done\" >> print";
+
+    Assert.Equal("done\n", Run(source));
+  }
+
+  [Theory]
+  [InlineData("1 + \"a\"", "expected int, found string")]
+  [InlineData("\"a\" - 1", "expected int, found string")]
+  [InlineData("true * 2", "expected int, found bool")]
+  [InlineData("\"a\" ++ 1", "expected string, found int")]
+  [InlineData("1 ++ 2", "expected string, found int")]
+  [InlineData("-\"a\"", "expected int, found string")]
+  [InlineData("!1", "expected bool, found int")]
+  [InlineData("1 < \"a\"", "expected int, found string")]
+  [InlineData("1 + (1 >> print)", "expected int, found none")]
+  public void WrongKind_IsARuntimeError(string source, string message)
+  {
+    Assert.Equal(message, RunError(source).Message);
+  }
+
+  // The error points at the operation that failed, not just at an operand.
+  [Theory]
+  [InlineData("1 + \"a\"", "1 + \"a\"")]
+  [InlineData("2 * (1 + \"a\")", "1 + \"a\"")]
+  [InlineData("-\"a\" ++ \"b\"", "-\"a\"")]
+  [InlineData("10 / (5 - 5)", "10 / (5 - 5)")]
+  public void RuntimeError_SpansTheFailingOperation(string source, string covered)
+  {
+    Assert.Equal(covered, Covered(source, RunError(source).Span));
+  }
+
+  [Fact]
+  public void RuntimeError_PointsAtItsLine()
+  {
+    var error = RunError("1 >> print\n2 >> print\n3 + \"x\"");
+
+    Assert.Equal((3, 1), (error.Span.Start.Line, error.Span.Start.Column));
+  }
+
+  [Theory]
+  [InlineData("5 / 0")]
+  [InlineData("5 % 0")]
+  [InlineData("0 / 0")]
+  [InlineData("5 / (2 - 2)")]
+  public void DivisionByZero_IsARuntimeError(string source)
+  {
+    Assert.Equal("division by zero", RunError(source).Message);
+  }
+
+  [Theory]
+  [InlineData("2147483647 + 1")]
+  [InlineData("-2147483647 - 2")]
+  [InlineData("100000 * 100000")]
+  [InlineData("-(-2147483647 - 1)")]
+  [InlineData("(-2147483647 - 1) / -1")]
+  [InlineData("(-2147483647 - 1) % -1")]
+  public void Overflow_IsARuntimeError(string source)
+  {
+    Assert.Equal("integer overflow", RunError(source).Message);
+  }
+
+  [Theory]
+  [InlineData("2147483647", "2147483647")]
+  [InlineData("-2147483647 - 1", "-2147483648")]
+  [InlineData("46340 * 46340", "2147395600")]
+  public void LargestAndSmallestInts_StillWork(string expression, string expected)
+  {
+    Assert.Equal(expected + "\n", Run($"{expression} >> print"));
+  }
+
+  // A runtime error stops the program: what was printed before stays, and
+  // nothing after the failing statement runs.
+  [Fact]
+  public void RuntimeError_StopsTheProgram()
+  {
+    var (output, diagnostics) = RunWithDiagnostics("\"before\" >> print\n5 / 0 >> print\n\"after\" >> print");
+
+    Assert.Equal("before\n", output);
+    Assert.Single(diagnostics);
+  }
+
+  [Fact]
+  public void RuntimeError_InsideAStatement_StopsBeforeItsPrint()
+  {
+    var (output, _) = RunWithDiagnostics("1 + \"a\" >> print");
+
+    Assert.Equal("", output);
+  }
+
+  // Deeply right-nested expressions keep every left operand on the stack,
+  // so they run out of stack slots rather than crashing.
+  [Fact]
+  public void TooDeepExpression_IsAStackOverflowError()
+  {
+    var source = string.Concat(Enumerable.Repeat("1 + (", 300)) + "1" + new string(')', 300);
+
+    Assert.Equal("stack overflow", RunError(source).Message);
+  }
+
+  [Fact]
+  public void DeepButFittingExpression_Runs()
+  {
+    var source = string.Concat(Enumerable.Repeat("1 + (", 100)) + "1" + new string(')', 100) + " >> print";
+
+    Assert.Equal("101\n", Run(source));
+  }
+
+  [Fact]
+  public void CompileError_RunsNothing()
+  {
+    var (output, diagnostics) = RunWithDiagnostics("\"first\" >> print\nfoo(1)");
+
+    Assert.Equal("", output);
+    Assert.Contains("'Call'", Assert.Single(diagnostics).Message);
+  }
+
+  [Fact]
+  public void ParseError_RunsNothing()
+  {
+    var (output, diagnostics) = RunWithDiagnostics("\"first\" >> print\n1 +");
+
+    Assert.Equal("", output);
+    Assert.Contains("expected an expression", Assert.Single(diagnostics).Message);
+  }
+
+  // The compiler reports functions after the statements; the pipeline still
+  // returns the diagnostics in file order.
+  [Fact]
+  public void CompileErrors_ComeInFileOrder()
+  {
+    var (_, diagnostics) = RunWithDiagnostics("fn f() {}\nx");
+
+    Assert.Equal([1, 2], diagnostics.Select(d => d.Span.Start.Line));
+  }
+}
