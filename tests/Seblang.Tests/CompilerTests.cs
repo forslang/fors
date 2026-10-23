@@ -199,23 +199,6 @@ public class CompilerTests
   }
 
   [Theory]
-  [InlineData("a && b", "'&&'")]
-  [InlineData("a || b", "'||'")]
-  public void AndAndOr_AreNotSupportedYet(string source, string expectedInMessage)
-  {
-    Assert.Contains(expectedInMessage, CompileError(source).Message);
-  }
-
-  // The check comes before the operands, so nothing is emitted for them.
-  [Fact]
-  public void AndAndOr_EmitNoOperandInstructions()
-  {
-    var (chunk, _) = CompileWithDiagnostics("1 && 2");
-
-    Assert.DoesNotContain(chunk.Instructions, i => i.Op == OpCode.Constant);
-  }
-
-  [Theory]
   [InlineData("[1, 2]", "'ListLiteral'")]
   [InlineData("[\"a\": 1]", "'MapLiteral'")]
   [InlineData("1..3", "'Range'")]
@@ -644,5 +627,89 @@ public class CompilerTests
   public void BindAfterAWhile_IsAGlobalAgain()
   {
     Assert.Equal(1, Compile("while false {}\n3 -> y").GlobalCount);
+  }
+
+  // a && b compiles as if a { b } else { false }: the right operand only
+  // runs when the left one is true.
+  [Fact]
+  public void And_JumpsOverTheRightOperandWhenTheLeftIsFalse()
+  {
+    Assert.Equal(
+      ["Constant true", "JumpIfFalse 4", "Constant false", "Jump 5", "Constant false", "Pop"],
+      Code("true && false"));
+  }
+
+  // a || b compiles as if a { true } else { b }: the right operand only
+  // runs when the left one is false.
+  [Fact]
+  public void Or_JumpsToTheRightOperandWhenTheLeftIsFalse()
+  {
+    Assert.Equal(
+      ["Constant false", "JumpIfFalse 4", "Constant true", "Jump 5", "Constant true", "Pop"],
+      Code("false || true"));
+  }
+
+  [Fact]
+  public void AndOr_CompileTheirOperandsAsExpressions()
+  {
+    Assert.Equal(
+      [
+        "Constant 1", "Constant 2", "Less", "JumpIfFalse 8",
+        "Constant 3", "Constant 4", "Less", "Jump 9",
+        "Constant false", "Pop",
+      ],
+      Code("1 < 2 && 3 < 4"));
+  }
+
+  // && binds tighter than ||, so this is a || (b && c): the && is the
+  // right operand of the ||, compiled in its else part.
+  [Fact]
+  public void AndInsideOr_IsTheRightOperand()
+  {
+    Assert.Equal(
+      [
+        "Constant false", "JumpIfFalse 4", "Constant true", "Jump 9",
+        "Constant true", "JumpIfFalse 8", "Constant false", "Jump 9", "Constant false",
+        "Pop",
+      ],
+      Code("false || true && false"));
+  }
+
+  // The JumpIfFalse fails when the left operand isn't a bool, so it gets
+  // the left operand's span.
+  [Theory]
+  [InlineData("1 == 1 && true", "1 == 1")]
+  [InlineData("1 == 1 || true", "1 == 1")]
+  public void AndOrsJumpIfFalse_HasTheLeftOperandsSpan(string source, string left)
+  {
+    var chunk = Compile(source);
+    var jump = chunk.Instructions.ToList().FindIndex(i => i.Op == OpCode.JumpIfFalse);
+
+    Assert.Equal(left, Covered(source, chunk.Spans[jump]));
+  }
+
+  [Theory]
+  [InlineData("a && b")]
+  [InlineData("a || b")]
+  public void ErrorsInBothOperands_AreReported(string source)
+  {
+    var (_, diagnostics) = CompileWithDiagnostics(source);
+
+    Assert.Equal(["'a' is not defined", "'b' is not defined"], diagnostics.Select(d => d.Message));
+  }
+
+  [Theory]
+  [InlineData("true && false")]
+  [InlineData("true || false")]
+  [InlineData("true && false || true && (false || true)")]
+  [InlineData("if true && false { 1 } else false || true { 2 }")]
+  [InlineData("while false && true {}")]
+  public void AndOrJumpTargets_AreInsideTheChunk(string source)
+  {
+    var chunk = Compile(source);
+
+    Assert.All(
+      chunk.Instructions.Where(i => i.Op is OpCode.Jump or OpCode.JumpIfFalse),
+      i => Assert.InRange(i.Operand, 0, chunk.Count));
   }
 }

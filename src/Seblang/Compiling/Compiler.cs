@@ -114,13 +114,15 @@ internal class Compiler(ProgramNode program, DiagnosticBag diagnostics)
       case BinaryExpression e:
         if (e.Operator is BinaryOperator.And or BinaryOperator.Or)
         {
-          _diagnostics.Report("'&&' and '||' operators are not supported yet", e.Span);
-          break;
+          CompileAndOr(e);
+        }
+        else
+        {
+          CompileExpression(e.Left);
+          CompileExpression(e.Right);
+          _chunk.Add(ToOpCode(e.Operator), e.Span);
         }
 
-        CompileExpression(e.Left);
-        CompileExpression(e.Right);
-        _chunk.Add(ToOpCode(e.Operator), e.Span);
         break;
       case BlockExpression e:
         CompileBlock(e);
@@ -151,6 +153,34 @@ internal class Compiler(ProgramNode program, DiagnosticBag diagnostics)
           expression.Span);
         break;
     }
+  }
+
+  private void CompileAndOr(BinaryExpression e)
+  {
+    var isAnd = e.Operator == BinaryOperator.And;
+    CompileExpression(e.Left);
+    var toElse = _chunk.Add(OpCode.JumpIfFalse, e.Left.Span);
+    if (isAnd)
+    {
+      CompileExpression(e.Right);
+    }
+    else
+    {
+      EmitConstant(Value.Bool(true), e.Span);
+    }
+
+    var toEnd = _chunk.Add(OpCode.Jump, e.Span);
+    _chunk.Patch(toElse, _chunk.Count);
+    if (isAnd)
+    {
+      EmitConstant(Value.Bool(false), e.Span);
+    }
+    else
+    {
+      CompileExpression(e.Right);
+    }
+
+    _chunk.Patch(toEnd, _chunk.Count);
   }
 
   private void CompileWhile(WhileStatement s)

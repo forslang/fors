@@ -629,4 +629,97 @@ public class VirtualMachineTests
     Assert.Equal("division by zero", Assert.Single(diagnostics).Message);
     Assert.Equal("10 / i", Covered(source, diagnostics[0].Span));
   }
+
+  // >> binds tighter than && and ||, so the operations are in parentheses
+  // before being printed.
+  [Theory]
+  [InlineData("true && true", "true")]
+  [InlineData("true && false", "false")]
+  [InlineData("false && true", "false")]
+  [InlineData("false && false", "false")]
+  [InlineData("true || true", "true")]
+  [InlineData("true || false", "true")]
+  [InlineData("false || true", "true")]
+  [InlineData("false || false", "false")]
+  [InlineData("false || true && false", "false")]
+  [InlineData("true || false && false", "true")]
+  [InlineData("(true || false) && false", "false")]
+  [InlineData("!false && 1 < 2", "true")]
+  [InlineData("1 > 2 || 2 > 1", "true")]
+  public void AndOr_GiveTheRightBool(string expression, string expected)
+  {
+    Assert.Equal(expected + "\n", Run($"({expression}) >> print"));
+  }
+
+  // The right operand never runs when the left one already decides the
+  // result, so its error never happens.
+  [Theory]
+  [InlineData("false && (1 / 0 == 0)", "false")]
+  [InlineData("true || (1 / 0 == 0)", "true")]
+  [InlineData("false && (1 + \"a\" == 0)", "false")]
+  public void AndOr_ShortCircuit(string expression, string expected)
+  {
+    Assert.Equal(expected + "\n", Run($"({expression}) >> print"));
+  }
+
+  [Theory]
+  [InlineData("true && (1 / 0 == 0)")]
+  [InlineData("false || (1 / 0 == 0)")]
+  public void AndOr_RunTheRightOperandWhenNeeded(string expression)
+  {
+    Assert.Equal("division by zero", RunError($"({expression}) >> print").Message);
+  }
+
+  // Without parentheses, the print is part of the right operand, so it
+  // only runs when the right operand does.
+  [Theory]
+  [InlineData("false && true >> print", "")]
+  [InlineData("true && true >> print", "true\n")]
+  [InlineData("true || false >> print", "")]
+  [InlineData("false || false >> print", "false\n")]
+  public void PrintInTheRightOperand_RunsOnlyWhenTheOperandDoes(string source, string expected)
+  {
+    Assert.Equal(expected, Run(source));
+  }
+
+  [Theory]
+  [InlineData("1 && true", "1", "expected bool, found int")]
+  [InlineData("1 || true", "1", "expected bool, found int")]
+  [InlineData("\"a\" && true", "\"a\"", "expected bool, found string")]
+  [InlineData("true && (1 && true)", "1", "expected bool, found int")]
+  public void NonBoolLeftOperand_IsARuntimeErrorAtTheOperand(string source, string operand, string message)
+  {
+    var error = RunError(source);
+
+    Assert.Equal(message, error.Message);
+    Assert.Equal(operand, Covered(source, error.Span));
+  }
+
+  // Known gap until the type checker: the right operand is not checked to
+  // be a bool, so its value is the result as it is.
+  [Theory]
+  [InlineData("true && 5", "5")]
+  [InlineData("false || \"x\"", "x")]
+  public void NonBoolRightOperand_IsNotCheckedYet(string expression, string expected)
+  {
+    Assert.Equal(expected + "\n", Run($"({expression}) >> print"));
+  }
+
+  [Fact]
+  public void AndOr_WorkAsConditions()
+  {
+    Assert.Equal("yes\n", Run("1 -> x\nif x > 0 && x < 10 { \"yes\" } else { \"no\" } >> print"));
+    Assert.Equal("0\n1\n", Run("0 -> mut i\nwhile i < 5 && i != 2 {\n  i >> print\n  i + 1 => i\n}"));
+  }
+
+  [Theory]
+  [InlineData("true && false")]
+  [InlineData("false || true")]
+  [InlineData("true && false || true")]
+  public void ManyAndOrs_DoNotGrowTheStack(string expression)
+  {
+    var lines = string.Join("\n", Enumerable.Repeat(expression, 300));
+
+    Assert.Equal("done\n", Run(lines + "\n\"done\" >> print"));
+  }
 }
