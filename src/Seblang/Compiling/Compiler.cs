@@ -21,11 +21,18 @@ internal class Compiler(ProgramNode program, DiagnosticBag diagnostics)
 
   private int _blockDepth;
 
+  private int _stackHeight;
+
   public Chunk Compile()
   {
     foreach (var statement in _program.Statements)
     {
       CompileStatement(statement);
+      if (_stackHeight != 0)
+      {
+        throw new UnreachableException(
+          $"stack height is {_stackHeight} after the statement on line {statement.Span.Start.Line}");
+      }
     }
 
     if (_program.Functions.Any())
@@ -43,7 +50,7 @@ internal class Compiler(ProgramNode program, DiagnosticBag diagnostics)
     {
       case ExpressionStatement s:
         CompileExpression(s.Expression);
-        _chunk.Add(OpCode.Pop, s.Span);
+        Emit(OpCode.Pop, s.Span);
         break;
       case BindStatement s:
       {
@@ -51,13 +58,14 @@ internal class Compiler(ProgramNode program, DiagnosticBag diagnostics)
         if (_blockDepth > 0)
         {
           _diagnostics.Report("binding inside a block isn't supported yet", s.Span);
+          Emit(OpCode.Pop, s.Span);
         }
         else
         {
           var slot = _globalCount;
           _globalCount++;
           _globals[s.Name] = new Global(slot, s.Mutable);
-          _chunk.Add(OpCode.SetGlobal, s.Span, slot);
+          Emit(OpCode.SetGlobal, s.Span, slot);
         }
 
         break;
@@ -68,14 +76,16 @@ internal class Compiler(ProgramNode program, DiagnosticBag diagnostics)
         if (!_globals.TryGetValue(s.Name, out var global))
         {
           _diagnostics.Report($"'{s.Name}' is not defined", s.Span);
+          Emit(OpCode.Pop, s.Span);
         }
         else if (!global.Mutable)
         {
           _diagnostics.Report($"'{s.Name}' is not mutable", s.Span);
+          Emit(OpCode.Pop, s.Span);
         }
         else
         {
-          _chunk.Add(OpCode.SetGlobal, s.Span, global.Slot);
+          Emit(OpCode.SetGlobal, s.Span, global.Slot);
         }
 
         break;
@@ -109,7 +119,7 @@ internal class Compiler(ProgramNode program, DiagnosticBag diagnostics)
         break;
       case UnaryExpression e:
         CompileExpression(e.Operand);
-        _chunk.Add(ToOpCode(e.Operator), e.Span);
+        Emit(ToOpCode(e.Operator), e.Span);
         break;
       case BinaryExpression e:
         if (e.Operator is BinaryOperator.And or BinaryOperator.Or)
@@ -120,7 +130,7 @@ internal class Compiler(ProgramNode program, DiagnosticBag diagnostics)
         {
           CompileExpression(e.Left);
           CompileExpression(e.Right);
-          _chunk.Add(ToOpCode(e.Operator), e.Span);
+          Emit(ToOpCode(e.Operator), e.Span);
         }
 
         break;
@@ -132,17 +142,18 @@ internal class Compiler(ProgramNode program, DiagnosticBag diagnostics)
         break;
       case CallExpression { Callee: NameExpression { Name: "print" }, Arguments.Count: 1 } e:
         CompileExpression(e.Arguments[0]);
-        _chunk.Add(OpCode.Print, e.Span);
+        Emit(OpCode.Print, e.Span);
         break;
       case NameExpression e:
       {
         if (!_globals.TryGetValue(e.Name, out var global))
         {
           _diagnostics.Report($"'{e.Name}' is not defined", e.Span);
+          EmitConstant(Value.None, e.Span);
         }
         else
         {
-          _chunk.Add(OpCode.GetGlobal, e.Span, global.Slot);
+          Emit(OpCode.GetGlobal, e.Span, global.Slot);
         }
 
         break;
@@ -151,6 +162,7 @@ internal class Compiler(ProgramNode program, DiagnosticBag diagnostics)
       default:
         _diagnostics.Report($"'{expression.GetType().Name[..^"Expression".Length]}' isn't supported yet",
           expression.Span);
+        EmitConstant(Value.None, expression.Span);
         break;
     }
   }
@@ -159,7 +171,7 @@ internal class Compiler(ProgramNode program, DiagnosticBag diagnostics)
   {
     var isAnd = e.Operator == BinaryOperator.And;
     CompileExpression(e.Left);
-    var toElse = _chunk.Add(OpCode.JumpIfFalse, e.Left.Span);
+    var toElse = Emit(OpCode.JumpIfFalse, e.Left.Span);
     if (isAnd)
     {
       CompileExpression(e.Right);
@@ -169,7 +181,8 @@ internal class Compiler(ProgramNode program, DiagnosticBag diagnostics)
       EmitConstant(Value.Bool(true), e.Span);
     }
 
-    var toEnd = _chunk.Add(OpCode.Jump, e.Span);
+    var toEnd = Emit(OpCode.Jump, e.Span);
+    _stackHeight--; // the second part is reached by the JumpIfFalse, so the first part's value isn't on the stack here
     _chunk.Patch(toElse, _chunk.Count);
     if (isAnd)
     {
@@ -187,19 +200,20 @@ internal class Compiler(ProgramNode program, DiagnosticBag diagnostics)
   {
     var start = _chunk.Count;
     CompileExpression(s.Condition);
-    var toEnd = _chunk.Add(OpCode.JumpIfFalse, s.Condition.Span);
+    var toEnd = Emit(OpCode.JumpIfFalse, s.Condition.Span);
     CompileBlock(s.Body);
-    _chunk.Add(OpCode.Pop, s.Body.Span);
-    _chunk.Add(OpCode.Jump, s.Body.Span, start);
+    Emit(OpCode.Pop, s.Body.Span);
+    Emit(OpCode.Jump, s.Body.Span, start);
     _chunk.Patch(toEnd, _chunk.Count);
   }
 
   private void CompileIf(IfExpression e)
   {
     CompileExpression(e.Condition);
-    var toElse = _chunk.Add(OpCode.JumpIfFalse, e.Condition.Span);
+    var toElse = Emit(OpCode.JumpIfFalse, e.Condition.Span);
     CompileBlock(e.Then);
-    var toEnd = _chunk.Add(OpCode.Jump, e.Then.Span);
+    var toEnd = Emit(OpCode.Jump, e.Then.Span);
+    _stackHeight--; // the else part is reached by the JumpIfFalse, so the then-value isn't on the stack here
     _chunk.Patch(toElse, _chunk.Count);
     if (e.Else is not null)
     {
@@ -273,9 +287,34 @@ internal class Compiler(ProgramNode program, DiagnosticBag diagnostics)
     };
   }
 
+  private int Emit(OpCode opCode, Span span, int operand = 0)
+  {
+    var index = _chunk.Add(opCode, span, operand);
+    _stackHeight += StackEffect(opCode);
+    return index;
+  }
+
+  private static int StackEffect(OpCode opCode) => opCode switch
+  {
+    OpCode.Constant => +1,
+    OpCode.Add or OpCode.Subtract or OpCode.Multiply => -1,
+    OpCode.Divide or OpCode.Remainder => -1,
+    OpCode.Concat => -1,
+    OpCode.Equal or OpCode.NotEqual => -1,
+    OpCode.Less or OpCode.LessEqual or OpCode.Greater or OpCode.GreaterEqual => -1,
+    OpCode.Negate or OpCode.Not => 0,
+    OpCode.Jump => 0,
+    OpCode.JumpIfFalse => -1,
+    OpCode.Pop => -1,
+    OpCode.Print => 0,
+    OpCode.GetGlobal => +1,
+    OpCode.SetGlobal => -1,
+    _ => throw new UnreachableException($"unhandled opcode: {opCode}")
+  };
+
   private void EmitConstant(Value value, Span span)
   {
     var index = _chunk.AddConstant(value);
-    _chunk.Add(OpCode.Constant, span, index);
+    Emit(OpCode.Constant, span, index);
   }
 }

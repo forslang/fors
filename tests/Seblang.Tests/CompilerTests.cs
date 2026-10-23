@@ -712,4 +712,74 @@ public class CompilerTests
       chunk.Instructions.Where(i => i.Op is OpCode.Jump or OpCode.JumpIfFalse),
       i => Assert.InRange(i.Operand, 0, chunk.Count));
   }
+
+  // A compile with errors is never run, but its stack discipline still
+  // holds: a failed expression leaves a placeholder none (one value, as
+  // expected of an expression) and a failed statement pops the value it
+  // compiled. Compile() checks the stack height after every top-level
+  // statement and throws if it is off, so these must not throw.
+  [Theory]
+  [InlineData("x", new[] { "Constant none", "Pop" })]
+  [InlineData("1 + x", new[] { "Constant 1", "Constant none", "Add", "Pop" })]
+  [InlineData("[1]", new[] { "Constant none", "Pop" })]
+  [InlineData("1 => x", new[] { "Constant 1", "Pop" })]
+  [InlineData("1 -> x\n2 => x", new[] { "Constant 1", "SetGlobal 0", "Constant 2", "Pop" })]
+  [InlineData("{ 1 -> y }", new[] { "Constant 1", "Pop", "Constant none", "Pop" })]
+  [InlineData("continue", new string[0])]
+  public void FailedNode_KeepsTheStackBalanced(string source, string[] expected)
+  {
+    var (chunk, diagnostics) = CompileWithDiagnostics(source);
+
+    Assert.NotEmpty(diagnostics);
+    Assert.Equal(expected, chunk.Instructions.Select(i => Show(chunk, i)));
+  }
+
+  [Fact]
+  public void Placeholder_HasTheFailedExpressionsSpan()
+  {
+    const string source = "1 + x";
+    var (chunk, _) = CompileWithDiagnostics(source);
+
+    Assert.Equal("x", Covered(source, chunk.Spans[1]));
+  }
+
+  // Errors nested inside blocks, branches, loops and && and ||, each of
+  // which would leave the height off by one without the placeholder or Pop.
+  [Theory]
+  [InlineData("{ x }", "'x' is not defined")]
+  [InlineData("{ x\n1 }", "'x' is not defined")]
+  [InlineData("(x)", "'x' is not defined")]
+  [InlineData("-x", "'x' is not defined")]
+  [InlineData("x >> print", "'x' is not defined")]
+  [InlineData("if x { 1 }", "'x' is not defined")]
+  [InlineData("if true { x } else { 1 }", "'x' is not defined")]
+  [InlineData("if true { 1 } else { x }", "'x' is not defined")]
+  [InlineData("while x {}", "'x' is not defined")]
+  [InlineData("while false { x }", "'x' is not defined")]
+  [InlineData("while false { 1 => x }", "'x' is not defined")]
+  [InlineData("1 -> x\nwhile false { 2 => x }", "'x' is not mutable")]
+  [InlineData("x && true", "'x' is not defined")]
+  [InlineData("true || x", "'x' is not defined")]
+  [InlineData("1 + fn(x: int) { x }", "'Lambda' isn't supported yet")]
+  [InlineData("1 -> mut a\n[1] => a", "'ListLiteral' isn't supported yet")]
+  [InlineData("{ 1 -> y\n2 }", "binding inside a block isn't supported yet")]
+  [InlineData("if true { 1 -> y } else { 2 }", "binding inside a block isn't supported yet")]
+  [InlineData("{ continue }", "'Continue' isn't supported yet")]
+  [InlineData("if true { break } else { 1 }", "'Break' isn't supported yet")]
+  public void NestedError_IsReportedWithoutUnbalancingTheStack(string source, string message)
+  {
+    Assert.Equal(message, CompileError(source).Message);
+  }
+
+  // Code after an error still compiles with the right height, so later
+  // errors are reported too.
+  [Fact]
+  public void ErrorsOnSeveralLines_AreAllReported()
+  {
+    var (_, diagnostics) = CompileWithDiagnostics("x\n1 => y\n{ 2 -> z }\nif w { 3 }");
+
+    Assert.Equal(
+      ["'x' is not defined", "'y' is not defined", "binding inside a block isn't supported yet", "'w' is not defined"],
+      diagnostics.Select(d => d.Message));
+  }
 }
