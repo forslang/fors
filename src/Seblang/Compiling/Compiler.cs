@@ -290,11 +290,11 @@ internal class Compiler(ProgramNode program, DiagnosticBag diagnostics)
   private int Emit(OpCode opCode, Span span, int operand = 0)
   {
     var index = _chunk.Add(opCode, span, operand);
-    _stackHeight += StackEffect(opCode);
+    _stackHeight += StackEffect(opCode, operand);
     return index;
   }
 
-  private static int StackEffect(OpCode opCode) => opCode switch
+  private static int StackEffect(OpCode opCode, int operand) => opCode switch
   {
     OpCode.Constant => +1,
     OpCode.Add or OpCode.Subtract or OpCode.Multiply => -1,
@@ -309,6 +309,7 @@ internal class Compiler(ProgramNode program, DiagnosticBag diagnostics)
     OpCode.Print => 0,
     OpCode.GetGlobal => +1,
     OpCode.SetGlobal => -1,
+    OpCode.PopUnder => -operand,
     _ => throw new UnreachableException($"unhandled opcode: {opCode}")
   };
 

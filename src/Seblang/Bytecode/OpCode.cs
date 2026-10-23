@@ -23,4 +23,5 @@ internal enum OpCode
   GetGlobal,
   Jump,
   JumpIfFalse,
+  PopUnder,
 }

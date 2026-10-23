@@ -4,9 +4,9 @@ using Seblang.Compiling;
 namespace Seblang.Tests;
 
 // Each instruction is shown as its opcode, a Constant also with the value
-// it pushes, a global with its slot and a jump with its target, so the
-// tests read like the stack machine runs: "Constant 1", "Constant 2",
-// "Add", "SetGlobal 0", "JumpIfFalse 4".
+// it pushes, a global with its slot, a jump with its target and PopUnder
+// with its count, so the tests read like the stack machine runs:
+// "Constant 1", "Constant 2", "Add", "SetGlobal 0", "JumpIfFalse 4".
 public class CompilerTests
 {
   private static (Chunk Chunk, Diagnostic[] Diagnostics) CompileWithDiagnostics(string source)
@@ -43,6 +43,7 @@ public class CompilerTests
       case OpCode.SetGlobal:
       case OpCode.Jump:
       case OpCode.JumpIfFalse:
+      case OpCode.PopUnder:
         return $"{instruction.Op} {instruction.Operand}";
       default:
         return instruction.Op.ToString();

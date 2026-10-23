@@ -161,6 +161,20 @@ public class DisassemblerTests
     Assert.Equal([$"0000  2:1     {op,-16}7"], Lines(chunk));
   }
 
+  // The operand is a count, not an index, so it isn't padded like a jump
+  // target.
+  [Theory]
+  [InlineData(2, "2")]
+  [InlineData(0, "0")]
+  [InlineData(12, "12")]
+  public void PopUnder_ShowsHowManyValuesItDrops(int count, string shown)
+  {
+    var chunk = new Chunk();
+    chunk.Add(OpCode.PopUnder, At(1, 1), count);
+
+    Assert.Equal([$"0000  1:1     PopUnder        {shown}"], Lines(chunk));
+  }
+
   [Fact]
   public void NoneConstant_ShowsNone()
   {

@@ -127,6 +127,17 @@ internal class VirtualMachine(Chunk chunk, TextWriter writer)
           case OpCode.SetGlobal:
             _globals[instruction.Operand] = Pop();
             break;
+          case OpCode.PopUnder:
+          {
+            var value = Pop();
+            for (var i = 0; i < instruction.Operand; i++)
+            {
+              _ = Pop();
+            }
+
+            Push(value);
+            break;
+          }
           default:
             throw new UnreachableException($"unhandled opcode: {instruction.Op}");
         }
