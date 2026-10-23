@@ -25,6 +25,9 @@ internal static class Disassembler
         case OpCode.SetGlobal or OpCode.GetGlobal:
           builder.Append($"{instruction.Operand}");
           break;
+        case OpCode.Jump or OpCode.JumpIfFalse:
+          builder.Append($"goto {instruction.Operand:D4}");
+          break;
       }
       builder.Append('\n');
     }

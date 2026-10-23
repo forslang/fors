@@ -169,4 +169,78 @@ public class DisassemblerTests
 
     Assert.EndsWith("(none)", Lines(chunk)[0]);
   }
+
+  [Theory]
+  [InlineData(nameof(OpCode.Jump))]
+  [InlineData(nameof(OpCode.JumpIfFalse))]
+  public void Jump_ShowsItsTarget(string op)
+  {
+    var chunk = new Chunk();
+    chunk.Add(Enum.Parse<OpCode>(op), At(1, 1), 7);
+
+    Assert.Equal([$"0000  1:1     {op,-16}goto 0007"], Lines(chunk));
+  }
+
+  // The target is padded like the index column, so it can be matched
+  // against the left edge of the listing.
+  [Fact]
+  public void JumpTarget_UsesTheSameFormatAsTheIndex()
+  {
+    var chunk = new Chunk();
+    var jump = chunk.Add(OpCode.Jump, At(1, 1));
+    chunk.Add(OpCode.Pop, At(2, 1));
+    chunk.Add(OpCode.Pop, At(3, 1));
+    chunk.Patch(jump, 2);
+
+    var lines = Lines(chunk);
+
+    Assert.EndsWith("goto 0002", lines[0]);
+    Assert.StartsWith("0002 ", lines[2]);
+  }
+
+  // A jump to Count (the end of the program) points past the last line.
+  [Fact]
+  public void JumpToTheEnd_ShowsTheIndexAfterTheLastInstruction()
+  {
+    var chunk = new Chunk();
+    var jump = chunk.Add(OpCode.JumpIfFalse, At(1, 1));
+    chunk.Add(OpCode.Pop, At(1, 5));
+    chunk.Patch(jump, chunk.Count);
+
+    Assert.EndsWith("goto 0002", Lines(chunk)[0]);
+  }
+
+  [Fact]
+  public void JumpTarget_GrowsPastFourDigits()
+  {
+    var chunk = new Chunk();
+    chunk.Add(OpCode.Jump, At(1, 1), 12345);
+
+    Assert.EndsWith("goto 12345", Lines(chunk)[0]);
+  }
+
+  // What the compiler will produce for if x { 1 } else { 2 }, with x in
+  // global slot 0.
+  [Fact]
+  public void IfElse_ListsBothJumps()
+  {
+    var chunk = new Chunk();
+    chunk.Add(OpCode.GetGlobal, At(1, 4));
+    var toElse = chunk.Add(OpCode.JumpIfFalse, At(1, 1));
+    AddConstant(chunk, Value.Int(1), At(1, 8));
+    var toEnd = chunk.Add(OpCode.Jump, At(1, 1));
+    chunk.Patch(toElse, chunk.Count);
+    AddConstant(chunk, Value.Int(2), At(1, 19));
+    chunk.Patch(toEnd, chunk.Count);
+
+    Assert.Equal(
+      [
+        "0000  1:4     GetGlobal       0",
+        "0001  1:1     JumpIfFalse     goto 0004",
+        "0002  1:8     Constant        0    (1)",
+        "0003  1:1     Jump            goto 0005",
+        "0004  1:19    Constant        1    (2)"
+      ],
+      Lines(chunk));
+  }
 }
