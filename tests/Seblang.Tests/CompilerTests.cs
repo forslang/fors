@@ -206,11 +206,9 @@ public class CompilerTests
   [InlineData("[\"a\": 1]", "'MapLiteral'")]
   [InlineData("1..3", "'Range'")]
   [InlineData("fn(x: int) { x }", "'Lambda'")]
-  [InlineData("continue", "'Continue'")]
   [InlineData("foo(1)", "'Call'")]
   [InlineData("print()", "'Call'")]
   [InlineData("print(1, 2)", "'Call'")]
-  [InlineData("break", "'Break'")]
   public void UnsupportedNode_IsReportedByName(string source, string expectedInMessage)
   {
     var error = CompileError(source);
@@ -839,6 +837,10 @@ public class CompilerTests
     "{ 1 -> a\n2 => a }",
     new[] { "Constant 1", "Constant 2", "Pop", "Constant none", "PopUnder 1", "Pop" })]
   [InlineData("continue", new string[0])]
+  [InlineData("break 5", new[] { "Constant 5", "Pop" })]
+  [InlineData(
+    "while true { break 5 }",
+    new[] { "Constant true", "JumpIfFalse 7", "Constant 5", "Pop", "Constant none", "Pop", "Jump 0" })]
   public void FailedNode_KeepsTheStackBalanced(string source, string[] expected)
   {
     var (chunk, diagnostics) = CompileWithDiagnostics(source);
@@ -877,8 +879,9 @@ public class CompilerTests
   [InlineData("1 -> mut a\n[1] => a", "'ListLiteral' isn't supported yet")]
   [InlineData("{ 1 -> a\n2 => a\n3 }", "'a' is not mutable")]
   [InlineData("if true { 1 -> a\nb } else { 2 }", "'b' is not defined")]
-  [InlineData("{ continue }", "'Continue' isn't supported yet")]
-  [InlineData("if true { break } else { 1 }", "'Break' isn't supported yet")]
+  [InlineData("{ continue }", "'continue' must be inside a loop")]
+  [InlineData("if true { break } else { 1 }", "'break' must be inside a loop")]
+  [InlineData("while true { { 1 -> a\nbreak 2 } }", "a while has no value to break with")]
   public void NestedError_IsReportedWithoutUnbalancingTheStack(string source, string message)
   {
     Assert.Equal(message, CompileError(source).Message);
@@ -894,5 +897,132 @@ public class CompilerTests
     Assert.Equal(
       ["'x' is not defined", "'y' is not defined", "'z' is not mutable", "'w' is not defined"],
       diagnostics.Select(d => d.Message));
+  }
+
+  // break jumps to the loop's end, continue back to its condition. The
+  // body ends in a statement, so the dead code after the jump still pushes
+  // the block's none.
+  [Theory]
+  [InlineData(
+    "while true { break }",
+    new[] { "Constant true", "JumpIfFalse 6", "Jump 6", "Constant none", "Pop", "Jump 0" })]
+  [InlineData(
+    "while true { continue }",
+    new[] { "Constant true", "JumpIfFalse 6", "Jump 0", "Constant none", "Pop", "Jump 0" })]
+  public void BreakAndContinue_JumpToTheEndAndTheStart(string source, string[] expected)
+  {
+    Assert.Equal(expected, Code(source));
+  }
+
+  // Every break of a loop is patched to the same end.
+  [Fact]
+  public void SeveralBreaks_AllJumpToTheEnd()
+  {
+    Assert.Equal(
+      [
+        "Constant true", "JumpIfFalse 13", "Constant true", "JumpIfFalse 7", "Jump 13", "Constant none",
+        "Jump 8", "Constant none", "Pop", "Jump 13", "Constant none", "Pop", "Jump 0",
+      ],
+      Code("while true { if true { break }\nbreak }"));
+  }
+
+  // The body's locals are still on the stack at a break or continue, so
+  // they are popped before the jump.
+  [Fact]
+  public void Break_PopsTheBodysLocals()
+  {
+    Assert.Equal(
+      ["Constant true", "JumpIfFalse 9", "Constant 1", "Pop", "Jump 9", "Constant none", "PopUnder 1", "Pop", "Jump 0"],
+      Code("while true { 1 -> a\nbreak }"));
+  }
+
+  [Fact]
+  public void Continue_PopsTheLocalsOfEveryBlockInsideTheLoop()
+  {
+    Assert.Equal(
+      [
+        "Constant true", "JumpIfFalse 12", "Constant 1", "Constant 2", "Pop", "Pop", "Jump 0",
+        "Constant none", "PopUnder 1", "PopUnder 1", "Pop", "Jump 0",
+      ],
+      Code("while true { 1 -> a\n{ 2 -> b\ncontinue } }"));
+  }
+
+  // Only what lies above the loop's height is popped: a local of the block
+  // around the loop stays.
+  [Fact]
+  public void Break_KeepsTheLocalsOutsideTheLoop()
+  {
+    Assert.Equal(
+      [
+        "Constant 1", "Constant true", "JumpIfFalse 10", "Constant 2", "Pop", "Jump 10", "Constant none",
+        "PopUnder 1", "Pop", "Jump 1", "Constant none", "PopUnder 1", "Pop",
+      ],
+      Code("{ 1 -> a\nwhile true { 2 -> b\nbreak } }"));
+  }
+
+  // The code after a break is dead but still compiled, with the height from
+  // before the break: a is still slot 0 and the block's end drops it.
+  [Fact]
+  public void CodeAfterABreak_SeesTheHeightFromBeforeIt()
+  {
+    Assert.Equal(
+      ["Constant true", "JumpIfFalse 9", "Constant 1", "Pop", "Jump 9", "GetLocal 0", "PopUnder 1", "Pop", "Jump 0"],
+      Code("while true { 1 -> a\nbreak\na }"));
+  }
+
+  // A break belongs to the innermost loop.
+  [Fact]
+  public void BreakInANestedLoop_LeavesOnlyTheInnerLoop()
+  {
+    Assert.Equal(
+      [
+        "Constant true", "JumpIfFalse 12", "Constant true", "JumpIfFalse 8", "Jump 8", "Constant none",
+        "Pop", "Jump 2", "Jump 12", "Constant none", "Pop", "Jump 0",
+      ],
+      Code("while true { while true { break }\nbreak }"));
+  }
+
+  [Fact]
+  public void BreaksPopsAndJump_HaveTheBreaksSpan()
+  {
+    const string source = "while true { 1 -> a\nbreak }";
+    var chunk = Compile(source);
+
+    Assert.Equal("break", Covered(source, chunk.Spans[3]));
+    Assert.Equal("break", Covered(source, chunk.Spans[4]));
+  }
+
+  [Theory]
+  [InlineData("break", "'break' must be inside a loop")]
+  [InlineData("continue", "'continue' must be inside a loop")]
+  [InlineData("{ break }", "'break' must be inside a loop")]
+  [InlineData("if true { continue }", "'continue' must be inside a loop")]
+  [InlineData("while false {}\nbreak", "'break' must be inside a loop")]
+  [InlineData("while false {}\n{ continue }", "'continue' must be inside a loop")]
+  [InlineData("break 5", "'break' must be inside a loop")]
+  [InlineData("while true { break 5 }", "a while has no value to break with")]
+  [InlineData("while true { if true { break 1 + 2 } }", "a while has no value to break with")]
+  public void MisplacedBreakOrContinue_IsAnError(string source, string message)
+  {
+    Assert.Equal(message, CompileError(source).Message);
+  }
+
+  [Fact]
+  public void BreakOutsideALoop_IsReportedAtTheBreak()
+  {
+    const string source = "1\n{ break }";
+
+    Assert.Equal("break", Covered(source, CompileError(source).Span));
+  }
+
+  // The value is still compiled, so errors inside it are reported too.
+  [Theory]
+  [InlineData("break x", "'break' must be inside a loop")]
+  [InlineData("while true { break x }", "a while has no value to break with")]
+  public void BreakValue_IsStillCompiled(string source, string message)
+  {
+    var (_, diagnostics) = CompileWithDiagnostics(source);
+
+    Assert.Equal(["'x' is not defined", message], diagnostics.Select(d => d.Message));
   }
 }

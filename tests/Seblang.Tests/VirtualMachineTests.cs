@@ -811,4 +811,144 @@ public class VirtualMachineTests
 
     Assert.Equal("done\n", Run(lines + "\n\"done\" >> print"));
   }
+
+  [Fact]
+  public void Break_StopsTheLoop()
+  {
+    const string source = """
+      0 -> mut i
+      while true {
+        if i == 3 { break }
+        i >> print
+        i + 1 => i
+      }
+      "done" >> print
+      """;
+
+    Assert.Equal("0\n1\n2\ndone\n", Run(source));
+  }
+
+  [Fact]
+  public void Continue_SkipsTheRestOfTheRound()
+  {
+    const string source = """
+      0 -> mut i
+      while i < 5 {
+        i + 1 => i
+        if i % 2 == 0 { continue }
+        i >> print
+      }
+      """;
+
+    Assert.Equal("1\n3\n5\n", Run(source));
+  }
+
+  // The break pops d, the body's local, and leaves base and i, the locals
+  // of the block around the loop.
+  [Fact]
+  public void Break_KeepsTheLocalsAroundTheLoop()
+  {
+    const string source = """
+      {
+        10 -> base
+        0 -> mut i
+        while true {
+          i * 2 -> d
+          if d >= 6 { break }
+          i + 1 => i
+        }
+        base + i
+      } >> print
+      """;
+
+    Assert.Equal("13\n", Run(source));
+  }
+
+  [Fact]
+  public void BreakInANestedLoop_LeavesOnlyTheInnerLoop()
+  {
+    const string source = """
+      1 -> mut i
+      while i <= 3 {
+        1 -> mut j
+        while true {
+          if j > i { break }
+          j >> print
+          j + 1 => j
+        }
+        i + 1 => i
+      }
+      """;
+
+    Assert.Equal("1\n1\n2\n1\n2\n3\n", Run(source));
+  }
+
+  [Fact]
+  public void ContinueInANestedLoop_GoesToTheInnerCondition()
+  {
+    const string source = """
+      0 -> mut i
+      while i < 2 {
+        i + 1 => i
+        0 -> mut j
+        while j < 3 {
+          j + 1 => j
+          if j == 2 { continue }
+          i * 10 + j >> print
+        }
+      }
+      """;
+
+    Assert.Equal("11\n13\n21\n23\n", Run(source));
+  }
+
+  // Each continue pops a and b, two blocks deep, so a long loop doesn't
+  // fill the 256 stack slots.
+  [Fact]
+  public void LongLoopWithContinue_DoesNotGrowTheStack()
+  {
+    const string source = """
+      0 -> mut i
+      while i < 100000 {
+        i + 1 => i
+        i -> a
+        {
+          a * 2 -> b
+          if b > 0 { continue }
+        }
+      }
+      i >> print
+      """;
+
+    Assert.Equal("100000\n", Run(source));
+  }
+
+  // The same for a break in a loop that runs many times, inside another.
+  [Fact]
+  public void ManyBreaks_DoNotGrowTheStack()
+  {
+    const string source = """
+      0 -> mut i
+      while i < 100000 {
+        i + 1 => i
+        while true {
+          i -> a
+          { a -> b
+            break }
+        }
+      }
+      i >> print
+      """;
+
+    Assert.Equal("100000\n", Run(source));
+  }
+
+  [Fact]
+  public void BreakOutsideALoop_RunsNothing()
+  {
+    var (output, diagnostics) = RunWithDiagnostics("\"first\" >> print\nbreak");
+
+    Assert.Equal("", output);
+    Assert.Equal("'break' must be inside a loop", Assert.Single(diagnostics).Message);
+  }
 }

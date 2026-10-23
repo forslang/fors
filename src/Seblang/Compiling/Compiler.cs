@@ -11,6 +11,8 @@ internal class Compiler(ProgramNode program, DiagnosticBag diagnostics)
 
   private sealed record Local(string Name, int Slot, bool Mutable, int Depth);
 
+  private sealed record Loop(int Start, int Height, List<int> Breaks);
+
   private readonly ProgramNode _program = program;
 
   private readonly DiagnosticBag _diagnostics = diagnostics;
@@ -19,7 +21,9 @@ internal class Compiler(ProgramNode program, DiagnosticBag diagnostics)
 
   private readonly Dictionary<string, Global> _globals = new();
 
-  private readonly List<Local> _locals = new();
+  private readonly List<Local> _locals = [];
+
+  private readonly Stack<Loop> _loops = [];
 
   private int _globalCount;
 
@@ -111,6 +115,60 @@ internal class Compiler(ProgramNode program, DiagnosticBag diagnostics)
       case WhileStatement s:
         CompileWhile(s);
         break;
+      case BreakStatement s:
+      {
+        if (!_loops.TryPeek(out var loop))
+        {
+          if (s.Value is not null)
+          {
+            CompileExpression(s.Value);
+            Emit(OpCode.Pop, s.Span);
+          }
+
+          _diagnostics.Report("'break' must be inside a loop", s.Span);
+        }
+        else if (s.Value is not null)
+        {
+          CompileExpression(s.Value);
+          _diagnostics.Report("a while has no value to break with", s.Span);
+          Emit(OpCode.Pop, s.Span);
+        }
+        else
+        {
+          var height = _stackHeight;
+          var toPop = _stackHeight - loop.Height;
+          for (var i = 0; i < toPop; i++)
+          {
+            Emit(OpCode.Pop, s.Span);
+          }
+
+          loop.Breaks.Add(Emit(OpCode.Jump, s.Span));
+          _stackHeight = height;
+        }
+
+        break;
+      }
+      case ContinueStatement s:
+      {
+        if (!_loops.TryPeek(out var loop))
+        {
+          _diagnostics.Report("'continue' must be inside a loop", s.Span);
+        }
+        else
+        {
+          var height = _stackHeight;
+          var toPop = _stackHeight - loop.Height;
+          for (var i = 0; i < toPop; i++)
+          {
+            Emit(OpCode.Pop, s.Span);
+          }
+
+          Emit(OpCode.Jump, s.Span, loop.Start);
+          _stackHeight = height;
+        }
+
+        break;
+      }
       default:
         _diagnostics.Report($"'{statement.GetType().Name[..^"Statement".Length]}' isn't supported yet",
           statement.Span);
@@ -225,10 +283,18 @@ internal class Compiler(ProgramNode program, DiagnosticBag diagnostics)
     var start = _chunk.Count;
     CompileExpression(s.Condition);
     var toEnd = Emit(OpCode.JumpIfFalse, s.Condition.Span);
+    var breaks = new List<int>();
+    _loops.Push(new Loop(start, _stackHeight, breaks));
     CompileBlock(s.Body);
     Emit(OpCode.Pop, s.Body.Span);
     Emit(OpCode.Jump, s.Body.Span, start);
     _chunk.Patch(toEnd, _chunk.Count);
+    foreach (var b in breaks)
+    {
+      _chunk.Patch(b, _chunk.Count);
+    }
+
+    _loops.Pop();
   }
 
   private void CompileIf(IfExpression e)
