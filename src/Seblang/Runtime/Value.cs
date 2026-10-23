@@ -1,6 +1,8 @@
+using System.Collections.Immutable;
 using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
+using System.Runtime.InteropServices;
 
 namespace Seblang.Runtime;
 
@@ -31,17 +33,25 @@ internal readonly struct Value : IEquatable<Value>
 
   public bool IsNone => _kind is ValueKind.None;
 
+  public bool IsList => _kind is ValueKind.List;
+
   public int AsInt => IsInt ? _number : throw new RuntimeError($"expected int, found {_kind.Name()}");
 
   public string AsString => IsString ? (string)_ref! : throw new RuntimeError($"expected string, found {_kind.Name()}");
 
   public bool AsBool => IsBool ? _number != 0 : throw new RuntimeError($"expected bool, found {_kind.Name()}");
 
+  public ImmutableArray<Value> AsList => IsList
+    ? ImmutableCollectionsMarshal.AsImmutableArray((Value[])_ref!)
+    : throw new RuntimeError($"expected list, found {_kind.Name()}");
+
   public static Value Int(int number) => new(ValueKind.Int, number, null);
 
   public static Value String(string text) => new(ValueKind.String, 0, text);
 
   public static Value Bool(bool value) => new(ValueKind.Bool, value ? 1 : 0, null);
+
+  public static Value List(Value[] values) => new(ValueKind.List, 0, values);
 
   public bool Equals(Value other)
   {
@@ -54,6 +64,7 @@ internal readonly struct Value : IEquatable<Value>
     {
       ValueKind.Int or ValueKind.Bool => _number == other._number,
       ValueKind.String => _ref!.Equals(other._ref),
+      ValueKind.List => AsList.SequenceEqual(other.AsList),
       ValueKind.None => true,
       _ => throw new UnreachableException($"unhandled value kind: '{_kind.Name()}'")
     };
@@ -76,7 +87,18 @@ internal readonly struct Value : IEquatable<Value>
 
   public override int GetHashCode()
   {
-    return HashCode.Combine(_kind, _number, _ref);
+    if (_kind is not ValueKind.List)
+    {
+      return HashCode.Combine(_kind, _number, _ref);
+    }
+
+    var hash = new HashCode();
+    foreach (var item in AsList)
+    {
+      hash.Add(item);
+    }
+
+    return hash.ToHashCode();
   }
 
   public override string ToString()
@@ -86,8 +108,14 @@ internal readonly struct Value : IEquatable<Value>
       ValueKind.Int => _number.ToString(CultureInfo.InvariantCulture),
       ValueKind.String => (string)_ref!,
       ValueKind.Bool => _number != 0 ? "true" : "false",
+      ValueKind.List => $"[{string.Join(", ", AsList.Select(QuotedIfString))}]",
       ValueKind.None => "none",
       _ => throw new UnreachableException($"unhandled value kind: '{_kind.Name()}'")
     };
+  }
+
+  private static string QuotedIfString(Value value)
+  {
+    return value.IsString ? $"\"{value.AsString}\"" : value.ToString();
   }
 }

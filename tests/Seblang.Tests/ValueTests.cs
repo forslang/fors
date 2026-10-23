@@ -17,6 +17,12 @@ public class ValueTests
     Value.String("Fizz"),
     Value.Bool(true),
     Value.Bool(false),
+    Value.List([]),
+    Value.List([Value.Int(1)]),
+    Value.List([Value.String("1")]),
+    Value.List([Value.Int(1), Value.Int(2)]),
+    Value.List([Value.Int(2), Value.Int(1)]),
+    Value.List([Value.List([Value.Int(1)])]),
   ];
 
   [Fact]
@@ -27,6 +33,7 @@ public class ValueTests
     Assert.Equal(ValueKind.String, Value.String("Fizz").Kind);
     Assert.Equal(ValueKind.Bool, Value.Bool(true).Kind);
     Assert.Equal(ValueKind.Bool, Value.Bool(false).Kind);
+    Assert.Equal(ValueKind.List, Value.List([]).Kind);
   }
 
   // A zeroed Value (an empty stack slot) is none, not the integer 0.
@@ -42,12 +49,13 @@ public class ValueTests
   [Fact]
   public void EachKind_AnswersOnlyItsOwnCheck()
   {
-    Assert.Equal((true, false, false, false), Checks(Value.None));
-    Assert.Equal((false, true, false, false), Checks(Value.Int(1)));
-    Assert.Equal((false, false, true, false), Checks(Value.String("a")));
-    Assert.Equal((false, false, false, true), Checks(Value.Bool(true)));
+    Assert.Equal((true, false, false, false, false), Checks(Value.None));
+    Assert.Equal((false, true, false, false, false), Checks(Value.Int(1)));
+    Assert.Equal((false, false, true, false, false), Checks(Value.String("a")));
+    Assert.Equal((false, false, false, true, false), Checks(Value.Bool(true)));
+    Assert.Equal((false, false, false, false, true), Checks(Value.List([])));
 
-    static (bool, bool, bool, bool) Checks(Value v) => (v.IsNone, v.IsInt, v.IsString, v.IsBool);
+    static (bool, bool, bool, bool, bool) Checks(Value v) => (v.IsNone, v.IsInt, v.IsString, v.IsBool, v.IsList);
   }
 
   [Theory]
@@ -107,6 +115,7 @@ public class ValueTests
   [InlineData(nameof(ValueKind.Int), "int")]
   [InlineData(nameof(ValueKind.String), "string")]
   [InlineData(nameof(ValueKind.Bool), "bool")]
+  [InlineData(nameof(ValueKind.List), "list")]
   public void Kind_IsNamedAsInSeblang(string kind, string expected)
   {
     Assert.Equal(expected, Enum.Parse<ValueKind>(kind).Name());
@@ -192,6 +201,7 @@ public class ValueTests
       ValueKind.Int => Value.Int(v.AsInt),
       ValueKind.String => Value.String(new string(v.AsString.ToCharArray())),
       ValueKind.Bool => Value.Bool(v.AsBool),
+      ValueKind.List => Value.List([.. v.AsList.Select(Copy)]),
       _ => Value.None,
     };
   }
@@ -207,13 +217,15 @@ public class ValueTests
       [Value.Int(1)] = 2,
       [Value.Bool(true)] = 3,
       [Value.None] = 4,
+      [Value.List([Value.Int(1), Value.String("a")])] = 5,
     };
 
     Assert.Equal(1, counts[Value.String(new string(['a']))]);
     Assert.Equal(2, counts[Value.Int(1)]);
     Assert.Equal(3, counts[Value.Bool(true)]);
     Assert.Equal(4, counts[default]);
-    Assert.Equal(4, counts.Count);
+    Assert.Equal(5, counts[Value.List([Value.Int(1), Value.String(new string(['a']))])]);
+    Assert.Equal(5, counts.Count);
   }
 
   [Fact]
@@ -224,6 +236,100 @@ public class ValueTests
     Assert.False(Value.Int(5).Equals((object)5));
     Assert.False(Value.String("a").Equals((object)"a"));
     Assert.False(Value.None.Equals(null));
+  }
+
+  [Fact]
+  public void List_GivesBackItsItemsInOrder()
+  {
+    var list = Value.List([Value.Int(1), Value.String("a"), Value.None]);
+
+    Assert.Equal([Value.Int(1), Value.String("a"), Value.None], list.AsList.ToArray());
+  }
+
+  [Fact]
+  public void EmptyList_HasNoItems()
+  {
+    Assert.Empty(Value.List([]).AsList);
+  }
+
+  [Fact]
+  public void AsList_OnAnotherKind_IsARuntimeErrorNamingBothTypes()
+  {
+    Assert.Equal("expected list, found int", Assert.Throws<RuntimeError>(() => Value.Int(1).AsList).Message);
+    Assert.Equal("expected list, found string", Assert.Throws<RuntimeError>(() => Value.String("[]").AsList).Message);
+    Assert.Equal("expected list, found none", Assert.Throws<RuntimeError>(() => Value.None.AsList).Message);
+  }
+
+  [Fact]
+  public void OtherAsX_OnAList_NameTheList()
+  {
+    Assert.Equal("expected int, found list", Assert.Throws<RuntimeError>(() => Value.List([]).AsInt).Message);
+    Assert.Equal("expected bool, found list", Assert.Throws<RuntimeError>(() => Value.List([]).AsBool).Message);
+  }
+
+  // Lists compare by their items, not by reference: two lists built
+  // separately with equal items are equal, and so are their hashes.
+  [Fact]
+  public void Lists_AreComparedByTheirItems()
+  {
+    var a = Value.List([Value.Int(1), Value.String("a"), Value.List([Value.Bool(true)])]);
+    var b = Value.List([Value.Int(1), Value.String(new string(['a'])), Value.List([Value.Bool(true)])]);
+
+    Assert.Equal(a, b);
+    Assert.True(a == b);
+    Assert.Equal(a.GetHashCode(), b.GetHashCode());
+  }
+
+  [Theory]
+  [InlineData(new[] { 1, 2 }, new[] { 1, 2, 3 })]
+  [InlineData(new[] { 1, 2, 3 }, new[] { 1, 2 })]
+  [InlineData(new int[0], new[] { 1 })]
+  [InlineData(new[] { 1, 2 }, new[] { 1, 3 })]
+  public void ListsOfDifferentLengthsOrItems_AreNotEqual(int[] left, int[] right)
+  {
+    Assert.NotEqual(Ints(left), Ints(right));
+
+    static Value Ints(int[] numbers) => Value.List([.. numbers.Select(Value.Int)]);
+  }
+
+  // A list holding none is not the empty list, and a list of one item is
+  // not the item.
+  [Fact]
+  public void List_IsNotEqualToWhatItHolds()
+  {
+    Assert.NotEqual(Value.List([Value.None]), Value.List([]));
+    Assert.NotEqual(Value.List([Value.Int(1)]), Value.Int(1));
+    Assert.NotEqual(Value.List([]), Value.None);
+  }
+
+  [Fact]
+  public void EqualListsWithDifferentArrays_HaveEqualHashes()
+  {
+    Value[] items = [Value.Int(1), Value.Int(2)];
+
+    Assert.Equal(Value.List(items).GetHashCode(), Value.List([Value.Int(1), Value.Int(2)]).GetHashCode());
+  }
+
+  // Inside a list strings are quoted, so ["a, b"] and ["a", "b"] print
+  // differently; on their own they still print without quotes.
+  [Fact]
+  public void List_PrintsItsItemsWithStringsQuoted()
+  {
+    Assert.Equal("[]", Value.List([]).ToString());
+    Assert.Equal("[1]", Value.List([Value.Int(1)]).ToString());
+    Assert.Equal("[1, 2, 3]", Value.List([Value.Int(1), Value.Int(2), Value.Int(3)]).ToString());
+    Assert.Equal("[\"a\", \"b\"]", Value.List([Value.String("a"), Value.String("b")]).ToString());
+    Assert.Equal("[\"a, b\"]", Value.List([Value.String("a, b")]).ToString());
+    Assert.Equal("[\"\"]", Value.List([Value.String("")]).ToString());
+    Assert.Equal("[true, none]", Value.List([Value.Bool(true), Value.None]).ToString());
+  }
+
+  [Fact]
+  public void NestedList_PrintsItsInnerStringsQuoted()
+  {
+    var nested = Value.List([Value.List([Value.String("a")]), Value.List([]), Value.Int(1)]);
+
+    Assert.Equal("[[\"a\"], [], 1]", nested.ToString());
   }
 
   // Strings print without quotes, as print should show them.
