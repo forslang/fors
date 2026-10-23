@@ -168,7 +168,11 @@ public class VirtualMachineTests
   [InlineData("\"a\" - 1", "expected int, found string")]
   [InlineData("true * 2", "expected int, found bool")]
   [InlineData("\"a\" ++ 1", "expected string, found int")]
-  [InlineData("1 ++ 2", "expected string, found int")]
+  [InlineData("1 ++ 2", "expected string or list, found int")]
+  [InlineData("true ++ [1]", "expected string or list, found bool")]
+  [InlineData("\"a\" ++ [1]", "expected string, found list")]
+  [InlineData("[1] ++ \"a\"", "expected list, found string")]
+  [InlineData("[1] + [2]", "expected int, found list")]
   [InlineData("-\"a\"", "expected int, found string")]
   [InlineData("!1", "expected bool, found int")]
   [InlineData("1 < \"a\"", "expected int, found string")]
@@ -950,5 +954,104 @@ public class VirtualMachineTests
 
     Assert.Equal("", output);
     Assert.Equal("'break' must be inside a loop", Assert.Single(diagnostics).Message);
+  }
+
+  [Theory]
+  [InlineData("[1, 2, 3] >> print", "[1, 2, 3]")]
+  [InlineData("[] >> print", "[]")]
+  [InlineData("[\"a\", \"b, c\"] >> print", "[\"a\", \"b, c\"]")]
+  [InlineData("[true, 1 < 2, {}] >> print", "[true, true, none]")]
+  [InlineData("[[1], [], [2, [3]]] >> print", "[[1], [], [2, [3]]]")]
+  [InlineData("[1 + 2, 3 * 4] >> print", "[3, 12]")]
+  [InlineData("[1, \"a\"] >> print", "[1, \"a\"]")]
+  [InlineData("[1, 2] -> xs\nxs >> print", "[1, 2]")]
+  [InlineData("{ 1 -> a\n[a, a + 1, a * 10] } >> print", "[1, 2, 10]")]
+  [InlineData("10 + 1 -> x\n[x, { 2 -> y\ny }, x] >> print", "[11, 2, 11]")]
+  public void ListLiteral_PrintsItsItems(string source, string expected)
+  {
+    Assert.Equal(expected + "\n", Run(source));
+  }
+
+  [Theory]
+  [InlineData("[1, 2] == [1, 2]", "true")]
+  [InlineData("[1, 2] == [2, 1]", "false")]
+  [InlineData("[1, 2] == [1, 2, 3]", "false")]
+  [InlineData("[] == []", "true")]
+  [InlineData("[[1]] == [[1]]", "true")]
+  [InlineData("[1] == 1", "false")]
+  [InlineData("[\"a\"] != [\"b\"]", "true")]
+  public void Lists_AreComparedByTheirItems(string expression, string expected)
+  {
+    Assert.Equal(expected + "\n", Run($"({expression}) >> print"));
+  }
+
+  [Theory]
+  [InlineData("[1, 2] ++ [3]", "[1, 2, 3]")]
+  [InlineData("[] ++ [1]", "[1]")]
+  [InlineData("[1] ++ []", "[1]")]
+  [InlineData("[] ++ []", "[]")]
+  [InlineData("[\"a\"] ++ [1] ++ [[2]]", "[\"a\", 1, [2]]")]
+  public void Concat_JoinsLists(string expression, string expected)
+  {
+    Assert.Equal(expected + "\n", Run($"{expression} >> print"));
+  }
+
+  // Value semantics: ++ makes a new list and leaves both inputs as they
+  // were.
+  [Fact]
+  public void Concat_LeavesBothListsUnchanged()
+  {
+    Assert.Equal("[1, 2]\n[1]\n[2]\n", Run("[1] -> a\n[2] -> b\na ++ b >> print\na >> print\nb >> print"));
+  }
+
+  [Fact]
+  public void ListBuiltInALoop_GrowsByConcat()
+  {
+    const string source = """
+      [] -> mut xs
+      0 -> mut i
+      while i < 5 {
+        xs ++ [i * i] => xs
+        i + 1 => i
+      }
+      xs >> print
+      """;
+
+    Assert.Equal("[0, 1, 4, 9, 16]\n", Run(source));
+  }
+
+  // MakeList pops its elements and pushes one list, so a long loop of
+  // literals doesn't fill the 256 stack slots.
+  [Fact]
+  public void ManyListLiterals_DoNotGrowTheStack()
+  {
+    const string source = """
+      0 -> mut i
+      while i < 100000 {
+        [i, [i, i], []] -> xs
+        i + 1 => i
+      }
+      i >> print
+      """;
+
+    Assert.Equal("100000\n", Run(source));
+  }
+
+  // A literal with more elements than the stack holds runs out of slots
+  // while its elements are pushed.
+  [Fact]
+  public void HugeListLiteral_IsAStackOverflowError()
+  {
+    var items = string.Join(", ", Enumerable.Range(0, 300));
+
+    Assert.Equal("stack overflow", RunError($"[{items}] >> print").Message);
+  }
+
+  [Fact]
+  public void ListOfManyElementsThatFits_Runs()
+  {
+    var items = string.Join(", ", Enumerable.Range(0, 200));
+
+    Assert.Equal($"[{items}]\n", Run($"[{items}] >> print"));
   }
 }

@@ -216,6 +216,14 @@ internal class Compiler(ProgramNode program, DiagnosticBag diagnostics)
       case IfExpression e:
         CompileIf(e);
         break;
+      case ListLiteralExpression e:
+        foreach (var item in e.Elements)
+        {
+          CompileExpression(item);
+        }
+
+        Emit(OpCode.MakeList, e.Span, e.Elements.Count);
+        break;
       case CallExpression { Callee: NameExpression { Name: "print" }, Arguments.Count: 1 } e:
         CompileExpression(e.Arguments[0]);
         Emit(OpCode.Print, e.Span);
@@ -413,6 +421,7 @@ internal class Compiler(ProgramNode program, DiagnosticBag diagnostics)
     OpCode.GetGlobal or OpCode.GetLocal => +1,
     OpCode.SetGlobal or OpCode.SetLocal => -1,
     OpCode.PopUnder => -operand,
+    OpCode.MakeList => 1 - operand,
     _ => throw new UnreachableException($"unhandled opcode: {opCode}")
   };
 

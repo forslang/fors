@@ -163,18 +163,30 @@ public class DisassemblerTests
     Assert.Equal([$"0000  2:1     {op,-16}7"], Lines(chunk));
   }
 
-  // The operand is a count, not an index, so it isn't padded like a jump
-  // target.
+  // A count gets a word in front, so it can't be mistaken for a slot, and
+  // isn't padded like a jump target.
   [Theory]
-  [InlineData(2, "2")]
-  [InlineData(0, "0")]
-  [InlineData(12, "12")]
+  [InlineData(2, "drop 2")]
+  [InlineData(0, "drop 0")]
+  [InlineData(12, "drop 12")]
   public void PopUnder_ShowsHowManyValuesItDrops(int count, string shown)
   {
     var chunk = new Chunk();
     chunk.Add(OpCode.PopUnder, At(1, 1), count);
 
     Assert.Equal([$"0000  1:1     PopUnder        {shown}"], Lines(chunk));
+  }
+
+  [Theory]
+  [InlineData(3, "size 3")]
+  [InlineData(0, "size 0")]
+  [InlineData(12, "size 12")]
+  public void MakeList_ShowsItsSize(int count, string shown)
+  {
+    var chunk = new Chunk();
+    chunk.Add(OpCode.MakeList, At(1, 1), count);
+
+    Assert.Equal([$"0000  1:1     MakeList        {shown}"], Lines(chunk));
   }
 
   [Fact]

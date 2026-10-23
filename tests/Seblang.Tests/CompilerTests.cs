@@ -5,7 +5,8 @@ namespace Seblang.Tests;
 
 // Each instruction is shown as its opcode, a Constant also with the value
 // it pushes, a global or local with its slot, a jump with its target and
-// PopUnder with its count, so the tests read like the stack machine runs:
+// PopUnder and MakeList with their count, so the tests read like the stack
+// machine runs:
 // "Constant 1", "Constant 2", "Add", "SetGlobal 0", "JumpIfFalse 4".
 public class CompilerTests
 {
@@ -46,6 +47,7 @@ public class CompilerTests
       case OpCode.Jump:
       case OpCode.JumpIfFalse:
       case OpCode.PopUnder:
+      case OpCode.MakeList:
         return $"{instruction.Op} {instruction.Operand}";
       default:
         return instruction.Op.ToString();
@@ -202,7 +204,6 @@ public class CompilerTests
   }
 
   [Theory]
-  [InlineData("[1, 2]", "'ListLiteral'")]
   [InlineData("[\"a\": 1]", "'MapLiteral'")]
   [InlineData("1..3", "'Range'")]
   [InlineData("fn(x: int) { x }", "'Lambda'")]
@@ -229,7 +230,7 @@ public class CompilerTests
   [Fact]
   public void UnsupportedNode_IsReportedWhereItStands()
   {
-    var error = CompileError("1 + [2]");
+    var error = CompileError("1 + [\"a\": 2]");
 
     Assert.Equal((1, 5), (error.Span.Start.Line, error.Span.Start.Column));
   }
@@ -830,7 +831,7 @@ public class CompilerTests
   [Theory]
   [InlineData("x", new[] { "Constant none", "Pop" })]
   [InlineData("1 + x", new[] { "Constant 1", "Constant none", "Add", "Pop" })]
-  [InlineData("[1]", new[] { "Constant none", "Pop" })]
+  [InlineData("[\"a\": 1]", new[] { "Constant none", "Pop" })]
   [InlineData("1 => x", new[] { "Constant 1", "Pop" })]
   [InlineData("1 -> x\n2 => x", new[] { "Constant 1", "SetGlobal 0", "Constant 2", "Pop" })]
   [InlineData(
@@ -876,7 +877,7 @@ public class CompilerTests
   [InlineData("x && true", "'x' is not defined")]
   [InlineData("true || x", "'x' is not defined")]
   [InlineData("1 + fn(x: int) { x }", "'Lambda' isn't supported yet")]
-  [InlineData("1 -> mut a\n[1] => a", "'ListLiteral' isn't supported yet")]
+  [InlineData("1 -> mut a\n[\"k\": 1] => a", "'MapLiteral' isn't supported yet")]
   [InlineData("{ 1 -> a\n2 => a\n3 }", "'a' is not mutable")]
   [InlineData("if true { 1 -> a\nb } else { 2 }", "'b' is not defined")]
   [InlineData("{ continue }", "'continue' must be inside a loop")]
@@ -1024,5 +1025,42 @@ public class CompilerTests
     var (_, diagnostics) = CompileWithDiagnostics(source);
 
     Assert.Equal(["'x' is not defined", message], diagnostics.Select(d => d.Message));
+  }
+
+  // The elements are compiled in order, then MakeList collects them.
+  [Theory]
+  [InlineData("[1, 2, 3]", new[] { "Constant 1", "Constant 2", "Constant 3", "MakeList 3", "Pop" })]
+  [InlineData("[]", new[] { "MakeList 0", "Pop" })]
+  [InlineData("[\"a\"]", new[] { "Constant \"a\"", "MakeList 1", "Pop" })]
+  [InlineData("[1 + 2, 3]", new[] { "Constant 1", "Constant 2", "Add", "Constant 3", "MakeList 2", "Pop" })]
+  [InlineData(
+    "[[1], []]",
+    new[] { "Constant 1", "MakeList 1", "MakeList 0", "MakeList 2", "Pop" })]
+  [InlineData(
+    "{ 1 -> a\n[a, a] }",
+    new[] { "Constant 1", "GetLocal 0", "GetLocal 0", "MakeList 2", "PopUnder 1", "Pop" })]
+  [InlineData(
+    "[1] ++ [2]",
+    new[] { "Constant 1", "MakeList 1", "Constant 2", "MakeList 1", "Concat", "Pop" })]
+  public void ListLiteral_CollectsItsElements(string source, string[] expected)
+  {
+    Assert.Equal(expected, Code(source));
+  }
+
+  [Fact]
+  public void MakeList_HasTheLiteralsSpan()
+  {
+    const string source = "[1, 2]";
+    var chunk = Compile(source);
+
+    Assert.Equal(source, Covered(source, chunk.Spans[2]));
+  }
+
+  [Fact]
+  public void ErrorsInListElements_AreAllReported()
+  {
+    var (_, diagnostics) = CompileWithDiagnostics("[a, 1, b]");
+
+    Assert.Equal(["'a' is not defined", "'b' is not defined"], diagnostics.Select(d => d.Message));
   }
 }

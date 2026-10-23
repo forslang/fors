@@ -22,11 +22,17 @@ internal static class Disassembler
           builder.Append($"{instruction.Operand,-4} ({text})");
           break;
         }
-        case OpCode.SetGlobal or OpCode.GetGlobal or OpCode.SetLocal or OpCode.GetLocal or OpCode.PopUnder:
+        case OpCode.SetGlobal or OpCode.GetGlobal or OpCode.SetLocal or OpCode.GetLocal:
           builder.Append($"{instruction.Operand}");
+          break;
+        case OpCode.PopUnder:
+          builder.Append($"drop {instruction.Operand}");
           break;
         case OpCode.Jump or OpCode.JumpIfFalse:
           builder.Append($"goto {instruction.Operand:D4}");
+          break;
+        case OpCode.MakeList:
+          builder.Append($"size {instruction.Operand}");
           break;
       }
 

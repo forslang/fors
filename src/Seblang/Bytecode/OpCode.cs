@@ -26,4 +26,5 @@ internal enum OpCode
   Jump,
   JumpIfFalse,
   PopUnder,
+  MakeList,
 }

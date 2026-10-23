@@ -60,9 +60,27 @@ internal class VirtualMachine(Chunk chunk, TextWriter writer)
           }
           case OpCode.Concat:
           {
-            var b = Pop().AsString;
-            var a = Pop().AsString;
-            Push(Value.String(a + b));
+            var b = Pop();
+            var a = Pop();
+
+            if (a.IsString)
+            {
+              Push(Value.String(a.AsString + b.AsString));
+            }
+            else if (a.IsList)
+            {
+              var left = a.AsList;
+              var right = b.AsList;
+              var list = new Value[left.Length + right.Length];
+              left.CopyTo(list, 0);
+              right.CopyTo(list, left.Length);
+              Push(Value.List(list));
+            }
+            else
+            {
+              throw new RuntimeError($"expected string or list, found {a.Kind.Name()}");
+            }
+
             break;
           }
           case OpCode.Equal:
@@ -144,6 +162,17 @@ internal class VirtualMachine(Chunk chunk, TextWriter writer)
             Push(value);
             break;
           }
+          case OpCode.MakeList:
+          {
+            var list = instruction.Operand > 0 ? new Value[instruction.Operand] : [];
+            for (var i = instruction.Operand - 1; i >= 0; i--)
+            {
+              list[i] = Pop();
+            }
+
+            Push(Value.List(list));
+            break;
+          }
           default:
             throw new UnreachableException($"unhandled opcode: {instruction.Op}");
         }
@@ -157,10 +186,12 @@ internal class VirtualMachine(Chunk chunk, TextWriter writer)
     {
       return new Diagnostic(ex.Message, _chunk.Spans[_ip]);
     }
+
     catch (OverflowException)
     {
       return new Diagnostic("integer overflow", _chunk.Spans[_ip]);
     }
+
     catch (DivideByZeroException)
     {
       return new Diagnostic("division by zero", _chunk.Spans[_ip]);
