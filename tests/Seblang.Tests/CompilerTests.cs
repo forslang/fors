@@ -358,47 +358,127 @@ public class CompilerTests
     Assert.Equal("3 => x", Covered(assign, chunk.Spans[4]));
   }
 
-  // Without scopes (step 4), a bind in a block would make a global that
-  // outlives the block.
+  // A bind inside a block makes a local: its value stays where it was
+  // computed, so the bind emits nothing, and the block's end drops it
+  // beneath the block's value with PopUnder.
   [Theory]
-  [InlineData("{ 1 -> y }")]
-  [InlineData("{ 1 -> mut y }")]
-  [InlineData("{ { 1 -> y } }")]
-  [InlineData("{ 1\n2 -> y\n3 }")]
-  public void BindInsideABlock_IsNotSupportedYet(string source)
+  [InlineData("{ 1 -> y }", new[] { "Constant 1", "Constant none", "PopUnder 1", "Pop" })]
+  [InlineData("{ 1 -> mut y }", new[] { "Constant 1", "Constant none", "PopUnder 1", "Pop" })]
+  [InlineData("{ 1 -> a\na }", new[] { "Constant 1", "GetLocal 0", "PopUnder 1", "Pop" })]
+  [InlineData(
+    "{ 1 -> a\n2 -> b\na + b }",
+    new[] { "Constant 1", "Constant 2", "GetLocal 0", "GetLocal 1", "Add", "PopUnder 2", "Pop" })]
+  [InlineData(
+    "{ 0 -> mut a\n5 => a\na }",
+    new[] { "Constant 0", "Constant 5", "SetLocal 0", "GetLocal 0", "PopUnder 1", "Pop" })]
+  public void BindInsideABlock_MakesALocal(string source, string[] expected)
   {
-    Assert.Equal("binding inside a block isn't supported yet", CompileError(source).Message);
+    Assert.Equal(expected, Code(source));
   }
 
+  // The slot is the value's position on the whole stack, not the number of
+  // locals so far: the 10 is already on the stack when the block starts.
   [Fact]
-  public void BindInsideABlock_IsReportedAtTheBind()
+  public void LocalSlot_CountsTheValuesBeneathTheBlock()
   {
-    const string source = "{ { 1 -> y } }";
+    Assert.Equal(
+      ["Constant 10", "Constant 1", "GetLocal 1", "PopUnder 1", "Add", "Pop"],
+      Code("10 + { 1 -> a\na }"));
+  }
 
-    Assert.Equal("1 -> y", Covered(source, CompileError(source).Span));
+  // Rebinding in the same block makes a new slot; the value still sees the
+  // old one.
+  [Fact]
+  public void RebindInTheSameBlock_ShadowsWithANewSlot()
+  {
+    Assert.Equal(
+      ["Constant 1", "GetLocal 0", "Constant 1", "Add", "GetLocal 1", "PopUnder 2", "Pop"],
+      Code("{ 1 -> a\na + 1 -> a\na }"));
+  }
+
+  // Each block drops only its own locals.
+  [Fact]
+  public void NestedBlock_ReadsTheOuterLocalAndDropsOnlyItsOwn()
+  {
+    Assert.Equal(
+      ["Constant 1", "Constant 2", "GetLocal 0", "GetLocal 1", "Add", "PopUnder 1", "PopUnder 1", "Pop"],
+      Code("{ 1 -> a\n{ 2 -> b\na + b } }"));
+  }
+
+  // After an inner block ends, the next local of the outer block gets the
+  // slot after the outer block's last one.
+  [Fact]
+  public void LocalAfterANestedBlock_GetsTheNextSlot()
+  {
+    Assert.Equal(
+      ["Constant 1", "Constant 2", "Constant none", "PopUnder 1", "Pop", "Constant 3", "GetLocal 1", "PopUnder 2", "Pop"],
+      Code("{ 1 -> a\n{ 2 -> b }\n3 -> c\nc }"));
+  }
+
+  // Sibling blocks reuse the same slots.
+  [Fact]
+  public void SiblingBlocks_ReuseTheirSlots()
+  {
+    Assert.Equal(
+      ["Constant 1", "Constant none", "PopUnder 1", "Pop", "Constant 2", "GetLocal 0", "PopUnder 1", "Pop"],
+      Code("{ 1 -> a }\n{ 2 -> b\nb }"));
+  }
+
+  [Theory]
+  [InlineData("{ 1 -> a }\na")]
+  [InlineData("{ { 1 -> a }\na }")]
+  [InlineData("if true { 1 -> a } else { a }")]
+  [InlineData("while false { 1 -> a }\na")]
+  public void Local_IsGoneAfterItsBlock(string source)
+  {
+    Assert.Equal("'a' is not defined", CompileError(source).Message);
   }
 
   [Fact]
   public void BindInsideABlock_CreatesNoGlobal()
   {
-    var (chunk, diagnostics) = CompileWithDiagnostics("{ 1 -> y }\ny");
-
-    Assert.Equal(
-      ["binding inside a block isn't supported yet", "'y' is not defined"],
-      diagnostics.Select(d => d.Message));
-    Assert.Equal(0, chunk.GlobalCount);
+    Assert.Equal(0, Compile("{ 1 -> y }").GlobalCount);
   }
 
-  // The value is still compiled, so errors inside it show up in the same
-  // run.
+  [Fact]
+  public void Local_ShadowsAGlobalUntilTheBlockEnds()
+  {
+    Assert.Equal(
+      ["Constant 1", "SetGlobal 0", "Constant 2", "GetLocal 0", "PopUnder 1", "Pop", "GetGlobal 0", "Pop"],
+      Code("1 -> x\n{ 2 -> x\nx }\nx"));
+  }
+
+  [Theory]
+  [InlineData("{ 1 -> a\n2 => a }")]
+  [InlineData("{ 1 -> mut a\n{ 2 -> a\n3 => a } }")]
+  [InlineData("0 -> mut a\n{ 1 -> a\n2 => a }")]
+  public void AssignToAnImmutableLocal_IsAnError(string source)
+  {
+    Assert.Equal("'a' is not mutable", CompileError(source).Message);
+  }
+
+  [Fact]
+  public void AssignToAnOuterLocal_WritesItsSlot()
+  {
+    Assert.Equal(
+      ["Constant 0", "Constant 1", "SetLocal 0", "Constant none", "PopUnder 1", "Pop"],
+      Code("{ 0 -> mut a\n{ 1 => a } }"));
+  }
+
+  [Fact]
+  public void PopUnder_HasTheBlocksSpan()
+  {
+    const string source = "{ 1 -> a\na }";
+    var chunk = Compile(source);
+
+    Assert.Equal(source, Covered(source, chunk.Spans[2]));
+  }
+
+  // The value is still compiled, so errors inside it show up.
   [Fact]
   public void BindInsideABlock_StillReportsErrorsInTheValue()
   {
-    var (_, diagnostics) = CompileWithDiagnostics("{ z -> y }");
-
-    Assert.Equal(
-      ["'z' is not defined", "binding inside a block isn't supported yet"],
-      diagnostics.Select(d => d.Message));
+    Assert.Equal("'z' is not defined", CompileError("{ z -> y }").Message);
   }
 
   // The block depth goes back down when a block ends, so binds after it
@@ -516,14 +596,27 @@ public class CompilerTests
       diagnostics.Select(d => d.Message));
   }
 
-  // The branches are blocks, so a bind in one is a bind inside a block.
-  [Theory]
-  [InlineData("if true { 1 -> y }")]
-  [InlineData("if true { 1 } else { 1 -> y }")]
-  [InlineData("if true { 1 } else false { 1 -> y }")]
-  public void BindInsideABranch_IsNotSupportedYet(string source)
+  // The branches are blocks, so a bind in one makes a local of that
+  // branch.
+  [Fact]
+  public void BindInsideABranch_MakesALocal()
   {
-    Assert.Equal("binding inside a block isn't supported yet", CompileError(source).Message);
+    Assert.Equal(
+      ["Constant true", "JumpIfFalse 6", "Constant 1", "GetLocal 0", "PopUnder 1", "Jump 7", "Constant 2", "Pop"],
+      Code("if true { 1 -> a\na } else { 2 }"));
+  }
+
+  // The else branch starts at the height before the then-block, so its
+  // local gets the same slot as the then-branch's.
+  [Fact]
+  public void LocalsInBothBranches_GetTheSameSlot()
+  {
+    Assert.Equal(
+      [
+        "Constant true", "JumpIfFalse 6", "Constant 1", "GetLocal 0", "PopUnder 1", "Jump 9",
+        "Constant 2", "GetLocal 0", "PopUnder 1", "Pop",
+      ],
+      Code("if true { 1 -> a\na } else { 2 -> b\nb }"));
   }
 
   [Fact]
@@ -620,10 +713,25 @@ public class CompilerTests
     Assert.Equal(["'a' is not defined", "'b' is not defined"], diagnostics.Select(d => d.Message));
   }
 
+  // The body's locals are dropped at the end of every round.
   [Fact]
-  public void BindInsideAWhile_IsNotSupportedYet()
+  public void BindInsideAWhile_MakesALocalOfTheBody()
   {
-    Assert.Equal("binding inside a block isn't supported yet", CompileError("while true { 1 -> y }").Message);
+    Assert.Equal(
+      ["Constant false", "JumpIfFalse 7", "Constant 1", "Constant none", "PopUnder 1", "Pop", "Jump 0"],
+      Code("while false { 1 -> a }"));
+  }
+
+  [Fact]
+  public void WhileInsideABlock_UsesTheBlocksLocal()
+  {
+    Assert.Equal(
+      [
+        "Constant 0", "GetLocal 0", "Constant 3", "Less", "JumpIfFalse 12",
+        "GetLocal 0", "Constant 1", "Add", "SetLocal 0", "Constant none", "Pop", "Jump 1",
+        "Constant none", "PopUnder 1", "Pop",
+      ],
+      Code("{ 0 -> mut i\nwhile i < 3 { i + 1 => i } }"));
   }
 
   [Fact]
@@ -727,7 +835,9 @@ public class CompilerTests
   [InlineData("[1]", new[] { "Constant none", "Pop" })]
   [InlineData("1 => x", new[] { "Constant 1", "Pop" })]
   [InlineData("1 -> x\n2 => x", new[] { "Constant 1", "SetGlobal 0", "Constant 2", "Pop" })]
-  [InlineData("{ 1 -> y }", new[] { "Constant 1", "Pop", "Constant none", "Pop" })]
+  [InlineData(
+    "{ 1 -> a\n2 => a }",
+    new[] { "Constant 1", "Constant 2", "Pop", "Constant none", "PopUnder 1", "Pop" })]
   [InlineData("continue", new string[0])]
   public void FailedNode_KeepsTheStackBalanced(string source, string[] expected)
   {
@@ -765,8 +875,8 @@ public class CompilerTests
   [InlineData("true || x", "'x' is not defined")]
   [InlineData("1 + fn(x: int) { x }", "'Lambda' isn't supported yet")]
   [InlineData("1 -> mut a\n[1] => a", "'ListLiteral' isn't supported yet")]
-  [InlineData("{ 1 -> y\n2 }", "binding inside a block isn't supported yet")]
-  [InlineData("if true { 1 -> y } else { 2 }", "binding inside a block isn't supported yet")]
+  [InlineData("{ 1 -> a\n2 => a\n3 }", "'a' is not mutable")]
+  [InlineData("if true { 1 -> a\nb } else { 2 }", "'b' is not defined")]
   [InlineData("{ continue }", "'Continue' isn't supported yet")]
   [InlineData("if true { break } else { 1 }", "'Break' isn't supported yet")]
   public void NestedError_IsReportedWithoutUnbalancingTheStack(string source, string message)
@@ -779,10 +889,10 @@ public class CompilerTests
   [Fact]
   public void ErrorsOnSeveralLines_AreAllReported()
   {
-    var (_, diagnostics) = CompileWithDiagnostics("x\n1 => y\n{ 2 -> z }\nif w { 3 }");
+    var (_, diagnostics) = CompileWithDiagnostics("x\n1 => y\n{ 2 -> z\n3 => z }\nif w { 3 }");
 
     Assert.Equal(
-      ["'x' is not defined", "'y' is not defined", "binding inside a block isn't supported yet", "'w' is not defined"],
+      ["'x' is not defined", "'y' is not defined", "'z' is not mutable", "'w' is not defined"],
       diagnostics.Select(d => d.Message));
   }
 }

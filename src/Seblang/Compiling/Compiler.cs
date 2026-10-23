@@ -9,6 +9,8 @@ internal class Compiler(ProgramNode program, DiagnosticBag diagnostics)
 {
   private sealed record Global(int Slot, bool Mutable);
 
+  private sealed record Local(string Name, int Slot, bool Mutable, int Depth);
+
   private readonly ProgramNode _program = program;
 
   private readonly DiagnosticBag _diagnostics = diagnostics;
@@ -16,6 +18,8 @@ internal class Compiler(ProgramNode program, DiagnosticBag diagnostics)
   private readonly Chunk _chunk = new();
 
   private readonly Dictionary<string, Global> _globals = new();
+
+  private readonly List<Local> _locals = new();
 
   private int _globalCount;
 
@@ -57,8 +61,7 @@ internal class Compiler(ProgramNode program, DiagnosticBag diagnostics)
         CompileExpression(s.Value);
         if (_blockDepth > 0)
         {
-          _diagnostics.Report("binding inside a block isn't supported yet", s.Span);
-          Emit(OpCode.Pop, s.Span);
+          _locals.Add(new Local(s.Name, _stackHeight - 1, s.Mutable, _blockDepth));
         }
         else
         {
@@ -73,6 +76,21 @@ internal class Compiler(ProgramNode program, DiagnosticBag diagnostics)
       case AssignStatement s:
       {
         CompileExpression(s.Value);
+        if (_locals.LastOrDefault(l => l.Name == s.Name) is { } local)
+        {
+          if (!local.Mutable)
+          {
+            _diagnostics.Report($"'{s.Name}' is not mutable", s.Span);
+            Emit(OpCode.Pop, s.Span);
+          }
+          else
+          {
+            Emit(OpCode.SetLocal, s.Span, local.Slot);
+          }
+
+          break;
+        }
+
         if (!_globals.TryGetValue(s.Name, out var global))
         {
           _diagnostics.Report($"'{s.Name}' is not defined", s.Span);
@@ -146,6 +164,12 @@ internal class Compiler(ProgramNode program, DiagnosticBag diagnostics)
         break;
       case NameExpression e:
       {
+        if (_locals.LastOrDefault(l => l.Name == e.Name) is { } local)
+        {
+          Emit(OpCode.GetLocal, e.Span, local.Slot);
+          break;
+        }
+
         if (!_globals.TryGetValue(e.Name, out var global))
         {
           _diagnostics.Report($"'{e.Name}' is not defined", e.Span);
@@ -250,6 +274,19 @@ internal class Compiler(ProgramNode program, DiagnosticBag diagnostics)
     {
       // If the block is empty, push None onto the stack.
       EmitConstant(Value.None, block.Span);
+    }
+
+    // this block's locals are the last entries, since inner blocks have already removed theirs
+    var removedLocals = 0;
+    while (_locals.Count > 0 && _locals[^1].Depth == _blockDepth)
+    {
+      _locals.RemoveAt(_locals.Count - 1);
+      removedLocals++;
+    }
+
+    if (removedLocals > 0)
+    {
+      Emit(OpCode.PopUnder, block.Span, removedLocals);
     }
 
     _blockDepth--;

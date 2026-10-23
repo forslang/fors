@@ -403,13 +403,102 @@ public class VirtualMachineTests
     Assert.Equal("done\n", Run(blocks + "\n\"done\" >> print"));
   }
 
-  [Fact]
-  public void BindInsideABlock_RunsNothing()
+  [Theory]
+  [InlineData("{ 1 -> a\na } >> print", "1")]
+  [InlineData("{ 1 -> a\n2 -> b\na + b } >> print", "3")]
+  [InlineData("10 + { 1 -> a\n2 -> b\na + b } >> print", "13")]
+  [InlineData("{ 1 -> a\na + 1 -> a\na * 10 } >> print", "20")]
+  [InlineData("{ 1 -> a\n{ 2 -> b\n{ 3 -> c\na + b + c } } } >> print", "6")]
+  [InlineData("{ 1 -> a\n{ 2 -> b }\n3 -> c\na + c } >> print", "4")]
+  [InlineData("{ \"a\" -> s\ns ++ \"b\" } >> print", "ab")]
+  [InlineData("{ 1 -> a } >> print", "none")]
+  public void Local_HoldsItsValueInsideTheBlock(string source, string expected)
   {
-    var (output, diagnostics) = RunWithDiagnostics("\"first\" >> print\n{ 1 -> y }");
+    Assert.Equal(expected + "\n", Run(source));
+  }
+
+  [Fact]
+  public void MutableLocal_CanBeReassigned()
+  {
+    Assert.Equal("5\n", Run("{ 0 -> mut n\n5 => n\nn } >> print"));
+  }
+
+  [Fact]
+  public void InnerBlock_AssignsAnOuterLocal()
+  {
+    Assert.Equal("7\n", Run("{ 0 -> mut n\n{ 7 => n }\nn } >> print"));
+  }
+
+  // A read copies the value, as with globals.
+  [Fact]
+  public void LocalReassignment_DoesNotChangeACopyTakenEarlier()
+  {
+    Assert.Equal("1\n", Run("{ 1 -> mut a\na -> b\n2 => a\nb } >> print"));
+  }
+
+  [Fact]
+  public void Local_ShadowsAGlobalOnlyInsideItsBlock()
+  {
+    Assert.Equal("2\n1\n", Run("1 -> x\n{ 2 -> x\nx >> print }\nx >> print"));
+  }
+
+  [Fact]
+  public void SiblingBlocks_EachHaveTheirOwnLocals()
+  {
+    Assert.Equal("1\n2\n", Run("{ 1 -> a\na } >> print\n{ 2 -> b\nb } >> print"));
+  }
+
+  [Fact]
+  public void LocalOutsideItsBlock_IsACompileErrorAndRunsNothing()
+  {
+    var (output, diagnostics) = RunWithDiagnostics("\"first\" >> print\n{ 1 -> y }\ny >> print");
 
     Assert.Equal("", output);
-    Assert.Equal("binding inside a block isn't supported yet", Assert.Single(diagnostics).Message);
+    Assert.Equal("'y' is not defined", Assert.Single(diagnostics).Message);
+  }
+
+  [Theory]
+  [InlineData("if true { 1 -> a\na * 10 } else { 2 -> b\nb * 100 } >> print", "10")]
+  [InlineData("if false { 1 -> a\na * 10 } else { 2 -> b\nb * 100 } >> print", "200")]
+  [InlineData("5 + if false { 1 } else false { 2 } else { 3 -> c\nc } >> print", "8")]
+  public void LocalsInBranches_HoldTheirValues(string source, string expected)
+  {
+    Assert.Equal(expected + "\n", Run(source));
+  }
+
+  // The body's locals are made and dropped every round.
+  [Fact]
+  public void LocalsInAWhileBody_AreFreshEveryRound()
+  {
+    Assert.Equal(
+      "0\n10\n20\n",
+      Run("0 -> mut i\nwhile i < 3 {\n  i * 10 -> x\n  x >> print\n  i + 1 => i\n}"));
+  }
+
+  [Fact]
+  public void WhileInsideABlock_CountsWithLocals()
+  {
+    Assert.Equal(
+      "10\n",
+      Run("{\n  0 -> mut i\n  0 -> mut sum\n  while i < 5 {\n    sum + i => sum\n    i + 1 => i\n  }\n  sum\n} >> print"));
+  }
+
+  // PopUnder drops the body's locals every round, so a long loop that binds
+  // doesn't fill the 256 stack slots.
+  [Fact]
+  public void LongLoopWithLocals_DoesNotGrowTheStack()
+  {
+    Assert.Equal(
+      "100000\n",
+      Run("0 -> mut i\nwhile i < 100000 {\n  i -> a\n  a + 1 -> b\n  b => i\n}\ni >> print"));
+  }
+
+  [Fact]
+  public void ErrorWithALocal_PointsAtTheExpression()
+  {
+    const string source = "{ \"a\" -> s\ns + 1 }";
+
+    Assert.Equal("s + 1", Covered(source, RunError(source).Span));
   }
 
   // A runtime error inside a block points at the failing expression.
