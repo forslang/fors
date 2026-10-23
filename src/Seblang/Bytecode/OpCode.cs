@@ -21,6 +21,8 @@ internal enum OpCode
   Print,
   SetGlobal,
   GetGlobal,
+  SetLocal,
+  GetLocal,
   Jump,
   JumpIfFalse,
   PopUnder,

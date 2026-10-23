@@ -127,6 +127,12 @@ internal class VirtualMachine(Chunk chunk, TextWriter writer)
           case OpCode.SetGlobal:
             _globals[instruction.Operand] = Pop();
             break;
+          case OpCode.GetLocal:
+            Push(_stack[instruction.Operand]);
+            break;
+          case OpCode.SetLocal:
+            _stack[instruction.Operand] = Pop();
+            break;
           case OpCode.PopUnder:
           {
             var value = Pop();

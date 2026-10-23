@@ -153,7 +153,9 @@ public class DisassemblerTests
   [Theory]
   [InlineData(nameof(OpCode.SetGlobal))]
   [InlineData(nameof(OpCode.GetGlobal))]
-  public void Global_ShowsItsSlot(string op)
+  [InlineData(nameof(OpCode.SetLocal))]
+  [InlineData(nameof(OpCode.GetLocal))]
+  public void GlobalOrLocal_ShowsItsSlot(string op)
   {
     var chunk = new Chunk();
     chunk.Add(Enum.Parse<OpCode>(op), At(2, 1), 7);

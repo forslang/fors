@@ -307,8 +307,8 @@ internal class Compiler(ProgramNode program, DiagnosticBag diagnostics)
     OpCode.JumpIfFalse => -1,
     OpCode.Pop => -1,
     OpCode.Print => 0,
-    OpCode.GetGlobal => +1,
-    OpCode.SetGlobal => -1,
+    OpCode.GetGlobal or OpCode.GetLocal => +1,
+    OpCode.SetGlobal or OpCode.SetLocal => -1,
     OpCode.PopUnder => -operand,
     _ => throw new UnreachableException($"unhandled opcode: {opCode}")
   };

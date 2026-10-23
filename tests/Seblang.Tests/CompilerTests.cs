@@ -4,8 +4,8 @@ using Seblang.Compiling;
 namespace Seblang.Tests;
 
 // Each instruction is shown as its opcode, a Constant also with the value
-// it pushes, a global with its slot, a jump with its target and PopUnder
-// with its count, so the tests read like the stack machine runs:
+// it pushes, a global or local with its slot, a jump with its target and
+// PopUnder with its count, so the tests read like the stack machine runs:
 // "Constant 1", "Constant 2", "Add", "SetGlobal 0", "JumpIfFalse 4".
 public class CompilerTests
 {
@@ -41,6 +41,8 @@ public class CompilerTests
         return value.IsString ? $"Constant \"{value}\"" : $"Constant {value}";
       case OpCode.GetGlobal:
       case OpCode.SetGlobal:
+      case OpCode.GetLocal:
+      case OpCode.SetLocal:
       case OpCode.Jump:
       case OpCode.JumpIfFalse:
       case OpCode.PopUnder:
