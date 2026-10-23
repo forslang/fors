@@ -10,7 +10,7 @@ internal class VirtualMachine(Chunk chunk, TextWriter writer)
   private readonly TextWriter _writer = writer;
 
   private readonly Value[] _stack = new Value[256];
-  
+
   private readonly Value[] _globals = new Value[chunk.GlobalCount];
 
   private int _top;
@@ -21,8 +21,10 @@ internal class VirtualMachine(Chunk chunk, TextWriter writer)
   {
     try
     {
-      for (_ip = 0; _ip < _chunk.Instructions.Count; _ip++)
+      _ip = 0;
+      while (_ip < _chunk.Instructions.Count)
       {
+        var next = _ip + 1;
         var instruction = _chunk.Instructions[_ip];
         switch (instruction.Op)
         {
@@ -100,6 +102,18 @@ internal class VirtualMachine(Chunk chunk, TextWriter writer)
             });
             break;
           }
+          case OpCode.Jump:
+            next = instruction.Operand;
+            break;
+          case OpCode.JumpIfFalse:
+          {
+            if (!Pop().AsBool)
+            {
+              next = instruction.Operand;
+            }
+
+            break;
+          }
           case OpCode.Pop:
             _ = Pop();
             break;
@@ -116,6 +130,8 @@ internal class VirtualMachine(Chunk chunk, TextWriter writer)
           default:
             throw new UnreachableException($"unhandled opcode: {instruction.Op}");
         }
+
+        _ip = next;
       }
 
       return null;
@@ -133,7 +149,7 @@ internal class VirtualMachine(Chunk chunk, TextWriter writer)
       return new Diagnostic("division by zero", _chunk.Spans[_ip]);
     }
   }
-  
+
   private void Push(Value value)
   {
     if (_top >= _stack.Length)
@@ -146,6 +162,11 @@ internal class VirtualMachine(Chunk chunk, TextWriter writer)
 
   private Value Pop()
   {
+    if (_top == 0)
+    {
+      throw new UnreachableException("stack underflow");
+    }
+
     _top--;
     return _stack[_top];
   }
