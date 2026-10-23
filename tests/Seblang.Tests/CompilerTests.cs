@@ -4,8 +4,9 @@ using Seblang.Compiling;
 namespace Seblang.Tests;
 
 // Each instruction is shown as its opcode, a Constant also with the value
-// it pushes and a global with its slot, so the tests read like the stack
-// machine runs: "Constant 1", "Constant 2", "Add", "SetGlobal 0".
+// it pushes, a global with its slot and a jump with its target, so the
+// tests read like the stack machine runs: "Constant 1", "Constant 2",
+// "Add", "SetGlobal 0", "JumpIfFalse 4".
 public class CompilerTests
 {
   private static (Chunk Chunk, Diagnostic[] Diagnostics) CompileWithDiagnostics(string source)
@@ -40,6 +41,8 @@ public class CompilerTests
         return value.IsString ? $"Constant \"{value}\"" : $"Constant {value}";
       case OpCode.GetGlobal:
       case OpCode.SetGlobal:
+      case OpCode.Jump:
+      case OpCode.JumpIfFalse:
         return $"{instruction.Op} {instruction.Operand}";
       default:
         return instruction.Op.ToString();
@@ -217,7 +220,7 @@ public class CompilerTests
   [InlineData("[\"a\": 1]", "'MapLiteral'")]
   [InlineData("1..3", "'Range'")]
   [InlineData("fn(x: int) { x }", "'Lambda'")]
-  [InlineData("if true { 1 }", "'If'")]
+  [InlineData("continue", "'Continue'")]
   [InlineData("foo(1)", "'Call'")]
   [InlineData("print()", "'Call'")]
   [InlineData("print(1, 2)", "'Call'")]
@@ -431,5 +434,130 @@ public class CompilerTests
     Assert.Equal(
       ["Constant 0", "SetGlobal 0", "Constant 1", "SetGlobal 0", "Constant none", "Pop"],
       Code("0 -> mut x\n{ 1 => x }"));
+  }
+
+  // condition, JumpIfFalse to the else part, then-block, Jump over the
+  // else part, else part.
+  [Fact]
+  public void IfElse_JumpsOverTheBranchNotTaken()
+  {
+    Assert.Equal(
+      ["Constant true", "JumpIfFalse 4", "Constant 1", "Jump 5", "Constant 2", "Pop"],
+      Code("if true { 1 } else { 2 }"));
+  }
+
+  // Without an else, the else part is none, so the if still leaves one
+  // value.
+  [Fact]
+  public void IfWithoutElse_HasNoneAsItsElsePart()
+  {
+    Assert.Equal(
+      ["Constant true", "JumpIfFalse 4", "Constant 1", "Jump 5", "Constant none", "Pop"],
+      Code("if true { 1 }"));
+  }
+
+  [Fact]
+  public void Condition_IsCompiledBeforeTheJump()
+  {
+    Assert.Equal(
+      ["Constant 1", "Constant 2", "Less", "JumpIfFalse 6", "Constant 3", "Jump 7", "Constant none", "Pop"],
+      Code("if 1 < 2 { 3 }"));
+  }
+
+  // An else chain is a nested if in the else part. Each JumpIfFalse goes
+  // to the start of its own else part, and every Jump goes to the end of
+  // the whole chain.
+  [Fact]
+  public void ElseChain_JumpsToTheEndOfTheWholeChain()
+  {
+    Assert.Equal(
+      [
+        "Constant false", "JumpIfFalse 4", "Constant 1", "Jump 9",
+        "Constant false", "JumpIfFalse 8", "Constant 2", "Jump 9",
+        "Constant 3", "Pop",
+      ],
+      Code("if false { 1 } else false { 2 } else { 3 }"));
+  }
+
+  [Fact]
+  public void ElseChainWithoutAFinalElse_EndsInNone()
+  {
+    Assert.Equal(
+      [
+        "Constant false", "JumpIfFalse 4", "Constant 1", "Jump 9",
+        "Constant false", "JumpIfFalse 8", "Constant 2", "Jump 9",
+        "Constant none", "Pop",
+      ],
+      Code("if false { 1 } else false { 2 }"));
+  }
+
+  [Fact]
+  public void If_CanBeBound()
+  {
+    Assert.Equal(
+      ["Constant true", "JumpIfFalse 4", "Constant 1", "Jump 5", "Constant 2", "SetGlobal 0"],
+      Code("if true { 1 } else { 2 } -> x"));
+  }
+
+  // The JumpIfFalse is what fails for a condition that isn't a bool, so it
+  // gets the condition's span and the error underlines the condition.
+  [Fact]
+  public void JumpIfFalse_HasTheConditionsSpan()
+  {
+    const string source = "if 1 == 1 { 2 }";
+    var chunk = Compile(source);
+    var jump = chunk.Instructions.ToList().FindIndex(i => i.Op == OpCode.JumpIfFalse);
+
+    Assert.Equal("1 == 1", Covered(source, chunk.Spans[jump]));
+  }
+
+  [Fact]
+  public void NoneOfAMissingElse_HasTheIfsSpan()
+  {
+    const string source = "if true { 1 }";
+    var chunk = Compile(source);
+
+    Assert.Equal(source, Covered(source, chunk.Spans[4]));
+  }
+
+  [Fact]
+  public void ErrorsInEveryBranch_AreAllReported()
+  {
+    var (_, diagnostics) = CompileWithDiagnostics("if a { b } else c { d } else { e }");
+
+    Assert.Equal(
+      ["'a' is not defined", "'b' is not defined", "'c' is not defined", "'d' is not defined", "'e' is not defined"],
+      diagnostics.Select(d => d.Message));
+  }
+
+  // The branches are blocks, so a bind in one is a bind inside a block.
+  [Theory]
+  [InlineData("if true { 1 -> y }")]
+  [InlineData("if true { 1 } else { 1 -> y }")]
+  [InlineData("if true { 1 } else false { 1 -> y }")]
+  public void BindInsideABranch_IsNotSupportedYet(string source)
+  {
+    Assert.Equal("binding inside a block isn't supported yet", CompileError(source).Message);
+  }
+
+  [Fact]
+  public void BindAfterAnIf_IsAGlobalAgain()
+  {
+    Assert.Equal(1, Compile("if true { 1 } else { 2 }\n3 -> y").GlobalCount);
+  }
+
+  // Every jump the compiler patches points inside the chunk or at its end.
+  [Theory]
+  [InlineData("if true { 1 }")]
+  [InlineData("if true { 1 } else { 2 }")]
+  [InlineData("if false { 1 } else false { 2 } else { 3 }")]
+  [InlineData("if true { if false { 1 } } else { 2 }")]
+  public void JumpTargets_AreInsideTheChunk(string source)
+  {
+    var chunk = Compile(source);
+
+    Assert.All(
+      chunk.Instructions.Where(i => i.Op is OpCode.Jump or OpCode.JumpIfFalse),
+      i => Assert.InRange(i.Operand, 1, chunk.Count));
   }
 }

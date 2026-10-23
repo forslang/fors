@@ -122,6 +122,9 @@ internal class Compiler(ProgramNode program, DiagnosticBag diagnostics)
       case BlockExpression e:
         CompileBlock(e);
         break;
+      case IfExpression e:
+        CompileIf(e);
+        break;
       case CallExpression { Callee: NameExpression { Name: "print" }, Arguments.Count: 1 } e:
         CompileExpression(e.Arguments[0]);
         _chunk.Add(OpCode.Print, e.Span);
@@ -145,6 +148,25 @@ internal class Compiler(ProgramNode program, DiagnosticBag diagnostics)
           expression.Span);
         break;
     }
+  }
+
+  private void CompileIf(IfExpression e)
+  {
+    CompileExpression(e.Condition);
+    var toElse = _chunk.Add(OpCode.JumpIfFalse, e.Condition.Span);
+    CompileBlock(e.Then);
+    var toEnd = _chunk.Add(OpCode.Jump, e.Then.Span);
+    _chunk.Patch(toElse, _chunk.Count);
+    if (e.Else is not null)
+    {
+      CompileExpression(e.Else);
+    }
+    else
+    {
+      EmitConstant(Value.None, e.Span);
+    }
+
+    _chunk.Patch(toEnd, _chunk.Count);
   }
 
   private void CompileBlock(BlockExpression block)

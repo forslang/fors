@@ -422,4 +422,86 @@ public class VirtualMachineTests
 
     Assert.Equal("1 + \"a\"", Covered(source, error.Span));
   }
+
+  [Theory]
+  [InlineData("if true { 1 } else { 2 } >> print", "1")]
+  [InlineData("if false { 1 } else { 2 } >> print", "2")]
+  [InlineData("if true { 1 } >> print", "1")]
+  [InlineData("if false { 1 } >> print", "none")]
+  [InlineData("if 1 < 2 { \"yes\" } else { \"no\" } >> print", "yes")]
+  [InlineData("if 2 < 1 { \"yes\" } else { \"no\" } >> print", "no")]
+  [InlineData("if !false { 1 } else { 2 } >> print", "1")]
+  [InlineData("if true { 1 } else { 2 } -> x\nx + 10 >> print", "11")]
+  [InlineData("if true { if false { 1 } else { 2 } } else { 3 } >> print", "2")]
+  [InlineData("if (if true { false } else { true }) { 1 } else { 2 } >> print", "2")]
+  public void If_HasTheValueOfTheBranchTaken(string source, string expected)
+  {
+    Assert.Equal(expected + "\n", Run(source));
+  }
+
+  // The first true condition in a chain wins; later ones aren't checked.
+  [Theory]
+  [InlineData("if true { 1 } else true { 2 } else { 3 } >> print", "1")]
+  [InlineData("if false { 1 } else true { 2 } else true { 3 } >> print", "2")]
+  [InlineData("if false { 1 } else false { 2 } else { 3 } >> print", "3")]
+  [InlineData("if false { 1 } else false { 2 } >> print", "none")]
+  [InlineData("0 -> n\nif n < 0 { \"neg\" } else n == 0 { \"zero\" } else { \"pos\" } >> print", "zero")]
+  public void ElseChain_TakesTheFirstTrueBranch(string source, string expected)
+  {
+    Assert.Equal(expected + "\n", Run(source));
+  }
+
+  [Fact]
+  public void OnlyTheBranchTaken_Runs()
+  {
+    Assert.Equal("then\n", Run("if true { \"then\" >> print } else { \"else\" >> print }"));
+    Assert.Equal("else\n", Run("if false { \"then\" >> print } else { \"else\" >> print }"));
+  }
+
+  // The untaken branch never runs, so an error in it never happens.
+  [Fact]
+  public void ErrorInTheBranchNotTaken_DoesNotHappen()
+  {
+    Assert.Equal("2\n", Run("if false { 1 + \"a\" } else { 2 } >> print"));
+  }
+
+  [Fact]
+  public void AssignInABranch_OnlyHappensWhenTaken()
+  {
+    Assert.Equal("1\n", Run("0 -> mut x\nif true { 1 => x } else { 2 => x }\nx >> print"));
+    Assert.Equal("0\n", Run("0 -> mut x\nif false { 1 => x }\nx >> print"));
+  }
+
+  // No truthiness: only a bool can be a condition.
+  [Theory]
+  [InlineData("if 1 { 2 }", "expected bool, found int")]
+  [InlineData("if 0 { 2 }", "expected bool, found int")]
+  [InlineData("if \"true\" { 2 }", "expected bool, found string")]
+  public void NonBoolCondition_IsARuntimeError(string source, string message)
+  {
+    Assert.Equal(message, RunError(source).Message);
+  }
+
+  [Theory]
+  [InlineData("if 1 + 1 { 2 }", "1 + 1")]
+  [InlineData("if false { 1 } else 5 { 2 }", "5")]
+  [InlineData("\"a\" -> s\nif s { 1 }", "s")]
+  public void NonBoolCondition_PointsAtTheCondition(string source, string condition)
+  {
+    Assert.Equal(condition, Covered(source, RunError(source).Span));
+  }
+
+  // Every if leaves exactly one value, which its statement pops, so many
+  // ifs in a row don't fill the stack, whichever branch they take.
+  [Theory]
+  [InlineData("if true { 1 } else { 2 }")]
+  [InlineData("if false { 1 } else { 2 }")]
+  [InlineData("if false { 1 }")]
+  [InlineData("if false { 1 } else false { 2 }")]
+  public void ManyIfs_DoNotGrowTheStack(string statement)
+  {
+    var ifs = string.Join("\n", Enumerable.Repeat(statement, 300));
+
+    Assert.Equal("done\n", Run(ifs + "\n\"done\" >> print"));
+  }
 }
