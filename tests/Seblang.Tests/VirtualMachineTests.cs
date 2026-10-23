@@ -504,4 +504,129 @@ public class VirtualMachineTests
 
     Assert.Equal("done\n", Run(ifs + "\n\"done\" >> print"));
   }
+
+  [Fact]
+  public void While_RunsWhileTheConditionHolds()
+  {
+    Assert.Equal("0\n1\n2\n", Run("0 -> mut i\nwhile i < 3 {\n  i >> print\n  i + 1 => i\n}"));
+  }
+
+  // The condition is checked before every round, including the first.
+  [Theory]
+  [InlineData("while false { \"never\" >> print }")]
+  [InlineData("5 -> mut i\nwhile i < 3 {\n  \"never\" >> print\n  i + 1 => i\n}")]
+  public void WhileWithAFalseCondition_RunsNoRound(string source)
+  {
+    Assert.Equal("", Run(source));
+  }
+
+  [Fact]
+  public void CodeAfterAWhile_Runs()
+  {
+    Assert.Equal("3\n", Run("0 -> mut i\nwhile i < 3 { i + 1 => i }\ni >> print"));
+  }
+
+  // The body's value is popped every round, so a long loop doesn't fill
+  // the 256 stack slots, whatever the body ends in.
+  [Theory]
+  [InlineData("i + 1 => i")]
+  [InlineData("i + 1 => i\n  i")]
+  [InlineData("i + 1 => i\n  if i > 0 { 1 } else { 2 }")]
+  [InlineData("i + 1 => i\n  { { i } }")]
+  public void LongLoop_DoesNotGrowTheStack(string body)
+  {
+    Assert.Equal("100000\n", Run($"0 -> mut i\nwhile i < 100000 {{\n  {body}\n}}\ni >> print"));
+  }
+
+  [Fact]
+  public void NestedWhile_RunsTheInnerLoopEachRound()
+  {
+    const string source = """
+      1 -> mut i
+      0 -> mut j
+      while i <= 2 {
+        1 => j
+        while j <= 3 {
+          i * j >> print
+          j + 1 => j
+        }
+        i + 1 => i
+      }
+      """;
+
+    Assert.Equal("1\n2\n3\n2\n4\n6\n", Run(source));
+  }
+
+  // FizzBuzz without && (step 3 adds it next) or calls (step 6).
+  [Fact]
+  public void FizzBuzz_Runs()
+  {
+    const string source = """
+      1 -> mut i
+      15 -> n
+      while i <= n {
+        if i % 15 == 0 { "FizzBuzz" }
+        else i % 3 == 0 { "Fizz" }
+        else i % 5 == 0 { "Buzz" }
+        else { i } >> print
+        i + 1 => i
+      }
+      """;
+
+    Assert.Equal(
+      "1\n2\nFizz\n4\nBuzz\nFizz\n7\n8\nFizz\nBuzz\n11\nFizz\n13\n14\nFizzBuzz\n",
+      Run(source));
+  }
+
+  [Theory]
+  [InlineData("while 1 {}", "1", "expected bool, found int")]
+  [InlineData("while 1 + 1 {}", "1 + 1", "expected bool, found int")]
+  [InlineData("\"a\" -> s\nwhile s {}", "s", "expected bool, found string")]
+  public void NonBoolWhileCondition_IsARuntimeErrorAtTheCondition(string source, string condition, string message)
+  {
+    var error = RunError(source);
+
+    Assert.Equal(message, error.Message);
+    Assert.Equal(condition, Covered(source, error.Span));
+  }
+
+  // Without a type checker, a condition can stop being a bool in a later
+  // round. What was printed before the error stays.
+  [Fact]
+  public void ConditionThatStopsBeingABool_FailsInThatRound()
+  {
+    const string source = """
+      true -> mut go
+      0 -> mut i
+      while go {
+        i + 1 => i
+        i >> print
+        if i == 2 { 0 => go }
+      }
+      """;
+
+    var (output, diagnostics) = RunWithDiagnostics(source);
+
+    Assert.Equal("1\n2\n", output);
+    Assert.Equal("expected bool, found int", Assert.Single(diagnostics).Message);
+    Assert.Equal("go", Covered(source, diagnostics[0].Span));
+  }
+
+  [Fact]
+  public void ErrorInALaterRound_PointsAtTheFailingExpression()
+  {
+    const string source = """
+      3 -> mut i
+      while i >= 0 {
+        10 / i >> print
+        i - 1 => i
+      }
+      """;
+
+    var (output, diagnostics) = RunWithDiagnostics(source);
+
+    Assert.Equal("3\n5\n10\n", output);
+    Assert.Equal("division by zero", Assert.Single(diagnostics).Message);
+    Assert.Equal("10 / i", Covered(source, diagnostics[0].Span));
+  }
 }

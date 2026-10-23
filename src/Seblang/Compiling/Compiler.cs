@@ -80,6 +80,9 @@ internal class Compiler(ProgramNode program, DiagnosticBag diagnostics)
 
         break;
       }
+      case WhileStatement s:
+        CompileWhile(s);
+        break;
       default:
         _diagnostics.Report($"'{statement.GetType().Name[..^"Statement".Length]}' isn't supported yet",
           statement.Span);
@@ -148,6 +151,17 @@ internal class Compiler(ProgramNode program, DiagnosticBag diagnostics)
           expression.Span);
         break;
     }
+  }
+
+  private void CompileWhile(WhileStatement s)
+  {
+    var start = _chunk.Count;
+    CompileExpression(s.Condition);
+    var toEnd = _chunk.Add(OpCode.JumpIfFalse, s.Condition.Span);
+    CompileBlock(s.Body);
+    _chunk.Add(OpCode.Pop, s.Body.Span);
+    _chunk.Add(OpCode.Jump, s.Body.Span, start);
+    _chunk.Patch(toEnd, _chunk.Count);
   }
 
   private void CompileIf(IfExpression e)

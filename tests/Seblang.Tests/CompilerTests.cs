@@ -224,7 +224,7 @@ public class CompilerTests
   [InlineData("foo(1)", "'Call'")]
   [InlineData("print()", "'Call'")]
   [InlineData("print(1, 2)", "'Call'")]
-  [InlineData("while true {}", "'While'")]
+  [InlineData("break", "'Break'")]
   public void UnsupportedNode_IsReportedByName(string source, string expectedInMessage)
   {
     var error = CompileError(source);
@@ -552,12 +552,97 @@ public class CompilerTests
   [InlineData("if true { 1 } else { 2 }")]
   [InlineData("if false { 1 } else false { 2 } else { 3 }")]
   [InlineData("if true { if false { 1 } } else { 2 }")]
+  [InlineData("while false {}")]
+  [InlineData("while true { if false { 1 } }")]
+  [InlineData("while true { while false {} }")]
   public void JumpTargets_AreInsideTheChunk(string source)
   {
     var chunk = Compile(source);
 
     Assert.All(
       chunk.Instructions.Where(i => i.Op is OpCode.Jump or OpCode.JumpIfFalse),
-      i => Assert.InRange(i.Operand, 1, chunk.Count));
+      i => Assert.InRange(i.Operand, 0, chunk.Count));
+  }
+
+  // start: condition, JumpIfFalse out of the loop, body, Pop of the body's
+  // value, Jump back to the condition. A while is a statement, so nothing
+  // is left after it.
+  [Fact]
+  public void While_JumpsBackToItsCondition()
+  {
+    Assert.Equal(
+      [
+        "Constant 0", "SetGlobal 0",
+        "GetGlobal 0", "Constant 3", "Less", "JumpIfFalse 13",
+        "GetGlobal 0", "Constant 1", "Add", "SetGlobal 0", "Constant none", "Pop",
+        "Jump 2",
+      ],
+      Code("0 -> mut i\nwhile i < 3 { i + 1 => i }"));
+  }
+
+  [Fact]
+  public void EmptyWhile_StillPopsTheBodysNone()
+  {
+    Assert.Equal(["Constant false", "JumpIfFalse 5", "Constant none", "Pop", "Jump 0"], Code("while false {}"));
+  }
+
+  // The body is a block, so its last expression leaves a value; the loop
+  // pops it every round.
+  [Fact]
+  public void BodysValue_IsPoppedBeforeJumpingBack()
+  {
+    Assert.Equal(["Constant true", "JumpIfFalse 5", "Constant 1", "Pop", "Jump 0"], Code("while true { 1 }"));
+  }
+
+  [Fact]
+  public void NestedWhile_JumpsBackToItsOwnCondition()
+  {
+    Assert.Equal(
+      [
+        "Constant true", "JumpIfFalse 10",
+        "Constant false", "JumpIfFalse 7", "Constant none", "Pop", "Jump 2",
+        "Constant none", "Pop",
+        "Jump 0",
+      ],
+      Code("while true { while false {} }"));
+  }
+
+  // A while ending a block is a statement, so the block's value is none.
+  [Fact]
+  public void WhileAtTheEndOfABlock_GivesNone()
+  {
+    Assert.Equal(
+      ["Constant false", "JumpIfFalse 5", "Constant none", "Pop", "Jump 0", "Constant none", "Pop"],
+      Code("{ while false {} }"));
+  }
+
+  [Fact]
+  public void WhilesJumpIfFalse_HasTheConditionsSpan()
+  {
+    const string source = "while 1 == 1 {}";
+    var chunk = Compile(source);
+    var jump = chunk.Instructions.ToList().FindIndex(i => i.Op == OpCode.JumpIfFalse);
+
+    Assert.Equal("1 == 1", Covered(source, chunk.Spans[jump]));
+  }
+
+  [Fact]
+  public void ErrorsInConditionAndBody_AreAllReported()
+  {
+    var (_, diagnostics) = CompileWithDiagnostics("while a { b }");
+
+    Assert.Equal(["'a' is not defined", "'b' is not defined"], diagnostics.Select(d => d.Message));
+  }
+
+  [Fact]
+  public void BindInsideAWhile_IsNotSupportedYet()
+  {
+    Assert.Equal("binding inside a block isn't supported yet", CompileError("while true { 1 -> y }").Message);
+  }
+
+  [Fact]
+  public void BindAfterAWhile_IsAGlobalAgain()
+  {
+    Assert.Equal(1, Compile("while false {}\n3 -> y").GlobalCount);
   }
 }
