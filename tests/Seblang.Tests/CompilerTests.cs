@@ -49,6 +49,8 @@ public class CompilerTests
   private static Diagnostic CompileError(string source) =>
     Assert.Single(CompileWithDiagnostics(source).Diagnostics);
 
+  private static string Covered(string source, Span span) => source[span.Start.Index..span.End.Index];
+
   [Fact]
   public void EmptyProgram_GivesAnEmptyChunk()
   {
@@ -214,7 +216,7 @@ public class CompilerTests
   [InlineData("[1, 2]", "'ListLiteral'")]
   [InlineData("[\"a\": 1]", "'MapLiteral'")]
   [InlineData("1..3", "'Range'")]
-  [InlineData("{ 1 }", "'Block'")]
+  [InlineData("fn(x: int) { x }", "'Lambda'")]
   [InlineData("if true { 1 }", "'If'")]
   [InlineData("foo(1)", "'Call'")]
   [InlineData("print()", "'Call'")]
@@ -323,5 +325,111 @@ public class CompilerTests
     var error = CompileError("1 -> a\n2 + b");
 
     Assert.Equal((2, 5), (error.Span.Start.Line, error.Span.Start.Column));
+  }
+
+  // A block is an expression: everything but its last statement runs as a
+  // statement, and the last expression's value is left as the block's.
+  [Theory]
+  [InlineData("{ 5 }", new[] { "Constant 5", "Pop" })]
+  [InlineData("{ 1 + 2 }", new[] { "Constant 1", "Constant 2", "Add", "Pop" })]
+  [InlineData("{ 1\n2 }", new[] { "Constant 1", "Pop", "Constant 2", "Pop" })]
+  [InlineData("{ 1\n2\n3 }", new[] { "Constant 1", "Pop", "Constant 2", "Pop", "Constant 3", "Pop" })]
+  [InlineData("{ { 5 } }", new[] { "Constant 5", "Pop" })]
+  [InlineData("{ 1 } >> print", new[] { "Constant 1", "Print", "Pop" })]
+  [InlineData("{ 1 } + { 2 }", new[] { "Constant 1", "Constant 2", "Add", "Pop" })]
+  public void Block_LeavesItsLastExpressionsValue(string source, string[] expected)
+  {
+    Assert.Equal(expected, Code(source));
+  }
+
+  [Fact]
+  public void EmptyBlock_PushesNone()
+  {
+    Assert.Equal(["Constant none", "Pop"], Code("{}"));
+  }
+
+  [Fact]
+  public void BlockEndingInAStatement_PushesNone()
+  {
+    Assert.Equal(
+      ["Constant 0", "SetGlobal 0", "Constant 3", "SetGlobal 0", "Constant none", "Pop"],
+      Code("0 -> mut x\n{ 3 => x }"));
+  }
+
+  // The none of an empty block has the block's span; the none after a
+  // final statement has that statement's span.
+  [Fact]
+  public void NoneOfABlock_HasASpan()
+  {
+    const string empty = "{}";
+    Assert.Equal("{}", Covered(empty, Compile(empty).Spans[0]));
+
+    const string assign = "0 -> mut x\n{ 3 => x }";
+    var chunk = Compile(assign);
+    Assert.Equal("3 => x", Covered(assign, chunk.Spans[4]));
+  }
+
+  // Without scopes (step 4), a bind in a block would make a global that
+  // outlives the block.
+  [Theory]
+  [InlineData("{ 1 -> y }")]
+  [InlineData("{ 1 -> mut y }")]
+  [InlineData("{ { 1 -> y } }")]
+  [InlineData("{ 1\n2 -> y\n3 }")]
+  public void BindInsideABlock_IsNotSupportedYet(string source)
+  {
+    Assert.Equal("binding inside a block isn't supported yet", CompileError(source).Message);
+  }
+
+  [Fact]
+  public void BindInsideABlock_IsReportedAtTheBind()
+  {
+    const string source = "{ { 1 -> y } }";
+
+    Assert.Equal("1 -> y", Covered(source, CompileError(source).Span));
+  }
+
+  [Fact]
+  public void BindInsideABlock_CreatesNoGlobal()
+  {
+    var (chunk, diagnostics) = CompileWithDiagnostics("{ 1 -> y }\ny");
+
+    Assert.Equal(
+      ["binding inside a block isn't supported yet", "'y' is not defined"],
+      diagnostics.Select(d => d.Message));
+    Assert.Equal(0, chunk.GlobalCount);
+  }
+
+  // The value is still compiled, so errors inside it show up in the same
+  // run.
+  [Fact]
+  public void BindInsideABlock_StillReportsErrorsInTheValue()
+  {
+    var (_, diagnostics) = CompileWithDiagnostics("{ z -> y }");
+
+    Assert.Equal(
+      ["'z' is not defined", "binding inside a block isn't supported yet"],
+      diagnostics.Select(d => d.Message));
+  }
+
+  // The block depth goes back down when a block ends, so binds after it
+  // are top-level binds again.
+  [Theory]
+  [InlineData("{ 1 }\n2 -> y")]
+  [InlineData("{ { 1 } }\n2 -> y")]
+  [InlineData("{}\n{}\n2 -> y")]
+  public void BindAfterABlock_IsAGlobalAgain(string source)
+  {
+    Assert.Equal(1, Compile(source).GlobalCount);
+  }
+
+  // Assigning an existing global needs no new slot, so it is allowed in a
+  // block.
+  [Fact]
+  public void AssignInsideABlock_WritesTheGlobal()
+  {
+    Assert.Equal(
+      ["Constant 0", "SetGlobal 0", "Constant 1", "SetGlobal 0", "Constant none", "Pop"],
+      Code("0 -> mut x\n{ 1 => x }"));
   }
 }

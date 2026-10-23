@@ -17,7 +17,9 @@ internal class Compiler(ProgramNode program, DiagnosticBag diagnostics)
 
   private readonly Dictionary<string, Global> _globals = new();
 
-  private int _globalCount = 0;
+  private int _globalCount;
+
+  private int _blockDepth;
 
   public Chunk Compile()
   {
@@ -46,10 +48,18 @@ internal class Compiler(ProgramNode program, DiagnosticBag diagnostics)
       case BindStatement s:
       {
         CompileExpression(s.Value);
-        var slot = _globalCount;
-        _globalCount++;
-        _globals[s.Name] = new Global(slot, s.Mutable);
-        _chunk.Add(OpCode.SetGlobal, s.Span, slot);
+        if (_blockDepth > 0)
+        {
+          _diagnostics.Report("binding inside a block isn't supported yet", s.Span);
+        }
+        else
+        {
+          var slot = _globalCount;
+          _globalCount++;
+          _globals[s.Name] = new Global(slot, s.Mutable);
+          _chunk.Add(OpCode.SetGlobal, s.Span, slot);
+        }
+
         break;
       }
       case AssignStatement s:
@@ -109,6 +119,9 @@ internal class Compiler(ProgramNode program, DiagnosticBag diagnostics)
         CompileExpression(e.Right);
         _chunk.Add(ToOpCode(e.Operator), e.Span);
         break;
+      case BlockExpression e:
+        CompileBlock(e);
+        break;
       case CallExpression { Callee: NameExpression { Name: "print" }, Arguments.Count: 1 } e:
         CompileExpression(e.Arguments[0]);
         _chunk.Add(OpCode.Print, e.Span);
@@ -132,6 +145,34 @@ internal class Compiler(ProgramNode program, DiagnosticBag diagnostics)
           expression.Span);
         break;
     }
+  }
+
+  private void CompileBlock(BlockExpression block)
+  {
+    _blockDepth++;
+    // Compile all statements except the last one, which is treated as an expression if it's an expression statement.
+    for (var i = 0; i < block.Statements.Count - 1; i++)
+    {
+      CompileStatement(block.Statements[i]);
+    }
+
+    var lastStatement = block.Statements.Count == 0 ? null : block.Statements[^1];
+    if (lastStatement is ExpressionStatement e)
+    {
+      CompileExpression(e.Expression);
+    }
+    else if (lastStatement is not null)
+    {
+      CompileStatement(lastStatement);
+      EmitConstant(Value.None, lastStatement.Span);
+    }
+    else
+    {
+      // If the block is empty, push None onto the stack.
+      EmitConstant(Value.None, block.Span);
+    }
+
+    _blockDepth--;
   }
 
   private static OpCode ToOpCode(UnaryOperator op)

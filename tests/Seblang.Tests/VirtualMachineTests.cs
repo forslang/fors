@@ -359,4 +359,67 @@ public class VirtualMachineTests
 
     Assert.Equal([1, 2], diagnostics.Select(d => d.Span.Start.Line));
   }
+
+  [Theory]
+  [InlineData("{ 1 + 2 } >> print", "3")]
+  [InlineData("{} >> print", "none")]
+  [InlineData("{ 1\n2 } >> print", "2")]
+  [InlineData("{ { 5 } } >> print", "5")]
+  [InlineData("{ \"a\" ++ \"b\" } >> print", "ab")]
+  [InlineData("{ 1 } + { 2 } >> print", "3")]
+  [InlineData("{ 2 } * { 3 } -> x\nx >> print", "6")]
+  public void Block_HasTheValueOfItsLastExpression(string source, string expected)
+  {
+    Assert.Equal(expected + "\n", Run(source));
+  }
+
+  [Fact]
+  public void BlockStatements_RunInOrder()
+  {
+    Assert.Equal("1\n2\n3\n", Run("{\n  1 >> print\n  2 >> print\n  3 >> print\n}"));
+  }
+
+  [Fact]
+  public void BlockEndingInAnAssign_IsNoneAndStillAssigns()
+  {
+    Assert.Equal("none\n3\n", Run("0 -> mut x\n{ 3 => x } >> print\nx >> print"));
+  }
+
+  // Every statement but the last is popped, so a long block doesn't fill
+  // the 256 stack slots.
+  [Fact]
+  public void LongBlock_DoesNotGrowTheStack()
+  {
+    var lines = string.Join("\n", Enumerable.Range(0, 300).Select(i => $"{i}"));
+
+    Assert.Equal("299\n", Run($"{{\n{lines}\n}} >> print"));
+  }
+
+  [Fact]
+  public void ManyBlockStatements_DoNotGrowTheStack()
+  {
+    var blocks = string.Join("\n", Enumerable.Range(0, 300).Select(i => $"{{ {i} }}"));
+
+    Assert.Equal("done\n", Run(blocks + "\n\"done\" >> print"));
+  }
+
+  [Fact]
+  public void BindInsideABlock_RunsNothing()
+  {
+    var (output, diagnostics) = RunWithDiagnostics("\"first\" >> print\n{ 1 -> y }");
+
+    Assert.Equal("", output);
+    Assert.Equal("binding inside a block isn't supported yet", Assert.Single(diagnostics).Message);
+  }
+
+  // A runtime error inside a block points at the failing expression.
+  [Fact]
+  public void ErrorInsideABlock_PointsAtTheExpression()
+  {
+    const string source = "{\n  1 + \"a\"\n}";
+
+    var error = RunError(source);
+
+    Assert.Equal("1 + \"a\"", Covered(source, error.Span));
+  }
 }
