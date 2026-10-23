@@ -1,4 +1,5 @@
-﻿using Seblang.Runtime;
+﻿using System.Diagnostics;
+using Seblang.Runtime;
 
 namespace Seblang.Bytecode;
 
@@ -18,6 +19,8 @@ internal class Chunk
 
   public int GlobalCount { get; set; }
 
+  public int Count => _instructions.Count;
+
   public int Add(OpCode op, Span span, int operand = 0)
   {
     var index = _instructions.Count;
@@ -31,5 +34,22 @@ internal class Chunk
     var index = _constants.Count;
     _constants.Add(value);
     return index;
+  }
+
+  public void Patch(int index, int target)
+  {
+    if (target < 0 || target > Count)
+    {
+      throw new UnreachableException(
+        $"target index {target} is out of bounds for instructions count {Count}");
+    }
+
+    var instruction = _instructions[index];
+    if (instruction.Op is not (OpCode.Jump or OpCode.JumpIfFalse))
+    {
+      throw new UnreachableException($"instruction at index {index} is not a jump instruction, found {instruction.Op}");
+    }
+
+    _instructions[index] = instruction with { Operand = target };
   }
 }

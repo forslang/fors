@@ -21,4 +21,6 @@ internal enum OpCode
   Print,
   SetGlobal,
   GetGlobal,
+  Jump,
+  JumpIfFalse,
 }
