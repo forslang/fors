@@ -32,5 +32,7 @@ internal enum OpCode
   Append,
   FinishList,
   Length,
-  GetItem
+  GetItem,
+  Return,
+  Call,
 }

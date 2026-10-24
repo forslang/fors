@@ -1,12 +1,14 @@
 using Seblang.Bytecode;
 using Seblang.Compiling;
+using Seblang.Runtime;
 
 namespace Seblang.Tests;
 
 // Each instruction is shown as its opcode, a Constant also with the value
 // it pushes, a global or local (and Append) with its slot, a jump with its
-// target, PopUnder and MakeList with their count and MakeRange with 1 for
-// inclusive, so the tests read like the stack machine runs:
+// target, PopUnder and MakeList with their count, MakeRange with 1 for
+// inclusive and Call with its argument count, so the tests read like the
+// stack machine runs:
 // "Constant 1", "Constant 2", "Add", "SetGlobal 0", "JumpIfFalse 4".
 public class CompilerTests
 {
@@ -50,6 +52,7 @@ public class CompilerTests
       case OpCode.MakeList:
       case OpCode.MakeRange:
       case OpCode.Append:
+      case OpCode.Call:
         return $"{instruction.Op} {instruction.Operand}";
       default:
         return instruction.Op.ToString();
@@ -209,24 +212,12 @@ public class CompilerTests
   [Theory]
   [InlineData("[\"a\": 1]", "'MapLiteral'")]
   [InlineData("fn(x: int) { x }", "'Lambda'")]
-  [InlineData("foo(1)", "'Call'")]
-  [InlineData("print()", "'Call'")]
-  [InlineData("print(1, 2)", "'Call'")]
   public void UnsupportedNode_IsReportedByName(string source, string expectedInMessage)
   {
     var error = CompileError(source);
 
     Assert.Contains(expectedInMessage, error.Message);
     Assert.Contains("not supported yet", error.Message.Replace("isn't", "is not"));
-  }
-
-  [Fact]
-  public void Function_IsNotSupportedYet()
-  {
-    var error = CompileError("fn f() {}\n1");
-
-    Assert.Contains("functions", error.Message);
-    Assert.Equal((1, 1), (error.Span.Start.Line, error.Span.Start.Column));
   }
 
   [Fact]
@@ -1305,5 +1296,316 @@ public class CompilerTests
     var (_, diagnostics) = CompileWithDiagnostics("a..b");
 
     Assert.Equal(["'a' is not defined", "'b' is not defined"], diagnostics.Select(d => d.Message));
+  }
+
+  // The functions are in the top-level chunk's constants, each with its own
+  // chunk.
+  private static FunctionObject Function(Chunk chunk, string name) =>
+    chunk.Constants.Where(c => c.IsFunction).Select(c => c.AsFunction).Single(f => f.Name == name);
+
+  private static string[] FunctionCode(string source, string name)
+  {
+    var function = Function(Compile(source), name);
+    return [.. function.Chunk.Instructions.Select(i => Show(function.Chunk, i))];
+  }
+
+  // Every function is stored in its global before the first statement runs,
+  // in source order.
+  [Fact]
+  public void Functions_AreStoredBeforeTheStatements()
+  {
+    Assert.Equal(
+      ["Constant <fn a>", "SetGlobal 0", "Constant <fn b>", "SetGlobal 1", "Constant 1", "Pop"],
+      Code("fn a() {}\nfn b() {}\n1"));
+  }
+
+  // Functions get their slots first, even when a variable is bound above them.
+  [Fact]
+  public void Functions_GetTheFirstGlobalSlots()
+  {
+    Assert.Equal(
+      ["Constant <fn f>", "SetGlobal 0", "Constant 1", "SetGlobal 1"],
+      Code("1 -> x\nfn f() {}"));
+  }
+
+  [Fact]
+  public void GlobalCount_CountsTheFunctions()
+  {
+    Assert.Equal(3, Compile("fn a() {}\nfn b() {}\n1 -> x").GlobalCount);
+  }
+
+  [Fact]
+  public void FunctionObject_HasItsNameAndArity()
+  {
+    var function = Function(Compile("fn add(a: int, b: int): int { a + b }"), "add");
+
+    Assert.Equal("add", function.Name);
+    Assert.Equal(2, function.Arity);
+  }
+
+  [Fact]
+  public void TwoFunctionsWithOneName_AreReportedAtTheSecond()
+  {
+    const string source = "fn f() {}\nfn f() {}";
+    var error = CompileError(source);
+
+    Assert.Equal("'f' is already defined", error.Message);
+    Assert.Equal(2, error.Span.Start.Line);
+  }
+
+  [Fact]
+  public void BindingAFunctionsName_IsAnError()
+  {
+    var error = CompileError("fn f() {}\n1 -> f");
+
+    Assert.Equal("'f' is already defined", error.Message);
+    Assert.Equal(2, error.Span.Start.Line);
+  }
+
+  // The value is still compiled, so errors inside it are reported too.
+  [Fact]
+  public void BindingAFunctionsName_StillCompilesTheValue()
+  {
+    var (_, diagnostics) = CompileWithDiagnostics("fn f() {}\nx -> f");
+
+    Assert.Equal(["'x' is not defined", "'f' is already defined"], diagnostics.Select(d => d.Message));
+  }
+
+  // Only a function's name is taken: rebinding a variable still shadows it.
+  [Fact]
+  public void RebindingAVariableNextToFunctions_StillShadows()
+  {
+    Assert.Empty(CompileWithDiagnostics("fn f() {}\n1 -> x\n2 -> x").Diagnostics);
+  }
+
+  // A local may use a function's name for now; it shadows the function
+  // until its block ends.
+  [Fact]
+  public void LocalWithAFunctionsName_ShadowsTheFunction()
+  {
+    var code = Code("fn f() {}\n{ 1 -> f\nf }\nf");
+
+    Assert.Equal(["Constant 1", "GetLocal 0", "PopUnder 1", "Pop"], code[2..6]);
+    Assert.Equal(["GetGlobal 0", "Pop"], code[^2..]);
+  }
+
+  // The body goes into the function's own chunk; the top-level chunk only
+  // stores the function.
+  [Fact]
+  public void FunctionBody_IsCompiledIntoItsOwnChunk()
+  {
+    const string source = "fn double(x: int): int { x * 2 }";
+
+    Assert.Equal(["Constant <fn double>", "SetGlobal 0"], Code(source));
+    Assert.Equal(["GetLocal 1", "Constant 2", "Multiply", "Return"], FunctionCode(source, "double"));
+  }
+
+  // Slot 0 of a call frame is the function itself, so the parameters start
+  // at slot 1.
+  [Theory]
+  [InlineData("a", "GetLocal 1")]
+  [InlineData("b", "GetLocal 2")]
+  [InlineData("c", "GetLocal 3")]
+  public void Parameters_AreTheSlotsAfterTheFunction(string parameter, string expected)
+  {
+    Assert.Equal(
+      [expected, "Return"],
+      FunctionCode($"fn f(a: int, b: int, c: int): int {{ {parameter} }}", "f"));
+  }
+
+  // Without a return type a function returns none, whatever its body gives.
+  [Theory]
+  [InlineData("fn f(x: int) { x }", new[] { "GetLocal 1", "Pop", "Constant none", "Return" })]
+  [InlineData("fn f() {}", new[] { "Constant none", "Pop", "Constant none", "Return" })]
+  public void FunctionWithoutAReturnType_ReturnsNone(string source, string[] expected)
+  {
+    Assert.Equal(expected, FunctionCode(source, "f"));
+  }
+
+  // An explicit none return type means the same as a missing one.
+  [Fact]
+  public void FunctionReturningNone_ThrowsTheBodysValueAway()
+  {
+    Assert.Equal(
+      FunctionCode("fn f(x: int) { x }", "f"),
+      FunctionCode("fn f(x: int): none { x }", "f"));
+  }
+
+  // Any other return type keeps the body's value.
+  [Theory]
+  [InlineData("fn f(x: int): int { x }")]
+  [InlineData("fn f(x: int): [int] { x }")]
+  [InlineData("fn f(x: int): fn(int): none { x }")]
+  public void FunctionWithAReturnType_ReturnsTheBodysValue(string source)
+  {
+    Assert.Equal(["GetLocal 1", "Return"], FunctionCode(source, "f"));
+  }
+
+  // The body's locals sit above the parameters and are dropped from under
+  // the result before Return.
+  [Fact]
+  public void LocalsInAFunction_FollowTheParameters()
+  {
+    Assert.Equal(
+      ["GetLocal 1", "Constant 1", "Add", "GetLocal 2", "PopUnder 1", "Return"],
+      FunctionCode("fn f(a: int): int {\n  a + 1 -> b\n  b\n}", "f"));
+  }
+
+  [Fact]
+  public void LoopInAFunction_UsesSlotsAboveTheParameters()
+  {
+    var code = FunctionCode("fn f(xs: [int]): [int] { xs >> for x { x } }", "f");
+
+    Assert.Equal(["GetLocal 1", "Constant 0", "NewBuffer", "GetLocal 3", "GetLocal 2"], code[..5]);
+    Assert.Contains("Append 4", code);
+    Assert.Equal(["FinishList", "PopUnder 2", "Return"], code[^3..]);
+  }
+
+  [Fact]
+  public void EachFunction_HasItsOwnConstants()
+  {
+    var chunk = Compile("fn f(): int { 7 }\n8");
+    var function = Function(chunk, "f");
+
+    Assert.Equal(["7"], function.Chunk.Constants.Select(c => c.ToString()));
+    Assert.Equal(["<fn f>", "8"], chunk.Constants.Select(c => c.ToString()));
+  }
+
+  [Fact]
+  public void Return_HasTheBodysSpan()
+  {
+    const string source = "fn f(): int { 1 }";
+    var chunk = Function(Compile(source), "f").Chunk;
+
+    Assert.Equal("{ 1 }", Covered(source, chunk.Spans[^1]));
+  }
+
+  // Bodies are compiled after the top-level statements, so they see every
+  // global, and the last binding of a name.
+  [Fact]
+  public void FunctionBody_ReadsTopLevelVariables()
+  {
+    Assert.Equal(
+      ["GetLocal 1", "GetGlobal 1", "Less", "Return"],
+      FunctionCode("10 -> limit\nfn small(x: int): bool { x < limit }", "small"));
+  }
+
+  [Fact]
+  public void FunctionBody_SeesTheLastBindingOfAName()
+  {
+    Assert.Equal(["GetGlobal 2", "Return"], FunctionCode("1 -> x\n2 -> x\nfn f(): int { x }", "f"));
+  }
+
+  [Fact]
+  public void FunctionBody_CanAssignAMutableGlobal()
+  {
+    Assert.Contains("SetGlobal 1", FunctionCode("0 -> mut count\nfn bump() { count + 1 => count }", "bump"));
+  }
+
+  [Fact]
+  public void FunctionBody_CanCallItself()
+  {
+    Assert.Equal(
+      ["GetGlobal 0", "GetLocal 1", "Call 1", "Return"],
+      FunctionCode("fn f(n: int): int { f(n) }", "f"));
+  }
+
+  [Theory]
+  [InlineData("fn f(): int { y }", "'y' is not defined")]
+  [InlineData("fn f(a: int) { 1 => a }", "'a' is not mutable")]
+  [InlineData("fn f() { break }", "'break' must be inside a loop")]
+  [InlineData("fn f() { continue }", "'continue' must be inside a loop")]
+  [InlineData("fn f(xs: [int]) { xs >> for x { x }\nx }", "'x' is not defined")]
+  public void ErrorsInAFunctionBody_AreReported(string source, string message)
+  {
+    Assert.Equal(message, CompileError(source).Message);
+  }
+
+  // Each function is compiled on its own: a loop around nothing at the top
+  // level doesn't make a break in a body valid.
+  [Fact]
+  public void LoopsOfTheTopLevel_DoNotReachIntoABody()
+  {
+    Assert.Equal(
+      "'break' must be inside a loop",
+      CompileError("while false {}\nfn f() { break }").Message);
+  }
+
+  // A function's parameters and locals are only visible inside it.
+  [Fact]
+  public void ParameterOfAFunction_IsNotVisibleOutsideIt()
+  {
+    Assert.Equal("'x' is not defined", CompileError("fn f(x: int) { x }\nx").Message);
+  }
+
+  // A call pushes the callee, then its arguments in order, then Call with
+  // the number of arguments.
+  [Theory]
+  [InlineData("f(1, 2)")]
+  [InlineData("1 >> f(2)")]
+  public void Call_PushesTheCalleeAndItsArguments(string call)
+  {
+    Assert.Equal(
+      ["Constant <fn f>", "SetGlobal 0", "GetGlobal 0", "Constant 1", "Constant 2", "Call 2", "Pop"],
+      Code($"fn f(a: int, b: int): int {{ a }}\n{call}"));
+  }
+
+  [Theory]
+  [InlineData("f()", 0)]
+  [InlineData("5 >> f", 1)]
+  [InlineData("f(1, 2, 3)", 3)]
+  public void Call_HasTheNumberOfArguments(string call, int count)
+  {
+    Assert.Contains($"Call {count}", Code($"fn f() {{}}\n{call}"));
+  }
+
+  // A call leaves one value, so it works inside a larger expression.
+  [Fact]
+  public void CallInsideAnExpression_LeavesOneValue()
+  {
+    Assert.Equal(
+      ["Constant 10", "GetGlobal 0", "Call 0", "Add", "Pop"],
+      Code("fn f(): int { 1 }\n10 + f()")[2..]);
+  }
+
+  [Fact]
+  public void NestedCalls_CompileInnerFirst()
+  {
+    Assert.Equal(
+      ["GetGlobal 0", "GetGlobal 0", "Constant 3", "Call 1", "Call 1", "Pop"],
+      Code("fn f(x: int): int { x }\nf(f(3))")[2..]);
+  }
+
+  // Any expression can be called: here a function bound to a variable.
+  [Fact]
+  public void FunctionInAVariable_CanBeCalled()
+  {
+    Assert.Equal(
+      ["GetGlobal 0", "SetGlobal 1", "GetGlobal 1", "Call 0", "Pop"],
+      Code("fn f() {}\nf -> g\ng()")[2..]);
+  }
+
+  [Fact]
+  public void Call_HasTheCallsSpan()
+  {
+    const string source = "fn f(x: int): int { x }\nf(1)";
+    var chunk = Compile(source);
+    var call = chunk.Instructions.ToList().FindIndex(i => i.Op == OpCode.Call);
+
+    Assert.Equal("f(1)", Covered(source, chunk.Spans[call]));
+  }
+
+  [Fact]
+  public void CallOfAnUndefinedName_IsAnError()
+  {
+    Assert.Equal("'foo' is not defined", CompileError("foo(1)").Message);
+  }
+
+  [Fact]
+  public void CallOfAnUndefinedName_StillCompilesTheArguments()
+  {
+    var (_, diagnostics) = CompileWithDiagnostics("foo(x)");
+
+    Assert.Equal(["'foo' is not defined", "'x' is not defined"], diagnostics.Select(d => d.Message));
   }
 }

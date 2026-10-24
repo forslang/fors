@@ -296,4 +296,100 @@ public class DisassemblerTests
       ],
       Lines(chunk));
   }
+
+  [Theory]
+  [InlineData(0, "args 0")]
+  [InlineData(1, "args 1")]
+  [InlineData(3, "args 3")]
+  public void Call_ShowsHowManyArgumentsItPasses(int count, string shown)
+  {
+    var chunk = new Chunk();
+    chunk.Add(OpCode.Call, At(1, 1), count);
+
+    Assert.Equal([$"0000  1:1     Call            {shown}"], Lines(chunk));
+  }
+
+  [Fact]
+  public void Return_ShowsNoOperand()
+  {
+    var chunk = new Chunk();
+    chunk.Add(OpCode.Return, At(2, 5));
+
+    Assert.Equal(["0000  2:5     Return"], Lines(chunk));
+  }
+
+  // Each function in the constant pool is listed after the chunk, under a
+  // heading with its name, with its own instruction indices and constants.
+  [Fact]
+  public void FunctionConstant_IsListedAfterTheChunk()
+  {
+    var body = new Chunk();
+    AddConstant(body, Value.Int(2), At(1, 10));
+    body.Add(OpCode.Return, At(1, 8));
+    var chunk = new Chunk();
+    AddConstant(chunk, Value.Function(new FunctionObject("two", 0, body)), At(1, 1));
+    chunk.Add(OpCode.SetGlobal, At(1, 1), 0);
+
+    Assert.Equal(
+      [
+        "0000  1:1     Constant        0    (<fn two>)",
+        "0001  1:1     SetGlobal       slot 0",
+        "== two ==",
+        "0000  1:10    Constant        0    (2)",
+        "0001  1:8     Return"
+      ],
+      Lines(chunk));
+  }
+
+  [Fact]
+  public void SeveralFunctions_AreListedInTheOrderOfTheirConstants()
+  {
+    var chunk = new Chunk();
+    foreach (var name in new[] { "first", "second" })
+    {
+      var body = new Chunk();
+      body.Add(OpCode.Return, At(1, 1));
+      AddConstant(chunk, Value.Function(new FunctionObject(name, 0, body)), At(1, 1));
+    }
+
+    Assert.Equal(["== first ==", "== second =="], Lines(chunk).Where(line => line.StartsWith("==")));
+  }
+
+  // A function whose chunk holds a function lists that one too, after its
+  // own instructions.
+  [Fact]
+  public void FunctionInsideAFunction_IsListedAfterItsOwnInstructions()
+  {
+    var inner = new Chunk();
+    inner.Add(OpCode.Return, At(1, 1));
+    var outer = new Chunk();
+    AddConstant(outer, Value.Function(new FunctionObject("inner", 0, inner)), At(1, 1));
+    outer.Add(OpCode.Return, At(1, 1));
+    var chunk = new Chunk();
+    AddConstant(chunk, Value.Function(new FunctionObject("outer", 0, outer)), At(1, 1));
+
+    Assert.Equal(
+      ["Constant", "== outer ==", "Constant", "Return", "== inner ==", "Return"],
+      Lines(chunk).Select(line => line.StartsWith("==") ? line : line.Split(' ', StringSplitOptions.RemoveEmptyEntries)[2]));
+  }
+
+  // Every line ends in "\n", the heading too, so the listing looks the same
+  // on every system.
+  [Fact]
+  public void FunctionHeading_EndsInANewlineLikeEveryLine()
+  {
+    var chunk = new Chunk();
+    AddConstant(chunk, Value.Function(new FunctionObject("f", 0, new Chunk())), At(1, 1));
+
+    Assert.DoesNotContain("\r", Disassembler.Disassemble(chunk));
+  }
+
+  [Fact]
+  public void FunctionWithAnEmptyChunk_IsListedAsItsHeadingAlone()
+  {
+    var chunk = new Chunk();
+    AddConstant(chunk, Value.Function(new FunctionObject("empty", 0, new Chunk())), At(1, 1));
+
+    Assert.Equal(["0000  1:1     Constant        0    (<fn empty>)", "== empty =="], Lines(chunk));
+  }
 }

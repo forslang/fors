@@ -37,9 +37,20 @@ internal static class Disassembler
         case OpCode.MakeRange:
           builder.Append(instruction.Operand != 0 ? "inclusive" : "exclusive");
           break;
+        case OpCode.Call:
+          builder.Append($"args {instruction.Operand}");
+          break;
       }
 
       builder.Append('\n');
+    }
+
+    foreach (var constant in chunk.Constants.Where(c => c.IsFunction))
+    {
+      var fn = constant.AsFunction;
+      builder.Append($"== {fn.Name} ==");
+      builder.Append('\n');
+      builder.Append(Disassemble(fn.Chunk));
     }
 
     return builder.ToString();

@@ -251,14 +251,16 @@ public class VirtualMachineTests
     Assert.Equal("", output);
   }
 
-  // Deeply right-nested expressions keep every left operand on the stack,
-  // so they run out of stack slots rather than crashing.
+  // Deeply right-nested expressions keep every left operand on the stack;
+  // 300 of them fit easily. Running out of stack is tested with deep
+  // recursion, since an expression deep enough would first exhaust the
+  // parser's own recursion.
   [Fact]
-  public void TooDeepExpression_IsAStackOverflowError()
+  public void DeeplyNestedExpression_Runs()
   {
-    var source = string.Concat(Enumerable.Repeat("1 + (", 300)) + "1" + new string(')', 300);
+    var source = string.Concat(Enumerable.Repeat("1 + (", 300)) + "1" + new string(')', 300) + " >> print";
 
-    Assert.Equal("stack overflow", RunError(source).Message);
+    Assert.Equal("301\n", Run(source));
   }
 
   [Fact]
@@ -275,7 +277,7 @@ public class VirtualMachineTests
     var (output, diagnostics) = RunWithDiagnostics("\"first\" >> print\nfoo(1)");
 
     Assert.Equal("", output);
-    Assert.Contains("'Call'", Assert.Single(diagnostics).Message);
+    Assert.Equal("'foo' is not defined", Assert.Single(diagnostics).Message);
   }
 
   [Fact]
@@ -354,12 +356,12 @@ public class VirtualMachineTests
     Assert.Equal("expected int, found string", RunError("\"a\" -> x\nx + 1").Message);
   }
 
-  // The compiler reports functions after the statements; the pipeline still
-  // returns the diagnostics in file order.
+  // The compiler reports errors in function bodies after the statements;
+  // the pipeline still returns the diagnostics in file order.
   [Fact]
   public void CompileErrors_ComeInFileOrder()
   {
-    var (_, diagnostics) = RunWithDiagnostics("fn f() {}\nx");
+    var (_, diagnostics) = RunWithDiagnostics("fn f(): int { y }\nx");
 
     Assert.Equal([1, 2], diagnostics.Select(d => d.Span.Start.Line));
   }
@@ -1042,7 +1044,7 @@ public class VirtualMachineTests
   [Fact]
   public void HugeListLiteral_IsAStackOverflowError()
   {
-    var items = string.Join(", ", Enumerable.Range(0, 300));
+    var items = string.Join(", ", Enumerable.Range(0, 70_000));
 
     Assert.Equal("stack overflow", RunError($"[{items}] >> print").Message);
   }
@@ -1428,5 +1430,242 @@ public class VirtualMachineTests
   public void RangeArithmetic_IsAnError()
   {
     Assert.Equal("expected int, found range", RunError("(1..3) + 1").Message);
+  }
+
+  private const string Double = "fn double(x: int): int { x * 2 }\n";
+
+  [Theory]
+  [InlineData("double(5) >> print", "10")]
+  [InlineData("5 >> double >> print", "10")]
+  [InlineData("5 >> double >> double >> print", "20")]
+  [InlineData("double(double(3)) >> print", "12")]
+  [InlineData("(1 + double(2) * 3) >> print", "13")]
+  public void Call_GivesTheFunctionsResult(string program, string expected)
+  {
+    Assert.Equal(expected + "\n", Run(Double + program));
+  }
+
+  // The arguments arrive as the parameters in order, also through the pipe.
+  [Theory]
+  [InlineData("sub(10, 3) >> print", "7")]
+  [InlineData("10 >> sub(3) >> print", "7")]
+  [InlineData("3 >> sub(10) >> print", "-7")]
+  public void Arguments_BecomeTheParametersInOrder(string program, string expected)
+  {
+    Assert.Equal(expected + "\n", Run("fn sub(a: int, b: int): int { a - b }\n" + program));
+  }
+
+  [Fact]
+  public void Arguments_AreEvaluatedLeftToRight()
+  {
+    Assert.Equal(
+      "a\nb\n",
+      Run("fn two(a: none, b: none) {}\ntwo(\"a\" >> print, \"b\" >> print)"));
+  }
+
+  [Theory]
+  [InlineData("fn f(x: int) { x }\n5 >> f >> print", "none")]
+  [InlineData("fn f() {}\nf() >> print", "none")]
+  [InlineData("fn f(): [int] { [1, 2] }\nf() >> print", "[1, 2]")]
+  [InlineData("fn f(): string { \"hi\" }\nf() >> print", "hi")]
+  public void Function_ReturnsItsBodysValue(string source, string expected)
+  {
+    Assert.Equal(expected + "\n", Run(source));
+  }
+
+  [Fact]
+  public void FunctionWithoutAReturnType_StillRunsItsBody()
+  {
+    Assert.Equal("inside\nnone\n", Run("fn f() { \"inside\" >> print }\nf() >> print"));
+  }
+
+  [Fact]
+  public void FunctionReturningNone_GivesNoneWhateverItsBodyGives()
+  {
+    Assert.Equal("none\n", Run("fn f(): none { 1 }\nf() >> print"));
+  }
+
+  [Fact]
+  public void Function_CanBeCalledManyTimes()
+  {
+    Assert.Equal("[2, 4, 6]\n", Run(Double + "[double(1), double(2), double(3)] >> print"));
+  }
+
+  [Fact]
+  public void Function_CanBeDeclaredBelowItsCall()
+  {
+    Assert.Equal("10\n", Run("5 >> double >> print\n" + Double));
+  }
+
+  [Fact]
+  public void RecursiveFunction_Runs()
+  {
+    Assert.Equal(
+      "3628800\n",
+      Run("fn fact(n: int): int {\n  if n <= 1 { 1 } else { n * fact(n - 1) }\n}\n10 >> fact >> print"));
+  }
+
+  [Fact]
+  public void RecursiveFibonacci_Runs()
+  {
+    Assert.Equal(
+      "[0, 1, 1, 2, 3, 5, 8, 13, 21, 34]\n",
+      Run("fn fib(n: int): int {\n  if n < 2 { n } else { fib(n - 1) + fib(n - 2) }\n}\n0..10 >> for i { i >> fib } >> print"));
+  }
+
+  [Fact]
+  public void MutuallyRecursiveFunctions_Run()
+  {
+    Assert.Equal(
+      "true\nfalse\n",
+      Run(
+        "fn is_even(n: int): bool { if n == 0 { true } else { n - 1 >> is_odd } }\n" +
+        "fn is_odd(n: int): bool { if n == 0 { false } else { n - 1 >> is_even } }\n" +
+        "10 >> is_even >> print\n7 >> is_even >> print"));
+  }
+
+  // The callee's frame starts above whatever the caller has on the stack,
+  // so the caller's locals and pending values survive the call.
+  [Fact]
+  public void Call_KeepsTheCallersLocals()
+  {
+    Assert.Equal(
+      "103\n",
+      Run("fn f(x: int): int {\n  x * 2 -> y\n  y + 1\n}\n{\n  100 -> a\n  1 >> f -> b\n  a + b\n} >> print"));
+  }
+
+  [Fact]
+  public void Call_KeepsPendingValuesBelowIt()
+  {
+    Assert.Equal("[1, 10, 3]\n", Run(Double + "[1, double(5), 3] >> print"));
+  }
+
+  [Fact]
+  public void CallInsideAFor_RunsEveryRound()
+  {
+    Assert.Equal("[1, 4, 9, 16, 25]\n", Run("fn sq(n: int): int { n * n }\n1..=5 >> for i { i >> sq } >> print"));
+  }
+
+  [Fact]
+  public void ForInsideAFunction_UsesTheFunctionsOwnSlots()
+  {
+    Assert.Equal(
+      "[2, 4]\n[6]\n",
+      Run(
+        "fn evens(xs: [int]): [int] { xs >> for x { if x % 2 == 0 { x } } }\n" +
+        "[1, 2, 3, 4] >> evens >> print\n{\n  0 -> a\n  [5, 6] >> evens\n} >> print"));
+  }
+
+  [Fact]
+  public void BreakAndContinueAroundACall_StillWork()
+  {
+    Assert.Equal(
+      "[1, 30]\n",
+      Run(
+        "fn f(n: int): int { n * 10 }\n" +
+        "[1, 2, 3, 4] >> for n {\n  if n == 2 { continue }\n  if n == 3 { break n >> f }\n  n\n} >> print"));
+  }
+
+  [Fact]
+  public void LocalsOfAFunction_DoNotOutliveTheCall()
+  {
+    Assert.Equal(
+      "3\n3\n",
+      Run("fn f(): int {\n  1 -> a\n  2 -> b\n  a + b\n}\nf() >> print\nf() >> print"));
+  }
+
+  [Fact]
+  public void Function_ReadsATopLevelVariable()
+  {
+    Assert.Equal("true\nfalse\n", Run("10 -> limit\nfn small(x: int): bool { x < limit }\n5 >> small >> print\n50 >> small >> print"));
+  }
+
+  [Fact]
+  public void Function_CanChangeAMutableGlobal()
+  {
+    Assert.Equal("2\n", Run("0 -> mut count\nfn bump() { count + 1 => count }\nbump()\nbump()\ncount >> print"));
+  }
+
+  [Fact]
+  public void FunctionInAVariable_CanBeCalled()
+  {
+    Assert.Equal("6\n", Run(Double + "double -> d\n3 >> d >> print"));
+  }
+
+  [Theory]
+  [InlineData("fn f() {}\nf >> print", "<fn f>")]
+  [InlineData("fn f() {}\n(f == f) >> print", "true")]
+  [InlineData("fn f() {}\nfn g() {}\n(f == g) >> print", "false")]
+  [InlineData("fn f() {}\nf -> g\n(f == g) >> print", "true")]
+  [InlineData("fn f() {}\n[f] >> print", "[<fn f>]")]
+  public void FunctionValues_PrintAndCompareByIdentity(string source, string expected)
+  {
+    Assert.Equal(expected + "\n", Run(source));
+  }
+
+  [Theory]
+  [InlineData(Double + "double(1, 2)", "'double' takes 1 argument, got 2", "double(1, 2)")]
+  [InlineData(Double + "double()", "'double' takes 1 argument, got 0", "double()")]
+  [InlineData("fn add(a: int, b: int): int { a + b }\nadd(1)", "'add' takes 2 arguments, got 1", "add(1)")]
+  [InlineData("fn f() {}\nf(1)", "'f' takes 0 arguments, got 1", "f(1)")]
+  public void WrongNumberOfArguments_IsARuntimeErrorAtTheCall(string source, string message, string call)
+  {
+    var error = RunError(source);
+
+    Assert.Equal(message, error.Message);
+    Assert.Equal(call, Covered(source, error.Span));
+  }
+
+  [Theory]
+  [InlineData("1 -> f\nf(2)", "expected function, found int")]
+  [InlineData("\"f\" -> f\nf()", "expected function, found string")]
+  [InlineData("[1] -> f\nf(0)", "expected function, found list")]
+  public void CallingANonFunction_IsARuntimeError(string source, string message)
+  {
+    Assert.Equal(message, RunError(source).Message);
+  }
+
+  // An error inside a function points into the function, and what was
+  // printed before it stays.
+  [Fact]
+  public void ErrorInsideAFunction_PointsIntoTheFunction()
+  {
+    const string source = "fn f(x: int): int { 10 / x }\n\"before\" >> print\n0 >> f >> print";
+    var (output, diagnostics) = RunWithDiagnostics(source);
+    var error = Assert.Single(diagnostics);
+
+    Assert.Equal("before\n", output);
+    Assert.Equal("division by zero", error.Message);
+    Assert.Equal("10 / x", Covered(source, error.Span));
+  }
+
+  [Fact]
+  public void ErrorAfterACall_PointsIntoTheCaller()
+  {
+    const string source = Double + "double(1) + \"a\"";
+
+    Assert.Equal(Double.Length, RunError(source).Span.Start.Index);
+  }
+
+  [Fact]
+  public void DeepRecursion_Runs()
+  {
+    Assert.Equal(
+      "10000\n",
+      Run("fn depth(n: int): int { if n == 0 { 0 } else { 1 + depth(n - 1) } }\n10000 >> depth >> print"));
+  }
+
+  [Fact]
+  public void EndlessRecursion_IsAStackOverflowError()
+  {
+    Assert.Equal("stack overflow", RunError("fn f(n: int): int { f(n + 1) }\nf(0)").Message);
+  }
+
+  [Fact]
+  public void ManyCalls_DoNotGrowTheStack()
+  {
+    Assert.Equal(
+      "100000\n",
+      Run("fn one(): int { 1 }\n0 -> mut sum\n0..100000 >> for i { sum + one() => sum }\nsum >> print"));
   }
 }

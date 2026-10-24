@@ -67,10 +67,12 @@ public class PipelineTests
     Assert.Contains("Divide", result.Disassembly);
   }
 
+  // Function bodies are compiled after the top-level statements, so the
+  // error in the body is reported second but comes first in the result.
   [Fact]
   public void CompileErrors_ComeInFileOrder()
   {
-    var result = Pipeline.Compile("fn f() {}\nx");
+    var result = Pipeline.Compile("fn f(): int { y }\nx");
 
     Assert.Equal([1, 2], result.Diagnostics.Select(d => d.Span.Start.Line));
   }

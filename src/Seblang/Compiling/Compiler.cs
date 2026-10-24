@@ -5,21 +5,21 @@ using Seblang.Syntax;
 
 namespace Seblang.Compiling;
 
-internal class Compiler(ProgramNode program, DiagnosticBag diagnostics)
+internal class Compiler
 {
-  private sealed record Global(int Slot, bool Mutable);
+  private sealed record Global(int Slot, bool Mutable, bool IsFunction);
 
   private sealed record Local(string Name, int Slot, bool Mutable, int Depth);
 
   private sealed record Loop(int Height, List<int> Breaks, List<int> Continues, int? BufferSlot);
 
-  private readonly ProgramNode _program = program;
+  private readonly ProgramNode? _program;
 
-  private readonly DiagnosticBag _diagnostics = diagnostics;
+  private readonly DiagnosticBag _diagnostics;
 
-  private readonly Chunk _chunk = new();
+  private readonly Chunk _chunk;
 
-  private readonly Dictionary<string, Global> _globals = new();
+  private readonly Dictionary<string, Global> _globals;
 
   private readonly List<Local> _locals = [];
 
@@ -31,8 +31,50 @@ internal class Compiler(ProgramNode program, DiagnosticBag diagnostics)
 
   private int _stackHeight;
 
+  private Compiler(Dictionary<string, Global> globals, DiagnosticBag diagnostics, Chunk chunk)
+  {
+    _diagnostics = diagnostics;
+    _chunk = chunk;
+    _globals = globals;
+  }
+
+  public Compiler(ProgramNode program, DiagnosticBag diagnostics)
+  {
+    _program = program;
+    _diagnostics = diagnostics;
+    _chunk = new Chunk();
+    _globals = new Dictionary<string, Global>();
+  }
+
   public Chunk Compile()
   {
+    if (_program is null)
+    {
+      throw new UnreachableException("Compile is only for the top-level compiler");
+    }
+
+    var globalFuncs = new List<FunctionObject>();
+    var globalFuncDeclarations = new List<FunctionDeclaration>();
+    foreach (var func in _program.Functions)
+    {
+      if (_globals.TryGetValue(func.Name, out _))
+      {
+        _diagnostics.Report($"'{func.Name}' is already defined", func.Span);
+      }
+      else
+      {
+        var chunk = new Chunk();
+        var fnObj = new FunctionObject(func.Name, func.Parameters.Count, chunk);
+        var slot = _globalCount;
+        _globalCount++;
+        _globals[func.Name] = new Global(slot, false, true);
+        EmitConstant(Value.Function(fnObj), func.Span);
+        Emit(OpCode.SetGlobal, func.Span, slot);
+        globalFuncs.Add(fnObj);
+        globalFuncDeclarations.Add(func);
+      }
+    }
+
     foreach (var statement in _program.Statements)
     {
       CompileStatement(statement);
@@ -43,9 +85,12 @@ internal class Compiler(ProgramNode program, DiagnosticBag diagnostics)
       }
     }
 
-    if (_program.Functions.Any())
+    for (var i = 0; i < globalFuncs.Count; i++)
     {
-      _diagnostics.Report("functions are not supported yet", _program.Functions[0].Span);
+      var func = globalFuncs[i];
+      var funcDecl = globalFuncDeclarations[i];
+      var compiler = new Compiler(_globals, _diagnostics, func.Chunk);
+      compiler.CompileFunction(funcDecl);
     }
 
     _chunk.GlobalCount = _globalCount;
@@ -69,10 +114,18 @@ internal class Compiler(ProgramNode program, DiagnosticBag diagnostics)
         }
         else
         {
-          var slot = _globalCount;
-          _globalCount++;
-          _globals[s.Name] = new Global(slot, s.Mutable);
-          Emit(OpCode.SetGlobal, s.Span, slot);
+          if (_globals.TryGetValue(s.Name, out var existing) && existing.IsFunction)
+          {
+            _diagnostics.Report($"'{s.Name}' is already defined", s.Span);
+            Emit(OpCode.Pop, s.Span);
+          }
+          else
+          {
+            var slot = _globalCount;
+            _globalCount++;
+            _globals[s.Name] = new Global(slot, s.Mutable, false);
+            Emit(OpCode.SetGlobal, s.Span, slot);
+          }
         }
 
         break;
@@ -231,6 +284,15 @@ internal class Compiler(ProgramNode program, DiagnosticBag diagnostics)
         CompileExpression(e.Arguments[0]);
         Emit(OpCode.Print, e.Span);
         break;
+      case CallExpression e:
+        CompileExpression(e.Callee);
+        foreach (var arg in e.Arguments)
+        {
+          CompileExpression(arg);
+        }
+
+        Emit(OpCode.Call, e.Span, e.Arguments.Count);
+        break;
       case NameExpression e:
       {
         if (_locals.LastOrDefault(l => l.Name == e.Name) is { } local)
@@ -261,6 +323,31 @@ internal class Compiler(ProgramNode program, DiagnosticBag diagnostics)
         EmitConstant(Value.None, expression.Span);
         break;
     }
+  }
+
+  private void CompileFunction(FunctionDeclaration e)
+  {
+    _stackHeight = 1 + e.Parameters.Count;
+    for (var i = 0; i < e.Parameters.Count; i++)
+    {
+      var parameter = e.Parameters[i];
+      _locals.Add(new Local(parameter.Name, i + 1, false, 0));
+    }
+
+    CompileBlock(e.Body);
+    if (e.ReturnType is null or NamedType { Name: "none" })
+    {
+      Emit(OpCode.Pop, e.Span);
+      EmitConstant(Value.None, e.Span);
+    }
+
+    if (_stackHeight != e.Parameters.Count + 2)
+    {
+      throw new UnreachableException(
+        $"stack height is {_stackHeight} after the function on line {e.Span.Start.Line}");
+    }
+
+    Emit(OpCode.Return, e.Body.Span);
   }
 
   private void CompileFor(ForExpression e)
@@ -508,6 +595,8 @@ internal class Compiler(ProgramNode program, DiagnosticBag diagnostics)
     OpCode.FinishList => 0,
     OpCode.Length => 0,
     OpCode.GetItem => -1,
+    OpCode.Return => -1,
+    OpCode.Call => -operand,
     _ => throw new UnreachableException($"unhandled opcode: {opCode}")
   };
 

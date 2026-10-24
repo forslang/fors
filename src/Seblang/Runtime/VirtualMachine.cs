@@ -5,13 +5,21 @@ namespace Seblang.Runtime;
 
 internal class VirtualMachine(Chunk chunk, TextWriter writer)
 {
-  private readonly Chunk _chunk = chunk;
+  private const int StackSize = 65_536;
+
+  private record struct CallFrame(Chunk Chunk, int Ip, int Base);
+
+  private Chunk _chunk = chunk;
+
+  private int _base;
 
   private readonly TextWriter _writer = writer;
 
-  private readonly Value[] _stack = new Value[256];
+  private readonly Value[] _stack = new Value[StackSize];
 
   private readonly Value[] _globals = new Value[chunk.GlobalCount];
+
+  private readonly Stack<CallFrame> _frames = new();
 
   private int _top;
 
@@ -146,10 +154,10 @@ internal class VirtualMachine(Chunk chunk, TextWriter writer)
             _globals[instruction.Operand] = Pop();
             break;
           case OpCode.GetLocal:
-            Push(_stack[instruction.Operand]);
+            Push(_stack[_base + instruction.Operand]);
             break;
           case OpCode.SetLocal:
-            _stack[instruction.Operand] = Pop();
+            _stack[_base + instruction.Operand] = Pop();
             break;
           case OpCode.PopUnder:
           {
@@ -231,9 +239,38 @@ internal class VirtualMachine(Chunk chunk, TextWriter writer)
             var v = Pop();
             if (!v.IsNone)
             {
-              _stack[instruction.Operand].AsBuffer.Add(v);
+              _stack[_base + instruction.Operand].AsBuffer.Add(v);
             }
 
+            break;
+          }
+          case OpCode.Call:
+          {
+            var argCount = instruction.Operand;
+            var calleeSlot = _top - argCount - 1;
+            var fn = _stack[calleeSlot].AsFunction;
+            if (argCount != fn.Arity)
+            {
+              var argStr = fn.Arity == 1 ? "argument" : "arguments";
+              throw new RuntimeError($"'{fn.Name}' takes {fn.Arity} {argStr}, got {argCount}");
+            }
+
+            _frames.Push(new CallFrame(_chunk, _ip + 1, _base));
+            _chunk = fn.Chunk;
+            _base = calleeSlot;
+            next = 0;
+
+            break;
+          }
+          case OpCode.Return:
+          {
+            var result = Pop();
+            _top = _base;
+            Push(result);
+            var frame = _frames.Pop();
+            _chunk = frame.Chunk;
+            _base = frame.Base;
+            next = frame.Ip;
             break;
           }
           default:
