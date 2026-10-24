@@ -35,6 +35,8 @@ internal readonly struct Value : IEquatable<Value>
 
   public bool IsList => _kind is ValueKind.List;
 
+  public bool IsRange => _kind is ValueKind.Range;
+
   public bool IsBuffer => _kind is ValueKind.Buffer;
 
   public int AsInt => IsInt ? _number : throw new RuntimeError($"expected int, found {_kind.Name()}");
@@ -42,6 +44,9 @@ internal readonly struct Value : IEquatable<Value>
   public string AsString => IsString ? (string)_ref! : throw new RuntimeError($"expected string, found {_kind.Name()}");
 
   public bool AsBool => IsBool ? _number != 0 : throw new RuntimeError($"expected bool, found {_kind.Name()}");
+
+  public RangeBounds AsRange =>
+    IsRange ? (RangeBounds)_ref! : throw new RuntimeError($"expected range, found {_kind.Name()}");
 
   public List<Value> AsBuffer =>
     IsBuffer ? (List<Value>)_ref! : throw new UnreachableException($"expected buffer, found {_kind.Name()}");
@@ -58,6 +63,8 @@ internal readonly struct Value : IEquatable<Value>
 
   public static Value List(Value[] values) => new(ValueKind.List, 0, values);
 
+  public static Value Range(int start, int end) => new(ValueKind.Range, 0, new RangeBounds(start, end));
+
   public static Value Buffer() => new(ValueKind.Buffer, 0, new List<Value>());
 
   public bool Equals(Value other)
@@ -72,6 +79,7 @@ internal readonly struct Value : IEquatable<Value>
       ValueKind.Int or ValueKind.Bool => _number == other._number,
       ValueKind.String => _ref!.Equals(other._ref),
       ValueKind.List => AsList.SequenceEqual(other.AsList),
+      ValueKind.Range => AsRange.Equals(other.AsRange),
       ValueKind.None => true,
       _ => throw new UnreachableException($"unhandled value kind: '{_kind.Name()}'")
     };
@@ -94,18 +102,23 @@ internal readonly struct Value : IEquatable<Value>
 
   public override int GetHashCode()
   {
-    if (_kind is not ValueKind.List)
+    switch (_kind)
     {
-      return HashCode.Combine(_kind, _number, _ref);
-    }
+      case ValueKind.List:
+      {
+        var hash = new HashCode();
+        foreach (var item in AsList)
+        {
+          hash.Add(item);
+        }
 
-    var hash = new HashCode();
-    foreach (var item in AsList)
-    {
-      hash.Add(item);
+        return hash.ToHashCode();
+      }
+      case ValueKind.Range:
+        return AsRange.GetHashCode();
+      default:
+        return HashCode.Combine(_kind, _number, _ref);
     }
-
-    return hash.ToHashCode();
   }
 
   public override string ToString()
@@ -116,6 +129,8 @@ internal readonly struct Value : IEquatable<Value>
       ValueKind.String => (string)_ref!,
       ValueKind.Bool => _number != 0 ? "true" : "false",
       ValueKind.List => $"[{string.Join(", ", AsList.Select(QuotedIfString))}]",
+      ValueKind.Range =>
+        $"{AsRange.Start.ToString(CultureInfo.InvariantCulture)}..{AsRange.End.ToString(CultureInfo.InvariantCulture)}",
       ValueKind.None => "none",
       _ => throw new UnreachableException($"unhandled value kind: '{_kind.Name()}'")
     };

@@ -173,20 +173,57 @@ internal class VirtualMachine(Chunk chunk, TextWriter writer)
             Push(Value.List(list));
             break;
           }
+          case OpCode.MakeRange:
+          {
+            var inclusive = instruction.Operand != 0;
+            var end = Pop().AsInt;
+            var start = Pop().AsInt;
+            Push(Value.Range(start, inclusive ? checked(end + 1) : end));
+            break;
+          }
           case OpCode.NewBuffer:
             Push(Value.Buffer());
             break;
           case OpCode.Length:
-            Push(Value.Int(Pop().AsList.Length));
+          {
+            var v = Pop();
+            if (v.IsList)
+            {
+              Push(Value.Int(v.AsList.Length));
+            }
+            else if (v.IsRange)
+            {
+              var r = v.AsRange;
+              Push(Value.Int(Math.Max(0, checked(r.End - r.Start))));
+            }
+            else
+            {
+              throw new RuntimeError($"expected list or range, found {v.Kind.Name()}");
+            }
+
             break;
+          }
           case OpCode.FinishList:
             Push(Value.List([.. Pop().AsBuffer]));
             break;
           case OpCode.GetItem:
           {
             var i = Pop().AsInt;
-            var l = Pop().AsList;
-            Push(l[i]);
+            var v = Pop();
+            if (v.IsList)
+            {
+              Push(v.AsList[i]);
+            }
+            else if (v.IsRange)
+            {
+              var r = v.AsRange;
+              Push(Value.Int(checked(r.Start + i)));
+            }
+            else
+            {
+              throw new RuntimeError($"expected list or range, found {v.Kind.Name()}");
+            }
+
             break;
           }
           case OpCode.Append:

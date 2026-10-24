@@ -1270,9 +1270,9 @@ public class VirtualMachineTests
   }
 
   [Theory]
-  [InlineData("5 >> for n { n }", "5", "expected list, found int")]
-  [InlineData("\"abc\" >> for c { c }", "\"abc\"", "expected list, found string")]
-  [InlineData("none >> for n { n }", "none", "expected list, found none")]
+  [InlineData("5 >> for n { n }", "5", "expected list or range, found int")]
+  [InlineData("\"abc\" >> for c { c }", "\"abc\"", "expected list or range, found string")]
+  [InlineData("none >> for n { n }", "none", "expected list or range, found none")]
   public void ForOverANonList_IsARuntimeErrorAtTheIterable(string source, string iterable, string message)
   {
     var error = RunError(source);
@@ -1288,5 +1288,145 @@ public class VirtualMachineTests
 
     Assert.Equal("1\n0\n", output);
     Assert.Equal("division by zero", Assert.Single(diagnostics).Message);
+  }
+
+  // A range prints with an exclusive end, however it was written.
+  [Theory]
+  [InlineData("(1..4) >> print", "1..4")]
+  [InlineData("(1..=3) >> print", "1..4")]
+  [InlineData("(0..0) >> print", "0..0")]
+  [InlineData("(-2..0) >> print", "-2..0")]
+  [InlineData("(5..1) >> print", "5..1")]
+  [InlineData("(1 + 1..2 * 3) >> print", "2..6")]
+  [InlineData("[1..3, 5..=6] >> print", "[1..3, 5..7]")]
+  [InlineData("1..3 -> r\nr >> print", "1..3")]
+  public void Range_PrintsItsBounds(string source, string expected)
+  {
+    Assert.Equal(expected + "\n", Run(source));
+  }
+
+  [Theory]
+  [InlineData("((1..=3) == (1..4)) >> print", "true")]
+  [InlineData("((1..3) == (1..3)) >> print", "true")]
+  [InlineData("((1..3) != (1..4)) >> print", "true")]
+  [InlineData("((1..3) == [1, 2]) >> print", "false")]
+  [InlineData("((5..1) == (3..0)) >> print", "false")]
+  public void Ranges_AreComparedByTheirBounds(string source, string expected)
+  {
+    Assert.Equal(expected + "\n", Run(source));
+  }
+
+  [Theory]
+  [InlineData("1..4 >> for n { n } >> print", "[1, 2, 3]")]
+  [InlineData("1..=3 >> for n { n } >> print", "[1, 2, 3]")]
+  [InlineData("1..4 >> for n { n * n } >> print", "[1, 4, 9]")]
+  [InlineData("-2..1 >> for n { n } >> print", "[-2, -1, 0]")]
+  [InlineData("0..0 >> for n { n } >> print", "[]")]
+  [InlineData("5..1 >> for n { n } >> print", "[]")]
+  [InlineData("3..=3 >> for n { n } >> print", "[3]")]
+  [InlineData("1..=10 >> for n { if n % 2 == 0 { n } } >> print", "[2, 4, 6, 8, 10]")]
+  public void ForOverARange_GoesThroughItsNumbers(string source, string expected)
+  {
+    Assert.Equal(expected + "\n", Run(source));
+  }
+
+  // A for loops zero times when the end is at or before the start, so a
+  // count of 0 or less needs no special case.
+  [Theory]
+  [InlineData(0, "[]")]
+  [InlineData(-3, "[]")]
+  [InlineData(3, "[0, 1, 2]")]
+  public void ForOverZeroToN_RunsNTimes(int n, string expected)
+  {
+    Assert.Equal(expected + "\n", Run($"{n} -> n\n0..n >> for i {{ i }} >> print"));
+  }
+
+  [Fact]
+  public void ForOverABoundRange_CanRunTwice()
+  {
+    Assert.Equal(
+      "[1, 2]\n[10, 20]\n",
+      Run("1..3 -> r\nr >> for n { n } >> print\nr >> for n { n * 10 } >> print"));
+  }
+
+  [Fact]
+  public void ForOverARange_WithBreakAndContinue()
+  {
+    Assert.Equal(
+      "[1, 3, 50]\n",
+      Run("1..=100 >> for n {\n  if n == 2 { continue }\n  if n == 5 { break n * 10 }\n  if n == 4 { continue }\n  n\n} >> print"));
+  }
+
+  [Fact]
+  public void NestedForsOverRanges_GiveAListOfLists()
+  {
+    Assert.Equal(
+      "[[0], [0, 1], [0, 1, 2]]\n",
+      Run("1..=3 >> for i { 0..i >> for j { j } } >> print"));
+  }
+
+  // The bounds are evaluated once, when the range is made: changing the
+  // variable afterwards doesn't change the rounds.
+  [Fact]
+  public void RangeBounds_AreEvaluatedOnce()
+  {
+    Assert.Equal(
+      "[0, 1, 2]\n",
+      Run("3 -> mut n\n0..n >> for i {\n  10 => n\n  i\n} >> print"));
+  }
+
+  // A range is never turned into a list, so a for over a long range does
+  // not use more memory than one over a short one.
+  [Fact]
+  public void ForOverALongRange_Runs()
+  {
+    Assert.Equal(
+      "100000\n",
+      Run("0 -> mut count\n0..100000 >> for i { count + 1 => count }\ncount >> print"));
+  }
+
+  [Fact]
+  public void FizzBuzzOverARange_Runs()
+  {
+    Assert.Equal(
+      "[1, 2, \"Fizz\", 4, \"Buzz\", \"Fizz\", 7, 8, \"Fizz\", \"Buzz\", 11, \"Fizz\", 13, 14, \"FizzBuzz\"]\n",
+      Run(
+        "1..=15 >> for i {\n  if i % 3 == 0 && i % 5 == 0 { \"FizzBuzz\" }\n  else i % 3 == 0 { \"Fizz\" }\n  else i % 5 == 0 { \"Buzz\" }\n  else { i }\n} >> print"));
+  }
+
+  [Theory]
+  [InlineData("(\"a\"..3) >> print", "expected int, found string")]
+  [InlineData("(1..\"3\") >> print", "expected int, found string")]
+  [InlineData("(1..=true) >> print", "expected int, found bool")]
+  [InlineData("(none..3) >> print", "expected int, found none")]
+  public void RangeOfNonInts_IsARuntimeErrorAtTheRange(string source, string message)
+  {
+    var error = RunError(source);
+
+    Assert.Equal(message, error.Message);
+    Assert.StartsWith("(", source);
+    Assert.Equal(source[1..source.IndexOf(')')], Covered(source, error.Span));
+  }
+
+  [Fact]
+  public void InclusiveRangeToTheLargestInt_IsAnOverflow()
+  {
+    Assert.Equal("integer overflow", RunError("(1..=2147483647) >> print").Message);
+  }
+
+  [Fact]
+  public void ForOverAHugeRange_IsAnOverflowAtTheRange()
+  {
+    const string source = "-2000000000..2000000000 >> for n { n }";
+    var error = RunError(source);
+
+    Assert.Equal("integer overflow", error.Message);
+    Assert.Equal("-2000000000..2000000000", Covered(source, error.Span));
+  }
+
+  [Fact]
+  public void RangeArithmetic_IsAnError()
+  {
+    Assert.Equal("expected int, found range", RunError("(1..3) + 1").Message);
   }
 }

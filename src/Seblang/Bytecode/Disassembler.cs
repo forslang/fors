@@ -34,6 +34,9 @@ internal static class Disassembler
         case OpCode.MakeList:
           builder.Append($"size {instruction.Operand}");
           break;
+        case OpCode.MakeRange:
+          builder.Append(instruction.Operand != 0 ? "inclusive" : "exclusive");
+          break;
       }
 
       builder.Append('\n');

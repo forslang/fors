@@ -23,6 +23,10 @@ public class ValueTests
     Value.List([Value.Int(1), Value.Int(2)]),
     Value.List([Value.Int(2), Value.Int(1)]),
     Value.List([Value.List([Value.Int(1)])]),
+    Value.Range(1, 3),
+    Value.Range(1, 4),
+    Value.Range(0, 3),
+    Value.Range(0, 0),
   ];
 
   [Fact]
@@ -34,6 +38,7 @@ public class ValueTests
     Assert.Equal(ValueKind.Bool, Value.Bool(true).Kind);
     Assert.Equal(ValueKind.Bool, Value.Bool(false).Kind);
     Assert.Equal(ValueKind.List, Value.List([]).Kind);
+    Assert.Equal(ValueKind.Range, Value.Range(1, 3).Kind);
   }
 
   // A zeroed Value (an empty stack slot) is none, not the integer 0.
@@ -202,6 +207,7 @@ public class ValueTests
       ValueKind.String => Value.String(new string(v.AsString.ToCharArray())),
       ValueKind.Bool => Value.Bool(v.AsBool),
       ValueKind.List => Value.List([.. v.AsList.Select(Copy)]),
+      ValueKind.Range => Value.Range(v.AsRange.Start, v.AsRange.End),
       _ => Value.None,
     };
   }
@@ -372,5 +378,88 @@ public class ValueTests
     {
       CultureInfo.CurrentCulture = original;
     }
+  }
+
+  [Fact]
+  public void Range_GivesBackItsBounds()
+  {
+    var range = Value.Range(2, 5).AsRange;
+
+    Assert.Equal(2, range.Start);
+    Assert.Equal(5, range.End);
+  }
+
+  [Fact]
+  public void Range_AnswersOnlyItsOwnCheck()
+  {
+    var range = Value.Range(1, 3);
+
+    Assert.True(range.IsRange);
+    Assert.False(range.IsList);
+    Assert.False(range.IsInt);
+    Assert.False(Value.List([]).IsRange);
+  }
+
+  // A range stores both bounds, so two ranges built separately are equal
+  // when their bounds are, and so are their hashes.
+  [Fact]
+  public void Ranges_AreComparedByTheirBounds()
+  {
+    Assert.Equal(Value.Range(1, 3), Value.Range(1, 3));
+    Assert.Equal(Value.Range(1, 3).GetHashCode(), Value.Range(1, 3).GetHashCode());
+    Assert.NotEqual(Value.Range(1, 3), Value.Range(1, 4));
+  }
+
+  // Equality is by bounds, not by items: two empty ranges with different
+  // bounds are not equal (as in Rust, unlike Python).
+  [Fact]
+  public void EmptyRangesWithDifferentBounds_AreNotEqual()
+  {
+    Assert.NotEqual(Value.Range(5, 1), Value.Range(3, 0));
+  }
+
+  [Fact]
+  public void Range_IsNotEqualToAListOfTheSameItems()
+  {
+    Assert.NotEqual(Value.Range(1, 3), Value.List([Value.Int(1), Value.Int(2)]));
+  }
+
+  [Theory]
+  [InlineData(1, 4, "1..4")]
+  [InlineData(0, 0, "0..0")]
+  [InlineData(-2, 3, "-2..3")]
+  [InlineData(5, 1, "5..1")]
+  public void Range_PrintsItsBoundsWithAnExclusiveEnd(int start, int end, string expected)
+  {
+    Assert.Equal(expected, Value.Range(start, end).ToString());
+  }
+
+  [Fact]
+  public void RangeInAList_PrintsWithoutQuotes()
+  {
+    Assert.Equal("[1..3, 5..7]", Value.List([Value.Range(1, 3), Value.Range(5, 7)]).ToString());
+  }
+
+  [Fact]
+  public void NegativeRange_PrintsWithAnAsciiMinusInAnyCulture()
+  {
+    var original = CultureInfo.CurrentCulture;
+    try
+    {
+      CultureInfo.CurrentCulture = new CultureInfo("sv-SE");
+      Assert.Equal("-5..-1", Value.Range(-5, -1).ToString());
+    }
+    finally
+    {
+      CultureInfo.CurrentCulture = original;
+    }
+  }
+
+  [Fact]
+  public void AsRange_OnAnotherKind_IsARuntimeErrorNamingBothTypes()
+  {
+    Assert.Equal("expected range, found int", Assert.Throws<RuntimeError>(() => Value.Int(1).AsRange).Message);
+    Assert.Equal("expected range, found list", Assert.Throws<RuntimeError>(() => Value.List([]).AsRange).Message);
+    Assert.Equal("expected list, found range", Assert.Throws<RuntimeError>(() => Value.Range(1, 3).AsList).Message);
   }
 }

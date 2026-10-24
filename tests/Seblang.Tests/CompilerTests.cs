@@ -5,8 +5,8 @@ namespace Seblang.Tests;
 
 // Each instruction is shown as its opcode, a Constant also with the value
 // it pushes, a global or local (and Append) with its slot, a jump with its
-// target and PopUnder and MakeList with their count, so the tests read like
-// the stack machine runs:
+// target, PopUnder and MakeList with their count and MakeRange with 1 for
+// inclusive, so the tests read like the stack machine runs:
 // "Constant 1", "Constant 2", "Add", "SetGlobal 0", "JumpIfFalse 4".
 public class CompilerTests
 {
@@ -48,6 +48,7 @@ public class CompilerTests
       case OpCode.JumpIfFalse:
       case OpCode.PopUnder:
       case OpCode.MakeList:
+      case OpCode.MakeRange:
       case OpCode.Append:
         return $"{instruction.Op} {instruction.Operand}";
       default:
@@ -207,7 +208,6 @@ public class CompilerTests
 
   [Theory]
   [InlineData("[\"a\": 1]", "'MapLiteral'")]
-  [InlineData("1..3", "'Range'")]
   [InlineData("fn(x: int) { x }", "'Lambda'")]
   [InlineData("foo(1)", "'Call'")]
   [InlineData("print()", "'Call'")]
@@ -1260,5 +1260,50 @@ public class CompilerTests
     var (_, diagnostics) = CompileWithDiagnostics("xs >> for n { n + y }");
 
     Assert.Equal(["'xs' is not defined", "'y' is not defined"], diagnostics.Select(d => d.Message));
+  }
+
+  // The start, then the end, then MakeRange with 1 for an inclusive range:
+  // the VM turns ..= into an exclusive end.
+  [Theory]
+  [InlineData("1..4", new[] { "Constant 1", "Constant 4", "MakeRange 0", "Pop" })]
+  [InlineData("1..=3", new[] { "Constant 1", "Constant 3", "MakeRange 1", "Pop" })]
+  [InlineData(
+    "1 + 1..2 * 3",
+    new[] { "Constant 1", "Constant 1", "Add", "Constant 2", "Constant 3", "Multiply", "MakeRange 0", "Pop" })]
+  [InlineData(
+    "{ 5 -> n\n0..n }",
+    new[] { "Constant 5", "Constant 0", "GetLocal 0", "MakeRange 0", "PopUnder 1", "Pop" })]
+  public void Range_CompilesBothBoundsThenMakesTheRange(string source, string[] expected)
+  {
+    Assert.Equal(expected, Code(source));
+  }
+
+  [Fact]
+  public void MakeRange_HasTheRangesSpan()
+  {
+    const string source = "1..=3";
+    var chunk = Compile(source);
+
+    Assert.Equal(source, Covered(source, chunk.Spans[2]));
+  }
+
+  // A for over a range compiles like one over a list: only the iterable
+  // differs, since Length and GetItem handle both.
+  [Fact]
+  public void ForOverARange_CompilesLikeAForOverAList()
+  {
+    var overRange = Code("0..1 >> for n { n }");
+    var overList = Code("[0, 1] >> for n { n }");
+
+    Assert.Equal(["Constant 0", "Constant 1", "MakeRange 0"], overRange[..3]);
+    Assert.Equal(overList[3..], overRange[3..]);
+  }
+
+  [Fact]
+  public void ErrorsInBothBounds_AreAllReported()
+  {
+    var (_, diagnostics) = CompileWithDiagnostics("a..b");
+
+    Assert.Equal(["'a' is not defined", "'b' is not defined"], diagnostics.Select(d => d.Message));
   }
 }

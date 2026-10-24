@@ -272,7 +272,7 @@ public class VirtualMachineBufferTests
     var error = Run(chunk).Error;
 
     Assert.NotNull(error);
-    Assert.Equal("expected list, found int", error.Message);
+    Assert.Equal("expected list or range, found int", error.Message);
     Assert.Equal(At(2, 3), error.Span);
   }
 
@@ -283,7 +283,7 @@ public class VirtualMachineBufferTests
     Constant(chunk, Value.String("abc"));
     chunk.Add(OpCode.Length, At(1, 1));
 
-    Assert.Equal("expected list, found string", Run(chunk).Error?.Message);
+    Assert.Equal("expected list or range, found string", Run(chunk).Error?.Message);
   }
 
   [Fact]
@@ -309,7 +309,7 @@ public class VirtualMachineBufferTests
     Constant(chunk, Value.Int(0));
     chunk.Add(OpCode.GetItem, At(1, 1));
 
-    Assert.Equal("expected list, found int", Run(chunk).Error?.Message);
+    Assert.Equal("expected list or range, found int", Run(chunk).Error?.Message);
   }
 
   // A runtime error stops the program, but what was printed before stays.
@@ -327,6 +327,158 @@ public class VirtualMachineBufferTests
     var (output, error) = Run(chunk);
 
     Assert.Equal("[1]\n", output);
-    Assert.Equal("expected list, found int", error?.Message);
+    Assert.Equal("expected list or range, found int", error?.Message);
+  }
+
+  private static void Range(Chunk chunk, int start, int end, bool inclusive = false)
+  {
+    Constant(chunk, Value.Int(start));
+    Constant(chunk, Value.Int(end));
+    chunk.Add(OpCode.MakeRange, At(1, 1), inclusive ? 1 : 0);
+  }
+
+  // The end is on top, so it is popped first; the range still has the
+  // start that was pushed first.
+  [Fact]
+  public void MakeRange_TakesTheStartFromBelowTheEnd()
+  {
+    var chunk = new Chunk();
+    Range(chunk, 1, 4);
+    PrintStatement(chunk);
+
+    Assert.Equal(("1..4\n", null), Run(chunk));
+  }
+
+  // An inclusive range is stored with an exclusive end.
+  [Fact]
+  public void InclusiveMakeRange_AddsOneToTheEnd()
+  {
+    var chunk = new Chunk();
+    Range(chunk, 1, 3, inclusive: true);
+    PrintStatement(chunk);
+
+    Assert.Equal(("1..4\n", null), Run(chunk));
+  }
+
+  [Fact]
+  public void InclusiveRangeToTheLargestInt_IsAnOverflowAtTheMakeRange()
+  {
+    var chunk = new Chunk();
+    Constant(chunk, Value.Int(1));
+    Constant(chunk, Value.Int(int.MaxValue));
+    chunk.Add(OpCode.MakeRange, At(3, 5), 1);
+
+    var error = Run(chunk).Error;
+
+    Assert.NotNull(error);
+    Assert.Equal("integer overflow", error.Message);
+    Assert.Equal(At(3, 5), error.Span);
+  }
+
+  [Fact]
+  public void ExclusiveRangeToTheLargestInt_IsFine()
+  {
+    var chunk = new Chunk();
+    Range(chunk, 0, int.MaxValue);
+    PrintStatement(chunk);
+
+    Assert.Equal(($"0..{int.MaxValue}\n", null), Run(chunk));
+  }
+
+  [Theory]
+  [InlineData(true)]
+  [InlineData(false)]
+  public void MakeRangeWithANonIntEnd_IsAnError(bool inclusive)
+  {
+    var chunk = new Chunk();
+    Constant(chunk, Value.Int(1));
+    Constant(chunk, Value.String("3"));
+    chunk.Add(OpCode.MakeRange, At(1, 1), inclusive ? 1 : 0);
+
+    Assert.Equal("expected int, found string", Run(chunk).Error?.Message);
+  }
+
+  [Fact]
+  public void MakeRangeWithANonIntStart_IsAnError()
+  {
+    var chunk = new Chunk();
+    Constant(chunk, Value.Bool(true));
+    Constant(chunk, Value.Int(3));
+    chunk.Add(OpCode.MakeRange, At(1, 1));
+
+    Assert.Equal("expected int, found bool", Run(chunk).Error?.Message);
+  }
+
+  [Theory]
+  [InlineData(1, 4, "3")]
+  [InlineData(0, 0, "0")]
+  [InlineData(-3, 2, "5")]
+  [InlineData(5, 1, "0")]
+  [InlineData(0, int.MaxValue, "2147483647")]
+  public void LengthOfARange_IsHowManyNumbersItHolds(int start, int end, string expected)
+  {
+    var chunk = new Chunk();
+    Range(chunk, start, end);
+    chunk.Add(OpCode.Length, At(1, 1));
+    PrintStatement(chunk);
+
+    Assert.Equal(($"{expected}\n", null), Run(chunk));
+  }
+
+  // More numbers than an int can count is an error, not a wrapped (and so
+  // possibly empty) length.
+  [Fact]
+  public void LengthOfAHugeRange_IsAnOverflowAtTheLength()
+  {
+    var chunk = new Chunk();
+    Range(chunk, -2_000_000_000, 2_000_000_000);
+    chunk.Add(OpCode.Length, At(2, 7));
+
+    var error = Run(chunk).Error;
+
+    Assert.NotNull(error);
+    Assert.Equal("integer overflow", error.Message);
+    Assert.Equal(At(2, 7), error.Span);
+  }
+
+  [Theory]
+  [InlineData(0, "10")]
+  [InlineData(1, "11")]
+  [InlineData(4, "14")]
+  public void GetItemOfARange_CountsFromItsStart(int index, string expected)
+  {
+    var chunk = new Chunk();
+    Range(chunk, 10, 15);
+    Constant(chunk, Value.Int(index));
+    chunk.Add(OpCode.GetItem, At(1, 1));
+    PrintStatement(chunk);
+
+    Assert.Equal(($"{expected}\n", null), Run(chunk));
+  }
+
+  [Fact]
+  public void GetItemOfANegativeRange_GivesNegativeNumbers()
+  {
+    var chunk = new Chunk();
+    Range(chunk, -3, 0);
+    Constant(chunk, Value.Int(1));
+    chunk.Add(OpCode.GetItem, At(1, 1));
+    PrintStatement(chunk);
+
+    Assert.Equal(("-2\n", null), Run(chunk));
+  }
+
+  [Fact]
+  public void GetItemOfARange_PopsBothOperands()
+  {
+    var chunk = new Chunk();
+    Constant(chunk, Value.String("below"));
+    Range(chunk, 0, 3);
+    Constant(chunk, Value.Int(2));
+    chunk.Add(OpCode.GetItem, At(1, 1));
+    PrintStatement(chunk);
+    PrintStatement(chunk);
+
+    Assert.Equal(("2\nbelow\n", null), Run(chunk));
   }
 }

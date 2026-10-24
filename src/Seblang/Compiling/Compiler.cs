@@ -220,6 +220,13 @@ internal class Compiler(ProgramNode program, DiagnosticBag diagnostics)
 
         Emit(OpCode.MakeList, e.Span, e.Elements.Count);
         break;
+      case RangeExpression e:
+      {
+        CompileExpression(e.Start);
+        CompileExpression(e.End);
+        Emit(OpCode.MakeRange, e.Span, e.Inclusive ? 1 : 0);
+        break;
+      }
       case CallExpression { Callee: NameExpression { Name: "print" }, Arguments.Count: 1 } e:
         CompileExpression(e.Arguments[0]);
         Emit(OpCode.Print, e.Span);
@@ -256,19 +263,6 @@ internal class Compiler(ProgramNode program, DiagnosticBag diagnostics)
     }
   }
 
-  // <iterable>            L
-  // Constant 0            L I
-  // NewBuffer             L I B
-  // start:
-  //   GetLocal I          L I B i
-  //   GetLocal L          L I B i L
-  //   Length              L I B i len
-  //   Less                L I B bool
-  //   JumpIfFalse → end   L I B
-  //   ...
-  // end:
-  //   FinishList          L I list
-  //   PopUnder 2          list
   private void CompileFor(ForExpression e)
   {
     CompileExpression(e.Iterable); // <iterable>
@@ -508,6 +502,7 @@ internal class Compiler(ProgramNode program, DiagnosticBag diagnostics)
     OpCode.SetGlobal or OpCode.SetLocal => -1,
     OpCode.PopUnder => -operand,
     OpCode.MakeList => 1 - operand,
+    OpCode.MakeRange => -1,
     OpCode.NewBuffer => +1,
     OpCode.Append => -1,
     OpCode.FinishList => 0,

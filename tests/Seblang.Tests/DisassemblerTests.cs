@@ -203,6 +203,17 @@ public class DisassemblerTests
     Assert.Equal([$"0000  1:1     MakeList        {shown}"], Lines(chunk));
   }
 
+  [Theory]
+  [InlineData(1, "inclusive")]
+  [InlineData(0, "exclusive")]
+  public void MakeRange_ShowsWhetherItIsInclusive(int operand, string shown)
+  {
+    var chunk = new Chunk();
+    chunk.Add(OpCode.MakeRange, At(1, 1), operand);
+
+    Assert.Equal([$"0000  1:1     MakeRange       {shown}"], Lines(chunk));
+  }
+
   [Fact]
   public void NoneConstant_ShowsNone()
   {
