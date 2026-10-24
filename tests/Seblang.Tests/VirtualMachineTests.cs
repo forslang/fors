@@ -1080,4 +1080,213 @@ public class VirtualMachineTests
   {
     Assert.Equal(message, RunError(source).Message);
   }
+
+  [Theory]
+  [InlineData("[1, 2, 3] >> for n { n * n } >> print", "[1, 4, 9]")]
+  [InlineData("[1, 2, 3] >> for n { n } >> print", "[1, 2, 3]")]
+  [InlineData("[\"a\", \"b\"] >> for s { s ++ \"!\" } >> print", "[\"a!\", \"b!\"]")]
+  [InlineData("[1, 2] >> for n { [n, n] } >> print", "[[1, 1], [2, 2]]")]
+  [InlineData("[1, 2, 3] >> for n { 0 } >> print", "[0, 0, 0]")]
+  [InlineData("[] >> for n { n } >> print", "[]")]
+  public void For_CollectsTheBodysValues(string source, string expected)
+  {
+    Assert.Equal(expected + "\n", Run(source));
+  }
+
+  // A round whose body is none adds nothing, so a for can filter.
+  [Theory]
+  [InlineData("[1, 2, 3, 4] >> for n { if n % 2 == 0 { n } } >> print", "[2, 4]")]
+  [InlineData("[1, 2, 3] >> for n { none } >> print", "[]")]
+  [InlineData("[1, 2, 3] >> for n {} >> print", "[]")]
+  [InlineData("[1, 2] >> for n { n -> m } >> print", "[]")]
+  public void ForBodyThatIsNone_AddsNothing(string source, string expected)
+  {
+    Assert.Equal(expected + "\n", Run(source));
+  }
+
+  [Fact]
+  public void ForBody_RunsOncePerItemInOrder()
+  {
+    Assert.Equal("1\n2\n3\n", Run("[1, 2, 3] >> for n { n >> print }"));
+  }
+
+  [Fact]
+  public void ForOverAnEmptyList_NeverRunsTheBody()
+  {
+    Assert.Equal("[]\n", Run("[] >> for n { \"body\" >> print } >> print"));
+  }
+
+  [Fact]
+  public void ForResult_CanBeBoundAndPipedOn()
+  {
+    Assert.Equal(
+      "[2, 4]\n[20, 40]\n",
+      Run("[1, 2] >> for n { n * 2 } -> doubled\ndoubled >> print\ndoubled >> for d { d * 10 } >> print"));
+  }
+
+  [Fact]
+  public void ForInsideAnExpression_LeavesTheValuesAroundIt()
+  {
+    Assert.Equal("[0, 1, 2]\n", Run("[0] ++ ([1, 2] >> for n { n }) >> print"));
+  }
+
+  [Fact]
+  public void ForResult_EqualsAListLiteral()
+  {
+    Assert.Equal("true\n", Run("([1, 2] >> for n { n + 1 } == [2, 3]) >> print"));
+  }
+
+  [Fact]
+  public void ForBody_CanUseLocalsAndTheVariable()
+  {
+    Assert.Equal(
+      "[11, 22]\n",
+      Run("[1, 2] >> for n {\n  n * 10 -> tens\n  tens + n\n} >> print"));
+  }
+
+  [Fact]
+  public void ForBody_CanUpdateAGlobal()
+  {
+    Assert.Equal("6\n", Run("0 -> mut sum\n[1, 2, 3] >> for n { sum + n => sum }\nsum >> print"));
+  }
+
+  [Fact]
+  public void ForInsideABlock_ReadsTheBlocksLocals()
+  {
+    Assert.Equal("[11, 12]\n", Run("{\n  10 -> base\n  [1, 2] >> for n { base + n }\n} >> print"));
+  }
+
+  // The list is evaluated once, before the loop: changing the variable it
+  // came from doesn't change the rounds.
+  [Fact]
+  public void ForIterable_IsEvaluatedOnce()
+  {
+    Assert.Equal(
+      "[1, 2]\n[9]\n",
+      Run("[1, 2] -> mut xs\nxs >> for n {\n  [9] => xs\n  n\n} >> print\nxs >> print"));
+  }
+
+  [Fact]
+  public void NestedFor_GivesAListOfLists()
+  {
+    Assert.Equal(
+      "[[10, 20], [30]]\n",
+      Run("[[1, 2], [3]] >> for xs { xs >> for x { x * 10 } } >> print"));
+  }
+
+  [Fact]
+  public void NestedFor_InnerBodySeesTheOuterVariable()
+  {
+    Assert.Equal(
+      "[[11, 12], [21, 22]]\n",
+      Run("[10, 20] >> for a { [1, 2] >> for b { a + b } } >> print"));
+  }
+
+  [Fact]
+  public void ContinueInAFor_LeavesTheItemOut()
+  {
+    Assert.Equal(
+      "[1, 3]\n",
+      Run("[1, 2, 3] >> for n {\n  if n == 2 { continue }\n  n\n} >> print"));
+  }
+
+  [Fact]
+  public void BreakInAFor_GivesWhatWasCollectedSoFar()
+  {
+    Assert.Equal(
+      "[1]\n",
+      Run("[1, 2, 3] >> for n {\n  if n == 2 { break }\n  n\n} >> print"));
+  }
+
+  // break x adds x as the last item, so the for can stop at the first match.
+  [Theory]
+  [InlineData("[1, 2, 3] >> for n {\n  if n == 2 { break n * 10 }\n  n\n} >> print", "[1, 20]")]
+  [InlineData("[5, 8, 9] >> for n {\n  if n % 2 == 0 { break n }\n} >> print", "[8]")]
+  [InlineData("[1, 3] >> for n {\n  if n % 2 == 0 { break n }\n} >> print", "[]")]
+  public void BreakWithAValueInAFor_AddsItAndStops(string source, string expected)
+  {
+    Assert.Equal(expected + "\n", Run(source));
+  }
+
+  [Fact]
+  public void BreakWithNoneInAFor_AddsNothing()
+  {
+    Assert.Equal("[1]\n", Run("[1, 2, 3] >> for n {\n  if n == 2 { break none }\n  n\n} >> print"));
+  }
+
+  // The body's locals are popped along with the variable before the jump.
+  [Fact]
+  public void BreakAndContinueInAFor_PopTheBodysLocals()
+  {
+    Assert.Equal(
+      "[2, 6, 8]\n",
+      Run(
+        "[1, 2, 3, 4, 5] >> for n {\n  n * 2 -> d\n  if d == 4 { continue }\n  if d == 8 { break d }\n  d\n} >> print"));
+  }
+
+  [Fact]
+  public void BreakInANestedFor_LeavesOnlyTheInnerFor()
+  {
+    Assert.Equal(
+      "[[1], [3]]\n",
+      Run("[[1, 2], [3, 4]] >> for xs {\n  xs >> for x {\n    if x % 2 == 0 { break }\n    x\n  }\n} >> print"));
+  }
+
+  [Fact]
+  public void ContinueInAWhileInsideAFor_BelongsToTheWhile()
+  {
+    Assert.Equal(
+      "[3, 3]\n",
+      Run(
+        "[1, 2] >> for n {\n  0 -> mut i\n  while i < 3 {\n    i + 1 => i\n    continue\n  }\n  i\n} >> print"));
+  }
+
+  [Fact]
+  public void ForInsideAWhile_RunsEveryRound()
+  {
+    Assert.Equal(
+      "[2, 3]\n[1, 3]\n[1, 2]\n",
+      Run(
+        "0 -> mut i\nwhile i < 3 {\n  i + 1 => i\n  [1, 2, 3] >> for n {\n    if n == i { continue }\n    n\n  } >> print\n}"));
+  }
+
+  // A for in a long while must leave the stack as it found it every round.
+  [Fact]
+  public void ManyFors_DoNotGrowTheStack()
+  {
+    Assert.Equal(
+      "10000\n",
+      Run(
+        "0 -> mut i\n0 -> mut count\nwhile i < 10000 {\n  i + 1 => i\n  [1, 2, 3] >> for n {\n    1 -> one\n    if n == 2 { continue }\n    if n == 3 { break n }\n    one\n  } -> got\n  count + 1 => count\n}\ncount >> print"));
+  }
+
+  [Fact]
+  public void ForOverALongList_Runs()
+  {
+    Assert.Equal(
+      "1000\n",
+      Run(
+        "[] -> mut xs\n0 -> mut i\nwhile i < 1000 {\n  xs ++ [i] => xs\n  i + 1 => i\n}\n0 -> mut sum\nxs >> for x { sum + 1 => sum }\nsum >> print"));
+  }
+
+  [Theory]
+  [InlineData("5 >> for n { n }", "5", "expected list, found int")]
+  [InlineData("\"abc\" >> for c { c }", "\"abc\"", "expected list, found string")]
+  [InlineData("none >> for n { n }", "none", "expected list, found none")]
+  public void ForOverANonList_IsARuntimeErrorAtTheIterable(string source, string iterable, string message)
+  {
+    var error = RunError(source);
+
+    Assert.Equal(message, error.Message);
+    Assert.Equal(iterable, Covered(source, error.Span));
+  }
+
+  [Fact]
+  public void ErrorInTheBody_StopsTheLoopAndKeepsEarlierOutput()
+  {
+    var (output, diagnostics) = RunWithDiagnostics("[1, 0, 2] >> for n {\n  n >> print\n  10 / n\n}");
+
+    Assert.Equal("1\n0\n", output);
+    Assert.Equal("division by zero", Assert.Single(diagnostics).Message);
+  }
 }

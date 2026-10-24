@@ -11,7 +11,7 @@ internal class Compiler(ProgramNode program, DiagnosticBag diagnostics)
 
   private sealed record Local(string Name, int Slot, bool Mutable, int Depth);
 
-  private sealed record Loop(int Start, int Height, List<int> Breaks);
+  private sealed record Loop(int Height, List<int> Breaks, List<int> Continues, int? BufferSlot);
 
   private readonly ProgramNode _program = program;
 
@@ -129,21 +129,22 @@ internal class Compiler(ProgramNode program, DiagnosticBag diagnostics)
         }
         else if (s.Value is not null)
         {
-          CompileExpression(s.Value);
-          _diagnostics.Report("a while has no value to break with", s.Span);
-          Emit(OpCode.Pop, s.Span);
+          if (loop.BufferSlot is { } b)
+          {
+            CompileExpression(s.Value);
+            Emit(OpCode.Append, s.Span, b);
+            JumpOutOf(loop, loop.Breaks, s.Span);
+          }
+          else
+          {
+            CompileExpression(s.Value);
+            _diagnostics.Report("a while has no value to break with", s.Span);
+            Emit(OpCode.Pop, s.Span);
+          }
         }
         else
         {
-          var height = _stackHeight;
-          var toPop = _stackHeight - loop.Height;
-          for (var i = 0; i < toPop; i++)
-          {
-            Emit(OpCode.Pop, s.Span);
-          }
-
-          loop.Breaks.Add(Emit(OpCode.Jump, s.Span));
-          _stackHeight = height;
+          JumpOutOf(loop, loop.Breaks, s.Span);
         }
 
         break;
@@ -156,15 +157,7 @@ internal class Compiler(ProgramNode program, DiagnosticBag diagnostics)
         }
         else
         {
-          var height = _stackHeight;
-          var toPop = _stackHeight - loop.Height;
-          for (var i = 0; i < toPop; i++)
-          {
-            Emit(OpCode.Pop, s.Span);
-          }
-
-          Emit(OpCode.Jump, s.Span, loop.Start);
-          _stackHeight = height;
+          JumpOutOf(loop, loop.Continues, s.Span);
         }
 
         break;
@@ -251,6 +244,9 @@ internal class Compiler(ProgramNode program, DiagnosticBag diagnostics)
 
         break;
       }
+      case ForExpression e:
+        CompileFor(e);
+        break;
 
       default:
         _diagnostics.Report($"'{expression.GetType().Name[..^"Expression".Length]}' isn't supported yet",
@@ -258,6 +254,74 @@ internal class Compiler(ProgramNode program, DiagnosticBag diagnostics)
         EmitConstant(Value.None, expression.Span);
         break;
     }
+  }
+
+  // <iterable>            L
+  // Constant 0            L I
+  // NewBuffer             L I B
+  // start:
+  //   GetLocal I          L I B i
+  //   GetLocal L          L I B i L
+  //   Length              L I B i len
+  //   Less                L I B bool
+  //   JumpIfFalse → end   L I B
+  //   ...
+  // end:
+  //   FinishList          L I list
+  //   PopUnder 2          list
+  private void CompileFor(ForExpression e)
+  {
+    CompileExpression(e.Iterable); // <iterable>
+    var listSlot = _stackHeight - 1;
+
+    EmitConstant(Value.Int(0), e.Span); // Constant 0
+    var indexSlot = _stackHeight - 1;
+
+    Emit(OpCode.NewBuffer, e.Span); // Buff / NewBuffer
+    var bufferSlot = _stackHeight - 1;
+
+    var start = _chunk.Count; // start:
+    Emit(OpCode.GetLocal, e.Span, indexSlot);
+    Emit(OpCode.GetLocal, e.Span, listSlot);
+
+    Emit(OpCode.Length, e.Iterable.Span);
+    Emit(OpCode.Less, e.Span);
+    var toEnd = Emit(OpCode.JumpIfFalse, e.Span);
+    var breaks = new List<int>();
+    var continues = new List<int>();
+    _loops.Push(new Loop(_stackHeight, breaks, continues, bufferSlot));
+
+    Emit(OpCode.GetLocal, e.Span, listSlot);
+    Emit(OpCode.GetLocal, e.Span, indexSlot);
+    Emit(OpCode.GetItem, e.Span);
+    var localIndex = _locals.Count;
+    _locals.Add(new Local(e.Variable, _stackHeight - 1, false, _blockDepth));
+    CompileBlock(e.Body);
+    Emit(OpCode.Append, e.Body.Span, bufferSlot);
+    Emit(OpCode.Pop, e.Span);
+    _locals.RemoveAt(localIndex);
+
+    var next = _chunk.Count;
+    Emit(OpCode.GetLocal, e.Span, indexSlot);
+    EmitConstant(Value.Int(1), e.Span);
+    Emit(OpCode.Add, e.Span);
+    Emit(OpCode.SetLocal, e.Span, indexSlot);
+
+    Emit(OpCode.Jump, e.Span, start);
+    _chunk.Patch(toEnd, _chunk.Count);
+    foreach (var b in breaks)
+    {
+      _chunk.Patch(b, _chunk.Count);
+    }
+
+    foreach (var c in continues)
+    {
+      _chunk.Patch(c, next);
+    }
+
+    _loops.Pop();
+    Emit(OpCode.FinishList, e.Span);
+    Emit(OpCode.PopUnder, e.Span, 2);
   }
 
   private void CompileAndOr(BinaryExpression e)
@@ -295,7 +359,8 @@ internal class Compiler(ProgramNode program, DiagnosticBag diagnostics)
     CompileExpression(s.Condition);
     var toEnd = Emit(OpCode.JumpIfFalse, s.Condition.Span);
     var breaks = new List<int>();
-    _loops.Push(new Loop(start, _stackHeight, breaks));
+    var continues = new List<int>();
+    _loops.Push(new Loop(_stackHeight, breaks, continues, null));
     CompileBlock(s.Body);
     Emit(OpCode.Pop, s.Body.Span);
     Emit(OpCode.Jump, s.Body.Span, start);
@@ -303,6 +368,11 @@ internal class Compiler(ProgramNode program, DiagnosticBag diagnostics)
     foreach (var b in breaks)
     {
       _chunk.Patch(b, _chunk.Count);
+    }
+
+    foreach (var c in continues)
+    {
+      _chunk.Patch(c, start);
     }
 
     _loops.Pop();
@@ -367,6 +437,19 @@ internal class Compiler(ProgramNode program, DiagnosticBag diagnostics)
     }
 
     _blockDepth--;
+  }
+
+  private void JumpOutOf(Loop loop, List<int> jumps, Span span)
+  {
+    var height = _stackHeight;
+    var toPop = _stackHeight - loop.Height;
+    for (var i = 0; i < toPop; i++)
+    {
+      Emit(OpCode.Pop, span);
+    }
+
+    jumps.Add(Emit(OpCode.Jump, span));
+    _stackHeight = height;
   }
 
   private static OpCode ToOpCode(UnaryOperator op)

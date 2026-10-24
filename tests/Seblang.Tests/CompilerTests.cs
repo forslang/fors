@@ -4,9 +4,9 @@ using Seblang.Compiling;
 namespace Seblang.Tests;
 
 // Each instruction is shown as its opcode, a Constant also with the value
-// it pushes, a global or local with its slot, a jump with its target and
-// PopUnder and MakeList with their count, so the tests read like the stack
-// machine runs:
+// it pushes, a global or local (and Append) with its slot, a jump with its
+// target and PopUnder and MakeList with their count, so the tests read like
+// the stack machine runs:
 // "Constant 1", "Constant 2", "Add", "SetGlobal 0", "JumpIfFalse 4".
 public class CompilerTests
 {
@@ -48,6 +48,7 @@ public class CompilerTests
       case OpCode.JumpIfFalse:
       case OpCode.PopUnder:
       case OpCode.MakeList:
+      case OpCode.Append:
         return $"{instruction.Op} {instruction.Operand}";
       default:
         return instruction.Op.ToString();
@@ -1063,5 +1064,201 @@ public class CompilerTests
     var (_, diagnostics) = CompileWithDiagnostics("[a, 1, b]");
 
     Assert.Equal(["'a' is not defined", "'b' is not defined"], diagnostics.Select(d => d.Message));
+  }
+
+  // The list (slot 0), the index (slot 1) and the buffer (slot 2) sit in
+  // hidden slots below the loop variable (slot 3). Each round checks the
+  // index, pushes the item as n, appends the body's value, pops n and adds 1
+  // to the index; at the end the buffer becomes the list and the list and
+  // index are dropped from under it.
+  [Fact]
+  public void For_CollectsTheBodysValues()
+  {
+    Assert.Equal(
+      [
+        "Constant 1", "MakeList 1", "Constant 0", "NewBuffer",
+        "GetLocal 1", "GetLocal 0", "Length", "Less", "JumpIfFalse 20",
+        "GetLocal 0", "GetLocal 1", "GetItem",
+        "GetLocal 3", "Append 2", "Pop",
+        "GetLocal 1", "Constant 1", "Add", "SetLocal 1", "Jump 4",
+        "FinishList", "PopUnder 2", "Pop",
+      ],
+      Code("[1] >> for n { n }"));
+  }
+
+  // The hidden slots count the values beneath the for: here the 10 is in
+  // slot 0, so everything moves up by one.
+  [Fact]
+  public void ForInsideAnExpression_UsesTheSlotsAboveIt()
+  {
+    Assert.Equal(
+      [
+        "Constant 10", "Constant 1", "MakeList 1", "Constant 0", "NewBuffer",
+        "GetLocal 2", "GetLocal 1", "Length", "Less", "JumpIfFalse 21",
+        "GetLocal 1", "GetLocal 2", "GetItem",
+        "GetLocal 4", "Append 3", "Pop",
+        "GetLocal 2", "Constant 1", "Add", "SetLocal 2", "Jump 5",
+        "FinishList", "PopUnder 2", "Add", "Pop",
+      ],
+      Code("10 + ([1] >> for n { n })"));
+  }
+
+  [Fact]
+  public void ForInsideABlock_UsesTheSlotsAboveTheBlocksLocals()
+  {
+    var code = Code("{ 1 -> a\n[a] >> for n { a + n } }");
+
+    Assert.Contains("Append 3", code);
+    Assert.Contains("GetLocal 4", code);
+    Assert.Equal("GetLocal 0", code[1]);
+  }
+
+  // The inner for's hidden slots and variable sit above the outer for's.
+  [Fact]
+  public void NestedFor_UsesItsOwnSlots()
+  {
+    var code = Code("[[1]] >> for xs { xs >> for x { x } }");
+
+    Assert.Equal(
+      ["Append 6", "Append 2"],
+      code.Where(line => line.StartsWith("Append")));
+    Assert.Equal(
+      ["SetLocal 5", "SetLocal 1"],
+      code.Where(line => line.StartsWith("SetLocal")));
+  }
+
+  // A continue pops n and jumps to the index increment, skipping the
+  // Append. The code after it is dead but still compiled: the block's none
+  // is appended and n popped as usual.
+  [Fact]
+  public void ContinueInAFor_JumpsToTheIncrement()
+  {
+    Assert.Equal(
+      [
+        "Constant 1", "MakeList 1", "Constant 0", "NewBuffer",
+        "GetLocal 1", "GetLocal 0", "Length", "Less", "JumpIfFalse 22",
+        "GetLocal 0", "GetLocal 1", "GetItem",
+        "Pop", "Jump 17",
+        "Constant none", "Append 2", "Pop",
+        "GetLocal 1", "Constant 1", "Add", "SetLocal 1", "Jump 4",
+        "FinishList", "PopUnder 2", "Pop",
+      ],
+      Code("[1] >> for n { continue }"));
+  }
+
+  // A break pops n and jumps to FinishList, so the result is what has been
+  // collected so far.
+  [Fact]
+  public void BreakInAFor_JumpsToFinishList()
+  {
+    var code = Code("[1] >> for n { break }");
+
+    Assert.Equal(["Pop", "Jump 22"], code[12..14]);
+    Assert.Equal("FinishList", code[22]);
+  }
+
+  // break x appends x first, then pops n and leaves like a plain break.
+  [Fact]
+  public void BreakWithAValueInAFor_AppendsItThenBreaks()
+  {
+    var code = Code("[1] >> for n { break n }");
+
+    Assert.Equal(["GetLocal 3", "Append 2", "Pop", "Jump 24"], code[12..16]);
+    Assert.Equal("FinishList", code[24]);
+  }
+
+  // The body's locals are above the loop's level too, so they are popped
+  // along with n before the jump.
+  [Fact]
+  public void ContinueInAFor_PopsTheBodysLocalsAndTheVariable()
+  {
+    var code = Code("[1] >> for n { 1 -> a\ncontinue }");
+
+    Assert.Equal(["Constant 1", "Pop", "Pop", "Jump 20"], code[12..16]);
+    Assert.Equal("GetLocal 1", code[20]);
+  }
+
+  // break and continue belong to the innermost loop, whichever kind it is.
+  [Fact]
+  public void BreakInAWhileInsideAFor_LeavesOnlyTheWhile()
+  {
+    Assert.Empty(CompileWithDiagnostics("[1] >> for n { while true { break } }").Diagnostics);
+    Assert.Equal(
+      "a while has no value to break with",
+      CompileError("[1] >> for n { while true { break n } }").Message);
+  }
+
+  [Fact]
+  public void BreakWithAValueInAForInsideAWhile_IsAllowed()
+  {
+    Assert.Empty(CompileWithDiagnostics("while true { [1] >> for n { break n } }").Diagnostics);
+  }
+
+  // After the for, a break belongs to the outer loop again.
+  [Fact]
+  public void BreakAfterAForInAWhile_BelongsToTheWhile()
+  {
+    Assert.Equal(
+      "a while has no value to break with",
+      CompileError("while true { [1] >> for n { n }\nbreak 5 }").Message);
+  }
+
+  [Theory]
+  [InlineData("[1] >> for n { n }\nn")]
+  [InlineData("[1] >> for n { n }\n[2] >> for m { n }")]
+  [InlineData("{ [1] >> for n { n }\nn }")]
+  public void LoopVariable_IsGoneAfterTheFor(string source)
+  {
+    Assert.Equal("'n' is not defined", CompileError(source).Message);
+  }
+
+  [Fact]
+  public void LoopVariable_IsNotMutable()
+  {
+    Assert.Equal("'n' is not mutable", CompileError("[1] >> for n { n + 1 => n }").Message);
+  }
+
+  // A loop variable shadows a global of the same name, which is visible
+  // again after the for.
+  [Fact]
+  public void LoopVariable_ShadowsAGlobalUntilTheForEnds()
+  {
+    var code = Code("1 -> n\n[2] >> for n { n }\nn");
+
+    Assert.Contains("GetLocal 3", code);
+    Assert.Equal(["GetGlobal 0", "Pop"], code[^2..]);
+  }
+
+  // The loop variable is a local, so the body can read the globals.
+  [Fact]
+  public void ForBody_CanReadAndAssignGlobals()
+  {
+    Assert.Empty(CompileWithDiagnostics("0 -> mut sum\n[1, 2] >> for n { sum + n => sum }").Diagnostics);
+  }
+
+  [Fact]
+  public void ForResult_CanBeBoundAndPipedOn()
+  {
+    Assert.Empty(CompileWithDiagnostics("[1] >> for n { n } -> xs\nxs >> for x { x } >> print").Diagnostics);
+  }
+
+  // A non-list iterable fails at Length, so the error underlines the
+  // iterable rather than the whole loop.
+  [Fact]
+  public void Length_HasTheIterablesSpan()
+  {
+    const string source = "[1, 2] >> for n { n }";
+    var chunk = Compile(source);
+    var length = chunk.Instructions.ToList().FindIndex(i => i.Op == OpCode.Length);
+
+    Assert.Equal("[1, 2]", Covered(source, chunk.Spans[length]));
+  }
+
+  [Fact]
+  public void ErrorsInTheIterableAndTheBody_AreAllReported()
+  {
+    var (_, diagnostics) = CompileWithDiagnostics("xs >> for n { n + y }");
+
+    Assert.Equal(["'xs' is not defined", "'y' is not defined"], diagnostics.Select(d => d.Message));
   }
 }
