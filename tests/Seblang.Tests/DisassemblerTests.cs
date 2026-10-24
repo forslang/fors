@@ -155,12 +155,26 @@ public class DisassemblerTests
   [InlineData(nameof(OpCode.GetGlobal))]
   [InlineData(nameof(OpCode.SetLocal))]
   [InlineData(nameof(OpCode.GetLocal))]
-  public void GlobalOrLocal_ShowsItsSlot(string op)
+  [InlineData(nameof(OpCode.Append))]
+  public void SlotOperand_IsShownAsASlot(string op)
   {
     var chunk = new Chunk();
     chunk.Add(Enum.Parse<OpCode>(op), At(2, 1), 7);
 
-    Assert.Equal([$"0000  2:1     {op,-16}7"], Lines(chunk));
+    Assert.Equal([$"0000  2:1     {op,-16}slot 7"], Lines(chunk));
+  }
+
+  [Theory]
+  [InlineData(nameof(OpCode.NewBuffer))]
+  [InlineData(nameof(OpCode.FinishList))]
+  [InlineData(nameof(OpCode.Length))]
+  [InlineData(nameof(OpCode.GetItem))]
+  public void BufferAndListOpcodes_WithoutAnOperand_ShowOnlyTheirName(string op)
+  {
+    var chunk = new Chunk();
+    chunk.Add(Enum.Parse<OpCode>(op), At(1, 1));
+
+    Assert.Equal([$"0000  1:1     {op}"], Lines(chunk));
   }
 
   // A count gets a word in front, so it can't be mistaken for a slot, and
@@ -263,7 +277,7 @@ public class DisassemblerTests
 
     Assert.Equal(
       [
-        "0000  1:4     GetGlobal       0",
+        "0000  1:4     GetGlobal       slot 0",
         "0001  1:1     JumpIfFalse     goto 0004",
         "0002  1:8     Constant        0    (1)",
         "0003  1:1     Jump            goto 0005",

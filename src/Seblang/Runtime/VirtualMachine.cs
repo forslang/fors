@@ -173,6 +173,32 @@ internal class VirtualMachine(Chunk chunk, TextWriter writer)
             Push(Value.List(list));
             break;
           }
+          case OpCode.NewBuffer:
+            Push(Value.Buffer());
+            break;
+          case OpCode.Length:
+            Push(Value.Int(Pop().AsList.Length));
+            break;
+          case OpCode.FinishList:
+            Push(Value.List([.. Pop().AsBuffer]));
+            break;
+          case OpCode.GetItem:
+          {
+            var i = Pop().AsInt;
+            var l = Pop().AsList;
+            Push(l[i]);
+            break;
+          }
+          case OpCode.Append:
+          {
+            var v = Pop();
+            if (!v.IsNone)
+            {
+              _stack[instruction.Operand].AsBuffer.Add(v);
+            }
+
+            break;
+          }
           default:
             throw new UnreachableException($"unhandled opcode: {instruction.Op}");
         }

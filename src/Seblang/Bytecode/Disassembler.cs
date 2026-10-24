@@ -22,8 +22,8 @@ internal static class Disassembler
           builder.Append($"{instruction.Operand,-4} ({text})");
           break;
         }
-        case OpCode.SetGlobal or OpCode.GetGlobal or OpCode.SetLocal or OpCode.GetLocal:
-          builder.Append($"{instruction.Operand}");
+        case OpCode.SetGlobal or OpCode.GetGlobal or OpCode.SetLocal or OpCode.GetLocal or OpCode.Append:
+          builder.Append($"slot {instruction.Operand}");
           break;
         case OpCode.PopUnder:
           builder.Append($"drop {instruction.Operand}");

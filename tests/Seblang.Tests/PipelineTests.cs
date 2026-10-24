@@ -35,8 +35,8 @@ public class PipelineTests
   {
     var lines = Pipeline.Compile("5 -> x\nx >> print").Disassembly.Split('\n');
 
-    Assert.EndsWith("SetGlobal       0", lines[1].TrimEnd());
-    Assert.EndsWith("GetGlobal       0", lines[2].TrimEnd());
+    Assert.EndsWith("SetGlobal       slot 0", lines[1].TrimEnd());
+    Assert.EndsWith("GetGlobal       slot 0", lines[2].TrimEnd());
   }
 
   [Fact]

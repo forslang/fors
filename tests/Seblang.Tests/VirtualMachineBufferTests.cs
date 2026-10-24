@@ -1,0 +1,332 @@
+using Seblang.Bytecode;
+using Seblang.Runtime;
+
+namespace Seblang.Tests;
+
+// The opcodes a collecting for loop is built from, by hand, as in
+// VirtualMachineListTests: NewBuffer, Append and FinishList build the result,
+// Length and GetItem walk the list being iterated.
+public class VirtualMachineBufferTests
+{
+  private static Span At(int line, int column) =>
+    new(new Position(column - 1, line, column), new Position(column, line, column + 1));
+
+  private static (string Output, Diagnostic? Error) Run(Chunk chunk)
+  {
+    var output = new StringWriter { NewLine = "\n" };
+    var error = new VirtualMachine(chunk, output).Run();
+    return (output.ToString(), error);
+  }
+
+  private static void Constant(Chunk chunk, Value value) =>
+    chunk.Add(OpCode.Constant, At(1, 1), chunk.AddConstant(value));
+
+  private static void PrintStatement(Chunk chunk)
+  {
+    chunk.Add(OpCode.Print, At(1, 1));
+    chunk.Add(OpCode.Pop, At(1, 1));
+  }
+
+  private static void AppendConstant(Chunk chunk, Value value, int slot)
+  {
+    Constant(chunk, value);
+    chunk.Add(OpCode.Append, At(1, 1), slot);
+  }
+
+  private static void List(Chunk chunk, params int[] items)
+  {
+    foreach (var item in items)
+    {
+      Constant(chunk, Value.Int(item));
+    }
+
+    chunk.Add(OpCode.MakeList, At(1, 1), items.Length);
+  }
+
+  [Fact]
+  public void EmptyBuffer_FinishesAsAnEmptyList()
+  {
+    var chunk = new Chunk();
+    chunk.Add(OpCode.NewBuffer, At(1, 1));
+    chunk.Add(OpCode.FinishList, At(1, 1));
+    PrintStatement(chunk);
+
+    Assert.Equal(("[]\n", null), Run(chunk));
+  }
+
+  [Fact]
+  public void Append_KeepsTheOrderOfTheAppends()
+  {
+    var chunk = new Chunk();
+    chunk.Add(OpCode.NewBuffer, At(1, 1));
+    AppendConstant(chunk, Value.Int(1), 0);
+    AppendConstant(chunk, Value.Int(2), 0);
+    AppendConstant(chunk, Value.Int(3), 0);
+    chunk.Add(OpCode.FinishList, At(1, 1));
+    PrintStatement(chunk);
+
+    Assert.Equal(("[1, 2, 3]\n", null), Run(chunk));
+  }
+
+  // A round whose body is none adds nothing to the for's result.
+  [Fact]
+  public void Append_SkipsNone()
+  {
+    var chunk = new Chunk();
+    chunk.Add(OpCode.NewBuffer, At(1, 1));
+    AppendConstant(chunk, Value.Int(1), 0);
+    AppendConstant(chunk, Value.None, 0);
+    AppendConstant(chunk, Value.Int(2), 0);
+    chunk.Add(OpCode.FinishList, At(1, 1));
+    PrintStatement(chunk);
+
+    Assert.Equal(("[1, 2]\n", null), Run(chunk));
+  }
+
+  [Fact]
+  public void Append_OfOnlyNone_GivesAnEmptyList()
+  {
+    var chunk = new Chunk();
+    chunk.Add(OpCode.NewBuffer, At(1, 1));
+    AppendConstant(chunk, Value.None, 0);
+    AppendConstant(chunk, Value.None, 0);
+    chunk.Add(OpCode.FinishList, At(1, 1));
+    PrintStatement(chunk);
+
+    Assert.Equal(("[]\n", null), Run(chunk));
+  }
+
+  [Fact]
+  public void Append_CanCollectStringsAndLists()
+  {
+    var chunk = new Chunk();
+    chunk.Add(OpCode.NewBuffer, At(1, 1));
+    AppendConstant(chunk, Value.String("a"), 0);
+    List(chunk, 1, 2);
+    chunk.Add(OpCode.Append, At(1, 1), 0);
+    chunk.Add(OpCode.FinishList, At(1, 1));
+    PrintStatement(chunk);
+
+    Assert.Equal(("[\"a\", [1, 2]]\n", null), Run(chunk));
+  }
+
+  // The buffer sits in a slot below the loop's other values, as in a for:
+  // Append pops only the appended value and leaves the rest of the stack.
+  [Fact]
+  public void Append_ReachesABufferBelowOtherValues()
+  {
+    var chunk = new Chunk();
+    chunk.Add(OpCode.NewBuffer, At(1, 1));
+    Constant(chunk, Value.Int(10));
+    AppendConstant(chunk, Value.Int(1), 0);
+    PrintStatement(chunk);
+    chunk.Add(OpCode.FinishList, At(1, 1));
+    PrintStatement(chunk);
+
+    Assert.Equal(("10\n[1]\n", null), Run(chunk));
+  }
+
+  [Fact]
+  public void Append_UsesTheSlotNotTheTopOfTheStack()
+  {
+    var chunk = new Chunk();
+    Constant(chunk, Value.String("below"));
+    chunk.Add(OpCode.NewBuffer, At(1, 1));
+    AppendConstant(chunk, Value.Int(1), 1);
+    chunk.Add(OpCode.FinishList, At(1, 1));
+    PrintStatement(chunk);
+    PrintStatement(chunk);
+
+    Assert.Equal(("[1]\nbelow\n", null), Run(chunk));
+  }
+
+  // Nested for loops each have their own buffer.
+  [Fact]
+  public void TwoBuffers_AreIndependent()
+  {
+    var chunk = new Chunk();
+    chunk.Add(OpCode.NewBuffer, At(1, 1));
+    chunk.Add(OpCode.NewBuffer, At(1, 1));
+    AppendConstant(chunk, Value.Int(1), 0);
+    AppendConstant(chunk, Value.Int(2), 1);
+    AppendConstant(chunk, Value.Int(3), 0);
+    chunk.Add(OpCode.FinishList, At(1, 1));
+    PrintStatement(chunk);
+    chunk.Add(OpCode.FinishList, At(1, 1));
+    PrintStatement(chunk);
+
+    Assert.Equal(("[2]\n[1, 3]\n", null), Run(chunk));
+  }
+
+  // FinishList leaves an ordinary list, which equals one made by MakeList.
+  [Fact]
+  public void FinishedList_EqualsAListLiteral()
+  {
+    var chunk = new Chunk();
+    chunk.Add(OpCode.NewBuffer, At(1, 1));
+    AppendConstant(chunk, Value.Int(1), 0);
+    AppendConstant(chunk, Value.Int(2), 0);
+    chunk.Add(OpCode.FinishList, At(1, 1));
+    List(chunk, 1, 2);
+    chunk.Add(OpCode.Equal, At(1, 1));
+    PrintStatement(chunk);
+
+    Assert.Equal(("true\n", null), Run(chunk));
+  }
+
+  [Fact]
+  public void FinishedList_CanBeConcatenated()
+  {
+    var chunk = new Chunk();
+    chunk.Add(OpCode.NewBuffer, At(1, 1));
+    AppendConstant(chunk, Value.Int(1), 0);
+    chunk.Add(OpCode.FinishList, At(1, 1));
+    List(chunk, 2);
+    chunk.Add(OpCode.Concat, At(1, 1));
+    PrintStatement(chunk);
+
+    Assert.Equal(("[1, 2]\n", null), Run(chunk));
+  }
+
+  [Theory]
+  [InlineData(new int[0], "0")]
+  [InlineData(new[] { 7 }, "1")]
+  [InlineData(new[] { 1, 2, 3 }, "3")]
+  public void Length_GivesTheNumberOfItems(int[] items, string expected)
+  {
+    var chunk = new Chunk();
+    List(chunk, items);
+    chunk.Add(OpCode.Length, At(1, 1));
+    PrintStatement(chunk);
+
+    Assert.Equal(($"{expected}\n", null), Run(chunk));
+  }
+
+  [Fact]
+  public void Length_OfAFinishedBuffer_CountsOnlyTheAppendedItems()
+  {
+    var chunk = new Chunk();
+    chunk.Add(OpCode.NewBuffer, At(1, 1));
+    AppendConstant(chunk, Value.Int(1), 0);
+    AppendConstant(chunk, Value.None, 0);
+    AppendConstant(chunk, Value.Int(2), 0);
+    chunk.Add(OpCode.FinishList, At(1, 1));
+    chunk.Add(OpCode.Length, At(1, 1));
+    PrintStatement(chunk);
+
+    Assert.Equal(("2\n", null), Run(chunk));
+  }
+
+  // The list is pushed first and the index on top, as GetLocal L, GetLocal I
+  // will leave them in a for.
+  [Theory]
+  [InlineData(0, "10")]
+  [InlineData(1, "20")]
+  [InlineData(2, "30")]
+  public void GetItem_TakesTheIndexFromTheTop(int index, string expected)
+  {
+    var chunk = new Chunk();
+    List(chunk, 10, 20, 30);
+    Constant(chunk, Value.Int(index));
+    chunk.Add(OpCode.GetItem, At(1, 1));
+    PrintStatement(chunk);
+
+    Assert.Equal(($"{expected}\n", null), Run(chunk));
+  }
+
+  [Fact]
+  public void GetItem_PopsBothOperands()
+  {
+    var chunk = new Chunk();
+    Constant(chunk, Value.String("below"));
+    List(chunk, 10, 20);
+    Constant(chunk, Value.Int(1));
+    chunk.Add(OpCode.GetItem, At(1, 1));
+    PrintStatement(chunk);
+    PrintStatement(chunk);
+
+    Assert.Equal(("20\nbelow\n", null), Run(chunk));
+  }
+
+  [Fact]
+  public void GetItem_OfANestedList_GivesTheInnerList()
+  {
+    var chunk = new Chunk();
+    List(chunk, 1);
+    List(chunk, 2, 3);
+    chunk.Add(OpCode.MakeList, At(1, 1), 2);
+    Constant(chunk, Value.Int(1));
+    chunk.Add(OpCode.GetItem, At(1, 1));
+    PrintStatement(chunk);
+
+    Assert.Equal(("[2, 3]\n", null), Run(chunk));
+  }
+
+  [Fact]
+  public void LengthOfAnInt_PointsAtTheLength()
+  {
+    var chunk = new Chunk();
+    Constant(chunk, Value.Int(5));
+    chunk.Add(OpCode.Length, At(2, 3));
+
+    var error = Run(chunk).Error;
+
+    Assert.NotNull(error);
+    Assert.Equal("expected list, found int", error.Message);
+    Assert.Equal(At(2, 3), error.Span);
+  }
+
+  [Fact]
+  public void LengthOfAString_IsAnError()
+  {
+    var chunk = new Chunk();
+    Constant(chunk, Value.String("abc"));
+    chunk.Add(OpCode.Length, At(1, 1));
+
+    Assert.Equal("expected list, found string", Run(chunk).Error?.Message);
+  }
+
+  [Fact]
+  public void GetItemWithAStringIndex_PointsAtTheGetItem()
+  {
+    var chunk = new Chunk();
+    List(chunk, 1, 2);
+    Constant(chunk, Value.String("0"));
+    chunk.Add(OpCode.GetItem, At(4, 2));
+
+    var error = Run(chunk).Error;
+
+    Assert.NotNull(error);
+    Assert.Equal("expected int, found string", error.Message);
+    Assert.Equal(At(4, 2), error.Span);
+  }
+
+  [Fact]
+  public void GetItemOfAnInt_IsAnError()
+  {
+    var chunk = new Chunk();
+    Constant(chunk, Value.Int(5));
+    Constant(chunk, Value.Int(0));
+    chunk.Add(OpCode.GetItem, At(1, 1));
+
+    Assert.Equal("expected list, found int", Run(chunk).Error?.Message);
+  }
+
+  // A runtime error stops the program, but what was printed before stays.
+  [Fact]
+  public void ErrorAfterABufferIsFinished_KeepsTheEarlierOutput()
+  {
+    var chunk = new Chunk();
+    chunk.Add(OpCode.NewBuffer, At(1, 1));
+    AppendConstant(chunk, Value.Int(1), 0);
+    chunk.Add(OpCode.FinishList, At(1, 1));
+    PrintStatement(chunk);
+    Constant(chunk, Value.Int(5));
+    chunk.Add(OpCode.Length, At(2, 1));
+
+    var (output, error) = Run(chunk);
+
+    Assert.Equal("[1]\n", output);
+    Assert.Equal("expected list, found int", error?.Message);
+  }
+}

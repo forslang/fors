@@ -35,11 +35,16 @@ internal readonly struct Value : IEquatable<Value>
 
   public bool IsList => _kind is ValueKind.List;
 
+  public bool IsBuffer => _kind is ValueKind.Buffer;
+
   public int AsInt => IsInt ? _number : throw new RuntimeError($"expected int, found {_kind.Name()}");
 
   public string AsString => IsString ? (string)_ref! : throw new RuntimeError($"expected string, found {_kind.Name()}");
 
   public bool AsBool => IsBool ? _number != 0 : throw new RuntimeError($"expected bool, found {_kind.Name()}");
+
+  public List<Value> AsBuffer =>
+    IsBuffer ? (List<Value>)_ref! : throw new UnreachableException($"expected buffer, found {_kind.Name()}");
 
   public ImmutableArray<Value> AsList => IsList
     ? ImmutableCollectionsMarshal.AsImmutableArray((Value[])_ref!)
@@ -52,6 +57,8 @@ internal readonly struct Value : IEquatable<Value>
   public static Value Bool(bool value) => new(ValueKind.Bool, value ? 1 : 0, null);
 
   public static Value List(Value[] values) => new(ValueKind.List, 0, values);
+
+  public static Value Buffer() => new(ValueKind.Buffer, 0, new List<Value>());
 
   public bool Equals(Value other)
   {

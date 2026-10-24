@@ -27,4 +27,9 @@ internal enum OpCode
   JumpIfFalse,
   PopUnder,
   MakeList,
+  NewBuffer,
+  Append,
+  FinishList,
+  Length,
+  GetItem
 }

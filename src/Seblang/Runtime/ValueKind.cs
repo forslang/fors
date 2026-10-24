@@ -7,6 +7,7 @@ internal enum ValueKind
   String,
   Bool,
   List,
+  Buffer,
 }
 
 internal static class ValueKindExtensions
@@ -20,6 +21,7 @@ internal static class ValueKindExtensions
       ValueKind.String => "string",
       ValueKind.Bool => "bool",
       ValueKind.List => "list",
+      ValueKind.Buffer => "buffer",
       _ => kind.ToString(),
     };
   }

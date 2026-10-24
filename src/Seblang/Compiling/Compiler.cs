@@ -425,6 +425,11 @@ internal class Compiler(ProgramNode program, DiagnosticBag diagnostics)
     OpCode.SetGlobal or OpCode.SetLocal => -1,
     OpCode.PopUnder => -operand,
     OpCode.MakeList => 1 - operand,
+    OpCode.NewBuffer => +1,
+    OpCode.Append => -1,
+    OpCode.FinishList => 0,
+    OpCode.Length => 0,
+    OpCode.GetItem => -1,
     _ => throw new UnreachableException($"unhandled opcode: {opCode}")
   };
 
