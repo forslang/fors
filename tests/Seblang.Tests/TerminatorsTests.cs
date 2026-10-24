@@ -49,6 +49,7 @@ public class TerminatorsTests
   [InlineData("\"s\"")]
   [InlineData("true")]
   [InlineData("false")]
+  [InlineData("none")]
   [InlineData("continue")]
   [InlineData("break")]
   [InlineData(")")]

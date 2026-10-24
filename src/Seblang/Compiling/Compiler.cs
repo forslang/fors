@@ -189,6 +189,9 @@ internal class Compiler(ProgramNode program, DiagnosticBag diagnostics)
       case BoolLiteralExpression e:
         EmitConstant(Value.Bool(e.Value), e.Span);
         break;
+      case NoneLiteralExpression e:
+        EmitConstant(Value.None, e.Span);
+        break;
       case ParenthesizedExpression e:
         // ReSharper disable once TailRecursiveCall
         CompileExpression(e.Inner);

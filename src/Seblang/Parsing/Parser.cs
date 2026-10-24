@@ -41,6 +41,11 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
       return new BoolLiteralExpression(true, t.Span);
     }
 
+    if (Match(TokenKind.NoneKeyword))
+    {
+      return new NoneLiteralExpression(t.Span);
+    }
+
     if (Match(TokenKind.False))
     {
       return new BoolLiteralExpression(false, t.Span);
@@ -347,6 +352,10 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
   private TypeNode ParseType()
   {
     var t = Peek();
+    if (Match(TokenKind.NoneKeyword))
+    {
+      return new NamedType("none", t.Span);
+    }
     if (Match(TokenKind.Identifier))
     {
       return new NamedType(t.Text, t.Span);

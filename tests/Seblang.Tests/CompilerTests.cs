@@ -72,6 +72,7 @@ public class CompilerTests
   [InlineData("\"\"", "Constant \"\"")]
   [InlineData("true", "Constant true")]
   [InlineData("false", "Constant false")]
+  [InlineData("none", "Constant none")]
   public void Literal_PushesItsValueAndTheStatementPopsIt(string source, string constant)
   {
     Assert.Equal([constant, "Pop"], Code(source));

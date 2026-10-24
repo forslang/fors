@@ -53,6 +53,8 @@ public class ParserSpanTests
   [InlineData("[\n  1,\n  2\n]")]
   [InlineData("[:]")]
   [InlineData("[\"a\": 1, \"b\": 2,]")]
+  [InlineData("none")]
+  [InlineData("x == none")]
   public void Node_CoversItsWholeSource(string source)
   {
     Assert.Equal(source, Covered(source, Parse(source).Span));

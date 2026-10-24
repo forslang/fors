@@ -10,6 +10,7 @@ public static class Printer
       IntLiteralExpression ex => ex.Value.ToString(),
       StringLiteralExpression ex => $"\"{ex.Value}\"",
       BoolLiteralExpression ex => ex.Value ? "true" : "false",
+      NoneLiteralExpression => "none",
       NameExpression ex => ex.Name,
       UnaryExpression ex => Node(ex.Operator.Symbol(), Print(ex.Operand)),
       BinaryExpression ex => Node(ex.Operator.Symbol(), Print(ex.Left), Print(ex.Right)),

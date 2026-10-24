@@ -960,7 +960,7 @@ public class VirtualMachineTests
   [InlineData("[1, 2, 3] >> print", "[1, 2, 3]")]
   [InlineData("[] >> print", "[]")]
   [InlineData("[\"a\", \"b, c\"] >> print", "[\"a\", \"b, c\"]")]
-  [InlineData("[true, 1 < 2, {}] >> print", "[true, true, none]")]
+  [InlineData("[true, 1 < 2, none] >> print", "[true, true, none]")]
   [InlineData("[[1], [], [2, [3]]] >> print", "[[1], [], [2, [3]]]")]
   [InlineData("[1 + 2, 3 * 4] >> print", "[3, 12]")]
   [InlineData("[1, \"a\"] >> print", "[1, \"a\"]")]
@@ -1053,5 +1053,31 @@ public class VirtualMachineTests
     var items = string.Join(", ", Enumerable.Range(0, 200));
 
     Assert.Equal($"[{items}]\n", Run($"[{items}] >> print"));
+  }
+
+  [Theory]
+  [InlineData("none >> print", "none")]
+  [InlineData("(none == none) >> print", "true")]
+  [InlineData("(none != none) >> print", "false")]
+  [InlineData("(1 == none) >> print", "false")]
+  [InlineData("(\"none\" == none) >> print", "false")]
+  [InlineData("((1 >> print) == none) >> print", "1\ntrue")]
+  [InlineData("(if false { 1 } == none) >> print", "true")]
+  [InlineData("({} == none) >> print", "true")]
+  [InlineData("none -> x\nx >> print", "none")]
+  [InlineData("1 -> mut x\nnone => x\nx >> print", "none")]
+  public void None_IsAValueOfItsOwn(string source, string expected)
+  {
+    Assert.Equal(expected + "\n", Run(source));
+  }
+
+  [Theory]
+  [InlineData("none + 1", "expected int, found none")]
+  [InlineData("!none", "expected bool, found none")]
+  [InlineData("none ++ \"a\"", "expected string or list, found none")]
+  [InlineData("if none { 1 }", "expected bool, found none")]
+  public void None_IsNotAnIntBoolOrString(string source, string message)
+  {
+    Assert.Equal(message, RunError(source).Message);
   }
 }

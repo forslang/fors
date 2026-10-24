@@ -31,6 +31,7 @@ public class ParserTests
   [InlineData("\"Fizz\"", "\"Fizz\"")]
   [InlineData("true", "true")]
   [InlineData("false", "false")]
+  [InlineData("none", "none")]
   [InlineData("fizz_buzz", "fizz_buzz")]
   public void Primary_LiteralsAndNames(string source, string expected)
   {
@@ -385,6 +386,8 @@ public class ParserTests
   [InlineData("1 -> 2", 1, 6, "'->'")]
   [InlineData("1 -> mut", 1, 9, "'->'")]
   [InlineData("1 =>", 1, 5, "'=>'")]
+  [InlineData("1 -> none", 1, 6, "'->'")]
+  [InlineData("1 => none", 1, 6, "'=>'")]
   public void BindOrAssignWithoutAName_IsReported(string source, int line, int column, string expectedInMessage)
   {
     var error = ParseError(source);
@@ -1211,5 +1214,28 @@ public class ParserTests
     Assert.Equal((line, column), (error.Span.Start.Line, error.Span.Start.Column));
     Assert.Contains(expectedInMessage, error.Message);
     Assert.Equal(expected, tree);
+  }
+
+  // none is a literal like true and false, so it can stand wherever a value
+  // can.
+  [Theory]
+  [InlineData("x == none", "(== x none)")]
+  [InlineData("none -> x", "(-> none x)")]
+  [InlineData("[none, 1]", "(list none 1)")]
+  [InlineData("none >> print", "(call print none)")]
+  [InlineData("if a { 1 } else { none }", "(if a (block 1) (block none))")]
+  public void None_IsAValue(string source, string expected)
+  {
+    Assert.Equal(expected, Parse(source));
+  }
+
+  // As a keyword, none is still accepted where a type is expected.
+  [Theory]
+  [InlineData("fn f(): none {}", "(fn f () none (block))")]
+  [InlineData("fn f(g: fn(int): none) {}", "(fn f ((g fn(int): none)) none (block))")]
+  [InlineData("fn f(x: [none]) {}", "(fn f ((x [none])) none (block))")]
+  public void None_IsAlsoATypeName(string source, string expected)
+  {
+    Assert.Equal(expected, Parse(source));
   }
 }

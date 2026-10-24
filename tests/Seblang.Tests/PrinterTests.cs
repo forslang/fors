@@ -34,6 +34,7 @@ public class PrinterTests
     Assert.Equal("\"\"", Printer.Print(Str("")));
     Assert.Equal("true", Printer.Print(new BoolLiteralExpression(true, P)));
     Assert.Equal("false", Printer.Print(new BoolLiteralExpression(false, P)));
+    Assert.Equal("none", Printer.Print(new NoneLiteralExpression(P)));
     Assert.Equal("fizz_buzz", Printer.Print(Name("fizz_buzz")));
   }
 

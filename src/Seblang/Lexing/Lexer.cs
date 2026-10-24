@@ -20,7 +20,7 @@ internal class Lexer(string source, DiagnosticBag diagnostics)
 
   private Position _tokenStart = new(0, 1, 1);
 
-  private static readonly FrozenDictionary<string, TokenKind> _keywords = new Dictionary<string, TokenKind>()
+  private static readonly FrozenDictionary<string, TokenKind> Keywords = new Dictionary<string, TokenKind>()
   {
     { "fn", TokenKind.Fn },
     { "for", TokenKind.For },
@@ -31,7 +31,8 @@ internal class Lexer(string source, DiagnosticBag diagnostics)
     { "break", TokenKind.Break },
     { "true", TokenKind.True },
     { "false", TokenKind.False },
-    { "mut", TokenKind.Mut }
+    { "mut", TokenKind.Mut },
+    { "none", TokenKind.NoneKeyword }
   }.ToFrozenDictionary();
 
   public LexerResult Tokenize()
@@ -211,7 +212,7 @@ internal class Lexer(string source, DiagnosticBag diagnostics)
     }
 
     var word = _source[_tokenStart.Index.._current];
-    if (_keywords.TryGetValue(word, out var kind))
+    if (Keywords.TryGetValue(word, out var kind))
     {
       AddToken(kind);
     }

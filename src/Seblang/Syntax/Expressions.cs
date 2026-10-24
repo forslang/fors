@@ -11,6 +11,8 @@ public sealed record StringLiteralExpression(string Value, Span Span) : Expressi
 
 public sealed record BoolLiteralExpression(bool Value, Span Span) : Expression(Span);
 
+public sealed record NoneLiteralExpression(Span Span) : Expression(Span);
+
 public sealed record NameExpression(string Name, Span Span) : Expression(Span);
 
 public sealed record UnaryExpression(UnaryOperator Operator, Expression Operand, Span Span) : Expression(Span);
