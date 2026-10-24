@@ -37,6 +37,8 @@ internal readonly struct Value : IEquatable<Value>
 
   public bool IsRange => _kind is ValueKind.Range;
 
+  public bool IsFunction => _kind is ValueKind.Function;
+
   public bool IsBuffer => _kind is ValueKind.Buffer;
 
   public int AsInt => IsInt ? _number : throw new RuntimeError($"expected int, found {_kind.Name()}");
@@ -47,6 +49,9 @@ internal readonly struct Value : IEquatable<Value>
 
   public RangeBounds AsRange =>
     IsRange ? (RangeBounds)_ref! : throw new RuntimeError($"expected range, found {_kind.Name()}");
+
+  public FunctionObject AsFunction =>
+    IsFunction ? (FunctionObject)_ref! : throw new RuntimeError($"expected function, found {_kind.Name()}");
 
   public List<Value> AsBuffer =>
     IsBuffer ? (List<Value>)_ref! : throw new UnreachableException($"expected buffer, found {_kind.Name()}");
@@ -65,6 +70,8 @@ internal readonly struct Value : IEquatable<Value>
 
   public static Value Range(int start, int end) => new(ValueKind.Range, 0, new RangeBounds(start, end));
 
+  public static Value Function(FunctionObject func) => new(ValueKind.Function, 0, func);
+
   public static Value Buffer() => new(ValueKind.Buffer, 0, new List<Value>());
 
   public bool Equals(Value other)
@@ -80,6 +87,7 @@ internal readonly struct Value : IEquatable<Value>
       ValueKind.String => _ref!.Equals(other._ref),
       ValueKind.List => AsList.SequenceEqual(other.AsList),
       ValueKind.Range => AsRange.Equals(other.AsRange),
+      ValueKind.Function => ReferenceEquals(_ref, other._ref),
       ValueKind.None => true,
       _ => throw new UnreachableException($"unhandled value kind: '{_kind.Name()}'")
     };
@@ -131,6 +139,7 @@ internal readonly struct Value : IEquatable<Value>
       ValueKind.List => $"[{string.Join(", ", AsList.Select(QuotedIfString))}]",
       ValueKind.Range =>
         $"{AsRange.Start.ToString(CultureInfo.InvariantCulture)}..{AsRange.End.ToString(CultureInfo.InvariantCulture)}",
+      ValueKind.Function => $"<fn {AsFunction.Name}>",
       ValueKind.None => "none",
       _ => throw new UnreachableException($"unhandled value kind: '{_kind.Name()}'")
     };

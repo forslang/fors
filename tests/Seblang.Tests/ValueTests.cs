@@ -462,4 +462,52 @@ public class ValueTests
     Assert.Equal("expected range, found list", Assert.Throws<RuntimeError>(() => Value.List([]).AsRange).Message);
     Assert.Equal("expected list, found range", Assert.Throws<RuntimeError>(() => Value.Range(1, 3).AsList).Message);
   }
+
+  private static FunctionObject NewFunction(string name, int arity = 0) => new(name, arity, new Seblang.Bytecode.Chunk());
+
+  [Fact]
+  public void Function_GivesBackTheSameObject()
+  {
+    var function = NewFunction("f", 2);
+    var value = Value.Function(function);
+
+    Assert.Equal(ValueKind.Function, value.Kind);
+    Assert.True(value.IsFunction);
+    Assert.Same(function, value.AsFunction);
+  }
+
+  // Functions compare by identity: the same object is equal to itself,
+  // two different objects are not, even with the same name and arity.
+  [Fact]
+  public void Functions_AreComparedByIdentity()
+  {
+    var function = NewFunction("f");
+
+    Assert.Equal(Value.Function(function), Value.Function(function));
+    Assert.Equal(Value.Function(function).GetHashCode(), Value.Function(function).GetHashCode());
+    Assert.NotEqual(Value.Function(function), Value.Function(NewFunction("f")));
+  }
+
+  [Fact]
+  public void Function_IsNotEqualToOtherKinds()
+  {
+    var function = Value.Function(NewFunction("f"));
+
+    Assert.NotEqual(Value.None, function);
+    Assert.NotEqual(Value.String("f"), function);
+    Assert.NotEqual(Value.String("<fn f>"), function);
+  }
+
+  [Fact]
+  public void Function_PrintsItsName()
+  {
+    Assert.Equal("<fn double>", Value.Function(NewFunction("double", 1)).ToString());
+  }
+
+  [Fact]
+  public void AsFunction_OnAnotherKind_IsARuntimeErrorNamingBothTypes()
+  {
+    Assert.Equal("expected function, found int", Assert.Throws<RuntimeError>(() => Value.Int(1).AsFunction).Message);
+    Assert.Equal("expected int, found function", Assert.Throws<RuntimeError>(() => Value.Function(NewFunction("f")).AsInt).Message);
+  }
 }
