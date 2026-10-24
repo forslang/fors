@@ -1608,4 +1608,149 @@ public class CompilerTests
 
     Assert.Equal(["'foo' is not defined", "'x' is not defined"], diagnostics.Select(d => d.Message));
   }
+
+  private static string[] Messages(string source) =>
+    [.. CompileWithDiagnostics(source).Diagnostics.Select(d => d.Message)];
+
+  private const string Small = "fn small(x: int): bool { x < limit }\n";
+
+  // A function used above the binding of a global it reads is a compile
+  // error, reported at the use.
+  [Fact]
+  public void FunctionUsedBeforeAGlobalItReadsIsBound_IsReportedAtTheUse()
+  {
+    const string source = "small(5) >> print\n10 -> limit\n" + Small;
+    var error = CompileError(source);
+
+    Assert.Equal("'small' uses 'limit', which is bound on line 2", error.Message);
+    Assert.Equal("small", Covered(source, error.Span));
+    Assert.Equal(1, error.Span.Start.Line);
+  }
+
+  [Theory]
+  [InlineData("10 -> limit\nsmall(5) >> print\n" + Small)]
+  [InlineData(Small + "10 -> limit\nsmall(5) >> print")]
+  public void FunctionUsedAfterTheBind_IsFine(string source)
+  {
+    Assert.Empty(Messages(source));
+  }
+
+  // A function that is never used at the top level can't run before a bind.
+  [Fact]
+  public void FunctionNeverUsedAtTheTopLevel_IsNotChecked()
+  {
+    Assert.Empty(Messages(Small + "fn check(): bool { small(5) }\n10 -> limit"));
+  }
+
+  // What a function calls counts too: check reaches limit through small.
+  [Fact]
+  public void GlobalReadThroughAnotherFunction_IsChecked()
+  {
+    Assert.Equal(
+      ["'check' uses 'limit', which is bound on line 4"],
+      Messages(Small + "fn check(): bool { small(5) }\ncheck() >> print\n10 -> limit"));
+  }
+
+  [Fact]
+  public void GlobalReadThroughSeveralFunctions_IsChecked()
+  {
+    Assert.Equal(
+      ["'a' uses 'x', which is bound on line 5"],
+      Messages("fn a(): int { b() }\nfn b(): int { c() }\nfn c(): int { x }\na() >> print\n1 -> x"));
+  }
+
+  // Recursion and mutual recursion form cycles; following the calls must
+  // stop at a function it has already seen.
+  [Fact]
+  public void MutualRecursion_IsFollowedWithoutLoopingForever()
+  {
+    Assert.Equal(
+      ["'is_even' uses 'flag', which is bound on line 4"],
+      Messages(
+        "fn is_even(n: int): bool { if n == 0 { true } else { n - 1 >> is_odd } }\n" +
+        "fn is_odd(n: int): bool { if n == 0 { flag } else { n - 1 >> is_even } }\n" +
+        "3 >> is_even >> print\nfalse -> flag"));
+  }
+
+  [Fact]
+  public void RecursionWithoutGlobals_IsFine()
+  {
+    Assert.Empty(Messages("fn loop(n: int): int { if n == 0 { 0 } else { loop(n - 1) } }\n3 >> loop >> print"));
+  }
+
+  // A function reads the last binding of a name, so a call between two
+  // bindings uses the one that isn't there yet.
+  [Fact]
+  public void CallBetweenTwoBindings_IsReportedAgainstTheLastOne()
+  {
+    Assert.Equal(
+      ["'f' uses 'x', which is bound on line 4"],
+      Messages("1 -> x\nfn f(): int { x }\nf() >> print\n2 -> x"));
+  }
+
+  [Fact]
+  public void CallAfterTheLastBinding_IsFine()
+  {
+    Assert.Empty(Messages("1 -> x\nfn f(): int { x }\n2 -> x\nf() >> print"));
+  }
+
+  // The value is computed before the bind, so a function computing it
+  // can't read the name being bound.
+  [Fact]
+  public void FunctionInTheValueOfItsOwnGlobal_IsReported()
+  {
+    Assert.Equal(["'f' uses 'x', which is bound on line 2"], Messages("fn f(): int { x }\nf() -> x"));
+  }
+
+  // Any use of a function's name counts, since the function may be called
+  // later through the value.
+  [Fact]
+  public void UseWithoutACall_IsCheckedToo()
+  {
+    Assert.Equal(
+      ["'f' uses 'x', which is bound on line 3"],
+      Messages("fn f(): int { x }\nf -> g\n1 -> x\ng() >> print"));
+  }
+
+  [Fact]
+  public void AssignmentInAFunction_CountsAsAUse()
+  {
+    Assert.Equal(
+      ["'bump' uses 'count', which is bound on line 3"],
+      Messages("fn bump() { 1 => count }\nbump()\n0 -> mut count"));
+  }
+
+  [Fact]
+  public void SeveralLateGlobals_AreEachReported()
+  {
+    Assert.Equal(
+      ["'f' uses 'a', which is bound on line 3", "'f' uses 'b', which is bound on line 4"],
+      Messages("fn f(): int { a + b }\nf() >> print\n1 -> a\n2 -> b"));
+  }
+
+  // The check is conservative: a use counts even where it never runs.
+  [Theory]
+  [InlineData("if false { f() }\n1 -> x")]
+  [InlineData("while false { f() }\n1 -> x")]
+  [InlineData("{ f() }\n1 -> x")]
+  public void UseThatNeverRuns_IsStillReported(string program)
+  {
+    Assert.Equal(["'f' uses 'x', which is bound on line 3"], Messages("fn f(): int { x }\n" + program));
+  }
+
+  // Only top-level variables count: a body's own locals and parameters with
+  // the same name as a later global are not reads of that global.
+  [Theory]
+  [InlineData("fn f(): int {\n  1 -> x\n  x\n}\nf() >> print\n2 -> x")]
+  [InlineData("fn f(x: int): int { x }\nf(1) >> print\n2 -> x")]
+  public void LocalsAndParametersOfTheSameName_AreNotGlobals(string source)
+  {
+    Assert.Empty(Messages(source));
+  }
+
+  [Fact]
+  public void FunctionsCallingFunctionsWithoutGlobals_AreFine()
+  {
+    Assert.Empty(Messages("fn one(): int { 1 }\nfn two(): int { one() + one() }\ntwo() >> print\n5 -> x"));
+  }
 }

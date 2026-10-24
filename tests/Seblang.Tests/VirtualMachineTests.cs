@@ -1485,6 +1485,26 @@ public class VirtualMachineTests
     Assert.Equal("none\n", Run("fn f(): none { 1 }\nf() >> print"));
   }
 
+  // Using a global before it is bound is caught at compile time, so nothing
+  // runs, not even the lines above the problem.
+  [Fact]
+  public void FunctionUsedBeforeAGlobalItReads_RunsNothing()
+  {
+    var (output, diagnostics) = RunWithDiagnostics(
+      "\"first\" >> print\nsmall(5) >> print\n10 -> limit\nfn small(x: int): bool { x < limit }");
+
+    Assert.Equal("", output);
+    Assert.Equal("'small' uses 'limit', which is bound on line 3", Assert.Single(diagnostics).Message);
+  }
+
+  [Fact]
+  public void FunctionReadingAGlobalBoundAboveTheCall_Runs()
+  {
+    Assert.Equal(
+      "true\nfalse\n",
+      Run("fn small(x: int): bool { x < limit }\n10 -> limit\n5 >> small >> print\n50 >> small >> print"));
+  }
+
   [Fact]
   public void Function_CanBeCalledManyTimes()
   {

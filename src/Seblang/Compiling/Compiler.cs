@@ -13,6 +13,10 @@ internal class Compiler
 
   private sealed record Loop(int Height, List<int> Breaks, List<int> Continues, int? BufferSlot);
 
+  private sealed record Binding(string Name, int Statement, int Line);
+
+  private sealed record FunctionUse(string Name, int Slot, int Statement, Span Span);
+
   private readonly ProgramNode? _program;
 
   private readonly DiagnosticBag _diagnostics;
@@ -25,11 +29,19 @@ internal class Compiler
 
   private readonly Stack<Loop> _loops = [];
 
+  private readonly Dictionary<int, Binding> _bindings = [];
+
+  private readonly List<FunctionUse> _functionUses = [];
+
+  private readonly HashSet<int> _usedGlobals = [];
+
   private int _globalCount;
 
   private int _blockDepth;
 
   private int _stackHeight;
+
+  private int _statementIndex;
 
   private Compiler(Dictionary<string, Global> globals, DiagnosticBag diagnostics, Chunk chunk)
   {
@@ -75,8 +87,10 @@ internal class Compiler
       }
     }
 
-    foreach (var statement in _program.Statements)
+    for (var i = 0; i < _program.Statements.Count; i++)
     {
+      _statementIndex = i;
+      var statement = _program.Statements[i];
       CompileStatement(statement);
       if (_stackHeight != 0)
       {
@@ -85,16 +99,52 @@ internal class Compiler
       }
     }
 
+    var bodyUses = new Dictionary<int, HashSet<int>>();
     for (var i = 0; i < globalFuncs.Count; i++)
     {
       var func = globalFuncs[i];
       var funcDecl = globalFuncDeclarations[i];
       var compiler = new Compiler(_globals, _diagnostics, func.Chunk);
       compiler.CompileFunction(funcDecl);
+      bodyUses[_globals[funcDecl.Name].Slot] = compiler._usedGlobals;
+    }
+
+    foreach (var use in _functionUses)
+    {
+      var visited = new HashSet<int>();
+      var reached = new HashSet<int>();
+      Reach(use.Slot, visited, reached);
+      foreach (var globalSlot in reached)
+      {
+        var binding = _bindings[globalSlot];
+        if (binding.Statement >= use.Statement)
+        {
+          _diagnostics.Report($"'{use.Name}' uses '{binding.Name}', which is bound on line {binding.Line}", use.Span);
+        }
+      }
     }
 
     _chunk.GlobalCount = _globalCount;
     return _chunk;
+
+    void Reach(int functionsSlot, HashSet<int> visited, HashSet<int> reached)
+    {
+      if (!visited.Add(functionsSlot))
+      {
+        return;
+      }
+
+      foreach (var slot in bodyUses[functionsSlot])
+      {
+        if (!bodyUses.ContainsKey(slot))
+        {
+          reached.Add(slot);
+          continue;
+        }
+
+        Reach(slot, visited, reached);
+      }
+    }
   }
 
   private void CompileStatement(Statement statement)
@@ -122,6 +172,7 @@ internal class Compiler
           else
           {
             var slot = _globalCount;
+            _bindings[slot] = new Binding(s.Name, _statementIndex, s.Span.Start.Line);
             _globalCount++;
             _globals[s.Name] = new Global(slot, s.Mutable, false);
             Emit(OpCode.SetGlobal, s.Span, slot);
@@ -160,6 +211,11 @@ internal class Compiler
         }
         else
         {
+          if (_program is null)
+          {
+            _usedGlobals.Add(global.Slot);
+          }
+
           Emit(OpCode.SetGlobal, s.Span, global.Slot);
         }
 
@@ -308,6 +364,16 @@ internal class Compiler
         }
         else
         {
+          if (global.IsFunction && _program is not null)
+          {
+            _functionUses.Add(new FunctionUse(e.Name, global.Slot, _statementIndex, e.Span));
+          }
+
+          if (_program is null)
+          {
+            _usedGlobals.Add(global.Slot);
+          }
+
           Emit(OpCode.GetGlobal, e.Span, global.Slot);
         }
 
