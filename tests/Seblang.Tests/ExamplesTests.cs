@@ -9,8 +9,8 @@ namespace Seblang.Tests;
 // An example with a .out file next to it (fizzbuzz_while.sl and
 // fizzbuzz_while.out) must also run without errors and print exactly that
 // text. These expected-output tests stand in for a reference
-// implementation: every back end has to give the same output. Examples
-// that can't run yet, such as fizzbuzz.sl (functions), have no .out file.
+// implementation: every back end has to give the same output. An example
+// that can't run yet simply has no .out file.
 public class ExamplesTests
 {
   private static string ExamplesDirectory([CallerFilePath] string thisFile = "") =>

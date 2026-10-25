@@ -11,6 +11,12 @@ internal static class Builtins
       return Value.None;
     }),
 
+    new("write", 1, (output, arguments) =>
+    {
+      output.Write(arguments[0].ToString());
+      return Value.None;
+    }),
+
     new("length", 1, (_, arguments) =>
     {
       var value = arguments[0];
@@ -21,6 +27,8 @@ internal static class Builtins
         ValueKind.String => Value.Int(value.AsString.EnumerateRunes().Count()),
         _ => throw new RuntimeError($"expected string, list or range, found {value.Kind.Name()}")
       };
-    })
+    }),
+
+    new("string", 1, (_, arguments) => Value.String(arguments[0].ToString())),
   ];
 }

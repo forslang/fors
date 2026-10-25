@@ -19,4 +19,4 @@ fn fizz_buzz_alt(n: int): [string] {
 }
 
 9 >> fizz_buzz >> for s { s >> print }
-fizz_buzz_alt(9) >> for s { s >> print }
+fizz_buzz_alt(20) >> for s { s >> print }

@@ -38,6 +38,8 @@ public class BuiltinsTests
   [Theory]
   [InlineData("print")]
   [InlineData("length")]
+  [InlineData("write")]
+  [InlineData("string")]
   public void Builtin_IsInTheList(string name)
   {
     Assert.Contains(Builtins.Functions, f => f.Name == name);
@@ -246,5 +248,102 @@ public class BuiltinsTests
     var error = RunError(source);
 
     Assert.Equal("x >> length", Covered(source, error.Span));
+  }
+
+  // write prints like print, without the newline.
+  [Theory]
+  [InlineData("\"a\" >> write\n\"b\" >> write", "ab")]
+  [InlineData("\"Name: \" >> write\n\"Sebastian\" >> print", "Name: Sebastian\n")]
+  [InlineData("1 >> write\n2 >> write\n\"\" >> print", "12\n")]
+  [InlineData("[1, \"a\"] >> write", "[1, \"a\"]")]
+  [InlineData("\"\" >> write", "")]
+  public void Write_PrintsWithoutANewline(string source, string expected)
+  {
+    Assert.Equal(expected, Run(source));
+  }
+
+  [Fact]
+  public void Write_ReturnsNone()
+  {
+    Assert.Equal("xtrue\n", Run("(write(\"x\") == none) >> print"));
+  }
+
+  [Theory]
+  [InlineData("write()", "'write' takes 1 argument, got 0")]
+  [InlineData("write(1, 2)", "'write' takes 1 argument, got 2")]
+  public void WriteWithTheWrongNumberOfArguments_IsARuntimeError(string source, string message)
+  {
+    Assert.Equal(message, RunError(source).Message);
+  }
+
+  [Fact]
+  public void OutputBeforeAnError_IsKept()
+  {
+    var (output, diagnostics) = RunWithDiagnostics("\"partial \" >> write\n1 / 0");
+
+    Assert.Equal("partial ", output);
+    Assert.Equal("division by zero", Assert.Single(diagnostics).Message);
+  }
+
+  // string turns a value into exactly the text print would show for it.
+  [Theory]
+  [InlineData("5", "5")]
+  [InlineData("-3", "-3")]
+  [InlineData("0", "0")]
+  [InlineData("true", "true")]
+  [InlineData("false", "false")]
+  [InlineData("none", "none")]
+  [InlineData("\"hi\"", "hi")]
+  [InlineData("\"\"", "")]
+  [InlineData("[1, \"a\"]", "[1, \"a\"]")]
+  [InlineData("[]", "[]")]
+  [InlineData("(1..=3)", "1..4")]
+  [InlineData("print", "<native fn print>")]
+  public void String_GivesTheTextPrintWouldShow(string value, string expected)
+  {
+    // write prints a string as it is, so the output is the string itself.
+    Assert.Equal(expected, Run($"{value} >> string >> write"));
+  }
+
+  [Fact]
+  public void String_GivesAString()
+  {
+    Assert.Equal("true\ntrue\n", Run("(5 >> string == \"5\") >> print\n(5 >> string >> string == \"5\") >> print"));
+  }
+
+  [Fact]
+  public void StringOfAFunction_ShowsItsName()
+  {
+    Assert.Equal("<fn f>\n", Run("fn f() {}\nf >> string >> print"));
+  }
+
+  // ++ doesn't convert, so a number has to go through string first.
+  [Fact]
+  public void String_MakesANumberJoinable()
+  {
+    Assert.Equal("n = 5\n", Run("\"n = \" ++ (5 >> string) >> print"));
+    Assert.Equal("expected string, found int", RunError("\"n = \" ++ 5").Message);
+  }
+
+  [Fact]
+  public void LengthOfAString_CountsTheDigits()
+  {
+    Assert.Equal("5\n", Run("(12345 >> string >> length) >> print"));
+  }
+
+  [Theory]
+  [InlineData("string()", "'string' takes 1 argument, got 0")]
+  [InlineData("string(1, 2)", "'string' takes 1 argument, got 2")]
+  public void StringWithTheWrongNumberOfArguments_IsARuntimeError(string source, string message)
+  {
+    Assert.Equal(message, RunError(source).Message);
+  }
+
+  // The type name and the function don't clash: a type stands only in an
+  // annotation, a function only in an expression.
+  [Fact]
+  public void StringAsATypeAndAsAFunction_DoNotClash()
+  {
+    Assert.Equal("7!\n", Run("fn shout(s: string): string { s ++ \"!\" }\n7 >> string >> shout >> print"));
   }
 }
