@@ -42,6 +42,7 @@ public class BuiltinsTests
   [InlineData("string")]
   [InlineData("int")]
   [InlineData("chars")]
+  [InlineData("get")]
   public void Builtin_IsInTheList(string name)
   {
     Assert.Contains(Builtins.Functions, f => f.Name == name);
@@ -555,6 +556,103 @@ public class BuiltinsTests
   [InlineData("chars()", "'chars' takes 1 argument, got 0")]
   [InlineData("chars(\"a\", \"b\")", "'chars' takes 1 argument, got 2")]
   public void CharsWithTheWrongNumberOfArguments_IsARuntimeError(string source, string message)
+  {
+    Assert.Equal(message, RunError(source).Message);
+  }
+
+  // get reads the item at an index, counting from 0, with the list first so
+  // it reads well after a pipe.
+  [Theory]
+  [InlineData("[10, 20, 30] >> get(0)", "10")]
+  [InlineData("[10, 20, 30] >> get(1)", "20")]
+  [InlineData("[10, 20, 30] >> get(2)", "30")]
+  [InlineData("get([10, 20, 30], 1)", "20")]
+  [InlineData("[\"a\", \"b\"] >> get(1)", "b")]
+  [InlineData("[[1, 2], [3]] >> get(1)", "[3]")]
+  [InlineData("[1, 2] >> get(1 + 0)", "2")]
+  public void Get_ReadsTheItemAtAnIndex(string expression, string expected)
+  {
+    Assert.Equal(expected + "\n", Run($"({expression}) >> print"));
+  }
+
+  // Item i of a range is its start plus i, also for negative numbers.
+  [Theory]
+  [InlineData("(10..13) >> get(0)", "10")]
+  [InlineData("(10..13) >> get(2)", "12")]
+  [InlineData("(1..=3) >> get(2)", "3")]
+  [InlineData("(0 - 5..0) >> get(0)", "-5")]
+  [InlineData("(0 - 5..0) >> get(4)", "-1")]
+  public void GetOfARange_CountsFromItsStart(string expression, string expected)
+  {
+    Assert.Equal(expected + "\n", Run($"({expression}) >> print"));
+  }
+
+  // The lexer pattern: split a string once with chars, then read it by
+  // position, for example to look one character ahead.
+  [Fact]
+  public void GetAfterChars_ReadsACharacter()
+  {
+    Assert.Equal(
+      "b\n\U0001F44B\n",
+      Run("\"ab\" >> chars >> get(1) >> print\n\"a\U0001F44Bb\" >> chars -> cs\ncs >> get(1) >> print"));
+  }
+
+  [Fact]
+  public void Get_WorksInALoopOverTheIndices()
+  {
+    Assert.Equal(
+      "[\"c\", \"b\", \"a\"]\n",
+      Run("\"abc\" >> chars -> cs\n0..(cs >> length) >> for i { cs >> get((cs >> length) - 1 - i) } >> print"));
+  }
+
+  [Fact]
+  public void Get_LeavesTheListUnchanged()
+  {
+    Assert.Equal("[1, 2]\n", Run("[1, 2] -> xs\nxs >> get(0) -> first\nxs >> print"));
+  }
+
+  // An index outside the items is a runtime error with the numbers in it;
+  // negative indices don't count from the end.
+  [Theory]
+  [InlineData("[10, 20, 30] >> get(3)", "index 3 is out of range for a list of 3 items")]
+  [InlineData("[10, 20, 30] >> get(0 - 1)", "index -1 is out of range for a list of 3 items")]
+  [InlineData("[7] >> get(1)", "index 1 is out of range for a list of 1 item")]
+  [InlineData("[] >> get(0)", "index 0 is out of range for a list of 0 items")]
+  [InlineData("(10..13) >> get(3)", "index 3 is out of range for a range of 3 items")]
+  [InlineData("(1..2) >> get(1)", "index 1 is out of range for a range of 1 item")]
+  [InlineData("(5..1) >> get(0)", "index 0 is out of range for a range of 0 items")]
+  public void GetOutOfRange_IsARuntimeErrorAtTheCall(string source, string message)
+  {
+    var error = RunError(source);
+
+    Assert.Equal(message, error.Message);
+    Assert.Equal(source, Covered(source, error.Span));
+  }
+
+  // Strings are read by position through chars, so get points there.
+  [Fact]
+  public void GetOfAString_SuggestsChars()
+  {
+    Assert.Equal(
+      "expected list or range, found string (use 'chars' first)",
+      RunError("\"abc\" >> get(0)").Message);
+  }
+
+  [Theory]
+  [InlineData("5 >> get(0)", "expected list or range, found int")]
+  [InlineData("none >> get(0)", "expected list or range, found none")]
+  [InlineData("[1] >> get(\"0\")", "expected int, found string")]
+  [InlineData("[1] >> get(true)", "expected int, found bool")]
+  public void GetOfTheWrongKinds_IsARuntimeError(string source, string message)
+  {
+    Assert.Equal(message, RunError(source).Message);
+  }
+
+  [Theory]
+  [InlineData("get([1])", "'get' takes 2 arguments, got 1")]
+  [InlineData("get()", "'get' takes 2 arguments, got 0")]
+  [InlineData("[1] >> get(0, 1)", "'get' takes 2 arguments, got 3")]
+  public void GetWithTheWrongNumberOfArguments_IsARuntimeError(string source, string message)
   {
     Assert.Equal(message, RunError(source).Message);
   }

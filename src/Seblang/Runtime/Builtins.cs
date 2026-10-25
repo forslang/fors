@@ -1,4 +1,5 @@
-﻿using System.Globalization;
+﻿using System.Diagnostics;
+using System.Globalization;
 
 namespace Seblang.Runtime;
 
@@ -55,6 +56,50 @@ internal static class Builtins
     {
       var value = arguments[0].AsString;
       return Value.List([.. value.EnumerateRunes().Select(x => Value.String(x.ToString()))]);
+    }),
+
+    new("get", 2, (_, arguments) =>
+    {
+      var value = arguments[0];
+      if (value.Kind is ValueKind.String)
+      {
+        throw new RuntimeError($"expected list or range, found {value.Kind.Name()} (use 'chars' first)");
+      }
+
+      if (value.Kind is not ValueKind.List and not ValueKind.Range)
+      {
+        throw new RuntimeError($"expected list or range, found {value.Kind.Name()}");
+      }
+
+      var index = arguments[1].AsInt;
+      switch (value.Kind)
+      {
+        case ValueKind.List:
+        {
+          var list = value.AsList;
+          if (index < 0 || index >= list.Length)
+          {
+            var itemsStr = list.Length == 1 ? "item" : "items";
+            throw new RuntimeError($"index {index} is out of range for a list of {list.Length} {itemsStr}");
+          }
+
+          return list[index];
+        }
+        case ValueKind.Range:
+        {
+          var range = value.AsRange;
+          var rangeLength = Math.Max(0, checked(range.End - range.Start));
+          if (index < 0 || index >= rangeLength)
+          {
+            var itemsStr = rangeLength == 1 ? "item" : "items";
+            throw new RuntimeError($"index {index} is out of range for a range of {rangeLength} {itemsStr}");
+          }
+
+          return Value.Int(checked(range.Start + index));
+        }
+        default:
+          throw new UnreachableException($"expected list or range, found {value.Kind.Name()}");
+      }
     })
   ];
 }
