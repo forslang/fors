@@ -76,7 +76,7 @@ public class DisassemblerTests
     Assert.Equal("0002  1:6     Constant        1    (2)", Lines(chunk)[2]);
   }
 
-  // What the compiler will produce for 1 + 2 * 3 >> print.
+  // The arithmetic the compiler produces for 1 + 2 * 3, followed by a Pop.
   [Fact]
   public void WholeExpression_ListsInstructionsInOrder()
   {
@@ -86,7 +86,7 @@ public class DisassemblerTests
     AddConstant(chunk, Value.Int(3), At(1, 9));
     chunk.Add(OpCode.Multiply, At(1, 5));
     chunk.Add(OpCode.Add, At(1, 1));
-    chunk.Add(OpCode.Print, At(1, 1));
+    chunk.Add(OpCode.Pop, At(1, 1));
 
     Assert.Equal(
       [
@@ -95,7 +95,7 @@ public class DisassemblerTests
         "0002  1:9     Constant        2    (3)",
         "0003  1:5     Multiply",
         "0004  1:1     Add",
-        "0005  1:1     Print"
+        "0005  1:1     Pop"
       ],
       Lines(chunk));
   }

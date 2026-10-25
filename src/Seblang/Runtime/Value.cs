@@ -39,6 +39,8 @@ internal readonly struct Value : IEquatable<Value>
 
   public bool IsFunction => _kind is ValueKind.Function;
 
+  public bool IsNativeFunction => _kind is ValueKind.NativeFunction;
+
   public bool IsBuffer => _kind is ValueKind.Buffer;
 
   public int AsInt => IsInt ? _number : throw new RuntimeError($"expected int, found {_kind.Name()}");
@@ -56,6 +58,10 @@ internal readonly struct Value : IEquatable<Value>
   public List<Value> AsBuffer =>
     IsBuffer ? (List<Value>)_ref! : throw new UnreachableException($"expected buffer, found {_kind.Name()}");
 
+  public NativeFunctionObject AsNativeFunction => IsNativeFunction
+    ? (NativeFunctionObject)_ref!
+    : throw new UnreachableException($"expected function, found {_kind.Name()}");
+
   public ImmutableArray<Value> AsList => IsList
     ? ImmutableCollectionsMarshal.AsImmutableArray((Value[])_ref!)
     : throw new RuntimeError($"expected list, found {_kind.Name()}");
@@ -72,6 +78,8 @@ internal readonly struct Value : IEquatable<Value>
 
   public static Value Function(FunctionObject func) => new(ValueKind.Function, 0, func);
 
+  public static Value NativeFunction(NativeFunctionObject native) => new(ValueKind.NativeFunction, 0, native);
+
   public static Value Buffer() => new(ValueKind.Buffer, 0, new List<Value>());
 
   public bool Equals(Value other)
@@ -87,7 +95,7 @@ internal readonly struct Value : IEquatable<Value>
       ValueKind.String => _ref!.Equals(other._ref),
       ValueKind.List => AsList.SequenceEqual(other.AsList),
       ValueKind.Range => AsRange.Equals(other.AsRange),
-      ValueKind.Function => ReferenceEquals(_ref, other._ref),
+      ValueKind.Function or ValueKind.NativeFunction => ReferenceEquals(_ref, other._ref),
       ValueKind.None => true,
       _ => throw new UnreachableException($"unhandled value kind: '{_kind.Name()}'")
     };
@@ -140,6 +148,7 @@ internal readonly struct Value : IEquatable<Value>
       ValueKind.Range =>
         $"{AsRange.Start.ToString(CultureInfo.InvariantCulture)}..{AsRange.End.ToString(CultureInfo.InvariantCulture)}",
       ValueKind.Function => $"<fn {AsFunction.Name}>",
+      ValueKind.NativeFunction => $"<native fn {AsNativeFunction.Name}>",
       ValueKind.None => "none",
       _ => throw new UnreachableException($"unhandled value kind: '{_kind.Name()}'")
     };

@@ -21,18 +21,14 @@ public class VirtualMachineListTests
   private static void Constant(Chunk chunk, Value value) =>
     chunk.Add(OpCode.Constant, At(1, 1), chunk.AddConstant(value));
 
-  private static void PrintStatement(Chunk chunk)
-  {
-    chunk.Add(OpCode.Print, At(1, 1));
-    chunk.Add(OpCode.Pop, At(1, 1));
-  }
+  private static void PrintStatement(Chunk chunk) => HandBuilt.PrintTop(chunk);
 
   // The last element is on top, so it is popped first; the list still
   // comes out in the order the elements were pushed.
   [Fact]
   public void MakeList_KeepsThePushOrder()
   {
-    var chunk = new Chunk();
+    var chunk = HandBuilt.NewChunk();
     Constant(chunk, Value.Int(1));
     Constant(chunk, Value.Int(2));
     Constant(chunk, Value.Int(3));
@@ -45,7 +41,7 @@ public class VirtualMachineListTests
   [Fact]
   public void MakeListZero_PushesAnEmptyList()
   {
-    var chunk = new Chunk();
+    var chunk = HandBuilt.NewChunk();
     chunk.Add(OpCode.MakeList, At(1, 1), 0);
     PrintStatement(chunk);
 
@@ -57,7 +53,7 @@ public class VirtualMachineListTests
   [Fact]
   public void MakeList_TakesOnlyTheTopValues()
   {
-    var chunk = new Chunk();
+    var chunk = HandBuilt.NewChunk();
     Constant(chunk, Value.String("a"));
     Constant(chunk, Value.Int(1));
     Constant(chunk, Value.Int(2));
@@ -71,7 +67,7 @@ public class VirtualMachineListTests
   [Fact]
   public void MakeList_CanCollectLists()
   {
-    var chunk = new Chunk();
+    var chunk = HandBuilt.NewChunk();
     Constant(chunk, Value.Int(1));
     chunk.Add(OpCode.MakeList, At(1, 1), 1);
     chunk.Add(OpCode.MakeList, At(1, 1), 0);
@@ -84,7 +80,7 @@ public class VirtualMachineListTests
   [Fact]
   public void MakeListOfMoreThanTheStackHolds_IsAStackUnderflow()
   {
-    var chunk = new Chunk();
+    var chunk = HandBuilt.NewChunk();
     Constant(chunk, Value.Int(1));
     chunk.Add(OpCode.MakeList, At(1, 1), 2);
 
@@ -96,7 +92,7 @@ public class VirtualMachineListTests
   [Fact]
   public void ConcatOfAListAndAnInt_PointsAtTheConcat()
   {
-    var chunk = new Chunk();
+    var chunk = HandBuilt.NewChunk();
     chunk.Add(OpCode.MakeList, At(1, 1), 0);
     Constant(chunk, Value.Int(1));
     chunk.Add(OpCode.Concat, At(3, 4));

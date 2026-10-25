@@ -9,6 +9,7 @@ internal enum ValueKind
   List,
   Range,
   Function,
+  NativeFunction,
   Buffer,
 }
 
@@ -24,7 +25,7 @@ internal static class ValueKindExtensions
       ValueKind.Bool => "bool",
       ValueKind.List => "list",
       ValueKind.Range => "range",
-      ValueKind.Function => "function",
+      ValueKind.Function or ValueKind.NativeFunction => "function",
       ValueKind.Buffer => "buffer",
       _ => kind.ToString(),
     };

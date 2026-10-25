@@ -22,18 +22,14 @@ public class VirtualMachinePopUnderTests
   private static void Constant(Chunk chunk, Value value) =>
     chunk.Add(OpCode.Constant, At(1, 1), chunk.AddConstant(value));
 
-  private static void PrintStatement(Chunk chunk)
-  {
-    chunk.Add(OpCode.Print, At(1, 1));
-    chunk.Add(OpCode.Pop, At(1, 1));
-  }
+  private static void PrintStatement(Chunk chunk) => HandBuilt.PrintTop(chunk);
 
   // 10 + { 1 -> a, 2 -> b, a + b } just before the block ends: 10, a, b
   // and the block's value 3. PopUnder 2 leaves 10 and 3.
   [Fact]
   public void PopUnder_KeepsTheTopAndDropsTheValuesBeneathIt()
   {
-    var chunk = new Chunk();
+    var chunk = HandBuilt.NewChunk();
     Constant(chunk, Value.Int(10));
     Constant(chunk, Value.Int(1));
     Constant(chunk, Value.Int(2));
@@ -49,7 +45,7 @@ public class VirtualMachinePopUnderTests
   [Fact]
   public void PopUnder_KeepsTheValuesBelowTheDroppedOnesInOrder()
   {
-    var chunk = new Chunk();
+    var chunk = HandBuilt.NewChunk();
     Constant(chunk, Value.Int(5));
     Constant(chunk, Value.Int(100));
     Constant(chunk, Value.Int(3));
@@ -63,7 +59,7 @@ public class VirtualMachinePopUnderTests
   [Fact]
   public void PopUnderZero_ChangesNothing()
   {
-    var chunk = new Chunk();
+    var chunk = HandBuilt.NewChunk();
     Constant(chunk, Value.Int(1));
     Constant(chunk, Value.Int(2));
     chunk.Add(OpCode.PopUnder, At(1, 1), 0);
@@ -76,7 +72,7 @@ public class VirtualMachinePopUnderTests
   [Fact]
   public void PopUnder_KeepsAStringValue()
   {
-    var chunk = new Chunk();
+    var chunk = HandBuilt.NewChunk();
     Constant(chunk, Value.String("a"));
     Constant(chunk, Value.String("b"));
     Constant(chunk, Value.String("c"));
@@ -91,7 +87,7 @@ public class VirtualMachinePopUnderTests
   [Fact]
   public void PopUnder_LeavesExactlyOneValueOfThem()
   {
-    var chunk = new Chunk();
+    var chunk = HandBuilt.NewChunk();
     Constant(chunk, Value.Int(1));
     Constant(chunk, Value.Int(2));
     Constant(chunk, Value.Int(3));
@@ -111,7 +107,7 @@ public class VirtualMachinePopUnderTests
   [InlineData(2, 5)]
   public void PopUnderMoreThanTheStackHolds_IsAStackUnderflow(int values, int count)
   {
-    var chunk = new Chunk();
+    var chunk = HandBuilt.NewChunk();
     for (var i = 0; i < values; i++)
     {
       Constant(chunk, Value.Int(i));
@@ -130,11 +126,11 @@ public class VirtualMachinePopUnderTests
   [Fact]
   public void PopUnderInALoop_DoesNotGrowTheStack()
   {
-    var chunk = new Chunk { GlobalCount = 1 };
+    var chunk = HandBuilt.NewChunk(1);
     Constant(chunk, Value.Int(1000));
-    chunk.Add(OpCode.SetGlobal, At(1, 1), 0);
+    chunk.Add(OpCode.SetGlobal, At(1, 1), HandBuilt.FirstGlobal);
     var start = chunk.Count;
-    chunk.Add(OpCode.GetGlobal, At(1, 1), 0);
+    chunk.Add(OpCode.GetGlobal, At(1, 1), HandBuilt.FirstGlobal);
     Constant(chunk, Value.Int(0));
     chunk.Add(OpCode.Greater, At(1, 1));
     var exit = chunk.Add(OpCode.JumpIfFalse, At(1, 1));
@@ -143,13 +139,13 @@ public class VirtualMachinePopUnderTests
     Constant(chunk, Value.Int(3));
     chunk.Add(OpCode.PopUnder, At(1, 1), 2);
     chunk.Add(OpCode.Pop, At(1, 1));
-    chunk.Add(OpCode.GetGlobal, At(1, 1), 0);
+    chunk.Add(OpCode.GetGlobal, At(1, 1), HandBuilt.FirstGlobal);
     Constant(chunk, Value.Int(1));
     chunk.Add(OpCode.Subtract, At(1, 1));
-    chunk.Add(OpCode.SetGlobal, At(1, 1), 0);
+    chunk.Add(OpCode.SetGlobal, At(1, 1), HandBuilt.FirstGlobal);
     chunk.Add(OpCode.Jump, At(1, 1), start);
     chunk.Patch(exit, chunk.Count);
-    chunk.Add(OpCode.GetGlobal, At(1, 1), 0);
+    chunk.Add(OpCode.GetGlobal, At(1, 1), HandBuilt.FirstGlobal);
     PrintStatement(chunk);
 
     Assert.Equal(("0\n", null), Run(chunk));

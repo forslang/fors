@@ -21,11 +21,7 @@ public class VirtualMachineBufferTests
   private static void Constant(Chunk chunk, Value value) =>
     chunk.Add(OpCode.Constant, At(1, 1), chunk.AddConstant(value));
 
-  private static void PrintStatement(Chunk chunk)
-  {
-    chunk.Add(OpCode.Print, At(1, 1));
-    chunk.Add(OpCode.Pop, At(1, 1));
-  }
+  private static void PrintStatement(Chunk chunk) => HandBuilt.PrintTop(chunk);
 
   private static void AppendConstant(Chunk chunk, Value value, int slot)
   {
@@ -46,7 +42,7 @@ public class VirtualMachineBufferTests
   [Fact]
   public void EmptyBuffer_FinishesAsAnEmptyList()
   {
-    var chunk = new Chunk();
+    var chunk = HandBuilt.NewChunk();
     chunk.Add(OpCode.NewBuffer, At(1, 1));
     chunk.Add(OpCode.FinishList, At(1, 1));
     PrintStatement(chunk);
@@ -57,7 +53,7 @@ public class VirtualMachineBufferTests
   [Fact]
   public void Append_KeepsTheOrderOfTheAppends()
   {
-    var chunk = new Chunk();
+    var chunk = HandBuilt.NewChunk();
     chunk.Add(OpCode.NewBuffer, At(1, 1));
     AppendConstant(chunk, Value.Int(1), 0);
     AppendConstant(chunk, Value.Int(2), 0);
@@ -72,7 +68,7 @@ public class VirtualMachineBufferTests
   [Fact]
   public void Append_SkipsNone()
   {
-    var chunk = new Chunk();
+    var chunk = HandBuilt.NewChunk();
     chunk.Add(OpCode.NewBuffer, At(1, 1));
     AppendConstant(chunk, Value.Int(1), 0);
     AppendConstant(chunk, Value.None, 0);
@@ -86,7 +82,7 @@ public class VirtualMachineBufferTests
   [Fact]
   public void Append_OfOnlyNone_GivesAnEmptyList()
   {
-    var chunk = new Chunk();
+    var chunk = HandBuilt.NewChunk();
     chunk.Add(OpCode.NewBuffer, At(1, 1));
     AppendConstant(chunk, Value.None, 0);
     AppendConstant(chunk, Value.None, 0);
@@ -99,7 +95,7 @@ public class VirtualMachineBufferTests
   [Fact]
   public void Append_CanCollectStringsAndLists()
   {
-    var chunk = new Chunk();
+    var chunk = HandBuilt.NewChunk();
     chunk.Add(OpCode.NewBuffer, At(1, 1));
     AppendConstant(chunk, Value.String("a"), 0);
     List(chunk, 1, 2);
@@ -115,7 +111,7 @@ public class VirtualMachineBufferTests
   [Fact]
   public void Append_ReachesABufferBelowOtherValues()
   {
-    var chunk = new Chunk();
+    var chunk = HandBuilt.NewChunk();
     chunk.Add(OpCode.NewBuffer, At(1, 1));
     Constant(chunk, Value.Int(10));
     AppendConstant(chunk, Value.Int(1), 0);
@@ -129,7 +125,7 @@ public class VirtualMachineBufferTests
   [Fact]
   public void Append_UsesTheSlotNotTheTopOfTheStack()
   {
-    var chunk = new Chunk();
+    var chunk = HandBuilt.NewChunk();
     Constant(chunk, Value.String("below"));
     chunk.Add(OpCode.NewBuffer, At(1, 1));
     AppendConstant(chunk, Value.Int(1), 1);
@@ -144,7 +140,7 @@ public class VirtualMachineBufferTests
   [Fact]
   public void TwoBuffers_AreIndependent()
   {
-    var chunk = new Chunk();
+    var chunk = HandBuilt.NewChunk();
     chunk.Add(OpCode.NewBuffer, At(1, 1));
     chunk.Add(OpCode.NewBuffer, At(1, 1));
     AppendConstant(chunk, Value.Int(1), 0);
@@ -162,7 +158,7 @@ public class VirtualMachineBufferTests
   [Fact]
   public void FinishedList_EqualsAListLiteral()
   {
-    var chunk = new Chunk();
+    var chunk = HandBuilt.NewChunk();
     chunk.Add(OpCode.NewBuffer, At(1, 1));
     AppendConstant(chunk, Value.Int(1), 0);
     AppendConstant(chunk, Value.Int(2), 0);
@@ -177,7 +173,7 @@ public class VirtualMachineBufferTests
   [Fact]
   public void FinishedList_CanBeConcatenated()
   {
-    var chunk = new Chunk();
+    var chunk = HandBuilt.NewChunk();
     chunk.Add(OpCode.NewBuffer, At(1, 1));
     AppendConstant(chunk, Value.Int(1), 0);
     chunk.Add(OpCode.FinishList, At(1, 1));
@@ -194,7 +190,7 @@ public class VirtualMachineBufferTests
   [InlineData(new[] { 1, 2, 3 }, "3")]
   public void Length_GivesTheNumberOfItems(int[] items, string expected)
   {
-    var chunk = new Chunk();
+    var chunk = HandBuilt.NewChunk();
     List(chunk, items);
     chunk.Add(OpCode.Length, At(1, 1));
     PrintStatement(chunk);
@@ -205,7 +201,7 @@ public class VirtualMachineBufferTests
   [Fact]
   public void Length_OfAFinishedBuffer_CountsOnlyTheAppendedItems()
   {
-    var chunk = new Chunk();
+    var chunk = HandBuilt.NewChunk();
     chunk.Add(OpCode.NewBuffer, At(1, 1));
     AppendConstant(chunk, Value.Int(1), 0);
     AppendConstant(chunk, Value.None, 0);
@@ -225,7 +221,7 @@ public class VirtualMachineBufferTests
   [InlineData(2, "30")]
   public void GetItem_TakesTheIndexFromTheTop(int index, string expected)
   {
-    var chunk = new Chunk();
+    var chunk = HandBuilt.NewChunk();
     List(chunk, 10, 20, 30);
     Constant(chunk, Value.Int(index));
     chunk.Add(OpCode.GetItem, At(1, 1));
@@ -237,7 +233,7 @@ public class VirtualMachineBufferTests
   [Fact]
   public void GetItem_PopsBothOperands()
   {
-    var chunk = new Chunk();
+    var chunk = HandBuilt.NewChunk();
     Constant(chunk, Value.String("below"));
     List(chunk, 10, 20);
     Constant(chunk, Value.Int(1));
@@ -251,7 +247,7 @@ public class VirtualMachineBufferTests
   [Fact]
   public void GetItem_OfANestedList_GivesTheInnerList()
   {
-    var chunk = new Chunk();
+    var chunk = HandBuilt.NewChunk();
     List(chunk, 1);
     List(chunk, 2, 3);
     chunk.Add(OpCode.MakeList, At(1, 1), 2);
@@ -265,7 +261,7 @@ public class VirtualMachineBufferTests
   [Fact]
   public void LengthOfAnInt_PointsAtTheLength()
   {
-    var chunk = new Chunk();
+    var chunk = HandBuilt.NewChunk();
     Constant(chunk, Value.Int(5));
     chunk.Add(OpCode.Length, At(2, 3));
 
@@ -279,7 +275,7 @@ public class VirtualMachineBufferTests
   [Fact]
   public void LengthOfAString_IsAnError()
   {
-    var chunk = new Chunk();
+    var chunk = HandBuilt.NewChunk();
     Constant(chunk, Value.String("abc"));
     chunk.Add(OpCode.Length, At(1, 1));
 
@@ -289,7 +285,7 @@ public class VirtualMachineBufferTests
   [Fact]
   public void GetItemWithAStringIndex_PointsAtTheGetItem()
   {
-    var chunk = new Chunk();
+    var chunk = HandBuilt.NewChunk();
     List(chunk, 1, 2);
     Constant(chunk, Value.String("0"));
     chunk.Add(OpCode.GetItem, At(4, 2));
@@ -304,7 +300,7 @@ public class VirtualMachineBufferTests
   [Fact]
   public void GetItemOfAnInt_IsAnError()
   {
-    var chunk = new Chunk();
+    var chunk = HandBuilt.NewChunk();
     Constant(chunk, Value.Int(5));
     Constant(chunk, Value.Int(0));
     chunk.Add(OpCode.GetItem, At(1, 1));
@@ -316,7 +312,7 @@ public class VirtualMachineBufferTests
   [Fact]
   public void ErrorAfterABufferIsFinished_KeepsTheEarlierOutput()
   {
-    var chunk = new Chunk();
+    var chunk = HandBuilt.NewChunk();
     chunk.Add(OpCode.NewBuffer, At(1, 1));
     AppendConstant(chunk, Value.Int(1), 0);
     chunk.Add(OpCode.FinishList, At(1, 1));
@@ -342,7 +338,7 @@ public class VirtualMachineBufferTests
   [Fact]
   public void MakeRange_TakesTheStartFromBelowTheEnd()
   {
-    var chunk = new Chunk();
+    var chunk = HandBuilt.NewChunk();
     Range(chunk, 1, 4);
     PrintStatement(chunk);
 
@@ -353,7 +349,7 @@ public class VirtualMachineBufferTests
   [Fact]
   public void InclusiveMakeRange_AddsOneToTheEnd()
   {
-    var chunk = new Chunk();
+    var chunk = HandBuilt.NewChunk();
     Range(chunk, 1, 3, inclusive: true);
     PrintStatement(chunk);
 
@@ -363,7 +359,7 @@ public class VirtualMachineBufferTests
   [Fact]
   public void InclusiveRangeToTheLargestInt_IsAnOverflowAtTheMakeRange()
   {
-    var chunk = new Chunk();
+    var chunk = HandBuilt.NewChunk();
     Constant(chunk, Value.Int(1));
     Constant(chunk, Value.Int(int.MaxValue));
     chunk.Add(OpCode.MakeRange, At(3, 5), 1);
@@ -378,7 +374,7 @@ public class VirtualMachineBufferTests
   [Fact]
   public void ExclusiveRangeToTheLargestInt_IsFine()
   {
-    var chunk = new Chunk();
+    var chunk = HandBuilt.NewChunk();
     Range(chunk, 0, int.MaxValue);
     PrintStatement(chunk);
 
@@ -390,7 +386,7 @@ public class VirtualMachineBufferTests
   [InlineData(false)]
   public void MakeRangeWithANonIntEnd_IsAnError(bool inclusive)
   {
-    var chunk = new Chunk();
+    var chunk = HandBuilt.NewChunk();
     Constant(chunk, Value.Int(1));
     Constant(chunk, Value.String("3"));
     chunk.Add(OpCode.MakeRange, At(1, 1), inclusive ? 1 : 0);
@@ -401,7 +397,7 @@ public class VirtualMachineBufferTests
   [Fact]
   public void MakeRangeWithANonIntStart_IsAnError()
   {
-    var chunk = new Chunk();
+    var chunk = HandBuilt.NewChunk();
     Constant(chunk, Value.Bool(true));
     Constant(chunk, Value.Int(3));
     chunk.Add(OpCode.MakeRange, At(1, 1));
@@ -417,7 +413,7 @@ public class VirtualMachineBufferTests
   [InlineData(0, int.MaxValue, "2147483647")]
   public void LengthOfARange_IsHowManyNumbersItHolds(int start, int end, string expected)
   {
-    var chunk = new Chunk();
+    var chunk = HandBuilt.NewChunk();
     Range(chunk, start, end);
     chunk.Add(OpCode.Length, At(1, 1));
     PrintStatement(chunk);
@@ -430,7 +426,7 @@ public class VirtualMachineBufferTests
   [Fact]
   public void LengthOfAHugeRange_IsAnOverflowAtTheLength()
   {
-    var chunk = new Chunk();
+    var chunk = HandBuilt.NewChunk();
     Range(chunk, -2_000_000_000, 2_000_000_000);
     chunk.Add(OpCode.Length, At(2, 7));
 
@@ -447,7 +443,7 @@ public class VirtualMachineBufferTests
   [InlineData(4, "14")]
   public void GetItemOfARange_CountsFromItsStart(int index, string expected)
   {
-    var chunk = new Chunk();
+    var chunk = HandBuilt.NewChunk();
     Range(chunk, 10, 15);
     Constant(chunk, Value.Int(index));
     chunk.Add(OpCode.GetItem, At(1, 1));
@@ -459,7 +455,7 @@ public class VirtualMachineBufferTests
   [Fact]
   public void GetItemOfANegativeRange_GivesNegativeNumbers()
   {
-    var chunk = new Chunk();
+    var chunk = HandBuilt.NewChunk();
     Range(chunk, -3, 0);
     Constant(chunk, Value.Int(1));
     chunk.Add(OpCode.GetItem, At(1, 1));
@@ -471,7 +467,7 @@ public class VirtualMachineBufferTests
   [Fact]
   public void GetItemOfARange_PopsBothOperands()
   {
-    var chunk = new Chunk();
+    var chunk = HandBuilt.NewChunk();
     Constant(chunk, Value.String("below"));
     Range(chunk, 0, 3);
     Constant(chunk, Value.Int(2));

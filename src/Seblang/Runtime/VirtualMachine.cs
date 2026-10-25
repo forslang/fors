@@ -3,27 +3,39 @@ using Seblang.Bytecode;
 
 namespace Seblang.Runtime;
 
-internal class VirtualMachine(Chunk chunk, TextWriter writer)
+internal class VirtualMachine
 {
   private const int StackSize = 65_536;
 
   private record struct CallFrame(Chunk Chunk, int Ip, int Base);
 
-  private Chunk _chunk = chunk;
+  private Chunk _chunk;
 
   private int _base;
 
-  private readonly TextWriter _writer = writer;
+  private readonly TextWriter _writer;
 
   private readonly Value[] _stack = new Value[StackSize];
 
-  private readonly Value[] _globals = new Value[chunk.GlobalCount];
+  private readonly Value[] _globals;
 
   private readonly Stack<CallFrame> _frames = new();
 
   private int _top;
 
   private int _ip;
+
+  public VirtualMachine(Chunk chunk, TextWriter writer)
+  {
+    _chunk = chunk;
+    _writer = writer;
+    _globals = new Value[chunk.GlobalCount];
+
+    for (var i = 0; i < Builtins.Functions.Count; i++)
+    {
+      _globals[i] = Value.NativeFunction(Builtins.Functions[i]);
+    }
+  }
 
   public Diagnostic? Run()
   {
@@ -143,10 +155,6 @@ internal class VirtualMachine(Chunk chunk, TextWriter writer)
           case OpCode.Pop:
             _ = Pop();
             break;
-          case OpCode.Print:
-            _writer.WriteLine(Pop());
-            Push(Value.None);
-            break;
           case OpCode.GetGlobal:
             Push(_globals[instruction.Operand]);
             break;
@@ -248,12 +256,22 @@ internal class VirtualMachine(Chunk chunk, TextWriter writer)
           {
             var argCount = instruction.Operand;
             var calleeSlot = _top - argCount - 1;
-            var fn = _stack[calleeSlot].AsFunction;
-            if (argCount != fn.Arity)
+            var callee = _stack[calleeSlot];
+            var isNativeFunc = callee.IsNativeFunction;
+            if (isNativeFunc)
             {
-              var argStr = fn.Arity == 1 ? "argument" : "arguments";
-              throw new RuntimeError($"'{fn.Name}' takes {fn.Arity} {argStr}, got {argCount}");
+              var nativeFn = callee.AsNativeFunction;
+              AssertArity(nativeFn.Name, nativeFn.Arity, argCount);
+
+              var args = _stack[(calleeSlot + 1).._top];
+              var result = nativeFn.Implementation(_writer, args);
+              _top = calleeSlot;
+              Push(result);
+              break;
             }
+
+            var fn = callee.AsFunction;
+            AssertArity(fn.Name, fn.Arity, argCount);
 
             _frames.Push(new CallFrame(_chunk, _ip + 1, _base));
             _chunk = fn.Chunk;
@@ -317,5 +335,16 @@ internal class VirtualMachine(Chunk chunk, TextWriter writer)
 
     _top--;
     return _stack[_top];
+  }
+
+  private static void AssertArity(string name, int arity, int argCount)
+  {
+    if (argCount == arity)
+    {
+      return;
+    }
+
+    var argStr = arity == 1 ? "argument" : "arguments";
+    throw new RuntimeError($"'{name}' takes {arity} {argStr}, got {argCount}");
   }
 }

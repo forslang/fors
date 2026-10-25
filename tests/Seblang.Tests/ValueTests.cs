@@ -510,4 +510,58 @@ public class ValueTests
     Assert.Equal("expected function, found int", Assert.Throws<RuntimeError>(() => Value.Int(1).AsFunction).Message);
     Assert.Equal("expected int, found function", Assert.Throws<RuntimeError>(() => Value.Function(NewFunction("f")).AsInt).Message);
   }
+
+  private static NativeFunctionObject NewNative(string name) => new(name, 1, (_, _) => Value.None);
+
+  [Fact]
+  public void NativeFunction_GivesBackTheSameObject()
+  {
+    var native = NewNative("f");
+    var value = Value.NativeFunction(native);
+
+    Assert.Equal(ValueKind.NativeFunction, value.Kind);
+    Assert.True(value.IsNativeFunction);
+    Assert.False(value.IsFunction);
+    Assert.Same(native, value.AsNativeFunction);
+  }
+
+  // To a seblang program a native is a function like any other, so its
+  // type name is the same; only its printed form tells them apart.
+  [Fact]
+  public void NativeFunction_IsNamedFunction()
+  {
+    Assert.Equal(ValueKind.Function.Name(), ValueKind.NativeFunction.Name());
+    Assert.Equal("expected int, found function", Assert.Throws<RuntimeError>(() => Value.NativeFunction(NewNative("f")).AsInt).Message);
+  }
+
+  [Fact]
+  public void NativeFunction_PrintsItsName()
+  {
+    Assert.Equal("<native fn print>", Value.NativeFunction(NewNative("print")).ToString());
+  }
+
+  [Fact]
+  public void NativeFunctions_AreComparedByIdentity()
+  {
+    var native = NewNative("f");
+
+    Assert.Equal(Value.NativeFunction(native), Value.NativeFunction(native));
+    Assert.Equal(Value.NativeFunction(native).GetHashCode(), Value.NativeFunction(native).GetHashCode());
+    Assert.NotEqual(Value.NativeFunction(native), Value.NativeFunction(NewNative("f")));
+  }
+
+  // A native and a function are different kinds, even with the same name.
+  [Fact]
+  public void NativeFunction_IsNotEqualToAFunction()
+  {
+    Assert.NotEqual(Value.Function(NewFunction("f")), Value.NativeFunction(NewNative("f")));
+  }
+
+  // Only the VM asks for a native, after checking the kind, so anything
+  // else is a bug in the VM rather than in the program.
+  [Fact]
+  public void AsNativeFunction_OnAnotherKind_IsAVmBug()
+  {
+    Assert.Throws<System.Diagnostics.UnreachableException>(() => Value.Function(NewFunction("f")).AsNativeFunction);
+  }
 }

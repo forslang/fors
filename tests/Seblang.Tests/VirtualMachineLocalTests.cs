@@ -22,16 +22,12 @@ public class VirtualMachineLocalTests
   private static void Constant(Chunk chunk, Value value) =>
     chunk.Add(OpCode.Constant, At(1, 1), chunk.AddConstant(value));
 
-  private static void PrintStatement(Chunk chunk)
-  {
-    chunk.Add(OpCode.Print, At(1, 1));
-    chunk.Add(OpCode.Pop, At(1, 1));
-  }
+  private static void PrintStatement(Chunk chunk) => HandBuilt.PrintTop(chunk);
 
   [Fact]
   public void GetLocal_PushesTheSlotsValue()
   {
-    var chunk = new Chunk();
+    var chunk = HandBuilt.NewChunk();
     Constant(chunk, Value.Int(7));
     chunk.Add(OpCode.GetLocal, At(1, 1), 0);
     PrintStatement(chunk);
@@ -43,7 +39,7 @@ public class VirtualMachineLocalTests
   [Fact]
   public void GetLocal_PushesACopyAndLeavesTheSlot()
   {
-    var chunk = new Chunk();
+    var chunk = HandBuilt.NewChunk();
     Constant(chunk, Value.Int(4));
     chunk.Add(OpCode.GetLocal, At(1, 1), 0);
     chunk.Add(OpCode.GetLocal, At(1, 1), 0);
@@ -60,7 +56,7 @@ public class VirtualMachineLocalTests
   [Fact]
   public void GetLocal_ReadsALocalAboveOtherValues()
   {
-    var chunk = new Chunk();
+    var chunk = HandBuilt.NewChunk();
     Constant(chunk, Value.Int(10));
     Constant(chunk, Value.Int(1));
     Constant(chunk, Value.Int(2));
@@ -76,7 +72,7 @@ public class VirtualMachineLocalTests
   [Fact]
   public void SetLocal_OverwritesTheSlot()
   {
-    var chunk = new Chunk();
+    var chunk = HandBuilt.NewChunk();
     Constant(chunk, Value.Int(0));
     Constant(chunk, Value.Int(5));
     chunk.Add(OpCode.SetLocal, At(1, 1), 0);
@@ -91,7 +87,7 @@ public class VirtualMachineLocalTests
   [Fact]
   public void SetLocal_PopsTheValue()
   {
-    var chunk = new Chunk();
+    var chunk = HandBuilt.NewChunk();
     Constant(chunk, Value.Int(0));
     Constant(chunk, Value.Int(5));
     chunk.Add(OpCode.SetLocal, At(1, 1), 0);
@@ -106,7 +102,7 @@ public class VirtualMachineLocalTests
   [Fact]
   public void CopyTakenBeforeASetLocal_KeepsTheOldValue()
   {
-    var chunk = new Chunk();
+    var chunk = HandBuilt.NewChunk();
     Constant(chunk, Value.Int(1));
     chunk.Add(OpCode.GetLocal, At(1, 1), 0);
     Constant(chunk, Value.Int(2));
@@ -123,7 +119,7 @@ public class VirtualMachineLocalTests
   [Fact]
   public void SetLocal_InALoop_CountsUp()
   {
-    var chunk = new Chunk();
+    var chunk = HandBuilt.NewChunk();
     Constant(chunk, Value.Int(0));
     var start = chunk.Count;
     chunk.Add(OpCode.GetLocal, At(1, 1), 0);
@@ -148,7 +144,7 @@ public class VirtualMachineLocalTests
   [Fact]
   public void WholeBlockWithLocals_ByHand()
   {
-    var chunk = new Chunk();
+    var chunk = HandBuilt.NewChunk();
     Constant(chunk, Value.Int(10));
     Constant(chunk, Value.Int(1));
     Constant(chunk, Value.Int(2));
@@ -167,7 +163,7 @@ public class VirtualMachineLocalTests
   [Fact]
   public void TypeErrorWithALocal_PointsAtTheOperation()
   {
-    var chunk = new Chunk();
+    var chunk = HandBuilt.NewChunk();
     Constant(chunk, Value.String("a"));
     chunk.Add(OpCode.GetLocal, At(1, 1), 0);
     Constant(chunk, Value.Int(1));

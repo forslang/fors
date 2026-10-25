@@ -22,19 +22,16 @@ public class VirtualMachineJumpTests
   private static void Constant(Chunk chunk, Value value) =>
     chunk.Add(OpCode.Constant, At(1, 1), chunk.AddConstant(value));
 
-  // Prints a value as a statement: the value, Print, and Pop for the none
-  // that Print leaves.
-  private static void PrintStatement(Chunk chunk, Value value)
-  {
-    Constant(chunk, value);
-    chunk.Add(OpCode.Print, At(1, 1));
-    chunk.Add(OpCode.Pop, At(1, 1));
-  }
+  // Prints a value as a statement: a call to print, then Pop for the none
+  // it returns.
+  private static void PrintStatement(Chunk chunk, Value value) => HandBuilt.PrintConstant(chunk, value);
+
+  private static readonly int N = HandBuilt.FirstGlobal;
 
   [Fact]
   public void Jump_SkipsTheInstructionsInBetween()
   {
-    var chunk = new Chunk();
+    var chunk = HandBuilt.NewChunk();
     PrintStatement(chunk, Value.String("before"));
     var jump = chunk.Add(OpCode.Jump, At(1, 1));
     PrintStatement(chunk, Value.String("skipped"));
@@ -49,7 +46,7 @@ public class VirtualMachineJumpTests
   [InlineData(false, "after\n")]
   public void JumpIfFalse_JumpsOnlyWhenTheConditionIsFalse(bool condition, string expected)
   {
-    var chunk = new Chunk();
+    var chunk = HandBuilt.NewChunk();
     Constant(chunk, Value.Bool(condition));
     var jump = chunk.Add(OpCode.JumpIfFalse, At(1, 1));
     PrintStatement(chunk, Value.String("then"));
@@ -63,21 +60,20 @@ public class VirtualMachineJumpTests
   [Fact]
   public void BackwardJump_RunsALoop()
   {
-    var chunk = new Chunk { GlobalCount = 1 };
+    var chunk = HandBuilt.NewChunk(1);
     Constant(chunk, Value.Int(3));
-    chunk.Add(OpCode.SetGlobal, At(1, 1), 0);
+    chunk.Add(OpCode.SetGlobal, At(1, 1), N);
     var start = chunk.Count;
-    chunk.Add(OpCode.GetGlobal, At(1, 1), 0);
+    chunk.Add(OpCode.GetGlobal, At(1, 1), N);
     Constant(chunk, Value.Int(0));
     chunk.Add(OpCode.Greater, At(1, 1));
     var exit = chunk.Add(OpCode.JumpIfFalse, At(1, 1));
-    chunk.Add(OpCode.GetGlobal, At(1, 1), 0);
-    chunk.Add(OpCode.Print, At(1, 1));
-    chunk.Add(OpCode.Pop, At(1, 1));
-    chunk.Add(OpCode.GetGlobal, At(1, 1), 0);
+    chunk.Add(OpCode.GetGlobal, At(1, 1), N);
+    HandBuilt.PrintTop(chunk);
+    chunk.Add(OpCode.GetGlobal, At(1, 1), N);
     Constant(chunk, Value.Int(1));
     chunk.Add(OpCode.Subtract, At(1, 1));
-    chunk.Add(OpCode.SetGlobal, At(1, 1), 0);
+    chunk.Add(OpCode.SetGlobal, At(1, 1), N);
     chunk.Add(OpCode.Jump, At(1, 1), start);
     chunk.Patch(exit, chunk.Count);
 
@@ -90,23 +86,22 @@ public class VirtualMachineJumpTests
   [Fact]
   public void LoopOfManyRounds_DoesNotGrowTheStack()
   {
-    var chunk = new Chunk { GlobalCount = 1 };
+    var chunk = HandBuilt.NewChunk(1);
     Constant(chunk, Value.Int(1000));
-    chunk.Add(OpCode.SetGlobal, At(1, 1), 0);
+    chunk.Add(OpCode.SetGlobal, At(1, 1), N);
     var start = chunk.Count;
-    chunk.Add(OpCode.GetGlobal, At(1, 1), 0);
+    chunk.Add(OpCode.GetGlobal, At(1, 1), N);
     Constant(chunk, Value.Int(0));
     chunk.Add(OpCode.Greater, At(1, 1));
     var exit = chunk.Add(OpCode.JumpIfFalse, At(1, 1));
-    chunk.Add(OpCode.GetGlobal, At(1, 1), 0);
+    chunk.Add(OpCode.GetGlobal, At(1, 1), N);
     Constant(chunk, Value.Int(1));
     chunk.Add(OpCode.Subtract, At(1, 1));
-    chunk.Add(OpCode.SetGlobal, At(1, 1), 0);
+    chunk.Add(OpCode.SetGlobal, At(1, 1), N);
     chunk.Add(OpCode.Jump, At(1, 1), start);
     chunk.Patch(exit, chunk.Count);
-    chunk.Add(OpCode.GetGlobal, At(1, 1), 0);
-    chunk.Add(OpCode.Print, At(1, 1));
-    chunk.Add(OpCode.Pop, At(1, 1));
+    chunk.Add(OpCode.GetGlobal, At(1, 1), N);
+    HandBuilt.PrintTop(chunk);
 
     Assert.Equal(("0\n", null), Run(chunk));
   }
@@ -115,7 +110,7 @@ public class VirtualMachineJumpTests
   [Fact]
   public void JumpToTheEnd_EndsTheProgram()
   {
-    var chunk = new Chunk();
+    var chunk = HandBuilt.NewChunk();
     var jump = chunk.Add(OpCode.Jump, At(1, 1));
     PrintStatement(chunk, Value.String("skipped"));
     chunk.Patch(jump, chunk.Count);
@@ -126,7 +121,7 @@ public class VirtualMachineJumpTests
   [Fact]
   public void JumpedOverError_DoesNotHappen()
   {
-    var chunk = new Chunk();
+    var chunk = HandBuilt.NewChunk();
     var jump = chunk.Add(OpCode.Jump, At(1, 1));
     Constant(chunk, Value.Int(1));
     Constant(chunk, Value.String("a"));
@@ -145,7 +140,7 @@ public class VirtualMachineJumpTests
   [InlineData(0)]
   public void JumpIfFalse_OnAnInt_IsARuntimeErrorAtTheJump(int number)
   {
-    var chunk = new Chunk();
+    var chunk = HandBuilt.NewChunk();
     Constant(chunk, Value.Int(number));
     chunk.Add(OpCode.JumpIfFalse, At(2, 5), 3);
     PrintStatement(chunk, Value.String("never"));
@@ -161,7 +156,7 @@ public class VirtualMachineJumpTests
   [Fact]
   public void JumpIfFalse_OnNone_IsARuntimeError()
   {
-    var chunk = new Chunk();
+    var chunk = HandBuilt.NewChunk();
     Constant(chunk, Value.None);
     chunk.Add(OpCode.JumpIfFalse, At(1, 1), 2);
 
@@ -173,7 +168,7 @@ public class VirtualMachineJumpTests
   [Fact]
   public void ErrorAfterAJump_PointsAtTheFailingInstruction()
   {
-    var chunk = new Chunk();
+    var chunk = HandBuilt.NewChunk();
     var jump = chunk.Add(OpCode.Jump, At(1, 1));
     chunk.Add(OpCode.Pop, At(2, 1));
     chunk.Patch(jump, chunk.Count);
@@ -193,10 +188,9 @@ public class VirtualMachineJumpTests
   [Theory]
   [InlineData(nameof(OpCode.Pop))]
   [InlineData(nameof(OpCode.JumpIfFalse))]
-  [InlineData(nameof(OpCode.Print))]
   public void PopOnAnEmptyStack_IsAStackUnderflow(string op)
   {
-    var chunk = new Chunk();
+    var chunk = HandBuilt.NewChunk();
     chunk.Add(Enum.Parse<OpCode>(op), At(1, 1));
 
     var exception = Assert.Throws<UnreachableException>(() => Run(chunk));
@@ -209,7 +203,7 @@ public class VirtualMachineJumpTests
   [Fact]
   public void ExtraPopAfterAJump_IsAStackUnderflow()
   {
-    var chunk = new Chunk();
+    var chunk = HandBuilt.NewChunk();
     Constant(chunk, Value.Bool(true));
     chunk.Add(OpCode.JumpIfFalse, At(1, 1), 2);
     chunk.Add(OpCode.Pop, At(1, 1));

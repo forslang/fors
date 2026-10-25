@@ -12,10 +12,11 @@ public class PipelineTests
     Assert.Empty(result.Diagnostics);
     Assert.Equal(
       [
+        "GetGlobal       slot 0",
         "Constant        0    (1)",
         "Constant        1    (2)",
         "Add",
-        "Print",
+        "Call            args 1",
         "Pop"
       ],
       result.Disassembly.Split('\n').SkipLast(1).Select(line => line[14..].TrimEnd()));
@@ -33,10 +34,14 @@ public class PipelineTests
   [Fact]
   public void Compile_ShowsGlobalSlots()
   {
+    // The built-ins take the first slots (print is slot 0), so x gets the
+    // first slot after them.
+    var x = Seblang.Runtime.Builtins.Functions.Count;
     var lines = Pipeline.Compile("5 -> x\nx >> print").Disassembly.Split('\n');
 
-    Assert.EndsWith("SetGlobal       slot 0", lines[1].TrimEnd());
+    Assert.EndsWith($"SetGlobal       slot {x}", lines[1].TrimEnd());
     Assert.EndsWith("GetGlobal       slot 0", lines[2].TrimEnd());
+    Assert.EndsWith($"GetGlobal       slot {x}", lines[3].TrimEnd());
   }
 
   [Fact]

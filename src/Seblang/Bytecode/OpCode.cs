@@ -18,7 +18,6 @@ internal enum OpCode
   Negate,
   Not,
   Pop,
-  Print,
   SetGlobal,
   GetGlobal,
   SetLocal,

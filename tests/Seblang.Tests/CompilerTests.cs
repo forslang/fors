@@ -10,8 +10,13 @@ namespace Seblang.Tests;
 // inclusive and Call with its argument count, so the tests read like the
 // stack machine runs:
 // "Constant 1", "Constant 2", "Add", "SetGlobal 0", "JumpIfFalse 4".
+// The built-ins take the first global slots, so a built-in is shown by its
+// name ("GetGlobal print") and the program's own globals are numbered from
+// the first slot after them; adding a built-in then changes no test.
 public class CompilerTests
 {
+  private static readonly int BuiltinCount = Builtins.Functions.Count;
+
   private static (Chunk Chunk, Diagnostic[] Diagnostics) CompileWithDiagnostics(string source)
   {
     var parsed = Pipeline.Parse(source);
@@ -29,6 +34,9 @@ public class CompilerTests
     return chunk;
   }
 
+  // The program's own global slots, without those of the built-ins.
+  private static int ProgramGlobals(Chunk chunk) => chunk.GlobalCount - BuiltinCount;
+
   private static string[] Code(string source)
   {
     var chunk = Compile(source);
@@ -44,6 +52,9 @@ public class CompilerTests
         return value.IsString ? $"Constant \"{value}\"" : $"Constant {value}";
       case OpCode.GetGlobal:
       case OpCode.SetGlobal:
+        return instruction.Operand < BuiltinCount
+          ? $"{instruction.Op} {Builtins.Functions[instruction.Operand].Name}"
+          : $"{instruction.Op} {instruction.Operand - BuiltinCount}";
       case OpCode.GetLocal:
       case OpCode.SetLocal:
       case OpCode.Jump:
@@ -160,13 +171,15 @@ public class CompilerTests
     Assert.Equal(["Constant 1", "Constant 2", "Add", "Negate", "Pop"], Code("-(1 + 2)"));
   }
 
+  // print is an ordinary call to a built-in: the function from its global,
+  // the argument, then Call.
   [Theory]
   [InlineData("print(1 + 2 * 3)")]
   [InlineData("1 + 2 * 3 >> print")]
-  public void Print_CompilesItsArgumentThenPrint(string source)
+  public void Print_IsACallToTheBuiltin(string source)
   {
     Assert.Equal(
-      ["Constant 1", "Constant 2", "Constant 3", "Multiply", "Add", "Print", "Pop"],
+      ["GetGlobal print", "Constant 1", "Constant 2", "Constant 3", "Multiply", "Add", "Call 1", "Pop"],
       Code(source));
   }
 
@@ -174,7 +187,7 @@ public class CompilerTests
   public void PrintOfConcat_PrintsTheJoinedString()
   {
     Assert.Equal(
-      ["Constant \"a\"", "Constant \"b\"", "Concat", "Print", "Pop"],
+      ["GetGlobal print", "Constant \"a\"", "Constant \"b\"", "Concat", "Call 1", "Pop"],
       Code("\"a\" ++ \"b\" >> print"));
   }
 
@@ -182,8 +195,18 @@ public class CompilerTests
   public void EachStatement_EndsWithPop()
   {
     Assert.Equal(
-      ["Constant 1", "Print", "Pop", "Constant 2", "Pop"],
+      ["GetGlobal print", "Constant 1", "Call 1", "Pop", "Constant 2", "Pop"],
       Code("1 >> print\n2"));
+  }
+
+  // No Print opcode is left: a call with any number of arguments compiles
+  // the same way, and the VM checks the count.
+  [Theory]
+  [InlineData("print()", 0)]
+  [InlineData("print(1, 2)", 2)]
+  public void PrintWithTheWrongNumberOfArguments_StillCompilesAsACall(string source, int count)
+  {
+    Assert.Equal($"Call {count}", Code(source)[^2]);
   }
 
   [Fact]
@@ -205,7 +228,7 @@ public class CompilerTests
     string[] covered = [.. chunk.Spans.Select(s => source[s.Start.Index..s.End.Index])];
 
     Assert.Equal(
-      ["1", "2", "3", "2 * 3", "1 + 2 * 3", "1 + 2 * 3 >> print", "1 + 2 * 3 >> print"],
+      ["print", "1", "2", "3", "2 * 3", "1 + 2 * 3", "1 + 2 * 3 >> print", "1 + 2 * 3 >> print"],
       covered);
   }
 
@@ -286,7 +309,7 @@ public class CompilerTests
   [InlineData("0 -> mut x\n1 => x\n2 => x", 1)]
   public void GlobalCount_IsTheNumberOfSlotsHandedOut(string source, int count)
   {
-    Assert.Equal(count, Compile(source).GlobalCount);
+    Assert.Equal(count, ProgramGlobals(Compile(source)));
   }
 
   [Theory]
@@ -316,7 +339,7 @@ public class CompilerTests
   [InlineData("{ 1\n2 }", new[] { "Constant 1", "Pop", "Constant 2", "Pop" })]
   [InlineData("{ 1\n2\n3 }", new[] { "Constant 1", "Pop", "Constant 2", "Pop", "Constant 3", "Pop" })]
   [InlineData("{ { 5 } }", new[] { "Constant 5", "Pop" })]
-  [InlineData("{ 1 } >> print", new[] { "Constant 1", "Print", "Pop" })]
+  [InlineData("{ 1 } >> print", new[] { "GetGlobal print", "Constant 1", "Call 1", "Pop" })]
   [InlineData("{ 1 } + { 2 }", new[] { "Constant 1", "Constant 2", "Add", "Pop" })]
   public void Block_LeavesItsLastExpressionsValue(string source, string[] expected)
   {
@@ -429,7 +452,7 @@ public class CompilerTests
   [Fact]
   public void BindInsideABlock_CreatesNoGlobal()
   {
-    Assert.Equal(0, Compile("{ 1 -> y }").GlobalCount);
+    Assert.Equal(0, ProgramGlobals(Compile("{ 1 -> y }")));
   }
 
   [Fact]
@@ -481,7 +504,7 @@ public class CompilerTests
   [InlineData("{}\n{}\n2 -> y")]
   public void BindAfterABlock_IsAGlobalAgain(string source)
   {
-    Assert.Equal(1, Compile(source).GlobalCount);
+    Assert.Equal(1, ProgramGlobals(Compile(source)));
   }
 
   // Assigning an existing global needs no new slot, so it is allowed in a
@@ -614,7 +637,7 @@ public class CompilerTests
   [Fact]
   public void BindAfterAnIf_IsAGlobalAgain()
   {
-    Assert.Equal(1, Compile("if true { 1 } else { 2 }\n3 -> y").GlobalCount);
+    Assert.Equal(1, ProgramGlobals(Compile("if true { 1 } else { 2 }\n3 -> y")));
   }
 
   // Every jump the compiler patches points inside the chunk or at its end.
@@ -729,7 +752,7 @@ public class CompilerTests
   [Fact]
   public void BindAfterAWhile_IsAGlobalAgain()
   {
-    Assert.Equal(1, Compile("while false {}\n3 -> y").GlobalCount);
+    Assert.Equal(1, ProgramGlobals(Compile("while false {}\n3 -> y")));
   }
 
   // a && b compiles as if a { b } else { false }: the right operand only
@@ -1331,7 +1354,7 @@ public class CompilerTests
   [Fact]
   public void GlobalCount_CountsTheFunctions()
   {
-    Assert.Equal(3, Compile("fn a() {}\nfn b() {}\n1 -> x").GlobalCount);
+    Assert.Equal(3, ProgramGlobals(Compile("fn a() {}\nfn b() {}\n1 -> x")));
   }
 
   [Fact]
@@ -1752,5 +1775,77 @@ public class CompilerTests
   public void FunctionsCallingFunctionsWithoutGlobals_AreFine()
   {
     Assert.Empty(Messages("fn one(): int { 1 }\nfn two(): int { one() + one() }\ntwo() >> print\n5 -> x"));
+  }
+
+  // The built-ins take the first global slots, in the order of the list,
+  // and emit nothing: the VM fills their slots itself.
+  [Fact]
+  public void Builtins_TakeTheFirstSlotsAndEmitNothing()
+  {
+    var chunk = Compile("");
+
+    Assert.Equal(BuiltinCount, chunk.GlobalCount);
+    Assert.Empty(chunk.Instructions);
+  }
+
+  [Theory]
+  [InlineData("print", "GetGlobal print")]
+  [InlineData("length", "GetGlobal length")]
+  public void Builtin_IsReadFromItsGlobal(string name, string expected)
+  {
+    Assert.Equal([expected, "Pop"], Code(name));
+  }
+
+  [Fact]
+  public void BuiltinInAFunctionBody_IsReadFromItsGlobal()
+  {
+    Assert.Equal(
+      ["GetGlobal print", "GetLocal 1", "Call 1", "Return"],
+      FunctionCode("fn f(s: string): none { s >> print }", "f")[..3].Append("Return").ToArray());
+  }
+
+  // A program's own function with a built-in's name gets a slot of its own
+  // after the built-ins, and every use of the name goes there, also above it.
+  [Fact]
+  public void FunctionWithABuiltinsName_GetsItsOwnSlot()
+  {
+    Assert.Equal(
+      ["Constant <fn print>", "SetGlobal 0", "GetGlobal 0", "Constant 1", "Call 1", "Pop"],
+      Code("1 >> print\nfn print(x: int) {}"));
+  }
+
+  [Fact]
+  public void TwoFunctionsWithABuiltinsName_AreReportedAtTheSecond()
+  {
+    var error = CompileError("fn print(x: int) {}\nfn print(x: int) {}");
+
+    Assert.Equal("'print' is already defined", error.Message);
+    Assert.Equal(2, error.Span.Start.Line);
+  }
+
+  // A variable may take a built-in's name; from then on the name means the
+  // variable, while uses above the bind still read the built-in.
+  [Fact]
+  public void VariableWithABuiltinsName_ShadowsItFromItsBind()
+  {
+    Assert.Equal(
+      ["GetGlobal print", "Constant 1", "Call 1", "Pop", "Constant 2", "SetGlobal 0", "GetGlobal 0", "Pop"],
+      Code("1 >> print\n2 -> print\nprint"));
+  }
+
+  // The built-in has no binding of its own, so a function using it is never
+  // reported as using something bound too late.
+  [Fact]
+  public void FunctionUsingABuiltin_PassesTheUseBeforeBindCheck()
+  {
+    Assert.Empty(Messages("fn f() { \"x\" >> print }\nf()\n1 -> y"));
+  }
+
+  [Fact]
+  public void FunctionUsingAVariableThatShadowsABuiltin_IsChecked()
+  {
+    Assert.Equal(
+      ["'f' uses 'length', which is bound on line 3"],
+      Messages("fn f(): int { length }\nf() >> print\n5 -> length"));
   }
 }

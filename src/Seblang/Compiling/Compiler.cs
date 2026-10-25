@@ -7,7 +7,7 @@ namespace Seblang.Compiling;
 
 internal class Compiler
 {
-  private sealed record Global(int Slot, bool Mutable, bool IsFunction);
+  private sealed record Global(int Slot, bool Mutable, bool IsFunction, bool IsBuiltin);
 
   private sealed record Local(string Name, int Slot, bool Mutable, int Depth);
 
@@ -65,11 +65,18 @@ internal class Compiler
       throw new UnreachableException("Compile is only for the top-level compiler");
     }
 
+    foreach (var nativeFunc in Builtins.Functions)
+    {
+      var slot = _globalCount;
+      _globalCount++;
+      _globals[nativeFunc.Name] = new Global(slot, false, true, true);
+    }
+
     var globalFuncs = new List<FunctionObject>();
     var globalFuncDeclarations = new List<FunctionDeclaration>();
     foreach (var func in _program.Functions)
     {
-      if (_globals.TryGetValue(func.Name, out _))
+      if (_globals.TryGetValue(func.Name, out var f) && !f.IsBuiltin)
       {
         _diagnostics.Report($"'{func.Name}' is already defined", func.Span);
       }
@@ -79,7 +86,7 @@ internal class Compiler
         var fnObj = new FunctionObject(func.Name, func.Parameters.Count, chunk);
         var slot = _globalCount;
         _globalCount++;
-        _globals[func.Name] = new Global(slot, false, true);
+        _globals[func.Name] = new Global(slot, false, true, false);
         EmitConstant(Value.Function(fnObj), func.Span);
         Emit(OpCode.SetGlobal, func.Span, slot);
         globalFuncs.Add(fnObj);
@@ -116,8 +123,7 @@ internal class Compiler
       Reach(use.Slot, visited, reached);
       foreach (var globalSlot in reached)
       {
-        var binding = _bindings[globalSlot];
-        if (binding.Statement >= use.Statement)
+        if (_bindings.TryGetValue(globalSlot, out var binding) && binding.Statement >= use.Statement)
         {
           _diagnostics.Report($"'{use.Name}' uses '{binding.Name}', which is bound on line {binding.Line}", use.Span);
         }
@@ -134,7 +140,12 @@ internal class Compiler
         return;
       }
 
-      foreach (var slot in bodyUses[functionsSlot])
+      if (!bodyUses.TryGetValue(functionsSlot, out var uses))
+      {
+        return;
+      }
+
+      foreach (var slot in uses)
       {
         if (!bodyUses.ContainsKey(slot))
         {
@@ -164,7 +175,7 @@ internal class Compiler
         }
         else
         {
-          if (_globals.TryGetValue(s.Name, out var existing) && existing.IsFunction)
+          if (_globals.TryGetValue(s.Name, out var existing) && existing is { IsFunction: true, IsBuiltin: false })
           {
             _diagnostics.Report($"'{s.Name}' is already defined", s.Span);
             Emit(OpCode.Pop, s.Span);
@@ -174,7 +185,7 @@ internal class Compiler
             var slot = _globalCount;
             _bindings[slot] = new Binding(s.Name, _statementIndex, s.Span.Start.Line);
             _globalCount++;
-            _globals[s.Name] = new Global(slot, s.Mutable, false);
+            _globals[s.Name] = new Global(slot, s.Mutable, false, false);
             Emit(OpCode.SetGlobal, s.Span, slot);
           }
         }
@@ -336,10 +347,6 @@ internal class Compiler
         Emit(OpCode.MakeRange, e.Span, e.Inclusive ? 1 : 0);
         break;
       }
-      case CallExpression { Callee: NameExpression { Name: "print" }, Arguments.Count: 1 } e:
-        CompileExpression(e.Arguments[0]);
-        Emit(OpCode.Print, e.Span);
-        break;
       case CallExpression e:
         CompileExpression(e.Callee);
         foreach (var arg in e.Arguments)
@@ -650,7 +657,6 @@ internal class Compiler
     OpCode.Jump => 0,
     OpCode.JumpIfFalse => -1,
     OpCode.Pop => -1,
-    OpCode.Print => 0,
     OpCode.GetGlobal or OpCode.GetLocal => +1,
     OpCode.SetGlobal or OpCode.SetLocal => -1,
     OpCode.PopUnder => -operand,
