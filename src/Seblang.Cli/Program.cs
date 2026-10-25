@@ -1,6 +1,8 @@
 ﻿using Seblang;
 using Seblang.Cli;
 
+Console.OutputEncoding = System.Text.Encoding.UTF8;
+
 if (!Options.TryParse(args, out var options, out var error))
 {
   return UsageError(error);
