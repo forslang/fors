@@ -6,3 +6,6 @@ indent_size = 2
 insert_final_newline = true
 dotnet_style_allow_multiple_blank_lines_experimental = false
 dotnet_diagnostic.IDE2000.severity = warning
+# Rider's own formatter: reformatting removes extra blank lines, as IDE2000 asks for
+resharper_keep_blank_lines_in_code = 1
+resharper_keep_blank_lines_in_declarations = 1
