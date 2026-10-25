@@ -1,0 +1,33 @@
+{
+  "name": "fors",
+  "displayName": "Fors",
+  "description": "Syntax highlighting for the Fors programming language",
+  "version": "0.0.1",
+  "engines": {
+    "vscode": "^1.90.0"
+  },
+  "categories": [
+    "Programming Languages"
+  ],
+  "contributes": {
+    "languages": [
+      {
+        "id": "fors",
+        "aliases": [
+          "Fors"
+        ],
+        "extensions": [
+          ".fors"
+        ],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "fors",
+        "scopeName": "source.fors",
+        "path": "./syntaxes/fors.tmLanguage.json"
+      }
+    ]
+  }
+}
