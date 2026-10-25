@@ -1,0 +1,9 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Fors.Cli/Fors.Cli.csproj" />
+    <Project Path="src/Fors/Fors.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Fors.Tests/Fors.Tests.csproj" />
+  </Folder>
+</Solution>

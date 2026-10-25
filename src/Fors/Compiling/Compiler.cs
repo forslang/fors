@@ -1,0 +1,680 @@
+﻿using System.Diagnostics;
+using Fors.Bytecode;
+using Fors.Runtime;
+using Fors.Syntax;
+
+namespace Fors.Compiling;
+
+internal class Compiler
+{
+  private sealed record Global(int Slot, bool Mutable, bool IsFunction, bool IsBuiltin);
+
+  private sealed record Local(string Name, int Slot, bool Mutable, int Depth);
+
+  private sealed record Loop(int Height, List<int> Breaks, List<int> Continues, int? BufferSlot);
+
+  private sealed record Binding(string Name, int Statement, int Line);
+
+  private sealed record FunctionUse(string Name, int Slot, int Statement, Span Span);
+
+  private readonly ProgramNode? _program;
+
+  private readonly DiagnosticBag _diagnostics;
+
+  private readonly Chunk _chunk;
+
+  private readonly Dictionary<string, Global> _globals;
+
+  private readonly List<Local> _locals = [];
+
+  private readonly Stack<Loop> _loops = [];
+
+  private readonly Dictionary<int, Binding> _bindings = [];
+
+  private readonly List<FunctionUse> _functionUses = [];
+
+  private readonly HashSet<int> _usedGlobals = [];
+
+  private int _globalCount;
+
+  private int _blockDepth;
+
+  private int _stackHeight;
+
+  private int _statementIndex;
+
+  private Compiler(Dictionary<string, Global> globals, DiagnosticBag diagnostics, Chunk chunk)
+  {
+    _diagnostics = diagnostics;
+    _chunk = chunk;
+    _globals = globals;
+  }
+
+  public Compiler(ProgramNode program, DiagnosticBag diagnostics)
+  {
+    _program = program;
+    _diagnostics = diagnostics;
+    _chunk = new Chunk();
+    _globals = new Dictionary<string, Global>();
+  }
+
+  public Chunk Compile()
+  {
+    if (_program is null)
+    {
+      throw new UnreachableException("Compile is only for the top-level compiler");
+    }
+
+    foreach (var nativeFunc in Builtins.Functions)
+    {
+      var slot = _globalCount;
+      _globalCount++;
+      _globals[nativeFunc.Name] = new Global(slot, false, true, true);
+    }
+
+    var globalFuncs = new List<FunctionObject>();
+    var globalFuncDeclarations = new List<FunctionDeclaration>();
+    foreach (var func in _program.Functions)
+    {
+      if (_globals.TryGetValue(func.Name, out var f) && !f.IsBuiltin)
+      {
+        _diagnostics.Report($"'{func.Name}' is already defined", func.Span);
+      }
+      else
+      {
+        var chunk = new Chunk();
+        var fnObj = new FunctionObject(func.Name, func.Parameters.Count, chunk);
+        var slot = _globalCount;
+        _globalCount++;
+        _globals[func.Name] = new Global(slot, false, true, false);
+        EmitConstant(Value.Function(fnObj), func.Span);
+        Emit(OpCode.SetGlobal, func.Span, slot);
+        globalFuncs.Add(fnObj);
+        globalFuncDeclarations.Add(func);
+      }
+    }
+
+    for (var i = 0; i < _program.Statements.Count; i++)
+    {
+      _statementIndex = i;
+      var statement = _program.Statements[i];
+      CompileStatement(statement);
+      if (_stackHeight != 0)
+      {
+        throw new UnreachableException(
+          $"stack height is {_stackHeight} after the statement on line {statement.Span.Start.Line}");
+      }
+    }
+
+    var bodyUses = new Dictionary<int, HashSet<int>>();
+    for (var i = 0; i < globalFuncs.Count; i++)
+    {
+      var func = globalFuncs[i];
+      var funcDecl = globalFuncDeclarations[i];
+      var compiler = new Compiler(_globals, _diagnostics, func.Chunk);
+      compiler.CompileFunction(funcDecl);
+      bodyUses[_globals[funcDecl.Name].Slot] = compiler._usedGlobals;
+    }
+
+    foreach (var use in _functionUses)
+    {
+      var visited = new HashSet<int>();
+      var reached = new HashSet<int>();
+      Reach(use.Slot, visited, reached);
+      foreach (var globalSlot in reached)
+      {
+        if (_bindings.TryGetValue(globalSlot, out var binding) && binding.Statement >= use.Statement)
+        {
+          _diagnostics.Report($"'{use.Name}' uses '{binding.Name}', which is bound on line {binding.Line}", use.Span);
+        }
+      }
+    }
+
+    _chunk.GlobalCount = _globalCount;
+    return _chunk;
+
+    void Reach(int functionsSlot, HashSet<int> visited, HashSet<int> reached)
+    {
+      if (!visited.Add(functionsSlot))
+      {
+        return;
+      }
+
+      if (!bodyUses.TryGetValue(functionsSlot, out var uses))
+      {
+        return;
+      }
+
+      foreach (var slot in uses)
+      {
+        if (!bodyUses.ContainsKey(slot))
+        {
+          reached.Add(slot);
+          continue;
+        }
+
+        Reach(slot, visited, reached);
+      }
+    }
+  }
+
+  private void CompileStatement(Statement statement)
+  {
+    switch (statement)
+    {
+      case ExpressionStatement s:
+        CompileExpression(s.Expression);
+        Emit(OpCode.Pop, s.Span);
+        break;
+      case BindStatement s:
+      {
+        CompileExpression(s.Value);
+        if (_blockDepth > 0)
+        {
+          _locals.Add(new Local(s.Name, _stackHeight - 1, s.Mutable, _blockDepth));
+        }
+        else
+        {
+          if (_globals.TryGetValue(s.Name, out var existing) && existing is { IsFunction: true, IsBuiltin: false })
+          {
+            _diagnostics.Report($"'{s.Name}' is already defined", s.Span);
+            Emit(OpCode.Pop, s.Span);
+          }
+          else
+          {
+            var slot = _globalCount;
+            _bindings[slot] = new Binding(s.Name, _statementIndex, s.Span.Start.Line);
+            _globalCount++;
+            _globals[s.Name] = new Global(slot, s.Mutable, false, false);
+            Emit(OpCode.SetGlobal, s.Span, slot);
+          }
+        }
+
+        break;
+      }
+      case AssignStatement s:
+      {
+        CompileExpression(s.Value);
+        if (_locals.LastOrDefault(l => l.Name == s.Name) is { } local)
+        {
+          if (!local.Mutable)
+          {
+            _diagnostics.Report($"'{s.Name}' is not mutable", s.Span);
+            Emit(OpCode.Pop, s.Span);
+          }
+          else
+          {
+            Emit(OpCode.SetLocal, s.Span, local.Slot);
+          }
+
+          break;
+        }
+
+        if (!_globals.TryGetValue(s.Name, out var global))
+        {
+          _diagnostics.Report($"'{s.Name}' is not defined", s.Span);
+          Emit(OpCode.Pop, s.Span);
+        }
+        else if (!global.Mutable)
+        {
+          _diagnostics.Report($"'{s.Name}' is not mutable", s.Span);
+          Emit(OpCode.Pop, s.Span);
+        }
+        else
+        {
+          if (_program is null)
+          {
+            _usedGlobals.Add(global.Slot);
+          }
+
+          Emit(OpCode.SetGlobal, s.Span, global.Slot);
+        }
+
+        break;
+      }
+      case WhileStatement s:
+        CompileWhile(s);
+        break;
+      case BreakStatement s:
+      {
+        if (!_loops.TryPeek(out var loop))
+        {
+          if (s.Value is not null)
+          {
+            CompileExpression(s.Value);
+            Emit(OpCode.Pop, s.Span);
+          }
+
+          _diagnostics.Report("'break' must be inside a loop", s.Span);
+        }
+        else if (s.Value is not null)
+        {
+          if (loop.BufferSlot is { } b)
+          {
+            CompileExpression(s.Value);
+            Emit(OpCode.Append, s.Span, b);
+            JumpOutOf(loop, loop.Breaks, s.Span);
+          }
+          else
+          {
+            CompileExpression(s.Value);
+            _diagnostics.Report("a while has no value to break with", s.Span);
+            Emit(OpCode.Pop, s.Span);
+          }
+        }
+        else
+        {
+          JumpOutOf(loop, loop.Breaks, s.Span);
+        }
+
+        break;
+      }
+      case ContinueStatement s:
+      {
+        if (!_loops.TryPeek(out var loop))
+        {
+          _diagnostics.Report("'continue' must be inside a loop", s.Span);
+        }
+        else
+        {
+          JumpOutOf(loop, loop.Continues, s.Span);
+        }
+
+        break;
+      }
+      default:
+        _diagnostics.Report($"'{statement.GetType().Name[..^"Statement".Length]}' isn't supported yet",
+          statement.Span);
+        break;
+    }
+  }
+
+  private void CompileExpression(Expression expression)
+  {
+    switch (expression)
+    {
+      case IntLiteralExpression e:
+        EmitConstant(Value.Int(e.Value), e.Span);
+        break;
+      case StringLiteralExpression e:
+        EmitConstant(Value.String(e.Value), e.Span);
+        break;
+      case BoolLiteralExpression e:
+        EmitConstant(Value.Bool(e.Value), e.Span);
+        break;
+      case NoneLiteralExpression e:
+        EmitConstant(Value.None, e.Span);
+        break;
+      case ParenthesizedExpression e:
+        // ReSharper disable once TailRecursiveCall
+        CompileExpression(e.Inner);
+        break;
+      case UnaryExpression e:
+        CompileExpression(e.Operand);
+        Emit(ToOpCode(e.Operator), e.Span);
+        break;
+      case BinaryExpression e:
+        if (e.Operator is BinaryOperator.And or BinaryOperator.Or)
+        {
+          CompileAndOr(e);
+        }
+        else
+        {
+          CompileExpression(e.Left);
+          CompileExpression(e.Right);
+          Emit(ToOpCode(e.Operator), e.Span);
+        }
+
+        break;
+      case BlockExpression e:
+        CompileBlock(e);
+        break;
+      case IfExpression e:
+        CompileIf(e);
+        break;
+      case ListLiteralExpression e:
+        foreach (var item in e.Elements)
+        {
+          CompileExpression(item);
+        }
+
+        Emit(OpCode.MakeList, e.Span, e.Elements.Count);
+        break;
+      case RangeExpression e:
+      {
+        CompileExpression(e.Start);
+        CompileExpression(e.End);
+        Emit(OpCode.MakeRange, e.Span, e.Inclusive ? 1 : 0);
+        break;
+      }
+      case CallExpression e:
+        CompileExpression(e.Callee);
+        foreach (var arg in e.Arguments)
+        {
+          CompileExpression(arg);
+        }
+
+        Emit(OpCode.Call, e.Span, e.Arguments.Count);
+        break;
+      case NameExpression e:
+      {
+        if (_locals.LastOrDefault(l => l.Name == e.Name) is { } local)
+        {
+          Emit(OpCode.GetLocal, e.Span, local.Slot);
+          break;
+        }
+
+        if (!_globals.TryGetValue(e.Name, out var global))
+        {
+          _diagnostics.Report($"'{e.Name}' is not defined", e.Span);
+          EmitConstant(Value.None, e.Span);
+        }
+        else
+        {
+          if (global.IsFunction && _program is not null)
+          {
+            _functionUses.Add(new FunctionUse(e.Name, global.Slot, _statementIndex, e.Span));
+          }
+
+          if (_program is null)
+          {
+            _usedGlobals.Add(global.Slot);
+          }
+
+          Emit(OpCode.GetGlobal, e.Span, global.Slot);
+        }
+
+        break;
+      }
+      case ForExpression e:
+        CompileFor(e);
+        break;
+
+      default:
+        _diagnostics.Report($"'{expression.GetType().Name[..^"Expression".Length]}' isn't supported yet",
+          expression.Span);
+        EmitConstant(Value.None, expression.Span);
+        break;
+    }
+  }
+
+  private void CompileFunction(FunctionDeclaration e)
+  {
+    _stackHeight = 1 + e.Parameters.Count;
+    for (var i = 0; i < e.Parameters.Count; i++)
+    {
+      var parameter = e.Parameters[i];
+      _locals.Add(new Local(parameter.Name, i + 1, false, 0));
+    }
+
+    CompileBlock(e.Body);
+    if (e.ReturnType is null or NamedType { Name: "none" })
+    {
+      Emit(OpCode.Pop, e.Span);
+      EmitConstant(Value.None, e.Span);
+    }
+
+    if (_stackHeight != e.Parameters.Count + 2)
+    {
+      throw new UnreachableException(
+        $"stack height is {_stackHeight} after the function on line {e.Span.Start.Line}");
+    }
+
+    Emit(OpCode.Return, e.Body.Span);
+  }
+
+  private void CompileFor(ForExpression e)
+  {
+    CompileExpression(e.Iterable); // <iterable>
+    var listSlot = _stackHeight - 1;
+
+    EmitConstant(Value.Int(0), e.Span); // Constant 0
+    var indexSlot = _stackHeight - 1;
+
+    Emit(OpCode.NewBuffer, e.Span); // Buff / NewBuffer
+    var bufferSlot = _stackHeight - 1;
+
+    var start = _chunk.Count; // start:
+    Emit(OpCode.GetLocal, e.Span, indexSlot);
+    Emit(OpCode.GetLocal, e.Span, listSlot);
+
+    Emit(OpCode.Length, e.Iterable.Span);
+    Emit(OpCode.Less, e.Span);
+    var toEnd = Emit(OpCode.JumpIfFalse, e.Span);
+    var breaks = new List<int>();
+    var continues = new List<int>();
+    _loops.Push(new Loop(_stackHeight, breaks, continues, bufferSlot));
+
+    Emit(OpCode.GetLocal, e.Span, listSlot);
+    Emit(OpCode.GetLocal, e.Span, indexSlot);
+    Emit(OpCode.GetItem, e.Span);
+    var localIndex = _locals.Count;
+    _locals.Add(new Local(e.Variable, _stackHeight - 1, false, _blockDepth));
+    CompileBlock(e.Body);
+    Emit(OpCode.Append, e.Body.Span, bufferSlot);
+    Emit(OpCode.Pop, e.Span);
+    _locals.RemoveAt(localIndex);
+
+    var next = _chunk.Count;
+    Emit(OpCode.GetLocal, e.Span, indexSlot);
+    EmitConstant(Value.Int(1), e.Span);
+    Emit(OpCode.Add, e.Span);
+    Emit(OpCode.SetLocal, e.Span, indexSlot);
+
+    Emit(OpCode.Jump, e.Span, start);
+    _chunk.Patch(toEnd, _chunk.Count);
+    foreach (var b in breaks)
+    {
+      _chunk.Patch(b, _chunk.Count);
+    }
+
+    foreach (var c in continues)
+    {
+      _chunk.Patch(c, next);
+    }
+
+    _loops.Pop();
+    Emit(OpCode.FinishList, e.Span);
+    Emit(OpCode.PopUnder, e.Span, 2);
+  }
+
+  private void CompileAndOr(BinaryExpression e)
+  {
+    var isAnd = e.Operator == BinaryOperator.And;
+    CompileExpression(e.Left);
+    var toElse = Emit(OpCode.JumpIfFalse, e.Left.Span);
+    if (isAnd)
+    {
+      CompileExpression(e.Right);
+    }
+    else
+    {
+      EmitConstant(Value.Bool(true), e.Span);
+    }
+
+    var toEnd = Emit(OpCode.Jump, e.Span);
+    _stackHeight--; // the second part is reached by the JumpIfFalse, so the first part's value isn't on the stack here
+    _chunk.Patch(toElse, _chunk.Count);
+    if (isAnd)
+    {
+      EmitConstant(Value.Bool(false), e.Span);
+    }
+    else
+    {
+      CompileExpression(e.Right);
+    }
+
+    _chunk.Patch(toEnd, _chunk.Count);
+  }
+
+  private void CompileWhile(WhileStatement s)
+  {
+    var start = _chunk.Count;
+    CompileExpression(s.Condition);
+    var toEnd = Emit(OpCode.JumpIfFalse, s.Condition.Span);
+    var breaks = new List<int>();
+    var continues = new List<int>();
+    _loops.Push(new Loop(_stackHeight, breaks, continues, null));
+    CompileBlock(s.Body);
+    Emit(OpCode.Pop, s.Body.Span);
+    Emit(OpCode.Jump, s.Body.Span, start);
+    _chunk.Patch(toEnd, _chunk.Count);
+    foreach (var b in breaks)
+    {
+      _chunk.Patch(b, _chunk.Count);
+    }
+
+    foreach (var c in continues)
+    {
+      _chunk.Patch(c, start);
+    }
+
+    _loops.Pop();
+  }
+
+  private void CompileIf(IfExpression e)
+  {
+    CompileExpression(e.Condition);
+    var toElse = Emit(OpCode.JumpIfFalse, e.Condition.Span);
+    CompileBlock(e.Then);
+    var toEnd = Emit(OpCode.Jump, e.Then.Span);
+    _stackHeight--; // the else part is reached by the JumpIfFalse, so the then-value isn't on the stack here
+    _chunk.Patch(toElse, _chunk.Count);
+    if (e.Else is not null)
+    {
+      CompileExpression(e.Else);
+    }
+    else
+    {
+      EmitConstant(Value.None, e.Span);
+    }
+
+    _chunk.Patch(toEnd, _chunk.Count);
+  }
+
+  private void CompileBlock(BlockExpression block)
+  {
+    _blockDepth++;
+    // Compile all statements except the last one, which is treated as an expression if it's an expression statement.
+    for (var i = 0; i < block.Statements.Count - 1; i++)
+    {
+      CompileStatement(block.Statements[i]);
+    }
+
+    var lastStatement = block.Statements.Count == 0 ? null : block.Statements[^1];
+    if (lastStatement is ExpressionStatement e)
+    {
+      CompileExpression(e.Expression);
+    }
+    else if (lastStatement is not null)
+    {
+      CompileStatement(lastStatement);
+      EmitConstant(Value.None, lastStatement.Span);
+    }
+    else
+    {
+      // If the block is empty, push None onto the stack.
+      EmitConstant(Value.None, block.Span);
+    }
+
+    // this block's locals are the last entries, since inner blocks have already removed theirs
+    var removedLocals = 0;
+    while (_locals.Count > 0 && _locals[^1].Depth == _blockDepth)
+    {
+      _locals.RemoveAt(_locals.Count - 1);
+      removedLocals++;
+    }
+
+    if (removedLocals > 0)
+    {
+      Emit(OpCode.PopUnder, block.Span, removedLocals);
+    }
+
+    _blockDepth--;
+  }
+
+  private void JumpOutOf(Loop loop, List<int> jumps, Span span)
+  {
+    var height = _stackHeight;
+    var toPop = _stackHeight - loop.Height;
+    for (var i = 0; i < toPop; i++)
+    {
+      Emit(OpCode.Pop, span);
+    }
+
+    jumps.Add(Emit(OpCode.Jump, span));
+    _stackHeight = height;
+  }
+
+  private static OpCode ToOpCode(UnaryOperator op)
+  {
+    return op switch
+    {
+      UnaryOperator.Negate => OpCode.Negate,
+      UnaryOperator.Not => OpCode.Not,
+      _ => throw new UnreachableException($"unhandled unary operator: '{op.Symbol()}'"),
+    };
+  }
+
+  private static OpCode ToOpCode(BinaryOperator op)
+  {
+    return op switch
+    {
+      BinaryOperator.Add => OpCode.Add,
+      BinaryOperator.Subtract => OpCode.Subtract,
+      BinaryOperator.Multiply => OpCode.Multiply,
+      BinaryOperator.Divide => OpCode.Divide,
+      BinaryOperator.Equal => OpCode.Equal,
+      BinaryOperator.NotEqual => OpCode.NotEqual,
+      BinaryOperator.Greater => OpCode.Greater,
+      BinaryOperator.GreaterEqual => OpCode.GreaterEqual,
+      BinaryOperator.Less => OpCode.Less,
+      BinaryOperator.LessEqual => OpCode.LessEqual,
+      BinaryOperator.Concat => OpCode.Concat,
+      BinaryOperator.Remainder => OpCode.Remainder,
+      BinaryOperator.And => throw new UnreachableException($"unhandled binary operator: '{op.Symbol()}'"),
+      BinaryOperator.Or => throw new UnreachableException($"unhandled binary operator: '{op.Symbol()}'"),
+      _ => throw new UnreachableException($"unhandled binary operator: '{op.Symbol()}'"),
+    };
+  }
+
+  private int Emit(OpCode opCode, Span span, int operand = 0)
+  {
+    var index = _chunk.Add(opCode, span, operand);
+    _stackHeight += StackEffect(opCode, operand);
+    return index;
+  }
+
+  private static int StackEffect(OpCode opCode, int operand) => opCode switch
+  {
+    OpCode.Constant => +1,
+    OpCode.Add or OpCode.Subtract or OpCode.Multiply => -1,
+    OpCode.Divide or OpCode.Remainder => -1,
+    OpCode.Concat => -1,
+    OpCode.Equal or OpCode.NotEqual => -1,
+    OpCode.Less or OpCode.LessEqual or OpCode.Greater or OpCode.GreaterEqual => -1,
+    OpCode.Negate or OpCode.Not => 0,
+    OpCode.Jump => 0,
+    OpCode.JumpIfFalse => -1,
+    OpCode.Pop => -1,
+    OpCode.GetGlobal or OpCode.GetLocal => +1,
+    OpCode.SetGlobal or OpCode.SetLocal => -1,
+    OpCode.PopUnder => -operand,
+    OpCode.MakeList => 1 - operand,
+    OpCode.MakeRange => -1,
+    OpCode.NewBuffer => +1,
+    OpCode.Append => -1,
+    OpCode.FinishList => 0,
+    OpCode.Length => 0,
+    OpCode.GetItem => -1,
+    OpCode.Return => -1,
+    OpCode.Call => -operand,
+    _ => throw new UnreachableException($"unhandled opcode: {opCode}")
+  };
+
+  private void EmitConstant(Value value, Span span)
+  {
+    var index = _chunk.AddConstant(value);
+    Emit(OpCode.Constant, span, index);
+  }
+}

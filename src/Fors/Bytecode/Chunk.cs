@@ -1,0 +1,55 @@
+﻿using System.Diagnostics;
+using Fors.Runtime;
+
+namespace Fors.Bytecode;
+
+internal class Chunk
+{
+  private readonly List<Instruction> _instructions = [];
+
+  private readonly List<Value> _constants = [];
+
+  private readonly List<Span> _spans = [];
+
+  public IReadOnlyList<Instruction> Instructions => _instructions;
+
+  public IReadOnlyList<Value> Constants => _constants;
+
+  public IReadOnlyList<Span> Spans => _spans;
+
+  public int GlobalCount { get; set; }
+
+  public int Count => _instructions.Count;
+
+  public int Add(OpCode op, Span span, int operand = 0)
+  {
+    var index = _instructions.Count;
+    _instructions.Add(new Instruction(op, operand));
+    _spans.Add(span);
+    return index;
+  }
+
+  public int AddConstant(Value value)
+  {
+    var index = _constants.Count;
+    _constants.Add(value);
+    return index;
+  }
+
+  public void Patch(int index, int target)
+  {
+    if (target < 0 || target > Count)
+    {
+      throw new UnreachableException(
+        $"target index {target} is out of bounds for instructions count {Count}");
+    }
+
+    var instruction = _instructions[index];
+    if (instruction.Op is not (OpCode.Jump or OpCode.JumpIfFalse))
+    {
+      throw new UnreachableException($"instruction at index {index} is not a jump instruction, found {instruction.Op}");
+    }
+
+    _instructions[index] = instruction with { Operand = target };
+  }
+}

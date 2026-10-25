@@ -1,0 +1,3 @@
+﻿namespace Fors.Compiling;
+
+public record CompileResult(string Disassembly, IReadOnlyList<Diagnostic> Diagnostics);

@@ -1,0 +1,704 @@
+using System.Diagnostics;
+using Fors.Lexing;
+using Fors.Syntax;
+
+namespace Fors.Parsing;
+
+internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
+{
+  private readonly IReadOnlyList<Token> _tokens = tokens;
+
+  private readonly DiagnosticBag _diagnostics = diagnostics;
+
+  private bool _recovering = false;
+
+  private int _openBrackets = 0;
+
+  private int _current = 0;
+
+  public ProgramNode Parse()
+  {
+    var functions = new List<FunctionDeclaration>();
+    var statements = ParseStatements(TokenKind.EOF, functions);
+    return new ProgramNode([.. functions], statements);
+  }
+
+  private Expression ParsePrimary()
+  {
+    var t = Peek();
+    if (Match(TokenKind.Int))
+    {
+      return new IntLiteralExpression((int)t.Value!, t.Span);
+    }
+
+    if (Match(TokenKind.String))
+    {
+      return new StringLiteralExpression((string)t.Value!, t.Span);
+    }
+
+    if (Match(TokenKind.True))
+    {
+      return new BoolLiteralExpression(true, t.Span);
+    }
+
+    if (Match(TokenKind.NoneKeyword))
+    {
+      return new NoneLiteralExpression(t.Span);
+    }
+
+    if (Match(TokenKind.False))
+    {
+      return new BoolLiteralExpression(false, t.Span);
+    }
+
+    if (Match(TokenKind.LeftParen))
+    {
+      _openBrackets++;
+      var exp = ParseExpression();
+      var right = Expect(TokenKind.RightParen, "expected ')'");
+      _openBrackets--;
+      return new ParenthesizedExpression(exp, Span.Join(t.Span, right.Span));
+    }
+
+    if (Check(TokenKind.LeftBracket))
+    {
+      return ParseListOrMap();
+    }
+
+    if (Match(TokenKind.Identifier))
+    {
+      return new NameExpression(t.Text, t.Span);
+    }
+
+    if (Check(TokenKind.LeftBrace))
+    {
+      return ParseBlock();
+    }
+
+    if (Check(TokenKind.Fn))
+    {
+      return ParseLambda();
+    }
+
+    if (Check(TokenKind.If))
+    {
+      return ParseIf();
+    }
+
+    if (Match(TokenKind.For))
+    {
+      ReportError("`for` follows a pipe: write `xs >> for x { ... }`", t.Span);
+      return new ErrorExpression(t.Span);
+    }
+
+    if (Match(TokenKind.Error))
+    {
+      _recovering = true;
+      return new ErrorExpression(t.Span);
+    }
+
+    ReportError("expected an expression", t.Span);
+    return new ErrorExpression(Span.Empty(t.Span.Start));
+  }
+
+  private Expression ParseLambda()
+  {
+    var fnToken = Expect(TokenKind.Fn, "expected 'fn'");
+    var (parameters, returnType, body) = ParseFunctionRest();
+    return new LambdaExpression(parameters, returnType, body, Span.Join(fnToken.Span, body.Span));
+  }
+
+  private Expression ParseListOrMap()
+  {
+    var open = Expect(TokenKind.LeftBracket, "expected '['");
+    _openBrackets++;
+    if (Match(TokenKind.Colon))
+    {
+      var mapClose = Expect(TokenKind.RightBracket, "expected ']' after map literal");
+      _openBrackets--;
+      return new MapLiteralExpression([], Span.Join(open.Span, mapClose.Span));
+    }
+
+    if (Check(TokenKind.RightBracket))
+    {
+      var listClose = Advance();
+      _openBrackets--;
+      return new ListLiteralExpression([], Span.Join(open.Span, listClose.Span));
+    }
+
+    var first = ParseExpression();
+    if (Match(TokenKind.Colon))
+    {
+      var firstValue = ParseExpression();
+      var entries = new List<MapEntry>() { new(first, firstValue, Span.Join(first.Span, firstValue.Span)) };
+      if (Match(TokenKind.Comma))
+      {
+        entries.AddRange(ParseCommaList(TokenKind.RightBracket, ParseMapEntry));
+      }
+
+      var mapClose = Expect(TokenKind.RightBracket, "expected ']' after map literal");
+      _openBrackets--;
+      return new MapLiteralExpression(entries, Span.Join(open.Span, mapClose.Span));
+    }
+
+    var elements = new List<Expression>() { first };
+    if (Match(TokenKind.Comma))
+    {
+      elements.AddRange(ParseCommaList(TokenKind.RightBracket, ParseExpression));
+    }
+
+    var close = Expect(TokenKind.RightBracket, "expected ']' after list literal");
+    _openBrackets--;
+    return new ListLiteralExpression(elements, Span.Join(open.Span, close.Span));
+  }
+
+  private MapEntry ParseMapEntry()
+  {
+    var key = ParseExpression();
+    _ = Expect(TokenKind.Colon, "expected ':' after key");
+    var value = ParseExpression();
+    return new MapEntry(key, value, Span.Join(key.Span, value.Span));
+  }
+
+  private BlockExpression ParseBlock()
+  {
+    var t = Expect(TokenKind.LeftBrace, "expected '{'");
+    if (IsMissing(t))
+    {
+      return new BlockExpression([], t.Span);
+    }
+
+    var statements = ParseStatements(TokenKind.RightBrace);
+    var close = Expect(TokenKind.RightBrace, "expected '}'");
+    return new BlockExpression(statements, Span.Join(t.Span, close.Span));
+  }
+
+  private Expression ParseIf()
+  {
+    var t = Expect(TokenKind.If, "expected 'if'");
+    return ParseIfRest(t.Span.Start);
+  }
+
+  private Expression ParseIfRest(Position start)
+  {
+    var condition = ParseCondition("if");
+    var thenBlock = ParseBlock();
+    Expression? elseExp = null;
+    if (Match(TokenKind.Else))
+    {
+      if (Check(TokenKind.LeftBrace))
+      {
+        elseExp = ParseBlock();
+      }
+      else if (Check(TokenKind.If))
+      {
+        var ifToken = Advance();
+        ReportError("write 'else x {', not 'else if x {'", ifToken.Span);
+        elseExp = ParseIfRest(ifToken.Span.Start);
+      }
+      else
+      {
+        elseExp = ParseIfRest(Peek().Span.Start);
+      }
+    }
+
+    return new IfExpression(condition, thenBlock, elseExp, new Span(start, (elseExp?.Span ?? thenBlock.Span).End));
+  }
+
+  private Expression ParseExpression()
+  {
+    return ParseOr();
+  }
+
+  private Expression ParseMultiplicative()
+  {
+    var left = ParseUnary();
+    while (Check(TokenKind.Star, TokenKind.Slash, TokenKind.Percent))
+    {
+      var op = Advance();
+      var right = ParseUnary();
+      left = new BinaryExpression(ToBinaryOperator(op.Kind), left, right, Span.Join(left.Span, right.Span));
+    }
+
+    return left;
+  }
+
+  private Expression ParseAdditive()
+  {
+    var left = ParseMultiplicative();
+    while (Check(TokenKind.Plus, TokenKind.Minus, TokenKind.PlusPlus))
+    {
+      var op = Advance();
+      var right = ParseMultiplicative();
+      left = new BinaryExpression(ToBinaryOperator(op.Kind), left, right, Span.Join(left.Span, right.Span));
+    }
+
+    return left;
+  }
+
+  private Expression ParseUnary()
+  {
+    if (Check(TokenKind.Minus, TokenKind.Bang))
+    {
+      var op = Advance();
+      var operand = ParseUnary();
+      return new UnaryExpression(ToUnaryOperator(op.Kind), operand, Span.Join(op.Span, operand.Span));
+    }
+
+    return ParseCall();
+  }
+
+  private Expression ParseRange()
+  {
+    var left = ParseAdditive();
+    if (Check(TokenKind.DotDot, TokenKind.DotDotEqual))
+    {
+      var op = Advance();
+      var right = ParseAdditive();
+      return new RangeExpression(left, right, op.Kind == TokenKind.DotDotEqual, Span.Join(left.Span, right.Span));
+    }
+
+    return left;
+  }
+
+  private Expression ParsePipe()
+  {
+    var left = ParseRange();
+    while (Match(TokenKind.Pipe))
+    {
+      if (Match(TokenKind.For))
+      {
+        var name = Expect(TokenKind.Identifier, "expected an identifier after 'for'");
+        var body = ParseBlock();
+        left = new ForExpression(left, name.Text, body, Span.Join(left.Span, body.Span));
+      }
+      else
+      {
+        var right = ParseCall();
+        if (right is CallExpression ce)
+        {
+          left = ce with { Arguments = [left, .. ce.Arguments], Span = Span.Join(left.Span, right.Span) };
+        }
+        else if (right is NameExpression ne)
+        {
+          left = new CallExpression(ne, [left], Span.Join(left.Span, right.Span));
+        }
+        else
+        {
+          ReportError("expected a function name or call after '>>'", Span.Empty(right.Span.Start));
+          left = new ErrorExpression(Span.Join(left.Span, right.Span));
+        }
+      }
+    }
+
+    return left;
+  }
+
+  private Expression ParseComparison()
+  {
+    var left = ParsePipe();
+    if (Check(TokenKind.Greater, TokenKind.GreaterEqual, TokenKind.Less, TokenKind.LessEqual, TokenKind.EqualEqual,
+          TokenKind.BangEqual))
+    {
+      var op = Advance();
+      var right = ParsePipe();
+      return new BinaryExpression(ToBinaryOperator(op.Kind), left, right, Span.Join(left.Span, right.Span));
+    }
+
+    return left;
+  }
+
+  private Expression ParseAnd()
+  {
+    var left = ParseComparison();
+    while (Check(TokenKind.AmpAmp))
+    {
+      var op = Advance();
+      var right = ParseComparison();
+      left = new BinaryExpression(ToBinaryOperator(op.Kind), left, right, Span.Join(left.Span, right.Span));
+    }
+
+    return left;
+  }
+
+  private Expression ParseOr()
+  {
+    var left = ParseAnd();
+    while (Check(TokenKind.BarBar))
+    {
+      var op = Advance();
+      var right = ParseAnd();
+      left = new BinaryExpression(ToBinaryOperator(op.Kind), left, right, Span.Join(left.Span, right.Span));
+    }
+
+    return left;
+  }
+
+  private Expression ParseCall()
+  {
+    var exp = ParsePrimary();
+    while (Match(TokenKind.LeftParen))
+    {
+      _openBrackets++;
+      var args = ParseCommaList(TokenKind.RightParen, ParseExpression);
+      var close = Expect(TokenKind.RightParen, "expected ')'");
+      _openBrackets--;
+      exp = new CallExpression(exp, args, Span.Join(exp.Span, close.Span));
+    }
+
+    return exp;
+  }
+
+  private TypeNode ParseType()
+  {
+    var t = Peek();
+    if (Match(TokenKind.NoneKeyword))
+    {
+      return new NamedType("none", t.Span);
+    }
+    if (Match(TokenKind.Identifier))
+    {
+      return new NamedType(t.Text, t.Span);
+    }
+
+    if (Match(TokenKind.LeftBracket))
+    {
+      var first = ParseType();
+      if (Match(TokenKind.Colon))
+      {
+        var value = ParseType();
+        var mapClose = Expect(TokenKind.RightBracket, "expected ']'");
+        return new MapType(first, value, Span.Join(t.Span, mapClose.Span));
+      }
+
+      var listClose = Expect(TokenKind.RightBracket, "expected ']'");
+      return new ListType(first, Span.Join(t.Span, listClose.Span));
+    }
+
+    if (Check(TokenKind.Fn))
+    {
+      var fnToken = Advance();
+      _ = Expect(TokenKind.LeftParen, "expected '(' after 'fn'");
+      _openBrackets++;
+      var parameters = ParseCommaList(TokenKind.RightParen, ParseType);
+      var fnClose = Expect(TokenKind.RightParen, "expected ')'");
+      _openBrackets--;
+      TypeNode? returnType = null;
+      if (Match(TokenKind.Colon))
+      {
+        returnType = ParseType();
+      }
+
+      return new FunctionType(parameters, returnType, Span.Join(fnToken.Span, returnType?.Span ?? fnClose.Span));
+    }
+
+    ReportError("expected a type", t.Span);
+    return new ErrorType(Span.Empty(t.Span.Start));
+  }
+
+  private FunctionDeclaration ParseFunction()
+  {
+    var fnToken = Expect(TokenKind.Fn, "expected 'fn'");
+    var name = Expect(TokenKind.Identifier, "expected a function name");
+    var (parameters, returnType, body) = ParseFunctionRest();
+    return new FunctionDeclaration(name.Text, parameters, returnType, body, Span.Join(fnToken.Span, body.Span));
+  }
+
+  private (IReadOnlyList<ParameterDeclaration> Parameters, TypeNode? ReturnType, BlockExpression Body)
+    ParseFunctionRest()
+  {
+    var open = Expect(TokenKind.LeftParen, "expected '('");
+    IReadOnlyList<ParameterDeclaration> parameters = [];
+    if (!IsMissing(open))
+    {
+      _openBrackets++;
+      parameters = ParseCommaList(TokenKind.RightParen, ParseParameter);
+      _ = Expect(TokenKind.RightParen, "expected ')'");
+      _openBrackets--;
+    }
+
+    TypeNode? returnType = null;
+    if (Match(TokenKind.Colon))
+    {
+      returnType = ParseType();
+    }
+
+    var body = ParseBlock();
+    return (parameters, returnType, body);
+  }
+
+  private ParameterDeclaration ParseParameter()
+  {
+    var name = Expect(TokenKind.Identifier, "expected a parameter name");
+    _ = Expect(TokenKind.Colon, "expected ':' after parameter name");
+    var type = ParseType();
+    return new ParameterDeclaration(name.Text, type, Span.Join(name.Span, type.Span));
+  }
+
+  private Statement ParseStatement()
+  {
+    if (Check(TokenKind.While))
+    {
+      return ParseWhile();
+    }
+
+    if (Check(TokenKind.Continue))
+    {
+      return ParseContinue();
+    }
+
+    if (Check(TokenKind.Break))
+    {
+      return ParseBreak();
+    }
+
+    var exp = ParseExpression();
+    if (Match(TokenKind.Arrow))
+    {
+      var mutable = Match(TokenKind.Mut);
+      var name = Expect(TokenKind.Identifier, "expected identifier after '->'");
+      return new BindStatement(exp, name.Text, mutable, Span.Join(exp.Span, name.Span));
+    }
+
+    if (Match(TokenKind.FatArrow))
+    {
+      var name = Expect(TokenKind.Identifier, "expected identifier after '=>'");
+      return new AssignStatement(exp, name.Text, Span.Join(exp.Span, name.Span));
+    }
+
+    return new ExpressionStatement(exp, exp.Span);
+  }
+
+  private Statement ParseContinue()
+  {
+    var continueToken = Expect(TokenKind.Continue, "expected 'continue'");
+    return new ContinueStatement(continueToken.Span);
+  }
+
+  private Statement ParseBreak()
+  {
+    var breakToken = Expect(TokenKind.Break, "expected 'break'");
+    Expression? value = null;
+    if (!Check(TokenKind.Terminator, TokenKind.RightBrace, TokenKind.EOF, TokenKind.Arrow, TokenKind.FatArrow))
+    {
+      value = ParseExpression();
+    }
+
+    return new BreakStatement(value, Span.Join(breakToken.Span, value?.Span ?? breakToken.Span));
+  }
+
+  private Statement ParseWhile()
+  {
+    var whileToken = Expect(TokenKind.While, "expected 'while'");
+    var cond = ParseCondition("while");
+    var body = ParseBlock();
+    return new WhileStatement(cond, body, Span.Join(whileToken.Span, body.Span));
+  }
+
+  private Expression ParseCondition(string keyword)
+  {
+    if (Check(TokenKind.LeftBrace))
+    {
+      ReportError($"expected a condition after '{keyword}'", Peek().Span);
+      return new ErrorExpression(Span.Empty(Peek().Span.Start));
+    }
+
+    return ParseExpression();
+  }
+
+  private IReadOnlyList<Statement> ParseStatements(TokenKind stop, List<FunctionDeclaration>? functions = null)
+  {
+    var statements = new List<Statement>();
+    while (true)
+    {
+      while (Match(TokenKind.Terminator))
+      {
+        continue;
+      }
+
+      if (Check(stop) || IsAtEnd())
+      {
+        break;
+      }
+
+      if (ClosesEnclosingBracket(stop))
+      {
+        break;
+      }
+
+      if (Check(TokenKind.Fn) && Peek(1).Kind == TokenKind.Identifier)
+      {
+        if (functions != null)
+        {
+          functions.Add(ParseFunction());
+        }
+        else
+        {
+          ReportError("functions can only be declared at the top level", Peek().Span);
+          _ = ParseFunction();
+        }
+      }
+      else
+      {
+        statements.Add(ParseStatement());
+      }
+
+      if (Match(TokenKind.Terminator) || Check(stop))
+      {
+        _recovering = false;
+      }
+      else if (ClosesEnclosingBracket(stop))
+      {
+        break;
+      }
+      else
+      {
+        ReportError("expected end of line", Peek().Span);
+        Synchronize(stop);
+      }
+    }
+
+    return [.. statements];
+  }
+
+  private IReadOnlyList<T> ParseCommaList<T>(TokenKind stop, Func<T> parseItem)
+  {
+    var items = new List<T>();
+    if (Check(stop))
+    {
+      return [.. items];
+    }
+
+    while (true)
+    {
+      items.Add(parseItem());
+      if (!Match(TokenKind.Comma))
+      {
+        break;
+      }
+
+      if (Check(stop))
+      {
+        break;
+      }
+    }
+
+    return [.. items];
+  }
+
+  private void Synchronize(TokenKind stop)
+  {
+    var depth = 0;
+    while (!IsAtEnd())
+    {
+      if (depth == 0 && (Check(stop) || Check(TokenKind.Terminator)))
+      {
+        break;
+      }
+
+      var t = Advance();
+      if (t.Kind == TokenKind.LeftBrace)
+      {
+        depth++;
+      }
+      else if (t.Kind == TokenKind.RightBrace && depth > 0)
+      {
+        depth--;
+      }
+    }
+
+    _ = Match(TokenKind.Terminator);
+    _recovering = false;
+  }
+
+  private bool ClosesEnclosingBracket(TokenKind stop)
+  {
+    return stop == TokenKind.RightBrace && _openBrackets > 0 &&
+           (Check(TokenKind.RightParen) || Check(TokenKind.RightBracket));
+  }
+
+  private Token Peek(int offset = 0) =>
+    _current + offset > (_tokens.Count - 1) ? _tokens[^1] : _tokens[_current + offset];
+
+  private Token Previous() => _current == 0 ? _tokens[_current] : _tokens[_current - 1];
+
+  private bool IsAtEnd() => Peek().Kind == TokenKind.EOF;
+
+  private Token Advance()
+  {
+    var t = Peek();
+    if (IsAtEnd())
+    {
+      return t;
+    }
+
+    _current++;
+    return t;
+  }
+
+  private bool Check(params IEnumerable<TokenKind> kinds) => kinds.Contains(Peek().Kind);
+
+  private bool Match(params IEnumerable<TokenKind> kinds)
+  {
+    var t = Peek();
+    if (!kinds.Contains(t.Kind))
+    {
+      return false;
+    }
+
+    _ = Advance();
+    return true;
+  }
+
+  private Token Expect(TokenKind kind, string message)
+  {
+    if (Check(kind))
+    {
+      return Advance();
+    }
+
+    ReportError(message, Peek().Span);
+    return new Token(kind, "", null, Span.Empty(Previous().Span.End));
+  }
+
+  private void ReportError(string message, Span span)
+  {
+    if (!_recovering && !Check(TokenKind.Error))
+    {
+      _diagnostics.Report(message, span);
+    }
+
+    _recovering = true;
+  }
+
+  private static bool IsMissing(Token token)
+  {
+    return string.IsNullOrEmpty(token.Text);
+  }
+
+  private static BinaryOperator ToBinaryOperator(TokenKind kind) => kind switch
+  {
+    TokenKind.AmpAmp => BinaryOperator.And,
+    TokenKind.BarBar => BinaryOperator.Or,
+    TokenKind.BangEqual => BinaryOperator.NotEqual,
+    TokenKind.EqualEqual => BinaryOperator.Equal,
+    TokenKind.Greater => BinaryOperator.Greater,
+    TokenKind.GreaterEqual => BinaryOperator.GreaterEqual,
+    TokenKind.Less => BinaryOperator.Less,
+    TokenKind.LessEqual => BinaryOperator.LessEqual,
+    TokenKind.Minus => BinaryOperator.Subtract,
+    TokenKind.Percent => BinaryOperator.Remainder,
+    TokenKind.Plus => BinaryOperator.Add,
+    TokenKind.PlusPlus => BinaryOperator.Concat,
+    TokenKind.Slash => BinaryOperator.Divide,
+    TokenKind.Star => BinaryOperator.Multiply,
+    _ => throw new UnreachableException($"not a binary operator: {kind}"),
+  };
+
+  private static UnaryOperator ToUnaryOperator(TokenKind kind) => kind switch
+  {
+    TokenKind.Minus => UnaryOperator.Negate,
+    TokenKind.Bang => UnaryOperator.Not,
+    _ => throw new UnreachableException($"not a unary operator: {kind}"),
+  };
+}

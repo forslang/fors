@@ -1,0 +1,350 @@
+﻿using System.Diagnostics;
+using Fors.Bytecode;
+
+namespace Fors.Runtime;
+
+internal class VirtualMachine
+{
+  private const int StackSize = 65_536;
+
+  private record struct CallFrame(Chunk Chunk, int Ip, int Base);
+
+  private Chunk _chunk;
+
+  private int _base;
+
+  private readonly TextWriter _writer;
+
+  private readonly Value[] _stack = new Value[StackSize];
+
+  private readonly Value[] _globals;
+
+  private readonly Stack<CallFrame> _frames = new();
+
+  private int _top;
+
+  private int _ip;
+
+  public VirtualMachine(Chunk chunk, TextWriter writer)
+  {
+    _chunk = chunk;
+    _writer = writer;
+    _globals = new Value[chunk.GlobalCount];
+
+    for (var i = 0; i < Builtins.Functions.Count; i++)
+    {
+      _globals[i] = Value.NativeFunction(Builtins.Functions[i]);
+    }
+  }
+
+  public Diagnostic? Run()
+  {
+    try
+    {
+      _ip = 0;
+      while (_ip < _chunk.Instructions.Count)
+      {
+        var next = _ip + 1;
+        var instruction = _chunk.Instructions[_ip];
+        switch (instruction.Op)
+        {
+          case OpCode.Constant:
+            Push(_chunk.Constants[instruction.Operand]);
+            break;
+          case OpCode.Add:
+          case OpCode.Subtract:
+          case OpCode.Multiply:
+          {
+            var b = Pop().AsInt;
+            var a = Pop().AsInt;
+            Push(Value.Int(instruction.Op switch
+            {
+              OpCode.Add => checked(a + b),
+              OpCode.Subtract => checked(a - b),
+              _ => checked(a * b),
+            }));
+            break;
+          }
+          case OpCode.Divide:
+          case OpCode.Remainder:
+          {
+            var b = Pop().AsInt;
+            var a = Pop().AsInt;
+            Push(Value.Int(instruction.Op switch
+            {
+              OpCode.Divide => a / b,
+              OpCode.Remainder => a % b,
+              _ => throw new UnreachableException("unhandled opcode"),
+            }));
+            break;
+          }
+          case OpCode.Concat:
+          {
+            var b = Pop();
+            var a = Pop();
+
+            if (a.IsString)
+            {
+              Push(Value.String(a.AsString + b.AsString));
+            }
+            else if (a.IsList)
+            {
+              var left = a.AsList;
+              var right = b.AsList;
+              var list = new Value[left.Length + right.Length];
+              left.CopyTo(list, 0);
+              right.CopyTo(list, left.Length);
+              Push(Value.List(list));
+            }
+            else
+            {
+              throw new RuntimeError($"expected string or list, found {a.Kind.Name()}");
+            }
+
+            break;
+          }
+          case OpCode.Equal:
+          case OpCode.NotEqual:
+          {
+            var b = Pop();
+            var a = Pop();
+            Push(Value.Bool(instruction.Op == OpCode.Equal ? a == b : a != b));
+            break;
+          }
+          case OpCode.Less:
+          case OpCode.LessEqual:
+          case OpCode.Greater:
+          case OpCode.GreaterEqual:
+          {
+            var b = Pop().AsInt;
+            var a = Pop().AsInt;
+            Push(Value.Bool(instruction.Op switch
+            {
+              OpCode.Less => a < b,
+              OpCode.LessEqual => a <= b,
+              OpCode.Greater => a > b,
+              OpCode.GreaterEqual => a >= b,
+              _ => throw new UnreachableException("unhandled opcode"),
+            }));
+            break;
+          }
+          case OpCode.Negate:
+          case OpCode.Not:
+          {
+            var a = Pop();
+            Push(instruction.Op switch
+            {
+              OpCode.Negate => Value.Int(checked(-a.AsInt)),
+              OpCode.Not => Value.Bool(!a.AsBool),
+              _ => throw new UnreachableException("unhandled opcode"),
+            });
+            break;
+          }
+          case OpCode.Jump:
+            next = instruction.Operand;
+            break;
+          case OpCode.JumpIfFalse:
+          {
+            if (!Pop().AsBool)
+            {
+              next = instruction.Operand;
+            }
+
+            break;
+          }
+          case OpCode.Pop:
+            _ = Pop();
+            break;
+          case OpCode.GetGlobal:
+            Push(_globals[instruction.Operand]);
+            break;
+          case OpCode.SetGlobal:
+            _globals[instruction.Operand] = Pop();
+            break;
+          case OpCode.GetLocal:
+            Push(_stack[_base + instruction.Operand]);
+            break;
+          case OpCode.SetLocal:
+            _stack[_base + instruction.Operand] = Pop();
+            break;
+          case OpCode.PopUnder:
+          {
+            var value = Pop();
+            for (var i = 0; i < instruction.Operand; i++)
+            {
+              _ = Pop();
+            }
+
+            Push(value);
+            break;
+          }
+          case OpCode.MakeList:
+          {
+            var list = instruction.Operand > 0 ? new Value[instruction.Operand] : [];
+            for (var i = instruction.Operand - 1; i >= 0; i--)
+            {
+              list[i] = Pop();
+            }
+
+            Push(Value.List(list));
+            break;
+          }
+          case OpCode.MakeRange:
+          {
+            var inclusive = instruction.Operand != 0;
+            var end = Pop().AsInt;
+            var start = Pop().AsInt;
+            Push(Value.Range(start, inclusive ? checked(end + 1) : end));
+            break;
+          }
+          case OpCode.NewBuffer:
+            Push(Value.Buffer());
+            break;
+          case OpCode.Length:
+          {
+            var v = Pop();
+            if (v.IsList)
+            {
+              Push(Value.Int(v.AsList.Length));
+            }
+            else if (v.IsRange)
+            {
+              var r = v.AsRange;
+              Push(Value.Int(Math.Max(0, checked(r.End - r.Start))));
+            }
+            else
+            {
+              throw new RuntimeError($"expected list or range, found {v.Kind.Name()}");
+            }
+
+            break;
+          }
+          case OpCode.FinishList:
+            Push(Value.List([.. Pop().AsBuffer]));
+            break;
+          case OpCode.GetItem:
+          {
+            var i = Pop().AsInt;
+            var v = Pop();
+            if (v.IsList)
+            {
+              Push(v.AsList[i]);
+            }
+            else if (v.IsRange)
+            {
+              var r = v.AsRange;
+              Push(Value.Int(checked(r.Start + i)));
+            }
+            else
+            {
+              throw new RuntimeError($"expected list or range, found {v.Kind.Name()}");
+            }
+
+            break;
+          }
+          case OpCode.Append:
+          {
+            var v = Pop();
+            if (!v.IsNone)
+            {
+              _stack[_base + instruction.Operand].AsBuffer.Add(v);
+            }
+
+            break;
+          }
+          case OpCode.Call:
+          {
+            var argCount = instruction.Operand;
+            var calleeSlot = _top - argCount - 1;
+            var callee = _stack[calleeSlot];
+            var isNativeFunc = callee.IsNativeFunction;
+            if (isNativeFunc)
+            {
+              var nativeFn = callee.AsNativeFunction;
+              AssertArity(nativeFn.Name, nativeFn.Arity, argCount);
+
+              var args = _stack[(calleeSlot + 1).._top];
+              var result = nativeFn.Implementation(_writer, args);
+              _top = calleeSlot;
+              Push(result);
+              break;
+            }
+
+            var fn = callee.AsFunction;
+            AssertArity(fn.Name, fn.Arity, argCount);
+
+            _frames.Push(new CallFrame(_chunk, _ip + 1, _base));
+            _chunk = fn.Chunk;
+            _base = calleeSlot;
+            next = 0;
+
+            break;
+          }
+          case OpCode.Return:
+          {
+            var result = Pop();
+            _top = _base;
+            Push(result);
+            var frame = _frames.Pop();
+            _chunk = frame.Chunk;
+            _base = frame.Base;
+            next = frame.Ip;
+            break;
+          }
+          default:
+            throw new UnreachableException($"unhandled opcode: {instruction.Op}");
+        }
+
+        _ip = next;
+      }
+
+      return null;
+    }
+    catch (RuntimeError ex)
+    {
+      return new Diagnostic(ex.Message, _chunk.Spans[_ip]);
+    }
+
+    catch (OverflowException)
+    {
+      return new Diagnostic("integer overflow", _chunk.Spans[_ip]);
+    }
+
+    catch (DivideByZeroException)
+    {
+      return new Diagnostic("division by zero", _chunk.Spans[_ip]);
+    }
+  }
+
+  private void Push(Value value)
+  {
+    if (_top >= _stack.Length)
+    {
+      throw new RuntimeError("stack overflow");
+    }
+
+    _stack[_top++] = value;
+  }
+
+  private Value Pop()
+  {
+    if (_top == 0)
+    {
+      throw new UnreachableException("stack underflow");
+    }
+
+    _top--;
+    return _stack[_top];
+  }
+
+  private static void AssertArity(string name, int arity, int argCount)
+  {
+    if (argCount == arity)
+    {
+      return;
+    }
+
+    var argStr = arity == 1 ? "argument" : "arguments";
+    throw new RuntimeError($"'{name}' takes {arity} {argStr}, got {argCount}");
+  }
+}
