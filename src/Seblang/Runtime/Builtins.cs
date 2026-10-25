@@ -1,4 +1,6 @@
-﻿namespace Seblang.Runtime;
+﻿using System.Globalization;
+
+namespace Seblang.Runtime;
 
 internal static class Builtins
 {
@@ -30,5 +32,23 @@ internal static class Builtins
     }),
 
     new("string", 1, (_, arguments) => Value.String(arguments[0].ToString())),
+
+    new("int", 1, (_, arguments) =>
+    {
+      var value = arguments[0];
+      if (value.Kind is not ValueKind.Int and not ValueKind.String)
+      {
+        throw new RuntimeError($"expected string or int, found {value.Kind.Name()}");
+      }
+
+      if (value.Kind is ValueKind.Int)
+      {
+        return value;
+      }
+
+      return int.TryParse(value.AsString, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var num)
+        ? Value.Int(num)
+        : throw new RuntimeError($"can't convert \"{value.AsString}\" to int");
+    })
   ];
 }

@@ -40,6 +40,7 @@ public class BuiltinsTests
   [InlineData("length")]
   [InlineData("write")]
   [InlineData("string")]
+  [InlineData("int")]
   public void Builtin_IsInTheList(string name)
   {
     Assert.Contains(Builtins.Functions, f => f.Name == name);
@@ -345,5 +346,123 @@ public class BuiltinsTests
   public void StringAsATypeAndAsAFunction_DoNotClash()
   {
     Assert.Equal("7!\n", Run("fn shout(s: string): string { s ++ \"!\" }\n7 >> string >> shout >> print"));
+  }
+
+  // int parses a string of ASCII digits with an optional sign.
+  [Theory]
+  [InlineData("\"42\"", "42")]
+  [InlineData("\"0\"", "0")]
+  [InlineData("\"-7\"", "-7")]
+  [InlineData("\"+5\"", "5")]
+  [InlineData("\"007\"", "7")]
+  [InlineData("\"2147483647\"", "2147483647")]
+  [InlineData("\"-2147483648\"", "-2147483648")]
+  public void Int_ParsesAString(string text, string expected)
+  {
+    Assert.Equal(expected + "\n", Run($"({text} >> int) >> print"));
+  }
+
+  [Fact]
+  public void Int_GivesAnInt()
+  {
+    Assert.Equal("43\ntrue\n", Run("(\"42\" >> int) + 1 >> print\n(\"42\" >> int == 42) >> print"));
+  }
+
+  [Theory]
+  [InlineData("5")]
+  [InlineData("-5")]
+  [InlineData("0")]
+  public void IntOfAnInt_IsTheSameInt(string number)
+  {
+    Assert.Equal(number + "\n", Run($"({number} >> int) >> print"));
+  }
+
+  // string and int undo each other for every int.
+  [Theory]
+  [InlineData(0)]
+  [InlineData(123)]
+  [InlineData(-45)]
+  [InlineData(int.MaxValue)]
+  public void IntOfStringOfANumber_IsTheNumber(int number)
+  {
+    var literal = number < 0 ? $"(0 - {-number})" : $"{number}";
+
+    Assert.Equal($"{number}\n", Run($"({literal} >> string >> int) >> print"));
+  }
+
+  // The parse is strict: anything but an optional sign and ASCII digits,
+  // such as spaces, separators or other digits, can't be converted. The
+  // text is quoted in the message, so an empty one or spaces show.
+  [Theory]
+  [InlineData("abc")]
+  [InlineData("")]
+  [InlineData(" 42")]
+  [InlineData("42 ")]
+  [InlineData("1_000")]
+  [InlineData("1,000")]
+  [InlineData("4.2")]
+  [InlineData("-")]
+  [InlineData("--1")]
+  [InlineData("0x10")]
+  [InlineData("４２")]
+  public void IntOfANonNumber_IsARuntimeError(string text)
+  {
+    Assert.Equal($"can't convert \"{text}\" to int", RunError($"\"{text}\" >> int").Message);
+  }
+
+  [Theory]
+  [InlineData("2147483648")]
+  [InlineData("-2147483649")]
+  [InlineData("99999999999")]
+  public void IntOfANumberTooBigForAnInt_IsARuntimeError(string text)
+  {
+    Assert.Equal($"can't convert \"{text}\" to int", RunError($"\"{text}\" >> int").Message);
+  }
+
+  // The minus sign is always ASCII, whatever the machine's culture (Swedish
+  // formatting writes U+2212).
+  [Fact]
+  public void Int_DoesNotDependOnTheCulture()
+  {
+    var original = System.Globalization.CultureInfo.CurrentCulture;
+    try
+    {
+      System.Globalization.CultureInfo.CurrentCulture = new System.Globalization.CultureInfo("sv-SE");
+
+      Assert.Equal("-5\n", Run("(\"-5\" >> int) >> print"));
+      Assert.Equal("can't convert \"−5\" to int", RunError("\"−5\" >> int").Message);
+    }
+    finally
+    {
+      System.Globalization.CultureInfo.CurrentCulture = original;
+    }
+  }
+
+  [Theory]
+  [InlineData("true >> int", "expected string or int, found bool")]
+  [InlineData("none >> int", "expected string or int, found none")]
+  [InlineData("[1] >> int", "expected string or int, found list")]
+  [InlineData("(1..3) >> int", "expected string or int, found range")]
+  [InlineData("print >> int", "expected string or int, found function")]
+  public void IntOfSomethingElse_IsARuntimeErrorAtTheCall(string source, string message)
+  {
+    var error = RunError(source);
+
+    Assert.Equal(message, error.Message);
+    Assert.Equal(source, Covered(source, error.Span));
+  }
+
+  [Theory]
+  [InlineData("int()", "'int' takes 1 argument, got 0")]
+  [InlineData("int(\"1\", \"2\")", "'int' takes 1 argument, got 2")]
+  public void IntWithTheWrongNumberOfArguments_IsARuntimeError(string source, string message)
+  {
+    Assert.Equal(message, RunError(source).Message);
+  }
+
+  [Fact]
+  public void IntAsATypeAndAsAFunction_DoNotClash()
+  {
+    Assert.Equal("43\n", Run("fn next(n: int): int { n + 1 }\n\"42\" >> int >> next >> print"));
   }
 }
