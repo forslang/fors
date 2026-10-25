@@ -49,6 +49,12 @@ internal static class Builtins
       return int.TryParse(value.AsString, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var num)
         ? Value.Int(num)
         : throw new RuntimeError($"can't convert \"{value.AsString}\" to int");
+    }),
+
+    new("chars", 1, (_, arguments) =>
+    {
+      var value = arguments[0].AsString;
+      return Value.List([.. value.EnumerateRunes().Select(x => Value.String(x.ToString()))]);
     })
   ];
 }

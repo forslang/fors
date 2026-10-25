@@ -41,6 +41,7 @@ public class BuiltinsTests
   [InlineData("write")]
   [InlineData("string")]
   [InlineData("int")]
+  [InlineData("chars")]
   public void Builtin_IsInTheList(string name)
   {
     Assert.Contains(Builtins.Functions, f => f.Name == name);
@@ -464,5 +465,97 @@ public class BuiltinsTests
   public void IntAsATypeAndAsAFunction_DoNotClash()
   {
     Assert.Equal("43\n", Run("fn next(n: int): int { n + 1 }\n\"42\" >> int >> next >> print"));
+  }
+
+  // chars splits a string into a list of one-character strings.
+  [Theory]
+  [InlineData("Hello", "[\"H\", \"e\", \"l\", \"l\", \"o\"]")]
+  [InlineData("a", "[\"a\"]")]
+  [InlineData("", "[]")]
+  [InlineData("a b", "[\"a\", \" \", \"b\"]")]
+  [InlineData("12", "[\"1\", \"2\"]")]
+  public void Chars_SplitsAStringIntoCharacters(string text, string expected)
+  {
+    Assert.Equal(expected + "\n", Run($"(\"{text}\" >> chars) >> print"));
+  }
+
+  // A character is one code point, so an emoji (two UTF-16 units in C#)
+  // stays whole.
+  [Theory]
+  [InlineData("\U0001F44B", "[\"\U0001F44B\"]")]
+  [InlineData("a\U0001F44Bb", "[\"a\", \"\U0001F44B\", \"b\"]")]
+  [InlineData("hé", "[\"h\", \"é\"]")]
+  [InlineData("åäö", "[\"å\", \"ä\", \"ö\"]")]
+  public void Chars_KeepsEachCodePointWhole(string text, string expected)
+  {
+    Assert.Equal(expected + "\n", Run($"(\"{text}\" >> chars) >> print"));
+  }
+
+  // Code points, not what a reader sees: an e followed by a combining
+  // accent is two items, a precomposed é one. Graphemes would be a separate
+  // function later.
+  [Fact]
+  public void Chars_SplitsACombiningAccentFromItsLetter()
+  {
+    Assert.Equal("2\n1\n", Run("(\"é\" >> chars >> length) >> print\n(\"é\" >> chars >> length) >> print"));
+  }
+
+  // chars and length use the same unit, so they always agree.
+  [Theory]
+  [InlineData("")]
+  [InlineData("Hello")]
+  [InlineData("héllo")]
+  [InlineData("a\U0001F44Bb")]
+  [InlineData("é")]
+  public void CharsAndLength_Agree(string text)
+  {
+    Assert.Equal("true\n", Run($"(\"{text}\" >> chars >> length == (\"{text}\" >> length)) >> print"));
+  }
+
+  [Fact]
+  public void Chars_GivesStrings()
+  {
+    Assert.Equal("[\"a!\", \"b!\"]\n", Run("\"ab\" >> chars >> for c { c ++ \"!\" } >> print"));
+  }
+
+  [Fact]
+  public void Chars_CanBeLoopedOver()
+  {
+    Assert.Equal("H\ni\n", Run("\"Hi\" >> chars >> for c { c >> print }"));
+  }
+
+  // Joining the characters again gives the string back.
+  [Fact]
+  public void JoinedChars_AreTheString()
+  {
+    Assert.Equal(
+      "héllo \U0001F44B\n",
+      Run("\"\" -> mut s\n\"héllo \U0001F44B\" >> chars >> for c { s ++ c => s }\ns >> print"));
+  }
+
+  [Fact]
+  public void Chars_LeavesTheStringUnchanged()
+  {
+    Assert.Equal("abc\n", Run("\"abc\" -> s\ns >> chars -> cs\ns >> print"));
+  }
+
+  [Theory]
+  [InlineData("5 >> chars", "expected string, found int")]
+  [InlineData("[\"a\"] >> chars", "expected string, found list")]
+  [InlineData("none >> chars", "expected string, found none")]
+  public void CharsOfSomethingElse_IsARuntimeErrorAtTheCall(string source, string message)
+  {
+    var error = RunError(source);
+
+    Assert.Equal(message, error.Message);
+    Assert.Equal(source, Covered(source, error.Span));
+  }
+
+  [Theory]
+  [InlineData("chars()", "'chars' takes 1 argument, got 0")]
+  [InlineData("chars(\"a\", \"b\")", "'chars' takes 1 argument, got 2")]
+  public void CharsWithTheWrongNumberOfArguments_IsARuntimeError(string source, string message)
+  {
+    Assert.Equal(message, RunError(source).Message);
   }
 }
