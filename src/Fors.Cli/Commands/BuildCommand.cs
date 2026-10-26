@@ -1,5 +1,6 @@
 ﻿using System.CommandLine;
 using System.CommandLine.Parsing;
+using System.Diagnostics;
 
 namespace Fors.Cli.Commands;
 
@@ -24,16 +25,17 @@ public class BuildCommand : Command
 
   private int Run(ParseResult result)
   {
+    var timer = Stopwatch.StartNew();
     var path = result.GetRequiredValue(_file);
     if (!Source.TryRead(path, out var source, out var error))
     {
-      return ConsoleErrors.Fail(error);
+      return ConsoleWriter.Fail(error);
     }
 
     var output = result.GetValue(_output) ?? Path.ChangeExtension(path, FileExtensions.Compiled);
     if (Directory.Exists(output))
     {
-      return ConsoleErrors.Fail($"'{output}' is a directory, not a file");
+      return ConsoleWriter.Fail($"'{output}' is a directory, not a file");
     }
 
     var build = Pipeline.Build(source, path);
@@ -46,19 +48,21 @@ public class BuildCommand : Command
     try
     {
       File.WriteAllBytes(output, build.Bytes);
+      timer.Stop();
+      ConsoleWriter.WriteBuildSuccess(path, output, timer.Elapsed);
       return ExitCode.Success;
     }
     catch (UnauthorizedAccessException)
     {
-      return ConsoleErrors.Fail($"can't write to '{output}': permission denied");
+      return ConsoleWriter.Fail($"can't write to '{output}': permission denied");
     }
     catch (DirectoryNotFoundException)
     {
-      return ConsoleErrors.Fail($"can't write to '{output}': directory not found");
+      return ConsoleWriter.Fail($"can't write to '{output}': directory not found");
     }
     catch (IOException ex)
     {
-      return ConsoleErrors.Fail($"can't write to '{output}': {ex.Message}");
+      return ConsoleWriter.Fail($"can't write to '{output}': {ex.Message}");
     }
   }
 

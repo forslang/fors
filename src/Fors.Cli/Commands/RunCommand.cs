@@ -52,7 +52,7 @@ public class RunCommand : Command
 
     if (!Source.TryRead(path, out var source, out var error))
     {
-      return ConsoleErrors.Fail(error);
+      return ConsoleWriter.Fail(error);
     }
 
     return dumpKind switch
@@ -69,13 +69,13 @@ public class RunCommand : Command
   {
     if (!Source.TryReadBytes(path, out var bytes, out var error))
     {
-      return ConsoleErrors.Fail(error);
+      return ConsoleWriter.Fail(error);
     }
 
     var result = Pipeline.RunBytecode(bytes, Console.Out);
     return result is { FileError: null, SourceName: { } sourceName }
       ? Finish(result.Diagnostics, sourceName)
-      : ConsoleErrors.Fail($"{path}: {result.FileError}");
+      : ConsoleWriter.Fail($"{path}: {result.FileError}");
   }
 
   private static int RunSource(string source, string path)

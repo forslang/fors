@@ -8,7 +8,7 @@ var root = new ForsCommand();
 var parsed = root.Parse(args);
 if (parsed.Errors.Any())
 {
-  ConsoleErrors.WriteParseErrors(parsed.Errors);
+  ConsoleWriter.WriteParseErrors(parsed.Errors);
   return ExitCode.Usage;
 }
 
