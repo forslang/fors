@@ -21,6 +21,7 @@
   <ItemGroup>
     <ProjectReference Include="..\..\src\Fors\Fors.csproj" />
     <ProjectReference Include="..\..\src\Fors.Cli\Fors.Cli.csproj" />
+    <ProjectReference Include="..\..\src\Fors.LanguageServer\Fors.LanguageServer.csproj" />
   </ItemGroup>
 
 </Project>

@@ -1,6 +1,7 @@
 <Solution>
   <Folder Name="/src/">
     <Project Path="src/Fors.Cli/Fors.Cli.csproj" />
+    <Project Path="src/Fors.LanguageServer/Fors.LanguageServer.csproj" />
     <Project Path="src/Fors/Fors.csproj" />
   </Folder>
   <Folder Name="/tests/">
