@@ -1,0 +1,137 @@
+﻿using System.Diagnostics;
+using System.Diagnostics.CodeAnalysis;
+using Fors.Runtime;
+
+namespace Fors.Bytecode;
+
+internal static class ChunkReader
+{
+  public static bool TryRead(byte[] bytes, [NotNullWhen(true)] out Chunk? chunk,
+    [NotNullWhen(true)] out string? sourceName,
+    [NotNullWhen(false)] out string? error)
+  {
+    var stream = new MemoryStream(bytes);
+    using var reader = new BinaryReader(stream);
+    try
+    {
+      sourceName = ReadHeader(reader);
+      chunk = ReadChunk(reader);
+
+      if (stream.Position != stream.Length)
+      {
+        throw new BadFileException("the file has unexpected data at the end");
+      }
+      
+      error = null;
+      return true;
+    }
+    catch (Exception ex) when (ex is BadFileException or EndOfStreamException or FormatException)
+    {
+      chunk = null;
+      sourceName = null;
+      error = ex switch
+      {
+        BadFileException badFileException => badFileException.Message,
+        EndOfStreamException => "the file is incomplete",
+        FormatException => "the file is damaged",
+        _ => throw new UnreachableException()
+      };
+
+      return false;
+    }
+  }
+
+  private static string ReadHeader(BinaryReader reader)
+  {
+    var magic = reader.ReadBytes(BytecodeFormat.MagicBytes.Length);
+    if (!BytecodeFormat.MagicBytes.SequenceEqual(magic))
+    {
+      throw new BadFileException("not a Fors bytecode file");
+    }
+
+    var version = reader.ReadInt32();
+    if (version != BytecodeFormat.Version)
+    {
+      throw new BadFileException(
+        $"built with another version of Fors (format {version}, expected {BytecodeFormat.Version})");
+    }
+
+    var builtinCount = reader.ReadInt32();
+    if (builtinCount != Builtins.Functions.Count)
+    {
+      throw new BadFileException("built with different built-ins, build it again");
+    }
+
+    for (var i = 0; i < builtinCount; i++)
+    {
+      var name = reader.ReadString();
+      var builtinName = Builtins.Functions[i].Name;
+      if (name != builtinName)
+      {
+        throw new BadFileException("built with different built-ins, build it again");
+      }
+    }
+
+    return reader.ReadString();
+  }
+
+  private static Chunk ReadChunk(BinaryReader reader)
+  {
+    var chunk = new Chunk { GlobalCount = reader.ReadInt32() };
+    var instructionCount = reader.ReadInt32();
+    for (var i = 0; i < instructionCount; i++)
+    {
+      var op = (OpCode)reader.ReadByte();
+      if (!Enum.IsDefined(op))
+      {
+        throw new BadFileException("unknown instruction");
+      }
+
+      var operand = reader.ReadInt32();
+      var span = new Span(
+        ReadPosition(reader),
+        ReadPosition(reader)
+      );
+
+      chunk.Add(op, span, operand);
+    }
+
+    var constantCount = reader.ReadInt32();
+    for (var i = 0; i < constantCount; i++)
+    {
+      chunk.AddConstant(ReadConstant(reader));
+    }
+
+    return chunk;
+  }
+
+  private static Position ReadPosition(BinaryReader reader)
+  {
+    return new Position(reader.ReadInt32(), reader.ReadInt32(), reader.ReadInt32());
+  }
+
+  private static Value ReadConstant(BinaryReader reader)
+  {
+    var tag = (BytecodeFormat.ConstantTag)reader.ReadByte();
+    switch (tag)
+    {
+      case BytecodeFormat.ConstantTag.None:
+        return Value.None;
+      case BytecodeFormat.ConstantTag.Int:
+        return Value.Int(reader.ReadInt32());
+      case BytecodeFormat.ConstantTag.Bool:
+        return Value.Bool(reader.ReadBoolean());
+      case BytecodeFormat.ConstantTag.String:
+        return Value.String(reader.ReadString());
+      case BytecodeFormat.ConstantTag.Function:
+      {
+        var name = reader.ReadString();
+        var arity = reader.ReadInt32();
+        var chunk = ReadChunk(reader);
+        return Value.Function(new FunctionObject(name, arity, chunk));
+      }
+      default:
+        throw new BadFileException("unknown constant");
+    }
+  }
+}

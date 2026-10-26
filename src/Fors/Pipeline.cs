@@ -1,4 +1,5 @@
-﻿using Fors.Bytecode;
+﻿using System.Diagnostics.CodeAnalysis;
+using Fors.Bytecode;
 using Fors.Compiling;
 using Fors.Lexing;
 using Fors.Parsing;
@@ -25,34 +26,70 @@ public static class Pipeline
 
   public static IReadOnlyList<Diagnostic> Run(string source, TextWriter output)
   {
-    var parsed = Parse(source);
-    if (parsed.Diagnostics.Any()) return parsed.Diagnostics;
-    var diagnostics = new DiagnosticBag();
-    var compiler = new Compiler(parsed.Program, diagnostics);
-    var chunk = compiler.Compile();
-    if (diagnostics.Any()) return [.. diagnostics.OrderBy(d => d.Span.Start.Index)];
-    var vm = new VirtualMachine(chunk, output);
-    var diagnostic = vm.Run();
-    return diagnostic is not null ? [diagnostic] : [];
+    return TryCompile(source, out var chunk, out var diagnostics)
+      ? RunChunk(chunk, output)
+      : diagnostics;
+  }
+
+  public static BytecodeRunResult RunBytecode(byte[] bytecode, TextWriter output)
+  {
+    if (!ChunkReader.TryRead(bytecode, out var chunk, out var sourceName, out var error))
+    {
+      return new BytecodeRunResult(error, sourceName, []);
+    }
+
+    var diagnostics = RunChunk(chunk, output);
+    return new BytecodeRunResult(null, sourceName, diagnostics);
   }
 
   public static CompileResult Compile(string source)
   {
-    var diagnostics = TryCompile(source, out var chunk);
-    var text = chunk is null ? "" : Disassembler.Disassemble(chunk);
-    return new CompileResult(text, diagnostics);
+    return TryCompile(source, out var chunk, out var diagnostics)
+      ? new CompileResult(Disassembler.Disassemble(chunk), [])
+      : new CompileResult("", diagnostics);
   }
 
-  private static IReadOnlyList<Diagnostic> TryCompile(string source, out Chunk? chunk)
+  public static BuildResult Build(string source, string sourceName)
   {
-    chunk = null;
+    if (!TryCompile(source, out var chunk, out var diagnostics))
+    {
+      return new BuildResult([], diagnostics);
+    }
+
+    var bytes = ChunkWriter.Write(chunk, sourceName);
+    return new BuildResult(bytes, []);
+  }
+
+  private static bool TryCompile(string source, [NotNullWhen(true)] out Chunk? chunk,
+    [NotNullWhen(false)] out IReadOnlyList<Diagnostic>? diagnostics)
+  {
     var parsed = Parse(source);
-    if (parsed.Diagnostics.Any()) return parsed.Diagnostics;
-    var diagnostics = new DiagnosticBag();
-    var compiler = new Compiler(parsed.Program, diagnostics);
+    if (parsed.Diagnostics.Any())
+    {
+      chunk = null;
+      diagnostics = parsed.Diagnostics;
+      return false;
+    }
+
+    var bag = new DiagnosticBag();
+    var compiler = new Compiler(parsed.Program, bag);
     var compiled = compiler.Compile();
-    if (diagnostics.Any()) return [.. diagnostics.OrderBy(d => d.Span.Start.Index)];
+    if (bag.Any())
+    {
+      chunk = null;
+      diagnostics = [.. bag.OrderBy(d => d.Span.Start.Index)];
+      return false;
+    }
+
+    diagnostics = null;
     chunk = compiled;
-    return [];
+    return true;
+  }
+
+  private static IReadOnlyList<Diagnostic> RunChunk(Chunk chunk, TextWriter output)
+  {
+    var vm = new VirtualMachine(chunk, output);
+    var diagnostic = vm.Run();
+    return diagnostic is not null ? [diagnostic] : [];
   }
 }

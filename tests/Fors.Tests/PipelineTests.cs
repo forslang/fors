@@ -94,4 +94,132 @@ public class PipelineTests
 
     Assert.Equal(Pipeline.Compile("y").Diagnostics, Pipeline.Run("y", output));
   }
+
+  // Pipeline.Build writes a program as an .istapp file's bytes, and
+  // Pipeline.RunBytecode runs those bytes; together they must behave
+  // exactly like Pipeline.Run on the source.
+
+  private static byte[] Build(string source, string sourceName = "prog.fors")
+  {
+    var result = Pipeline.Build(source, sourceName);
+    Assert.Empty(result.Diagnostics);
+    return result.Bytes;
+  }
+
+  [Fact]
+  public void Build_GivesBytes()
+  {
+    Assert.NotEmpty(Build("1 + 2 >> print"));
+  }
+
+  [Fact]
+  public void Build_WithAParseError_GivesNoBytes()
+  {
+    var result = Pipeline.Build("1 +", "prog.fors");
+
+    Assert.Empty(result.Bytes);
+    Assert.Equal(Pipeline.Parse("1 +").Diagnostics, result.Diagnostics);
+  }
+
+  [Fact]
+  public void Build_WithACompileError_GivesNoBytes()
+  {
+    var result = Pipeline.Build("fn f(): int { y }\nx", "prog.fors");
+
+    Assert.Empty(result.Bytes);
+    Assert.Equal(Pipeline.Compile("fn f(): int { y }\nx").Diagnostics, result.Diagnostics);
+  }
+
+  [Fact]
+  public void Build_DoesNotRunTheProgram()
+  {
+    var result = Pipeline.Build("1 / 0 >> print", "prog.fors");
+
+    Assert.Empty(result.Diagnostics);
+    Assert.NotEmpty(result.Bytes);
+  }
+
+  public static TheoryData<string> Programs() => new(
+    "",
+    "1 + 2 * 3 >> print",
+    "\"a\" ++ \"b\" >> print\n\"héj 👋\" >> chars >> print",
+    "[1, 2] ++ [3] >> print\n(1..=3) >> print",
+    "0 -> mut i\nwhile i < 3 { i >> write\n i + 1 => i }\n\"\" >> print",
+    "1..=20 >> for n { if n > 10 { break n }\n if n % 3 == 0 { continue }\n n } >> print",
+    "fn fib(n: int): int { if n < 2 { n } else { fib(n - 1) + fib(n - 2) } }\n15 >> fib >> print",
+    "10 -> limit\nfn small(n: int): bool { n < limit }\n5 >> small >> print\nprint >> print\nsmall >> print",
+    "\"-17\" >> int >> string >> length >> print\n(5..8) >> get(2) >> print");
+
+  [Theory]
+  [MemberData(nameof(Programs))]
+  public void RunBytecode_PrintsWhatRunPrints(string program)
+  {
+    var fromSource = new StringWriter { NewLine = "\n" };
+    var fromBytecode = new StringWriter { NewLine = "\n" };
+
+    Assert.Empty(Pipeline.Run(program, fromSource));
+    var result = Pipeline.RunBytecode(Build(program), fromBytecode);
+
+    Assert.Null(result.FileError);
+    Assert.Empty(result.Diagnostics);
+    Assert.Equal(fromSource.ToString(), fromBytecode.ToString());
+  }
+
+  [Theory]
+  [InlineData("prog.fors")]
+  [InlineData("examples/fizzbuzz.fors")]
+  public void RunBytecode_GivesTheSourceName(string sourceName)
+  {
+    var result = Pipeline.RunBytecode(Build("1 -> x", sourceName), new StringWriter());
+
+    Assert.Equal(sourceName, result.SourceName);
+  }
+
+  // A runtime error points into the source the file was built from, at
+  // the same place as when the source is run directly.
+  [Theory]
+  [InlineData("\"before\" >> print\n1 / 0 >> print")]
+  [InlineData("fn f(n: int): int { n + \"a\" }\n1 >> f")]
+  [InlineData("[1, 2] >> get(5)")]
+  [InlineData("fn down(n: int): int { down(n + 1) }\n0 >> down")]
+  public void RunBytecode_GivesTheRuntimeErrorRunGives(string program)
+  {
+    var fromSource = new StringWriter { NewLine = "\n" };
+    var fromBytecode = new StringWriter { NewLine = "\n" };
+
+    var expected = Pipeline.Run(program, fromSource);
+    var result = Pipeline.RunBytecode(Build(program), fromBytecode);
+
+    Assert.Single(expected);
+    Assert.Null(result.FileError);
+    Assert.Equal(expected, result.Diagnostics);
+    Assert.Equal(fromSource.ToString(), fromBytecode.ToString());
+  }
+
+  [Fact]
+  public void RunBytecode_OfABadFile_GivesAFileErrorAndRunsNothing()
+  {
+    var output = new StringWriter();
+
+    var result = Pipeline.RunBytecode("1 >> print"u8.ToArray(), output);
+
+    Assert.Equal("not a Fors bytecode file", result.FileError);
+    Assert.Null(result.SourceName);
+    Assert.Empty(result.Diagnostics);
+    Assert.Equal("", output.ToString());
+  }
+
+  [Fact]
+  public void RunBytecode_CanRunTheSameBytesTwice()
+  {
+    var bytes = Build("[1, 2] ++ [3] -> xs\nxs >> print");
+    var first = new StringWriter { NewLine = "\n" };
+    var second = new StringWriter { NewLine = "\n" };
+
+    Pipeline.RunBytecode(bytes, first);
+    Pipeline.RunBytecode(bytes, second);
+
+    Assert.Equal("[1, 2, 3]\n", first.ToString());
+    Assert.Equal(first.ToString(), second.ToString());
+  }
 }
