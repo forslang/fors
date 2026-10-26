@@ -11,5 +11,7 @@ internal static class JsonRpcConstants
     public const int ParseError = -32700;
 
     public const int InvalidRequest = -32600;
+
+    public const int NotInitialized = -32002;
   }
 }

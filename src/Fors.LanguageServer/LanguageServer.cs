@@ -12,9 +12,11 @@ internal class LanguageServer(MessageTransport transport, TextWriter logger)
 
   private readonly TextWriter _logger = logger;
 
-  private bool _shutdownReceived;
+  private bool _shutdown;
 
   private int? _exitCode;
+
+  private bool _initialized;
 
   public int Run()
   {
@@ -39,11 +41,27 @@ internal class LanguageServer(MessageTransport transport, TextWriter logger)
       HandleRequest(id, envelope);
     }
 
-    return _exitCode ?? (_shutdownReceived ? 0 : 1);
+    return _exitCode ?? (_shutdown ? 0 : 1);
   }
 
   private void HandleRequest(JsonElement id, Envelope envelope)
   {
+    if (_shutdown)
+    {
+      var result = new ErrorResult(JsonRpcConstants.ErrorCodes.InvalidRequest, "invalid request");
+      var response = new ResponseError(id, result);
+      Send(response, LspJsonContext.Default.ResponseError);
+      return;
+    }
+
+    if (!_initialized && envelope.Method != "initialize")
+    {
+      var result = new ErrorResult(JsonRpcConstants.ErrorCodes.NotInitialized, "not initialized");
+      var response = new ResponseError(id, result);
+      Send(response, LspJsonContext.Default.ResponseError);
+      return;
+    }
+
     switch (envelope.Method)
     {
       case "initialize":
@@ -74,18 +92,19 @@ internal class LanguageServer(MessageTransport transport, TextWriter logger)
     var result = new InitializeResult(capabilities);
     var response = new Response<InitializeResult>(id, result);
     Send(response, LspJsonContext.Default.ResponseInitializeResult);
+    _initialized = true;
   }
 
   private void Shutdown(JsonElement id)
   {
     var response = new Response<NullResult?>(id, null);
     Send(response, LspJsonContext.Default.ResponseNullResult);
-    _shutdownReceived = true;
+    _shutdown = true;
   }
 
   private void Exit()
   {
-    _exitCode = _shutdownReceived ? 0 : 1;
+    _exitCode = _shutdown ? 0 : 1;
   }
 
   private void MethodNotFound(JsonElement id)
@@ -95,7 +114,7 @@ internal class LanguageServer(MessageTransport transport, TextWriter logger)
     Send(response, LspJsonContext.Default.ResponseError);
   }
 
-  private void Send<T>(T response, JsonTypeInfo<T>  typeInfo)
+  private void Send<T>(T response, JsonTypeInfo<T> typeInfo)
   {
     _transport.Write(JsonSerializer.Serialize(response, typeInfo));
   }

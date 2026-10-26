@@ -41,6 +41,18 @@ public class LanguageServerTests
 
   private static JsonElement Single(params string[] messages) => Assert.Single(Run(messages).Responses);
 
+  // The answer to a request sent after initialize, which every request
+  // but initialize needs first.
+  private static JsonElement AfterInitialize(string request)
+  {
+    var responses = Run(Initialize, request).Responses;
+    Assert.Equal(2, responses.Length);
+    return responses[1];
+  }
+
+  private static string Request(object id, string method) =>
+    $$"""{"jsonrpc":"2.0","id":{{JsonSerializer.Serialize(id)}},"method":"{{method}}"}""";
+
   private static int TextDocumentSync(JsonElement response) =>
     response.GetProperty("result").GetProperty("capabilities").GetProperty("textDocumentSync").GetInt32();
 
@@ -64,7 +76,7 @@ public class LanguageServerTests
   [InlineData("not json")]
   public void EveryResponse_StartsWithTheJsonRpcVersion(string message)
   {
-    var first = Single(message).EnumerateObject().First();
+    var first = AfterInitialize(message).EnumerateObject().First();
 
     Assert.Equal("jsonrpc", first.Name);
     Assert.Equal("2.0", first.Value.GetString());
@@ -91,7 +103,7 @@ public class LanguageServerTests
   [Fact]
   public void Shutdown_AnswersWithANullResult()
   {
-    var response = Single(Shutdown);
+    var response = AfterInitialize(Shutdown);
 
     Assert.Equal(2, response.GetProperty("id").GetInt32());
     Assert.True(response.TryGetProperty("result", out var result), "a response needs a result, even a null one");
@@ -159,11 +171,74 @@ public class LanguageServerTests
   [InlineData("")]
   public void AnUnknownRequest_IsMethodNotFound(string method)
   {
-    var response = Single($$"""{"jsonrpc":"2.0","id":4,"method":"{{method}}"}""");
+    var response = AfterInitialize(Request(4, method));
 
     Assert.Equal(4, response.GetProperty("id").GetInt32());
     Assert.Equal(-32601, ErrorCode(response));
     Assert.False(response.TryGetProperty("result", out _));
+  }
+
+  // Before initialize, the only request the server answers normally is
+  // initialize itself; anything else is -32002 with the request's id.
+  [Theory]
+  [InlineData("shutdown")]
+  [InlineData("textDocument/hover")]
+  [InlineData("unknown")]
+  public void ARequestBeforeInitialize_IsNotInitialized(string method)
+  {
+    var response = Single(Request(4, method));
+
+    Assert.Equal(-32002, ErrorCode(response));
+    Assert.Equal(4, response.GetProperty("id").GetInt32());
+    Assert.False(response.TryGetProperty("result", out _));
+  }
+
+  [Fact]
+  public void ARefusedRequest_DoesNotInitialize()
+  {
+    var responses = Run(Request(1, "textDocument/hover"), Request(2, "textDocument/hover"), Initialize).Responses;
+
+    Assert.Equal([-32002, -32002], responses[..2].Select(ErrorCode));
+    Assert.True(responses[2].TryGetProperty("result", out _));
+  }
+
+  // A shutdown that was refused before initialize isn't a shutdown either.
+  [Fact]
+  public void ARefusedShutdown_DoesNotCount()
+  {
+    Assert.Equal(1, Run(Shutdown, Exit).ExitCode);
+  }
+
+  [Fact]
+  public void ExitBeforeInitialize_EndsWithOne()
+  {
+    var session = Run(Exit, Initialize);
+
+    Assert.Equal(1, session.ExitCode);
+    Assert.Empty(session.Responses);
+  }
+
+  // After shutdown, every request is refused with -32600 until exit.
+  [Theory]
+  [InlineData("initialize")]
+  [InlineData("shutdown")]
+  [InlineData("textDocument/hover")]
+  public void ARequestAfterShutdown_IsAnInvalidRequest(string method)
+  {
+    var responses = Run(Initialize, Shutdown, Request("late", method)).Responses;
+
+    Assert.Equal(3, responses.Length);
+    Assert.Equal(-32600, ErrorCode(responses[2]));
+    Assert.Equal("late", responses[2].GetProperty("id").GetString());
+  }
+
+  [Fact]
+  public void ExitAfterARefusedRequest_StillEndsWithZero()
+  {
+    var session = Run(Initialize, Shutdown, Request(3, "textDocument/hover"), Exit);
+
+    Assert.Equal(3, session.Responses.Length);
+    Assert.Equal(0, session.ExitCode);
   }
 
   // Notifications have no id and are never answered, even when the server
