@@ -7,34 +7,46 @@ public static class Source
   public static bool TryRead(string filepath, [NotNullWhen(true)] out string? source,
     [NotNullWhen(false)] out string? error)
   {
+    return TryRead(File.ReadAllText, filepath, out source, out error);
+  }
+
+  public static bool TryReadBytes(string filepath, [NotNullWhen(true)] out byte[]? bytes,
+    [NotNullWhen(false)] out string? error)
+  {
+    return TryRead(File.ReadAllBytes, filepath, out bytes, out error);
+  }
+
+  private static bool TryRead<T>(Func<string, T> read, string filepath, [NotNullWhen(true)] out T? result,
+    [NotNullWhen(false)] out string? error) where T : notnull
+  {
     if (Directory.Exists(filepath))
     {
-      source = null;
+      result = default;
       error = $"'{filepath}' is a directory, not a file";
       return false;
     }
 
     try
     {
-      source = File.ReadAllText(filepath);
+      result = read(filepath);
       error = null;
       return true;
     }
     catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
     {
-      source = null;
+      result = default;
       error = $"'{filepath}' not found";
       return false;
     }
     catch (UnauthorizedAccessException)
     {
-      source = null;
+      result = default;
       error = $"can't read '{filepath}': permission denied";
       return false;
     }
     catch (IOException ex)
     {
-      source = null;
+      result = default;
       error = $"can't read '{filepath}': {ex.Message}";
       return false;
     }

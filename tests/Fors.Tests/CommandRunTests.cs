@@ -1,0 +1,175 @@
+using Fors.Cli;
+using Fors.Cli.Commands;
+
+namespace Fors.Tests;
+
+// Runs the build and run commands on real files in a fresh temporary
+// folder, which is removed afterwards. Errors go to the console's error
+// stream; these tests only look at the exit code and the files left
+// behind. The programs print nothing, so the test output stays clean.
+public sealed class CommandRunTests : IDisposable
+{
+  private readonly string _folder = Path.Combine(Path.GetTempPath(), $"fors-tests-{Guid.NewGuid():N}");
+
+  public CommandRunTests()
+  {
+    Directory.CreateDirectory(_folder);
+  }
+
+  public void Dispose()
+  {
+    Directory.Delete(_folder, recursive: true);
+  }
+
+  private string InFolder(string name) => Path.Combine(_folder, name);
+
+  private string WriteSource(string name, string source)
+  {
+    var path = InFolder(name);
+    File.WriteAllText(path, source);
+    return path;
+  }
+
+  private static int Invoke(params string[] args)
+  {
+    var result = new ForsCommand().Parse(args);
+    Assert.Empty(result.Errors);
+    return result.Invoke();
+  }
+
+  [Fact]
+  public void Build_WritesTheCompiledFileNextToTheSource()
+  {
+    var source = WriteSource("prog.fors", "1 + 2 -> x");
+
+    Assert.Equal(ExitCode.Success, Invoke("build", source));
+    Assert.True(File.Exists(InFolder("prog.istapp")));
+  }
+
+  [Fact]
+  public void Build_WritesWhatPipelineBuildGives()
+  {
+    var source = WriteSource("prog.fors", "fn f(n: int): int { n * 2 }\nf(21) -> x");
+
+    Invoke("build", source);
+
+    Assert.Equal(
+      Pipeline.Build(File.ReadAllText(source), source).Bytes,
+      File.ReadAllBytes(InFolder("prog.istapp")));
+  }
+
+  [Theory]
+  [InlineData("--out")]
+  [InlineData("-o")]
+  public void Build_WritesToTheOutputPathGiven(string option)
+  {
+    var source = WriteSource("prog.fors", "1 -> x");
+    var output = InFolder("other.istapp");
+
+    Assert.Equal(ExitCode.Success, Invoke("build", source, option, output));
+    Assert.True(File.Exists(output));
+    Assert.False(File.Exists(InFolder("prog.istapp")));
+  }
+
+  [Fact]
+  public void Build_ReplacesAnOlderCompiledFile()
+  {
+    var source = WriteSource("prog.fors", "1 -> x");
+    File.WriteAllText(InFolder("prog.istapp"), "old");
+
+    Assert.Equal(ExitCode.Success, Invoke("build", source));
+    Assert.NotEqual("old", File.ReadAllText(InFolder("prog.istapp")));
+  }
+
+  [Theory]
+  [InlineData("1 +")]
+  [InlineData("x >> print")]
+  public void Build_WithErrors_WritesNothing(string program)
+  {
+    var source = WriteSource("broken.fors", program);
+
+    Assert.Equal(ExitCode.Failure, Invoke("build", source));
+    Assert.False(File.Exists(InFolder("broken.istapp")));
+  }
+
+  [Fact]
+  public void Build_WithErrors_LeavesAnOlderCompiledFileAlone()
+  {
+    var source = WriteSource("prog.fors", "1 +");
+    File.WriteAllText(InFolder("prog.istapp"), "old");
+
+    Assert.Equal(ExitCode.Failure, Invoke("build", source));
+    Assert.Equal("old", File.ReadAllText(InFolder("prog.istapp")));
+  }
+
+  [Fact]
+  public void Build_OfAMissingFile_Fails()
+  {
+    Assert.Equal(ExitCode.Failure, Invoke("build", InFolder("missing.fors")));
+  }
+
+  [Fact]
+  public void Build_IntoAFolder_Fails()
+  {
+    var source = WriteSource("prog.fors", "1 -> x");
+
+    Assert.Equal(ExitCode.Failure, Invoke("build", source, "-o", _folder));
+  }
+
+  [Fact]
+  public void Build_IntoAMissingFolder_FailsAndCreatesNoFolder()
+  {
+    var source = WriteSource("prog.fors", "1 -> x");
+
+    Assert.Equal(ExitCode.Failure, Invoke("build", source, "-o", InFolder(Path.Combine("nope", "x.istapp"))));
+    Assert.False(Directory.Exists(InFolder("nope")));
+  }
+
+  [Fact]
+  public void Run_ABuiltFile_Succeeds()
+  {
+    var source = WriteSource("prog.fors", "fn f(n: int): int { n * 2 }\nf(21) -> x");
+    Invoke("build", source);
+
+    Assert.Equal(ExitCode.Success, Invoke("run", InFolder("prog.istapp")));
+  }
+
+  [Fact]
+  public void Run_ABuiltFileWithARuntimeError_Fails()
+  {
+    var source = WriteSource("prog.fors", "1 / 0 -> x");
+    Invoke("build", source);
+
+    Assert.Equal(ExitCode.Failure, Invoke("run", InFolder("prog.istapp")));
+  }
+
+  [Fact]
+  public void Run_AFileThatIsNotBytecode_Fails()
+  {
+    var path = WriteSource("fake.istapp", "1 -> x");
+
+    Assert.Equal(ExitCode.Failure, Invoke("run", path));
+  }
+
+  [Fact]
+  public void Run_AMissingCompiledFile_Fails()
+  {
+    Assert.Equal(ExitCode.Failure, Invoke("run", InFolder("missing.istapp")));
+  }
+
+  [Fact]
+  public void Run_ASourceFile_Succeeds()
+  {
+    var source = WriteSource("prog.fors", "1 -> x");
+
+    Assert.Equal(ExitCode.Success, Invoke("run", source));
+  }
+
+  [Fact]
+  public void Run_ASourceFileWithErrors_Fails()
+  {
+    var source = WriteSource("prog.fors", "x");
+
+    Assert.Equal(ExitCode.Failure, Invoke("run", source));
+  }
+}

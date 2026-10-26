@@ -1,0 +1,200 @@
+using Fors.Cli.Commands;
+
+namespace Fors.Tests;
+
+// The command line as System.CommandLine parses it: which command was
+// chosen, what it was given, and which usage errors the validators add.
+// Nothing is run here; CommandRunTests runs the commands.
+public class CommandTests
+{
+  private static System.CommandLine.ParseResult Parse(params string[] args) => new ForsCommand().Parse(args);
+
+  private static System.CommandLine.ParseResult Valid(params string[] args)
+  {
+    var result = Parse(args);
+    Assert.Empty(result.Errors);
+    return result;
+  }
+
+  private static string[] Errors(params string[] args)
+  {
+    var result = Parse(args);
+    Assert.NotEmpty(result.Errors);
+    return [.. result.Errors.Select(error => error.Message)];
+  }
+
+  [Theory]
+  [InlineData("a.fors")]
+  [InlineData("a.istapp")]
+  [InlineData("notes.txt")]
+  [InlineData("examples/fizz buzz.fors")]
+  public void Run_TakesAFileAsGiven(string file)
+  {
+    var result = Valid("run", file);
+
+    Assert.Equal("run", result.CommandResult.Command.Name);
+    Assert.Equal(file, result.GetValue<string>("file"));
+  }
+
+  [Theory]
+  [InlineData("--tokens")]
+  [InlineData("--ast")]
+  [InlineData("--bytecode")]
+  public void Run_TakesADumpFlagBeforeOrAfterTheFile(string flag)
+  {
+    Assert.True(Valid("run", "a.fors", flag).GetValue<bool>(flag));
+    Assert.True(Valid("run", flag, "a.fors").GetValue<bool>(flag));
+  }
+
+  [Fact]
+  public void Run_WithoutADumpFlag_SetsNone()
+  {
+    var result = Valid("run", "a.fors");
+
+    Assert.False(result.GetValue<bool>("--tokens"));
+    Assert.False(result.GetValue<bool>("--ast"));
+    Assert.False(result.GetValue<bool>("--bytecode"));
+  }
+
+  [Theory]
+  [InlineData("--tokens", "--ast")]
+  [InlineData("--ast", "--bytecode")]
+  [InlineData("--tokens", "--bytecode")]
+  public void Run_WithTwoDumpFlags_IsAnError(string first, string second)
+  {
+    Assert.Equal(["use only one of --tokens, --ast and --bytecode"], Errors("run", "a.fors", first, second));
+  }
+
+  [Fact]
+  public void Run_WithAllThreeDumpFlags_GivesOneError()
+  {
+    Assert.Single(Errors("run", "a.fors", "--tokens", "--ast", "--bytecode"));
+  }
+
+  // A compiled file has no source text, so there is nothing to dump.
+  [Theory]
+  [InlineData("a.istapp", "--tokens")]
+  [InlineData("a.istapp", "--ast")]
+  [InlineData("a.istapp", "--bytecode")]
+  [InlineData("A.ISTAPP", "--ast")]
+  public void Run_ADumpOfACompiledFile_IsAnError(string file, string flag)
+  {
+    Assert.Equal([$"{flag} is not supported for .istapp files"], Errors("run", file, flag));
+  }
+
+  // Any file that isn't compiled is read as source, so a dump of it is fine.
+  [Fact]
+  public void Run_ADumpOfAnyOtherFile_IsFine()
+  {
+    Valid("run", "notes.txt", "--ast");
+  }
+
+  [Fact]
+  public void Run_WithoutAFile_IsAnError()
+  {
+    Assert.NotEmpty(Errors("run"));
+  }
+
+  [Theory]
+  [InlineData("--tokens")]
+  [InlineData("--ast", "--bytecode")]
+  public void Run_WithOnlyFlags_IsAnError(params string[] flags)
+  {
+    Assert.NotEmpty(Errors(["run", .. flags]));
+  }
+
+  [Fact]
+  public void Run_WithTwoFiles_IsAnError()
+  {
+    Assert.NotEmpty(Errors("run", "a.fors", "b.fors"));
+  }
+
+  [Theory]
+  [InlineData("--ats")]
+  [InlineData("--AST")]
+  [InlineData("-o")]
+  public void Run_WithAnUnknownOption_IsAnError(string option)
+  {
+    Assert.NotEmpty(Errors("run", "a.fors", option));
+  }
+
+  [Theory]
+  [InlineData("a.fors")]
+  [InlineData("A.FORS")]
+  [InlineData("examples/fizz buzz.fors")]
+  public void Build_TakesASourceFileAsGiven(string file)
+  {
+    var result = Valid("build", file);
+
+    Assert.Equal("build", result.CommandResult.Command.Name);
+    Assert.Equal(file, result.GetValue<string>("file"));
+    Assert.Null(result.GetValue<string>("--out"));
+  }
+
+  [Theory]
+  [InlineData("--out")]
+  [InlineData("-o")]
+  public void Build_TakesAnOutputPath(string option)
+  {
+    Assert.Equal("out/prog.istapp", Valid("build", "a.fors", option, "out/prog.istapp").GetValue<string>("--out"));
+  }
+
+  [Theory]
+  [InlineData("a.istapp")]
+  [InlineData("notes.txt")]
+  [InlineData("fors")]
+  public void Build_OfAFileThatIsNotSource_IsAnError(string file)
+  {
+    Assert.Equal([$"'{file}' is not a .fors file"], Errors("build", file));
+  }
+
+  [Fact]
+  public void Build_WithoutAFile_IsAnError()
+  {
+    Assert.NotEmpty(Errors("build"));
+  }
+
+  [Fact]
+  public void Build_WithoutAnOutputPathAfterTheOption_IsAnError()
+  {
+    Assert.NotEmpty(Errors("build", "a.fors", "-o"));
+  }
+
+  [Theory]
+  [InlineData("--tokens")]
+  [InlineData("--ast")]
+  [InlineData("--bytecode")]
+  public void Build_HasNoDumpFlags(string flag)
+  {
+    Assert.NotEmpty(Errors("build", "a.fors", flag));
+  }
+
+  [Fact]
+  public void NoCommand_IsAnError()
+  {
+    Assert.NotEmpty(Errors());
+  }
+
+  // The file used to be given straight to the root command; now it always
+  // goes after run or build.
+  [Fact]
+  public void AFileWithoutACommand_IsAnError()
+  {
+    Assert.NotEmpty(Errors("a.fors"));
+  }
+
+  [Fact]
+  public void AnUnknownCommand_IsAnError()
+  {
+    Assert.NotEmpty(Errors("compile", "a.fors"));
+  }
+
+  [Theory]
+  [InlineData("--help")]
+  [InlineData("run", "--help")]
+  [InlineData("build", "--help")]
+  public void Help_IsNotAnError(params string[] args)
+  {
+    Valid(args);
+  }
+}
