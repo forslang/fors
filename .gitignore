@@ -483,3 +483,6 @@ $RECYCLE.BIN/
 
 # Built Fors programs
 *.istapp
+
+# compiled vscode LSP client
+editors/vscode/out/

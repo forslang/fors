@@ -3,13 +3,38 @@
   "displayName": "Fors",
   "description": "Syntax highlighting for the Fors programming language",
   "version": "0.0.1",
+  "main": "./out/extension.js",
+  "scripts": {
+    "build": "tsc -p .",
+    "watch": "tsc --watch -p ."
+  },
   "engines": {
-    "vscode": "^1.90.0"
+    "vscode": "^1.91.0"
   },
   "categories": [
     "Programming Languages"
   ],
   "contributes": {
+    "configuration": {
+      "title": "Fors",
+      "properties": {
+        "fors.server.path": {
+          "type": "string",
+          "default": "",
+          "description": "Path to Fors.LanguageServer.dll. Leave empty to use the build in this repository."
+        },
+        "fors.trace.server": {
+          "type": "string",
+          "enum": [
+            "off",
+            "messages",
+            "verbose"
+          ],
+          "default": "off",
+          "description": "Traces the messages between VS Code and the Fors language server."
+        }
+      }
+    },
     "languages": [
       {
         "id": "fors",
@@ -29,5 +54,13 @@
         "path": "./syntaxes/fors.tmLanguage.json"
       }
     ]
+  },
+  "dependencies": {
+    "vscode-languageclient": "^11.0.0"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.5",
+    "@types/vscode": "1.91",
+    "typescript": "^7.0.2"
   }
 }
