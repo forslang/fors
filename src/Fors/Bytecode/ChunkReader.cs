@@ -22,6 +22,8 @@ internal static class ChunkReader
         throw new BadFileException("the file has unexpected data at the end");
       }
       
+      ChunkVerifier.Verify(chunk);
+      
       error = null;
       return true;
     }

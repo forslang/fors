@@ -5,9 +5,10 @@ using Fors.Runtime;
 
 namespace Fors.Tests;
 
-// ChunkWriter and ChunkReader: a chunk written to bytes and read back must
-// be the same chunk, and bytes that aren't a valid file must give a
-// message rather than an exception.
+// ChunkWriter, ChunkReader and ChunkVerifier: a chunk written to bytes and
+// read back must be the same chunk, and bytes that aren't a valid file,
+// including numbers the compiler can't produce, must give a message rather
+// than an exception.
 public class BytecodeFileTests
 {
   private const string SourceName = "prog.fors";
@@ -32,6 +33,37 @@ public class BytecodeFileTests
   }
 
   private static Chunk RoundTrip(Chunk chunk) => Read(ChunkWriter.Write(chunk, SourceName)).Chunk;
+
+  // The smallest chunk the verifier accepts: room for the built-ins only.
+  private static Chunk EmptyChunk() => new() { GlobalCount = Builtins.Functions.Count };
+
+  // A top-level chunk whose only constant is a function with this body.
+  private static Chunk WithFunction(Chunk body, int arity = 0)
+  {
+    var chunk = EmptyChunk();
+    chunk.AddConstant(Value.Function(new FunctionObject("f", arity, body)));
+    return chunk;
+  }
+
+  private static void AssertAccepted(Chunk chunk) => Read(ChunkWriter.Write(chunk, SourceName));
+
+  // What names the bad number, so a loop over several says which one got
+  // through.
+  private static void AssertDamaged(Chunk chunk, string what = "the chunk")
+  {
+    var accepted = ChunkReader.TryRead(ChunkWriter.Write(chunk, SourceName), out _, out _, out var error);
+
+    Assert.False(accepted, $"{what} was accepted");
+    Assert.Equal("the file is damaged", error);
+  }
+
+  // A chunk with one instruction, as a statement on its own.
+  private static Chunk WithInstruction(OpCode op, int operand)
+  {
+    var chunk = EmptyChunk();
+    chunk.Add(op, Nowhere, operand);
+    return chunk;
+  }
 
   private static string ReadError(byte[] bytes)
   {
@@ -141,7 +173,7 @@ public class BytecodeFileTests
   [Fact]
   public void RoundTrip_KeepsEveryKindOfConstant()
   {
-    var chunk = new Chunk();
+    var chunk = EmptyChunk();
     Value[] constants =
     [
       Value.None, Value.Int(0), Value.Int(int.MinValue), Value.Int(int.MaxValue), Value.Bool(true),
@@ -159,7 +191,7 @@ public class BytecodeFileTests
   public void RoundTrip_KeepsTheKindOfEachConstant()
   {
     // 0, false and none share a payload of 0; only the kind tells them apart.
-    var chunk = new Chunk();
+    var chunk = EmptyChunk();
     chunk.AddConstant(Value.Int(0));
     chunk.AddConstant(Value.Bool(false));
     chunk.AddConstant(Value.None);
@@ -167,24 +199,30 @@ public class BytecodeFileTests
     Assert.Equal([ValueKind.Int, ValueKind.Bool, ValueKind.None], RoundTrip(chunk).Constants.Select(c => c.Kind));
   }
 
+  // Pop ignores its operand, so the verifier lets any value through.
   [Fact]
   public void RoundTrip_KeepsOperandsOfAnySize()
   {
-    var chunk = new Chunk();
-    chunk.Add(OpCode.Jump, Nowhere, int.MaxValue);
-    chunk.Add(OpCode.Jump, Nowhere, -1);
-    chunk.Add(OpCode.Jump, Nowhere, int.MinValue);
+    var chunk = EmptyChunk();
+    chunk.Add(OpCode.Pop, Nowhere, int.MaxValue);
+    chunk.Add(OpCode.Pop, Nowhere, -1);
+    chunk.Add(OpCode.Pop, Nowhere, int.MinValue);
 
     Assert.Equal([int.MaxValue, -1, int.MinValue], RoundTrip(chunk).Instructions.Select(i => i.Operand));
   }
 
+  // 1 is a valid operand for every opcode: a constant index with two
+  // constants, a global slot, a jump target, a count and MakeRange's
+  // inclusive flag.
   [Fact]
   public void RoundTrip_KeepsEveryOpcode()
   {
-    var chunk = new Chunk();
+    var chunk = EmptyChunk();
+    chunk.AddConstant(Value.Int(0));
+    chunk.AddConstant(Value.Int(1));
     foreach (var op in Enum.GetValues<OpCode>())
     {
-      chunk.Add(op, Nowhere, 7);
+      chunk.Add(op, Nowhere, 1);
     }
 
     AssertSameChunk(chunk, RoundTrip(chunk));
@@ -193,7 +231,7 @@ public class BytecodeFileTests
   [Fact]
   public void RoundTrip_KeepsSpansInFull()
   {
-    var chunk = new Chunk();
+    var chunk = EmptyChunk();
     var span = new Span(new Position(1234, 56, 7), new Position(98765, 4321, 99));
     chunk.Add(OpCode.Pop, span);
     chunk.Add(OpCode.Pop, new Span(new Position(5, 1, 6), new Position(5, 1, 6)));
@@ -218,7 +256,7 @@ public class BytecodeFileTests
     var inner = new Chunk();
     inner.AddConstant(Value.Function(new FunctionObject("innermost", 0, innermost)));
     inner.Add(OpCode.Constant, Nowhere, 0);
-    var outer = new Chunk { GlobalCount = 3 };
+    var outer = new Chunk { GlobalCount = Builtins.Functions.Count + 3 };
     outer.AddConstant(Value.Int(1));
     outer.AddConstant(Value.Function(new FunctionObject("inner", 2, inner)));
     outer.AddConstant(Value.Function(new FunctionObject("sibling", 1, new Chunk())));
@@ -233,7 +271,7 @@ public class BytecodeFileTests
   [InlineData("")]
   public void RoundTrip_KeepsTheSourceName(string name)
   {
-    Assert.Equal(name, Read(ChunkWriter.Write(new Chunk(), name)).SourceName);
+    Assert.Equal(name, Read(ChunkWriter.Write(EmptyChunk(), name)).SourceName);
   }
 
   [Fact]
@@ -385,5 +423,279 @@ public class BytecodeFileTests
     var bytes = Patched(ChunkWriter.Write(new Chunk(), SourceName), sourceNameOffset, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF);
 
     Assert.Equal("the file is damaged", ReadError(bytes));
+  }
+
+  // The verifier: the reader accepts the layout, then every number in it
+  // must be one the compiler could have written.
+
+  // The first instruction of ValidFile pushes the function f; its operand
+  // follows the opcode byte.
+  [Fact]
+  public void ABuiltFileWithAConstantIndexChanged_IsDamaged()
+  {
+    var bytes = ValidFile();
+    Assert.Equal(OpCode.Constant, Read(bytes).Chunk.Instructions[0].Op);
+    var operandOffset = HeaderLength() + 2 * sizeof(int) + 1;
+
+    Assert.Equal("the file is damaged", ReadError(Patched(bytes, operandOffset, BitConverter.GetBytes(99))));
+  }
+
+  // Trailing data is checked first, so a file that has both problems gets
+  // the more specific message.
+  [Fact]
+  public void DataAfterTheEndOfADamagedChunk_IsReportedAsDataAfterTheEnd()
+  {
+    var bytes = ChunkWriter.Write(WithInstruction(OpCode.Constant, 5), SourceName).Concat(new byte[1]).ToArray();
+
+    Assert.Equal("the file has unexpected data at the end", ReadError(bytes));
+  }
+
+  [Fact]
+  public void AGlobalCountBelowTheBuiltins_IsDamaged()
+  {
+    foreach (var count in new[] { int.MinValue, -1, 0, Builtins.Functions.Count - 1 })
+    {
+      AssertDamaged(new Chunk { GlobalCount = count }, $"global count {count}");
+    }
+  }
+
+  [Fact]
+  public void AGlobalCountOfJustTheBuiltins_IsAccepted()
+  {
+    AssertAccepted(new Chunk { GlobalCount = Builtins.Functions.Count });
+  }
+
+  [Theory]
+  [InlineData(-1)]
+  [InlineData(2)]
+  [InlineData(3)]
+  [InlineData(int.MaxValue)]
+  [InlineData(int.MinValue)]
+  public void AConstantIndexOutsideThePool_IsDamaged(int index)
+  {
+    var chunk = WithInstruction(OpCode.Constant, index);
+    chunk.AddConstant(Value.Int(10));
+    chunk.AddConstant(Value.Int(20));
+
+    AssertDamaged(chunk);
+  }
+
+  [Theory]
+  [InlineData(0)]
+  [InlineData(1)]
+  public void AConstantIndexInsideThePool_IsAccepted(int index)
+  {
+    var chunk = WithInstruction(OpCode.Constant, index);
+    chunk.AddConstant(Value.Int(10));
+    chunk.AddConstant(Value.Int(20));
+
+    AssertAccepted(chunk);
+  }
+
+  // Each chunk has its own pool: a function's constant index is checked
+  // against the function's pool, not the top level's.
+  [Fact]
+  public void AConstantIndexInAFunction_IsCheckedAgainstItsOwnPool()
+  {
+    var body = new Chunk();
+    body.Add(OpCode.Constant, Nowhere, 1);
+    body.AddConstant(Value.Int(10));
+    var chunk = WithFunction(body);
+    chunk.AddConstant(Value.Int(20));
+
+    AssertDamaged(chunk);
+  }
+
+  [Fact]
+  public void AGlobalSlotOutsideTheGlobals_IsDamaged()
+  {
+    var count = Builtins.Functions.Count + 2;
+    foreach (var op in new[] { OpCode.GetGlobal, OpCode.SetGlobal })
+    {
+      foreach (var slot in new[] { int.MinValue, -1, count, count + 1, int.MaxValue })
+      {
+        var chunk = new Chunk { GlobalCount = count };
+        chunk.Add(op, Nowhere, slot);
+
+        AssertDamaged(chunk, $"{op} {slot}");
+      }
+    }
+  }
+
+  [Fact]
+  public void AGlobalSlotInsideTheGlobals_IsAccepted()
+  {
+    var count = Builtins.Functions.Count + 2;
+    foreach (var op in new[] { OpCode.GetGlobal, OpCode.SetGlobal })
+    {
+      foreach (var slot in new[] { 0, count - 1 })
+      {
+        var chunk = new Chunk { GlobalCount = count };
+        chunk.Add(op, Nowhere, slot);
+
+        AssertAccepted(chunk);
+      }
+    }
+  }
+
+  // Only the top-level chunk's global count is used (a function's chunk
+  // keeps 0), so a function's global slots are checked against it.
+  [Fact]
+  public void AGlobalSlotInAFunction_IsCheckedAgainstTheTopLevelCount()
+  {
+    var count = Builtins.Functions.Count + 2;
+    var inside = new Chunk();
+    inside.Add(OpCode.GetGlobal, Nowhere, count - 1);
+    var outside = new Chunk();
+    outside.Add(OpCode.GetGlobal, Nowhere, count);
+
+    var accepted = WithFunction(inside);
+    accepted.GlobalCount = count;
+    var damaged = WithFunction(outside);
+    damaged.GlobalCount = count;
+
+    AssertAccepted(accepted);
+    AssertDamaged(damaged);
+  }
+
+  // A jump may go to Count itself, the end of the chunk, but not past it.
+  [Fact]
+  public void AJumpTargetOutsideTheChunk_IsDamaged()
+  {
+    foreach (var op in new[] { OpCode.Jump, OpCode.JumpIfFalse })
+    {
+      foreach (var target in new[] { int.MinValue, -1, 4, 5, int.MaxValue })
+      {
+        var chunk = EmptyChunk();
+        chunk.Add(OpCode.Pop, Nowhere);
+        chunk.Add(op, Nowhere, target);
+        chunk.Add(OpCode.Pop, Nowhere);
+
+        AssertDamaged(chunk, $"{op} {target}");
+      }
+    }
+  }
+
+  [Fact]
+  public void AJumpTargetInsideTheChunkOrAtItsEnd_IsAccepted()
+  {
+    foreach (var op in new[] { OpCode.Jump, OpCode.JumpIfFalse })
+    {
+      foreach (var target in new[] { 0, 1, 2, 3 })
+      {
+        var chunk = EmptyChunk();
+        chunk.Add(OpCode.Pop, Nowhere);
+        chunk.Add(op, Nowhere, target);
+        chunk.Add(OpCode.Pop, Nowhere);
+
+        AssertAccepted(chunk);
+      }
+    }
+  }
+
+  // The top level is longer than the function, so a target that is only
+  // inside the top level must still be refused.
+  [Fact]
+  public void AJumpTargetInAFunction_IsCheckedAgainstItsOwnChunk()
+  {
+    var body = new Chunk();
+    body.Add(OpCode.Jump, Nowhere, 3);
+    body.Add(OpCode.Return, Nowhere);
+    var chunk = WithFunction(body);
+    for (var i = 0; i < 10; i++)
+    {
+      chunk.Add(OpCode.Pop, Nowhere);
+    }
+
+    AssertDamaged(chunk);
+  }
+
+  [Fact]
+  public void ANegativeCount_IsDamaged()
+  {
+    foreach (var op in new[] { OpCode.Call, OpCode.MakeList, OpCode.PopUnder })
+    {
+      foreach (var count in new[] { int.MinValue, -1 })
+      {
+        AssertDamaged(WithInstruction(op, count), $"{op} {count}");
+      }
+    }
+  }
+
+  // Only the sign is checked: whether the stack holds that many values
+  // needs the stack height, which the file doesn't store.
+  [Fact]
+  public void AnyCountThatIsNotNegative_IsAccepted()
+  {
+    foreach (var op in new[] { OpCode.Call, OpCode.MakeList, OpCode.PopUnder })
+    {
+      foreach (var count in new[] { 0, 1, int.MaxValue })
+      {
+        AssertAccepted(WithInstruction(op, count));
+      }
+    }
+  }
+
+  [Theory]
+  [InlineData(0)]
+  [InlineData(1)]
+  public void MakeRangeWithAFlag_IsAccepted(int inclusive)
+  {
+    AssertAccepted(WithInstruction(OpCode.MakeRange, inclusive));
+  }
+
+  [Theory]
+  [InlineData(-1)]
+  [InlineData(2)]
+  [InlineData(int.MaxValue)]
+  public void MakeRangeWithAnythingElse_IsDamaged(int operand)
+  {
+    AssertDamaged(WithInstruction(OpCode.MakeRange, operand));
+  }
+
+  // Frame-relative slots aren't checked yet (decided): that needs the stack
+  // height at each instruction. When a check is added, this test changes.
+  [Fact]
+  public void FrameSlots_AreNotCheckedYet()
+  {
+    foreach (var op in new[] { OpCode.GetLocal, OpCode.SetLocal, OpCode.Append })
+    {
+      AssertAccepted(WithInstruction(op, -1));
+    }
+  }
+
+  [Theory]
+  [InlineData(-1)]
+  [InlineData(int.MinValue)]
+  public void ANegativeArity_IsDamaged(int arity)
+  {
+    AssertDamaged(WithFunction(new Chunk(), arity));
+  }
+
+  [Theory]
+  [InlineData(0)]
+  [InlineData(1000)]
+  public void AnArityThatIsNotNegative_IsAccepted(int arity)
+  {
+    AssertAccepted(WithFunction(new Chunk(), arity));
+  }
+
+  // The verifier follows function constants down, both into their
+  // instructions and into their own constants.
+  [Fact]
+  public void DamageInAFunctionInsideAFunction_IsFound()
+  {
+    var badInstruction = new Chunk();
+    badInstruction.Add(OpCode.Constant, Nowhere, 0);
+    var badArity = new Chunk();
+    badArity.AddConstant(Value.Function(new FunctionObject("g", -1, new Chunk())));
+
+    foreach (var innermost in new[] { badInstruction, badArity })
+    {
+      var inner = new Chunk();
+      inner.AddConstant(Value.Function(new FunctionObject("inner", 0, innermost)));
+
+      AssertDamaged(WithFunction(inner));
+    }
   }
 }

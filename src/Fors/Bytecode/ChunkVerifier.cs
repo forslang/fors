@@ -1,0 +1,81 @@
+using System.Diagnostics;
+using Fors.Runtime;
+
+namespace Fors.Bytecode;
+
+internal static class ChunkVerifier
+{
+  public static void Verify(Chunk chunk)
+  {
+    ThrowIf(chunk.GlobalCount < Builtins.Functions.Count);
+    VerifyChunk(chunk, chunk.GlobalCount);
+  }
+
+  private static void VerifyChunk(Chunk chunk, int globalCount)
+  {
+    foreach (var instruction in chunk.Instructions)
+    {
+      switch (instruction.Op)
+      {
+        case OpCode.Constant:
+          ThrowIf(OutsideCount(instruction.Operand, chunk.Constants.Count));
+          break;
+        case OpCode.GetGlobal or OpCode.SetGlobal:
+          ThrowIf(OutsideCount(instruction.Operand, globalCount));
+          break;
+        case OpCode.Jump or OpCode.JumpIfFalse:
+          ThrowIf(OutsideJumpTarget(instruction.Operand, chunk));
+          break;
+        case OpCode.Call or OpCode.MakeList or OpCode.PopUnder:
+          ThrowIfNegative(instruction.Operand);
+          break;
+        case OpCode.MakeRange:
+          ThrowIf(instruction.Operand is not 0 and not 1);
+          break;
+
+        // frame-relative slots: checking them needs the stack height at each instruction,
+        // which the compiler tracks but the file doesn't store
+        case OpCode.GetLocal or OpCode.SetLocal or OpCode.Append:
+          break;
+
+        // these ignore their operand
+        case OpCode.Add or OpCode.Subtract or OpCode.Multiply or OpCode.Divide or OpCode.Remainder or OpCode.Concat:
+          break;
+        case OpCode.Equal or OpCode.NotEqual or OpCode.Less or OpCode.LessEqual or OpCode.Greater
+          or OpCode.GreaterEqual:
+          break;
+        case OpCode.Not or OpCode.Negate:
+          break;
+        case OpCode.Pop or OpCode.Return or OpCode.NewBuffer or OpCode.FinishList or OpCode.Length or OpCode.GetItem:
+          break;
+
+        default:
+          throw new UnreachableException($"unhandled opcode: {instruction.Op}");
+      }
+    }
+
+    foreach (var constant in chunk.Constants.Where(c => c.IsFunction))
+    {
+      var func = constant.AsFunction;
+      ThrowIfNegative(func.Arity);
+      VerifyChunk(func.Chunk, globalCount);
+    }
+  }
+
+  // a negative target becomes a huge uint, so one comparison checks both ends
+  private static bool OutsideCount(int index, int count) => (uint)index >= (uint)count;
+  private static bool OutsideJumpTarget(int target, Chunk chunk) => (uint)target > (uint)chunk.Count;
+
+  private static void ThrowIf(bool condition)
+  {
+    if (condition)
+    {
+      throw new BadFileException("the file is damaged");
+    }
+  }
+
+  private static void ThrowIfNegative(int value)
+  {
+    ThrowIf(value < 0);
+  }
+}
