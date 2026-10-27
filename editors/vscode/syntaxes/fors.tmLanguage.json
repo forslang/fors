@@ -94,7 +94,7 @@
       "patterns": [
         {
           "name": "support.function.builtin.fors",
-          "match": "\\b(print|write|length|chars|get)\\b"
+          "match": "\\b(print|write|length|chars|get|read_file)\\b"
         }
       ]
     },
