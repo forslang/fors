@@ -1,0 +1,95 @@
+﻿using System.Diagnostics;
+
+namespace Fors.Runtime;
+
+internal sealed class MapKeyComparer : IComparer<Value>
+{
+  public static readonly MapKeyComparer Instance = new();
+
+  private MapKeyComparer()
+  {
+  }
+
+  public int Compare(Value x, Value y)
+  {
+    var xRank = Rank(x);
+    var yRank = Rank(y);
+    if (xRank != yRank)
+    {
+      return xRank.CompareTo(yRank);
+    }
+
+    switch (x.Kind)
+    {
+      case ValueKind.Int:
+        return x.AsInt.CompareTo(y.AsInt);
+      case ValueKind.String:
+        return string.CompareOrdinal(x.AsString, y.AsString);
+      case ValueKind.Bool:
+        return x.AsBool.CompareTo(y.AsBool);
+      case ValueKind.None:
+        return 0;
+      case ValueKind.Range:
+      {
+        var xRange = x.AsRange;
+        var yRange = y.AsRange;
+        var startCompare = xRange.Start.CompareTo(yRange.Start);
+        return startCompare == 0 ? xRange.End.CompareTo(yRange.End) : startCompare;
+      }
+      case ValueKind.List:
+      {
+        var xList = x.AsList;
+        var yList = y.AsList;
+        var minLength = Math.Min(xList.Length, yList.Length);
+        for (var i = 0; i < minLength; i++)
+        {
+          var comparison = Compare(xList[i], yList[i]);
+          if (comparison != 0)
+          {
+            return comparison;
+          }
+        }
+
+        return xList.Length.CompareTo(yList.Length);
+      }
+      case ValueKind.Map:
+      {
+        var xMap = x.AsMap;
+        var yMap = y.AsMap;
+        foreach (var (xEntry, yEntry) in xMap.Zip(yMap))
+        {
+          var keyCompare = Compare(xEntry.Key, yEntry.Key);
+          if (keyCompare != 0)
+          {
+            return keyCompare;
+          }
+
+          var valueCompare = Compare(xEntry.Value, yEntry.Value);
+          if (valueCompare != 0)
+          {
+            return valueCompare;
+          }
+        }
+
+        return xMap.Count.CompareTo(yMap.Count);
+      }
+      default:
+        throw new UnreachableException($"unhandled value kind {x.Kind}");
+    }
+  }
+
+  private static int Rank(Value value)
+  {
+    return value.Kind switch
+    {
+      ValueKind.Int => 0,
+      ValueKind.String => 1,
+      ValueKind.Bool => 2,
+      ValueKind.None => 3,
+      ValueKind.Range => 4,
+      ValueKind.List => 5,
+      ValueKind.Map => 6,
+      _ => throw new UnreachableException($"unhandled value kind {value.Kind}")
+    };
+  }
+}

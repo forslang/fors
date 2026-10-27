@@ -8,6 +8,9 @@ namespace Fors.Runtime;
 
 internal readonly struct Value : IEquatable<Value>
 {
+  private static readonly ImmutableSortedDictionary<Value, Value> EmptyDictionary =
+    ImmutableSortedDictionary.Create<Value, Value>(MapKeyComparer.Instance);
+
   private readonly ValueKind _kind;
 
   private readonly int _number;
@@ -37,6 +40,8 @@ internal readonly struct Value : IEquatable<Value>
 
   public bool IsRange => _kind is ValueKind.Range;
 
+  public bool IsMap => _kind is ValueKind.Map;
+
   public bool IsFunction => _kind is ValueKind.Function;
 
   public bool IsNativeFunction => _kind is ValueKind.NativeFunction;
@@ -51,6 +56,11 @@ internal readonly struct Value : IEquatable<Value>
 
   public RangeBounds AsRange =>
     IsRange ? (RangeBounds)_ref! : throw new RuntimeError($"expected range, found {_kind.Name()}");
+
+  public ImmutableSortedDictionary<Value, Value> AsMap =>
+    IsMap
+      ? (ImmutableSortedDictionary<Value, Value>)_ref!
+      : throw new RuntimeError($"expected map, found {_kind.Name()}");
 
   public FunctionObject AsFunction =>
     IsFunction ? (FunctionObject)_ref! : throw new RuntimeError($"expected function, found {_kind.Name()}");
@@ -76,6 +86,18 @@ internal readonly struct Value : IEquatable<Value>
 
   public static Value Range(int start, int end) => new(ValueKind.Range, 0, new RangeBounds(start, end));
 
+  public static Value Map(ImmutableSortedDictionary<Value, Value> dictionary)
+  {
+    if (!ReferenceEquals(dictionary.KeyComparer, MapKeyComparer.Instance))
+    {
+      throw new UnreachableException("a map's dictionary must use MapKeyComparer (build it from EmptyDictionary)");
+    }
+
+    return new Value(ValueKind.Map, 0, dictionary);
+  }
+
+  public static readonly Value EmptyMap = Map(EmptyDictionary);
+
   public static Value Function(FunctionObject func) => new(ValueKind.Function, 0, func);
 
   public static Value NativeFunction(NativeFunctionObject native) => new(ValueKind.NativeFunction, 0, native);
@@ -94,11 +116,38 @@ internal readonly struct Value : IEquatable<Value>
       ValueKind.Int or ValueKind.Bool => _number == other._number,
       ValueKind.String => _ref!.Equals(other._ref),
       ValueKind.List => AsList.SequenceEqual(other.AsList),
+      ValueKind.Map => MapEquals(other),
       ValueKind.Range => AsRange.Equals(other.AsRange),
       ValueKind.Function or ValueKind.NativeFunction => ReferenceEquals(_ref, other._ref),
       ValueKind.None => true,
       _ => throw new UnreachableException($"unhandled value kind: '{_kind.Name()}'")
     };
+  }
+
+  private bool MapEquals(Value other)
+  {
+    var thisMap = AsMap;
+    var otherMap = other.AsMap;
+
+    if (thisMap.Count != otherMap.Count)
+    {
+      return false;
+    }
+
+    foreach (var (thisEntry, otherEntry) in thisMap.Zip(otherMap))
+    {
+      if (thisEntry.Key != otherEntry.Key)
+      {
+        return false;
+      }
+
+      if (thisEntry.Value != otherEntry.Value)
+      {
+        return false;
+      }
+    }
+
+    return true;
   }
 
   public static bool operator ==(Value a, Value b)
@@ -130,6 +179,17 @@ internal readonly struct Value : IEquatable<Value>
 
         return hash.ToHashCode();
       }
+      case ValueKind.Map:
+      {
+        var hash = new HashCode();
+        foreach (var (key, value) in AsMap)
+        {
+          hash.Add(key);
+          hash.Add(value);
+        }
+
+        return hash.ToHashCode();
+      }
       case ValueKind.Range:
         return AsRange.GetHashCode();
       default:
@@ -147,6 +207,9 @@ internal readonly struct Value : IEquatable<Value>
       ValueKind.List => $"[{string.Join(", ", AsList.Select(QuotedIfString))}]",
       ValueKind.Range =>
         $"{AsRange.Start.ToString(CultureInfo.InvariantCulture)}..{AsRange.End.ToString(CultureInfo.InvariantCulture)}",
+      ValueKind.Map => AsMap.IsEmpty
+        ? "[:]"
+        : $"[{string.Join(", ", AsMap.Select(entry => $"{QuotedIfString(entry.Key)}: {QuotedIfString(entry.Value)}"))}]",
       ValueKind.Function => $"<fn {AsFunction.Name}>",
       ValueKind.NativeFunction => $"<native fn {AsNativeFunction.Name}>",
       ValueKind.None => "none",
