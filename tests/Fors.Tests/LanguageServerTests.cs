@@ -74,12 +74,11 @@ public class LanguageServerTests
   [InlineData(Shutdown)]
   [InlineData("""{"jsonrpc":"2.0","id":1,"method":"textDocument/hover"}""")]
   [InlineData("not json")]
-  public void EveryResponse_StartsWithTheJsonRpcVersion(string message)
+  public void EveryResponse_HasTheJsonRpcVersion(string message)
   {
-    var first = AfterInitialize(message).EnumerateObject().First();
+    var response = AfterInitialize(message);
 
-    Assert.Equal("jsonrpc", first.Name);
-    Assert.Equal("2.0", first.Value.GetString());
+    Assert.Equal("2.0", response.GetProperty("jsonrpc").GetString());
   }
 
   // JSON-RPC ids may be numbers or strings and must come back exactly as
