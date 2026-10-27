@@ -106,7 +106,39 @@ internal static class Builtins
     {
       var filepath = arguments[0].AsString;
       return Value.String(ReadFile(filepath));
-    })
+    }),
+
+    new("lines", 1, (_, arguments) =>
+    {
+      using var reader = new StringReader(arguments[0].AsString);
+      var list = new List<Value>();
+      while (reader.ReadLine() is { } line)
+      {
+        list.Add(Value.String(line));
+      }
+
+      return Value.List([.. list]);
+    }),
+
+    new("split", 2, (_, arguments) =>
+    {
+      var source = arguments[0].AsString;
+      var separator = arguments[1].AsString;
+      if (separator.Length == 0)
+      {
+        throw new RuntimeError("the separator can't be empty (use 'chars' to split into characters)");
+      }
+
+      return Value.List([.. source.Split(separator).Select(Value.String)]);
+    }),
+
+    new("trim", 1, (_, arguments) => Value.String(arguments[0].AsString.Trim())),
+
+    new("words", 1, (_, arguments) =>
+    {
+      var words = arguments[0].AsString.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+      return Value.List([.. words.Select(Value.String)]);
+    }),
   ];
 
   private static string ReadFile(string filepath)

@@ -116,6 +116,20 @@ public sealed class ReadFileTests : IDisposable
     Assert.Equal("ab!\n", Run($"read_file(\"{path}\") ++ \"!\" >> print"));
   }
 
+  // A puzzle input as Advent of Code gives it: columns lined up with
+  // spaces, a line break at the end, possibly Windows line endings.
+  [Theory]
+  [InlineData("3   4\n4   3\n2   5\n")]
+  [InlineData("3   4\r\n4   3\r\n2   5\r\n")]
+  [InlineData("  3 4\n4\t3  \n2     5")]
+  public void PuzzleInput_ReadsAsLinesOfNumbers(string text)
+  {
+    var path = WriteFile("input.txt", text);
+    var source = $"\"{path}\" >> read_file >> lines >> for line {{ line >> words >> for n {{ n >> int }} }} >> print";
+
+    Assert.Equal("[[3, 4], [4, 3], [2, 5]]\n", Run(source));
+  }
+
   [Fact]
   public void ARelativePath_IsResolvedAgainstTheCurrentFolder()
   {

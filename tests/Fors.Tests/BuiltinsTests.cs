@@ -44,6 +44,10 @@ public class BuiltinsTests
   [InlineData("chars")]
   [InlineData("get")]
   [InlineData("read_file")]
+  [InlineData("lines")]
+  [InlineData("split")]
+  [InlineData("trim")]
+  [InlineData("words")]
   public void Builtin_IsInTheList(string name)
   {
     Assert.Contains(Builtins.Functions, f => f.Name == name);

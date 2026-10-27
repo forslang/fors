@@ -1,0 +1,203 @@
+using Fors.Runtime;
+
+namespace Fors.Tests;
+
+// lines, split, trim and words, the built-ins that take puzzle input
+// apart. Fors strings can't hold a line break or a tab until escape
+// sequences exist, so those cases call the native directly with a C#
+// string; everything a Fors string can express also runs as a program.
+public class StringBuiltinsTests
+{
+  private static Value Call(string name, params string[] arguments) =>
+    Builtins.Functions.Single(f => f.Name == name)
+      .Implementation(TextWriter.Null, [.. arguments.Select(Value.String)]);
+
+  private static string[] Strings(Value list) => [.. list.AsList.Select(v => v.AsString)];
+
+  private static string CallError(string name, params string[] arguments) =>
+    Assert.Throws<RuntimeError>(() => Call(name, arguments)).Message;
+
+  private static (string Output, IReadOnlyList<Diagnostic> Diagnostics) RunWithDiagnostics(string source)
+  {
+    var output = new StringWriter { NewLine = "\n" };
+    var diagnostics = Pipeline.Run(source, output);
+    return (output.ToString(), diagnostics);
+  }
+
+  private static string Run(string source)
+  {
+    var (output, diagnostics) = RunWithDiagnostics(source);
+    Assert.Empty(diagnostics);
+    return output;
+  }
+
+  private static Diagnostic RunError(string source) =>
+    Assert.Single(RunWithDiagnostics(source).Diagnostics);
+
+  // lines: \n, \r\n and a lone \r all end a line; a final line ending
+  // adds no empty item; blank lines in the middle are kept.
+  [Theory]
+  [InlineData("a\nb", new[] { "a", "b" })]
+  [InlineData("a\r\nb", new[] { "a", "b" })]
+  [InlineData("a\rb", new[] { "a", "b" })]
+  [InlineData("a\nb\r\nc\rd", new[] { "a", "b", "c", "d" })]
+  [InlineData("a\nb\n", new[] { "a", "b" })]
+  [InlineData("a\r\nb\r\n", new[] { "a", "b" })]
+  [InlineData("a\n\nb", new[] { "a", "", "b" })]
+  [InlineData("a\r\n\r\nb\r\n", new[] { "a", "", "b" })]
+  [InlineData("\n", new[] { "" })]
+  [InlineData("\n\n", new[] { "", "" })]
+  [InlineData("\na", new[] { "", "a" })]
+  [InlineData("abc", new[] { "abc" })]
+  [InlineData("", new string[0])]
+  public void Lines_SplitsAtEveryLineEnding(string text, string[] expected)
+  {
+    Assert.Equal(expected, Strings(Call("lines", text)));
+  }
+
+  // Lines are not trimmed: spaces and tabs belong to the line.
+  [Fact]
+  public void Lines_KeepsTheRestOfEachLine()
+  {
+    Assert.Equal(["  a  ", "\tb", "c d"], Strings(Call("lines", "  a  \n\tb\nc d\n")));
+  }
+
+  [Theory]
+  [InlineData("\"abc\" >> lines >> print", "[\"abc\"]\n")]
+  [InlineData("\"\" >> lines >> length >> print", "0\n")]
+  [InlineData("\"a b\" >> lines >> get(0) >> print", "a b\n")]
+  public void Lines_RunsInAProgram(string source, string expected)
+  {
+    Assert.Equal(expected, Run(source));
+  }
+
+  // split: empty items are kept, at the edges too, so joining the items
+  // with the separator always gives the text back.
+  [Theory]
+  [InlineData("a,b,c", ",", new[] { "a", "b", "c" })]
+  [InlineData("a,,b", ",", new[] { "a", "", "b" })]
+  [InlineData(",a,", ",", new[] { "", "a", "" })]
+  [InlineData(",", ",", new[] { "", "" })]
+  [InlineData("abc", ",", new[] { "abc" })]
+  [InlineData("", ",", new[] { "" })]
+  [InlineData("a, b, c", ", ", new[] { "a", "b", "c" })]
+  [InlineData("1 -> 2 -> 3", " -> ", new[] { "1", "2", "3" })]
+  [InlineData("aaa", "aa", new[] { "", "a" })]
+  [InlineData("ab", "ab", new[] { "", "" })]
+  [InlineData("aXbxc", "x", new[] { "aXb", "c" })]
+  [InlineData("👋x👋", "x", new[] { "👋", "👋" })]
+  [InlineData("a👋b", "👋", new[] { "a", "b" })]
+  [InlineData("a\n\nb\nc", "\n\n", new[] { "a", "b\nc" })]
+  public void Split_KeepsEmptyItems(string text, string separator, string[] expected)
+  {
+    var items = Strings(Call("split", text, separator));
+
+    Assert.Equal(expected, items);
+    Assert.Equal(text, string.Join(separator, items));
+  }
+
+  [Theory]
+  [InlineData("\"a,b\" >> split(\",\") >> print", "[\"a\", \"b\"]\n")]
+  [InlineData("split(\"1-2\", \"-\") >> print", "[\"1\", \"2\"]\n")]
+  [InlineData("\"1,2,3\" >> split(\",\") >> for x { x >> int } >> print", "[1, 2, 3]\n")]
+  [InlineData("\"x=1\" >> split(\"=\") >> get(1) >> int >> print", "1\n")]
+  public void Split_RunsInAProgram(string source, string expected)
+  {
+    Assert.Equal(expected, Run(source));
+  }
+
+  [Fact]
+  public void SplitByAnEmptySeparator_SuggestsChars()
+  {
+    const string source = "\"abc\" >> split(\"\")";
+
+    var error = RunError(source);
+
+    Assert.Equal("the separator can't be empty (use 'chars' to split into characters)", error.Message);
+    Assert.Equal(source, source[error.Span.Start.Index..error.Span.End.Index]);
+  }
+
+  // trim removes whitespace at both ends, Unicode whitespace included, and
+  // leaves the inside alone.
+  [Theory]
+  [InlineData("  a  ", "a")]
+  [InlineData("\t a \n", "a")]
+  [InlineData("\r\na\r\n", "a")]
+  [InlineData("a b", "a b")]
+  [InlineData("  a  b  ", "a  b")]
+  [InlineData("", "")]
+  [InlineData("   ", "")]
+  [InlineData(" a ", "a")]
+  [InlineData("x", "x")]
+  public void Trim_RemovesWhitespaceAtBothEnds(string text, string expected)
+  {
+    Assert.Equal(expected, Call("trim", text).AsString);
+  }
+
+  [Theory]
+  [InlineData("\"  hi  \" >> trim >> print", "hi\n")]
+  [InlineData("\"   \" >> trim >> length >> print", "0\n")]
+  [InlineData("\" 42 \" >> trim >> int >> print", "42\n")]
+  public void Trim_RunsInAProgram(string source, string expected)
+  {
+    Assert.Equal(expected, Run(source));
+  }
+
+  // words splits at runs of any whitespace and drops the empty items, for
+  // columns lined up with a varying number of spaces.
+  [Theory]
+  [InlineData("3   4", new[] { "3", "4" })]
+  [InlineData("  a b  ", new[] { "a", "b" })]
+  [InlineData("a\tb\nc", new[] { "a", "b", "c" })]
+  [InlineData("a \t\r\n b", new[] { "a", "b" })]
+  [InlineData("a b c", new[] { "a", "b", "c" })]
+  [InlineData("a,b", new[] { "a,b" })]
+  [InlineData("x", new[] { "x" })]
+  [InlineData("", new string[0])]
+  [InlineData("   ", new string[0])]
+  [InlineData("\t\n", new string[0])]
+  public void Words_SplitsAtRunsOfWhitespace(string text, string[] expected)
+  {
+    Assert.Equal(expected, Strings(Call("words", text)));
+  }
+
+  [Theory]
+  [InlineData("\"3   4\" >> words >> print", "[\"3\", \"4\"]\n")]
+  [InlineData("\"3   4\" >> words >> for n { n >> int } >> print", "[3, 4]\n")]
+  [InlineData("\"   \" >> words >> length >> print", "0\n")]
+  public void Words_RunsInAProgram(string source, string expected)
+  {
+    Assert.Equal(expected, Run(source));
+  }
+
+  [Theory]
+  [InlineData("5 >> lines", "expected string, found int")]
+  [InlineData("none >> trim", "expected string, found none")]
+  [InlineData("[\"a\"] >> words", "expected string, found list")]
+  [InlineData("5 >> split(\",\")", "expected string, found int")]
+  [InlineData("\"a,b\" >> split(5)", "expected string, found int")]
+  [InlineData("\"a\" >> split", "'split' takes 2 arguments, got 1")]
+  [InlineData("\"a\" >> trim(\" \")", "'trim' takes 1 argument, got 2")]
+  [InlineData("lines()", "'lines' takes 1 argument, got 0")]
+  public void TheWrongArguments_AreARuntimeError(string source, string message)
+  {
+    Assert.Equal(message, RunError(source).Message);
+  }
+
+  [Theory]
+  [InlineData("lines")]
+  [InlineData("split")]
+  [InlineData("trim")]
+  [InlineData("words")]
+  public void EachBuiltin_IsAValue(string name)
+  {
+    Assert.Equal($"<native fn {name}>\n", Run($"{name} >> print"));
+  }
+
+  // The empty separator check doesn't depend on the text.
+  [Fact]
+  public void SplitOfAnEmptyText_StillNeedsASeparator()
+  {
+    Assert.Contains("can't be empty", CallError("split", "", ""));
+  }
+}
