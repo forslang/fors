@@ -48,6 +48,7 @@ public class BuiltinsTests
   [InlineData("split")]
   [InlineData("trim")]
   [InlineData("words")]
+  [InlineData("push")]
   public void Builtin_IsInTheList(string name)
   {
     Assert.Contains(Builtins.Functions, f => f.Name == name);

@@ -139,6 +139,15 @@ internal static class Builtins
       var words = arguments[0].AsString.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
       return Value.List([.. words.Select(Value.String)]);
     }),
+
+    new("push", 2, (_, arguments) =>
+    {
+      var list = arguments[0].AsList;
+      var value = arguments[1];
+      var newList = new Value[list.Length + 1];
+      list.CopyTo(newList);
+      return Value.List([..list, value]);
+    })
   ];
 
   private static string ReadFile(string filepath)
