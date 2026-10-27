@@ -288,7 +288,7 @@ public class ParserTests
 
   [Theory]
   [InlineData("1 +", 1, 4)]
-  [InlineData("1 +\n", 2, 1)]
+  [InlineData("1 +\n", 1, 4)]
   [InlineData("* 2", 1, 1)]
   [InlineData("1 + )", 1, 5)]
   [InlineData("-", 1, 2)]
@@ -307,6 +307,42 @@ public class ParserTests
 
     Assert.Equal((1, 7), (error.Span.Start.Line, error.Span.Start.Column));
     Assert.Contains("')'", error.Message);
+  }
+
+  // When the token found is on a later line, something missing is reported
+  // right after the last real token rather than where the parser gave up,
+  // which may be many lines further down.
+  [Theory]
+  [InlineData("[] >>\n", 1, 6, "expected an expression")]
+  [InlineData("1 +\n\n\n", 1, 4, "expected an expression")]
+  [InlineData("1 +\n# a comment\n\n", 1, 4, "expected an expression")]
+  [InlineData("(1 +\n)", 1, 5, "expected an expression")]
+  [InlineData("fn f(a:\n", 1, 8, "expected a type")]
+  [InlineData("fn f(a: int\n", 1, 12, "')'")]
+  [InlineData("[1, 2\n\n", 1, 6, "']'")]
+  public void MissingOnALaterLine_IsReportedAfterTheLastToken(string source, int line, int column,
+    string expectedInMessage)
+  {
+    var error = ParseError(source);
+
+    Assert.Equal((line, column), (error.Span.Start.Line, error.Span.Start.Column));
+    Assert.True(error.Span.Start == error.Span.End, "the span should be empty");
+    Assert.Contains(expectedInMessage, error.Message);
+  }
+
+  // On the same line, the token found is still the one underlined.
+  [Theory]
+  [InlineData("1 + )", 1, 5, ")", "expected an expression")]
+  [InlineData("fn f(a: ) {}", 1, 9, ")", "expected a type")]
+  [InlineData("[1 2]", 1, 4, "2", "']'")]
+  public void MissingOnTheSameLine_UnderlinesTheTokenFound(string source, int line, int column, string found,
+    string expectedInMessage)
+  {
+    var error = ParseError(source);
+
+    Assert.Equal((line, column), (error.Span.Start.Line, error.Span.Start.Column));
+    Assert.Equal(found, source[error.Span.Start.Index..error.Span.End.Index]);
+    Assert.Contains(expectedInMessage, error.Message);
   }
 
   [Theory]
@@ -1080,7 +1116,7 @@ public class ParserTests
 
   [Theory]
   [InlineData("[1 2]", 1, 4, "']'", "(list 1)")]
-  [InlineData("[\n  1\n  2\n]", 3, 3, "']'", "(list 1)")]
+  [InlineData("[\n  1\n  2\n]", 2, 4, "']'", "(list 1)")]
   [InlineData("[1, 2", 1, 6, "']'", "(list 1 2)")]
   [InlineData("[,]", 1, 2, "expected an expression", "(list (error))")]
   [InlineData("[1, , 2]", 1, 5, "expected an expression", "(list 1 (error) 2)")]

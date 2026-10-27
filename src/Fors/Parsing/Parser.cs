@@ -97,8 +97,8 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
       return new ErrorExpression(t.Span);
     }
 
-    ReportError("expected an expression", t.Span);
-    return new ErrorExpression(Span.Empty(t.Span.Start));
+    ReportError("expected an expression", MissingSpan(t.Span));
+    return new ErrorExpression(Span.Empty(MissingSpan(t.Span).Start));
   }
 
   private Expression ParseLambda()
@@ -356,6 +356,7 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
     {
       return new NamedType("none", t.Span);
     }
+
     if (Match(TokenKind.Identifier))
     {
       return new NamedType(t.Text, t.Span);
@@ -392,8 +393,8 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
       return new FunctionType(parameters, returnType, Span.Join(fnToken.Span, returnType?.Span ?? fnClose.Span));
     }
 
-    ReportError("expected a type", t.Span);
-    return new ErrorType(Span.Empty(t.Span.Start));
+    ReportError("expected a type", MissingSpan(t.Span));
+    return new ErrorType(Span.Empty(MissingSpan(t.Span).Start));
   }
 
   private FunctionDeclaration ParseFunction()
@@ -657,8 +658,16 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
       return Advance();
     }
 
-    ReportError(message, Peek().Span);
+    ReportError(message, MissingSpan(Peek().Span));
     return new Token(kind, "", null, Span.Empty(Previous().Span.End));
+  }
+
+  private Span MissingSpan(Span found)
+  {
+    var previous = Previous();
+    return found.Start.Line > previous.Span.End.Line
+      ? Span.Empty(previous.Span.End)
+      : found;
   }
 
   private void ReportError(string message, Span span)

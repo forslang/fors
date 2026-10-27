@@ -218,6 +218,24 @@ public class ParserSpanTests
   }
 
   [Fact]
+  public void MissingOperandBeforeALaterLine_ErrorNodeIsEmptyAfterTheLastToken()
+  {
+    var add = Assert.IsType<BinaryExpression>(Parse("1 +\n\n"));
+    var missing = Assert.IsType<ErrorExpression>(add.Right);
+
+    Assert.Equal(Span.Empty(new Position(3, 1, 4)), missing.Span);
+  }
+
+  [Fact]
+  public void MissingTypeBeforeALaterLine_ErrorNodeIsEmptyAfterTheColon()
+  {
+    var parameter = Assert.Single(ParseFunction("fn f(a:\n").Parameters);
+    var missing = Assert.IsType<ErrorType>(parameter.Type);
+
+    Assert.Equal(Span.Empty(new Position(7, 1, 8)), missing.Span);
+  }
+
+  [Fact]
   public void ErrorToken_ErrorNodeCoversIt()
   {
     var source = "1 + @";
