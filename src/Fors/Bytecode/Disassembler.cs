@@ -32,7 +32,7 @@ internal static class Disassembler
         case OpCode.Jump or OpCode.JumpIfFalse:
           builder.Append($"goto {instruction.Operand:D4}");
           break;
-        case OpCode.MakeList:
+        case OpCode.MakeList or OpCode.MakeMap:
           builder.Append($"size {instruction.Operand}");
           break;
         case OpCode.MakeRange:

@@ -347,6 +347,23 @@ internal class Compiler
         Emit(OpCode.MakeRange, e.Span, e.Inclusive ? 1 : 0);
         break;
       }
+      case MapLiteralExpression e:
+      {
+        var keys = new HashSet<Value>();
+        foreach (var mapEntry in e.Entries)
+        {
+          if (TryGetLiteral(mapEntry.Key, out var key) && !keys.Add(key))
+          {
+            _diagnostics.Report($"duplicate key {Value.QuotedIfString(key)} in map literal", mapEntry.Key.Span);
+          }
+
+          CompileExpression(mapEntry.Key);
+          CompileExpression(mapEntry.Value);
+        }
+
+        Emit(OpCode.MakeMap, e.Span, e.Entries.Count);
+        break;
+      }
       case CallExpression e:
         CompileExpression(e.Callee);
         foreach (var arg in e.Arguments)
@@ -606,6 +623,28 @@ internal class Compiler
     _stackHeight = height;
   }
 
+  private static bool TryGetLiteral(Expression expression, out Value value)
+  {
+    switch (expression)
+    {
+      case IntLiteralExpression e:
+        value = Value.Int(e.Value);
+        return true;
+      case StringLiteralExpression e:
+        value = Value.String(e.Value);
+        return true;
+      case BoolLiteralExpression e:
+        value = Value.Bool(e.Value);
+        return true;
+      case NoneLiteralExpression:
+        value = Value.None;
+        return true;
+      default:
+        value = default;
+        return false;
+    }
+  }
+
   private static OpCode ToOpCode(UnaryOperator op)
   {
     return op switch
@@ -669,6 +708,7 @@ internal class Compiler
     OpCode.GetItem => -1,
     OpCode.Return => -1,
     OpCode.Call => -operand,
+    OpCode.MakeMap => 1 - 2 * operand,
     _ => throw new UnreachableException($"unhandled opcode: {opCode}")
   };
 

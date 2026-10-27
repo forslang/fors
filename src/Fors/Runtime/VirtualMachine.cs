@@ -189,6 +189,33 @@ internal class VirtualMachine
             Push(Value.List(list));
             break;
           }
+          case OpCode.MakeMap:
+          {
+            if (instruction.Operand == 0)
+            {
+              Push(Value.EmptyMap);
+              break;
+            }
+
+            var builder = Value.EmptyMap.AsMap.ToBuilder();
+            for (var i = instruction.Operand - 1; i >= 0; i--)
+            {
+              var value = Pop();
+              var key = Pop();
+              if (!CanBeKey(key))
+              {
+                throw new RuntimeError($"can't use {key} as a map key");
+              }
+                
+              if (!builder.TryAdd(key, value))
+              {
+                throw new RuntimeError($"duplicate key {Value.QuotedIfString(key)} in map literal");
+              }
+            }
+
+            Push(Value.Map(builder.ToImmutable()));
+            break;
+          }
           case OpCode.MakeRange:
           {
             var inclusive = instruction.Operand != 0;
@@ -314,6 +341,21 @@ internal class VirtualMachine
     {
       return new Diagnostic("division by zero", _chunk.Spans[_ip]);
     }
+  }
+
+  private static bool CanBeKey(Value key)
+  {
+    return key.Kind switch
+    {
+      ValueKind.Int => true,
+      ValueKind.Bool => true,
+      ValueKind.String => true,
+      ValueKind.List => key.AsList.All(CanBeKey),
+      ValueKind.Range => true,
+      ValueKind.Map => key.AsMap.All(entry => CanBeKey(entry.Key) && CanBeKey(entry.Value)),
+      ValueKind.None => true,
+      _ => false,
+    };
   }
 
   private void Push(Value value)

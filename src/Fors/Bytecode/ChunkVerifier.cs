@@ -26,7 +26,7 @@ internal static class ChunkVerifier
         case OpCode.Jump or OpCode.JumpIfFalse:
           ThrowIf(OutsideJumpTarget(instruction.Operand, chunk));
           break;
-        case OpCode.Call or OpCode.MakeList or OpCode.PopUnder:
+        case OpCode.Call or OpCode.MakeList or OpCode.MakeMap or OpCode.PopUnder:
           ThrowIfNegative(instruction.Operand);
           break;
         case OpCode.MakeRange:

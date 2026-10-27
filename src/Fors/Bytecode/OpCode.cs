@@ -34,4 +34,5 @@ internal enum OpCode
   GetItem,
   Return,
   Call,
+  MakeMap,
 }
