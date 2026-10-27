@@ -18,6 +18,8 @@ internal class LanguageServer(MessageTransport transport, TextWriter logger)
 
   private bool _initialized;
 
+  private Dictionary<string, string> _textDocuments = new();
+
   public int Run()
   {
     while (_exitCode is null && _transport.Read() is { } message)
@@ -78,12 +80,51 @@ internal class LanguageServer(MessageTransport transport, TextWriter logger)
 
   private void HandleNotification(Envelope envelope)
   {
+    if (!_initialized && envelope.Method != "exit")
+    {
+      _logger.WriteLine($"dropped {envelope.Method}: not initialized");
+      return;
+    }
+
     switch (envelope.Method)
     {
       case "exit":
         Exit();
         break;
+      case "textDocument/didOpen":
+        DidOpen(envelope);
+        break;
     }
+  }
+
+  private void DidOpen(Envelope envelope)
+  {
+    try
+    {
+      if (envelope.Params?.Deserialize(LspJsonContext.Default.DidOpenTextDocumentParams)?.TextDocument is not
+          { Uri: not null, Text: not null } textDocument)
+      {
+        _logger.WriteLine("didOpen: missing or incomplete params");
+        return;
+      }
+
+      _textDocuments[textDocument.Uri] = textDocument.Text;
+      _logger.WriteLine($"didOpen: opened {textDocument.Uri} ({textDocument.Text.Length} chars)");
+      Publish(textDocument.Uri, textDocument.Text);
+    }
+    catch (JsonException ex)
+    {
+      _logger.WriteLine($"didOpen: parse error ({ex.Message})");
+    }
+  }
+
+  private void Publish(string uri, string text)
+  {
+    var compileResult = Pipeline.Compile(text);
+    var diagnostics = compileResult.Diagnostics.Select(DiagnosticsMapper.Map).ToArray();
+    var parameters = new PublishDiagnosticsParams(uri, diagnostics);
+    var notification = new Notification<PublishDiagnosticsParams>("textDocument/publishDiagnostics", parameters);
+    Send(notification, LspJsonContext.Default.NotificationPublishDiagnosticsParams);
   }
 
   private void Initialize(JsonElement id)

@@ -9,4 +9,6 @@ namespace Fors.LanguageServer;
 [JsonSerializable(typeof(Response<InitializeResult>))]
 [JsonSerializable(typeof(Response<NullResult>))]
 [JsonSerializable(typeof(ResponseError))]
+[JsonSerializable(typeof(DidOpenTextDocumentParams))]
+[JsonSerializable(typeof(Notification<PublishDiagnosticsParams>))]
 internal partial class LspJsonContext : JsonSerializerContext;
