@@ -18,7 +18,7 @@ internal class LanguageServer(MessageTransport transport, TextWriter logger)
 
   private bool _initialized;
 
-  private Dictionary<string, string> _textDocuments = new();
+  private readonly Dictionary<string, string> _textDocuments = new();
 
   public int Run()
   {
@@ -94,6 +94,12 @@ internal class LanguageServer(MessageTransport transport, TextWriter logger)
       case "textDocument/didOpen":
         DidOpen(envelope);
         break;
+      case "textDocument/didChange":
+        DidChange(envelope);
+        break;
+      case "textDocument/didClose":
+        DidClose(envelope);
+        break;
     }
   }
 
@@ -118,10 +124,68 @@ internal class LanguageServer(MessageTransport transport, TextWriter logger)
     }
   }
 
+  private void DidChange(Envelope envelope)
+  {
+    try
+    {
+      if (envelope.Params?.Deserialize(LspJsonContext.Default.DidChangeTextDocumentParams) is not
+          { TextDocument: { Uri: not null } textDocument, ContentChanges: [.., { Text: not null } lastContentChange] })
+      {
+        _logger.WriteLine("didChange: missing or incomplete params");
+        return;
+      }
+
+      if (!_textDocuments.ContainsKey(textDocument.Uri))
+      {
+        _logger.WriteLine($"didChange: ignored {textDocument.Uri}: not opened");
+        return;
+      }
+
+      _textDocuments[textDocument.Uri] = lastContentChange.Text;
+      _logger.WriteLine($"didChange: changed {textDocument.Uri} ({lastContentChange.Text.Length} chars)");
+      Publish(textDocument.Uri, lastContentChange.Text);
+    }
+    catch (JsonException ex)
+    {
+      _logger.WriteLine($"didChange: parse error ({ex.Message})");
+    }
+  }
+
+  private void DidClose(Envelope envelope)
+  {
+    try
+    {
+      if (envelope.Params?.Deserialize(LspJsonContext.Default.DidCloseTextDocumentParams)?.TextDocument is not
+          { Uri: not null } textDocument)
+      {
+        _logger.WriteLine("didClose: missing or incomplete params");
+        return;
+      }
+
+      if (!_textDocuments.Remove(textDocument.Uri))
+      {
+        _logger.WriteLine($"didClose: ignored {textDocument.Uri}: not opened");
+        return;
+      }
+
+      _logger.WriteLine($"didClose: closed {textDocument.Uri}");
+      PublishDiagnostics(textDocument.Uri, []);
+    }
+    catch (JsonException ex)
+    {
+      _logger.WriteLine($"didClose: parse error ({ex.Message})");
+    }
+  }
+
   private void Publish(string uri, string text)
   {
     var compileResult = Pipeline.Compile(text);
     var diagnostics = compileResult.Diagnostics.Select(DiagnosticsMapper.Map).ToArray();
+    PublishDiagnostics(uri, diagnostics);
+  }
+
+  private void PublishDiagnostics(string uri, Fors.LanguageServer.Lsp.Diagnostic[] diagnostics)
+  {
     var parameters = new PublishDiagnosticsParams(uri, diagnostics);
     var notification = new Notification<PublishDiagnosticsParams>("textDocument/publishDiagnostics", parameters);
     Send(notification, LspJsonContext.Default.NotificationPublishDiagnosticsParams);

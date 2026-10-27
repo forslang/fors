@@ -332,4 +332,326 @@ public class LanguageServerTests
     Assert.Equal(2, session.Responses.Length);
     Assert.NotEmpty(session.Log);
   }
+
+  // The document store: didOpen, didChange and didClose keep the text of
+  // each open file, and every open or change publishes that file's
+  // diagnostics as a notification. Closing a file publishes an empty list.
+
+  private const string Uri = "file:///home/fors/test.fors";
+
+  private static string Json(string text) => JsonSerializer.Serialize(text);
+
+  private static string Notify(string method, string parameters) =>
+    $$"""{"jsonrpc":"2.0","method":"{{method}}","params":{{parameters}}}""";
+
+  private static string DidOpen(string text, string uri = Uri) =>
+    Notify("textDocument/didOpen",
+      $$$"""{"textDocument":{"uri":{{{Json(uri)}}},"languageId":"fors","version":1,"text":{{{Json(text)}}}}}""");
+
+  private static string DidChange(string text, string uri = Uri) => DidChangeAll([text], uri);
+
+  private static string DidChangeAll(string[] texts, string uri = Uri) =>
+    Notify("textDocument/didChange",
+      $$"""{"textDocument":{"uri":{{Json(uri)}},"version":2},"contentChanges":[{{string.Join(",", texts.Select(t => $$"""{"text":{{Json(t)}}}"""))}}]}""");
+
+  private static string DidClose(string uri = Uri) =>
+    Notify("textDocument/didClose", $$$"""{"textDocument":{"uri":{{{Json(uri)}}}}}""");
+
+  // The params of every publishDiagnostics the server sent, in order.
+  private static JsonElement[] Published(Session session) =>
+  [
+    .. session.Responses
+      .Where(r => r.TryGetProperty("method", out var method) &&
+                  method.GetString() == "textDocument/publishDiagnostics")
+      .Select(r => r.GetProperty("params"))
+  ];
+
+  private static JsonElement[] Diagnostics(JsonElement published) =>
+    [.. published.GetProperty("diagnostics").EnumerateArray()];
+
+  // The only diagnostic of the only publish in a session.
+  private static JsonElement SingleDiagnostic(params string[] messages) =>
+    Assert.Single(Diagnostics(Assert.Single(Published(Run(messages)))));
+
+  private static (int, int, int, int) Range(JsonElement diagnostic)
+  {
+    var range = diagnostic.GetProperty("range");
+    var start = range.GetProperty("start");
+    var end = range.GetProperty("end");
+    return (start.GetProperty("line").GetInt32(), start.GetProperty("character").GetInt32(),
+      end.GetProperty("line").GetInt32(), end.GetProperty("character").GetInt32());
+  }
+
+  private static string Message(JsonElement diagnostic) => diagnostic.GetProperty("message").GetString()!;
+
+  [Fact]
+  public void DidOpen_PublishesTheErrors()
+  {
+    var diagnostic = SingleDiagnostic(Initialize, DidOpen("1 + )"));
+
+    Assert.Contains("expected an expression", Message(diagnostic));
+    Assert.Equal((0, 4, 0, 5), Range(diagnostic));
+    Assert.Equal(1, diagnostic.GetProperty("severity").GetInt32());
+    Assert.Equal("fors", diagnostic.GetProperty("source").GetString());
+  }
+
+  [Fact]
+  public void PublishDiagnostics_IsANotificationForTheDocument()
+  {
+    var session = Run(Initialize, DidOpen("1 +"));
+    var notification = session.Responses[1];
+
+    Assert.Equal("2.0", notification.GetProperty("jsonrpc").GetString());
+    Assert.Equal("textDocument/publishDiagnostics", notification.GetProperty("method").GetString());
+    Assert.False(notification.TryGetProperty("id", out _), "a notification has no id");
+    Assert.Equal(Uri, notification.GetProperty("params").GetProperty("uri").GetString());
+  }
+
+  [Theory]
+  [InlineData("")]
+  [InlineData("1 + 2 >> print")]
+  [InlineData("fn double(n: int): int { n * 2 }\n4 >> double >> print")]
+  public void DidOpenWithoutErrors_PublishesAnEmptyList(string text)
+  {
+    var published = Assert.Single(Published(Run(Initialize, DidOpen(text))));
+
+    Assert.Empty(Diagnostics(published));
+  }
+
+  // Nothing runs, so a program that would fail at runtime is clean.
+  [Theory]
+  [InlineData("1 / 0")]
+  [InlineData("\"abc\" >> int")]
+  [InlineData("[1] >> get(5)")]
+  public void RuntimeErrors_AreNotPublished(string text)
+  {
+    Assert.Empty(Diagnostics(Assert.Single(Published(Run(Initialize, DidOpen(text))))));
+  }
+
+  // Compile errors are published too, once the file parses.
+  [Theory]
+  [InlineData("x >> print", "'x' is not defined", 0, 0, 0, 1)]
+  [InlineData("1 -> x\n2 => x", "'x' is not mutable", 1, 0, 1, 6)]
+  public void CompileErrors_ArePublished(string text, string message, int startLine, int startCharacter,
+    int endLine, int endCharacter)
+  {
+    var diagnostic = SingleDiagnostic(Initialize, DidOpen(text));
+
+    Assert.Contains(message, Message(diagnostic));
+    Assert.Equal((startLine, startCharacter, endLine, endCharacter), Range(diagnostic));
+  }
+
+  // Fors counts lines and columns from 1, LSP from 0.
+  [Theory]
+  [InlineData("1 + )", 0, 4)]
+  [InlineData("1\n2\n3 + )", 2, 4)]
+  [InlineData("1\r\n2\r\n3 + )", 2, 4)]
+  [InlineData("    1 + )", 0, 8)]
+  public void Positions_CountFromZero(string text, int line, int character)
+  {
+    var diagnostic = SingleDiagnostic(Initialize, DidOpen(text));
+
+    Assert.Equal((line, character, line, character + 1), Range(diagnostic));
+  }
+
+  // LSP characters are UTF-16 code units, which are C# chars: an emoji
+  // takes two, an é one.
+  [Theory]
+  [InlineData("\"👋\" + )", 7)]
+  [InlineData("\"é\" + )", 6)]
+  [InlineData("\"日本\" + )", 7)]
+  public void Characters_AreCountedInUtf16Units(string text, int character)
+  {
+    var diagnostic = SingleDiagnostic(Initialize, DidOpen(text));
+
+    Assert.Equal((0, character, 0, character + 1), Range(diagnostic));
+  }
+
+  // Something missing at the end of the file is an empty range right after
+  // the last token, on its line.
+  [Theory]
+  [InlineData("1 +\n", 0, 3)]
+  [InlineData("[] >>\n\n# a comment\n", 0, 5)]
+  [InlineData("x\n[] >>", 1, 5)]
+  public void MissingAtTheEnd_IsAnEmptyRangeAfterTheLastToken(string text, int line, int character)
+  {
+    var diagnostic = SingleDiagnostic(Initialize, DidOpen(text));
+
+    Assert.Equal((line, character, line, character), Range(diagnostic));
+  }
+
+  [Fact]
+  public void SeveralErrors_AreAllPublishedInOrder()
+  {
+    var published = Assert.Single(Published(Run(Initialize, DidOpen("1 + )\n2\n3 * )"))));
+
+    Assert.Equal([(0, 4, 0, 5), (2, 4, 2, 5)], Diagnostics(published).Select(Range));
+  }
+
+  [Fact]
+  public void DidChange_PublishesForTheNewText()
+  {
+    var published = Published(Run(Initialize, DidOpen("1 + 2"), DidChange("1 + )"), DidChange("1 + 3")));
+
+    Assert.Equal(3, published.Length);
+    Assert.Empty(Diagnostics(published[0]));
+    Assert.Contains("expected an expression", Message(Assert.Single(Diagnostics(published[1]))));
+    Assert.Empty(Diagnostics(published[2]));
+  }
+
+  // Under full sync each change holds the whole text, so the last one is
+  // the document.
+  [Theory]
+  [InlineData(new[] { "1 + )", "1 + 2" }, 0)]
+  [InlineData(new[] { "1 + 2", "1 + )" }, 1)]
+  [InlineData(new[] { "1 + )", "x", "1 + 2 + )" }, 1)]
+  public void SeveralChanges_TheLastOneWins(string[] texts, int errors)
+  {
+    var published = Published(Run(Initialize, DidOpen("1"), DidChangeAll(texts)));
+
+    Assert.Equal(2, published.Length);
+    Assert.Equal(errors, Diagnostics(published[1]).Length);
+  }
+
+  [Fact]
+  public void DidClose_PublishesAnEmptyList()
+  {
+    var published = Published(Run(Initialize, DidOpen("1 + )"), DidClose()));
+
+    Assert.Equal(2, published.Length);
+    Assert.Single(Diagnostics(published[0]));
+    Assert.Equal(Uri, published[1].GetProperty("uri").GetString());
+    Assert.Empty(Diagnostics(published[1]));
+  }
+
+  [Fact]
+  public void ADocumentNotOpen_IsIgnoredByChangeAndClose()
+  {
+    var session = Run(Initialize, DidChange("1 + )"), DidClose());
+
+    Assert.Empty(Published(session));
+    Assert.Contains("not opened", session.Log);
+  }
+
+  [Fact]
+  public void AChangeAfterClose_IsIgnored()
+  {
+    var published = Published(Run(Initialize, DidOpen("1"), DidClose(), DidChange("1 + )")));
+
+    Assert.Equal(2, published.Length);
+    Assert.All(published, p => Assert.Empty(Diagnostics(p)));
+  }
+
+  [Fact]
+  public void AClosedDocument_CanBeOpenedAgain()
+  {
+    var published = Published(Run(Initialize, DidOpen("1"), DidClose(), DidOpen("1 + )"), DidChange("2 + )")));
+
+    Assert.Equal(4, published.Length);
+    Assert.Single(Diagnostics(published[3]));
+  }
+
+  // Each document is published under its own URI, and changing or closing
+  // one never publishes the other.
+  [Fact]
+  public void Documents_AreKeptApart()
+  {
+    const string other = "file:///home/fors/other.fors";
+
+    var published = Published(Run(
+      Initialize,
+      DidOpen("1 + )", Uri),
+      DidOpen("2", other),
+      DidChange("3 + )", other),
+      DidClose(Uri),
+      DidChange("4", other)));
+
+    Assert.Equal([Uri, other, other, Uri, other], published.Select(p => p.GetProperty("uri").GetString()));
+    Assert.Equal([1, 0, 1, 0, 0], published.Select(p => Diagnostics(p).Length));
+  }
+
+  // The URI is never parsed: it goes back exactly as the client sent it.
+  [Theory]
+  [InlineData("untitled:Untitled-1")]
+  [InlineData("file:///c%3A/Users/S%C3%A9bastian/day%201.fors")]
+  [InlineData("not a uri at all")]
+  public void TheUri_ComesBackUnchanged(string uri)
+  {
+    var published = Assert.Single(Published(Run(Initialize, DidOpen("1", uri))));
+
+    Assert.Equal(uri, published.GetProperty("uri").GetString());
+  }
+
+  [Fact]
+  public void DocumentNotificationsBeforeInitialize_AreDropped()
+  {
+    var session = Run(DidOpen("1 + )"), DidChange("1 + )"), DidClose(), Initialize);
+
+    Assert.Empty(Published(session));
+    Assert.Equal(["1"], session.Responses.Select(r => r.GetProperty("id").ToString()));
+    Assert.Contains("not initialized", session.Log);
+  }
+
+  // A document opened before initialize was dropped, so changing it
+  // afterwards changes nothing.
+  [Fact]
+  public void ADocumentOpenedBeforeInitialize_IsNotKept()
+  {
+    Assert.Empty(Published(Run(DidOpen("1"), Initialize, DidChange("1 + )"))));
+  }
+
+  // Broken params are logged and otherwise ignored: a notification can't be
+  // answered, and the server keeps going.
+  [Theory]
+  [InlineData("textDocument/didOpen", "{}")]
+  [InlineData("textDocument/didOpen", "null")]
+  [InlineData("textDocument/didOpen", """{"textDocument":null}""")]
+  [InlineData("textDocument/didOpen", """{"textDocument":{}}""")]
+  [InlineData("textDocument/didOpen", """{"textDocument":{"uri":"file:///x.fors"}}""")]
+  [InlineData("textDocument/didOpen", """{"textDocument":{"text":"1"}}""")]
+  [InlineData("textDocument/didOpen", """{"textDocument":5}""")]
+  [InlineData("textDocument/didOpen", """{"textDocument":{"uri":"file:///x.fors","version":"1","text":"1"}}""")]
+  [InlineData("textDocument/didChange", """{"textDocument":{"uri":"file:///x.fors"},"contentChanges":[]}""")]
+  [InlineData("textDocument/didChange", """{"textDocument":{"uri":"file:///x.fors"},"contentChanges":[{}]}""")]
+  [InlineData("textDocument/didChange", """{"textDocument":{"uri":"file:///x.fors"},"contentChanges":[null]}""")]
+  [InlineData("textDocument/didChange", """{"textDocument":{"uri":"file:///x.fors"}}""")]
+  [InlineData("textDocument/didChange", """{"contentChanges":[{"text":"1"}]}""")]
+  [InlineData("textDocument/didChange", """{"textDocument":{"uri":"file:///x.fors"},"contentChanges":[{"text":5}]}""")]
+  [InlineData("textDocument/didClose", "{}")]
+  [InlineData("textDocument/didClose", """{"textDocument":{}}""")]
+  [InlineData("textDocument/didClose", """{"textDocument":"file:///x.fors"}""")]
+  public void BrokenParams_AreLoggedAndIgnored(string method, string parameters)
+  {
+    var session = Run(Initialize, Notify(method, parameters), Shutdown, Exit);
+
+    Assert.Empty(Published(session));
+    Assert.Equal(["1", "2"], session.Responses.Select(r => r.GetProperty("id").ToString()));
+    Assert.Equal(0, session.ExitCode);
+    Assert.Contains(method.Split('/')[1], session.Log);
+  }
+
+  // A broken change leaves the document as it was, so it can still be
+  // closed and is still known to later changes.
+  [Fact]
+  public void ABrokenChange_KeepsTheDocument()
+  {
+    var published = Published(Run(
+      Initialize,
+      DidOpen("1"),
+      Notify("textDocument/didChange", $$"""{"textDocument":{"uri":"{{Uri}}"},"contentChanges":[]}"""),
+      DidChange("1 + )")));
+
+    Assert.Equal(2, published.Length);
+    Assert.Single(Diagnostics(published[1]));
+  }
+
+  [Fact]
+  public void MissingParams_AreLoggedAndIgnored()
+  {
+    var session = Run(Initialize, """{"jsonrpc":"2.0","method":"textDocument/didOpen"}""", Shutdown);
+
+    Assert.Empty(Published(session));
+    Assert.Equal(2, session.Responses.Length);
+    Assert.Contains("didOpen", session.Log);
+  }
 }
