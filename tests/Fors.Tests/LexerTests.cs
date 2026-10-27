@@ -231,6 +231,94 @@ public class LexerTests
       tokens.Select(t => t.Kind));
   }
 
+  // Escape sequences become the real characters in the value, while Text
+  // and the span keep the source as written.
+  [Theory]
+  [InlineData("\"a\\nb\"", "a\nb")]
+  [InlineData("\"\\t\"", "\t")]
+  [InlineData("\"\\r\"", "\r")]
+  [InlineData("\"\\\\\"", "\\")]
+  [InlineData("\"say \\\"hi\\\"\"", "say \"hi\"")]
+  [InlineData("\"\\\"\\\"\"", "\"\"")]
+  [InlineData("\"a\\\\\"", "a\\")]
+  [InlineData("\"\\\\n\"", "\\n")]
+  [InlineData("\"\\n\\n\"", "\n\n")]
+  [InlineData("\"\\r\\n\"", "\r\n")]
+  [InlineData("\"👋\\t日本\"", "👋\t日本")]
+  public void Escape_BecomesTheCharacterInTheValue(string source, string value)
+  {
+    var token = Lex(source)[0];
+
+    Assert.Equal(TokenKind.String, token.Kind);
+    Assert.Equal(value, token.Value);
+    Assert.Equal(source, token.Text);
+    Assert.Equal(SpanAt(0, 1, 1, source.Length), token.Span);
+  }
+
+  [Fact]
+  public void EscapedQuote_DoesNotEndTheString()
+  {
+    Assert.Equal([TokenKind.String, TokenKind.Identifier, TokenKind.EOF], Kinds("\"a\\\"b\" x"));
+  }
+
+  // An unknown escape is reported exactly where it is, and the string is
+  // still a String token, so lexing goes on after it.
+  [Theory]
+  [InlineData("\"\\q\"", 1, "unknown escape sequence '\\q'")]
+  [InlineData("\"ab\\x\"", 3, "unknown escape sequence '\\x'")]
+  [InlineData("\"\\N\"", 1, "unknown escape sequence '\\N'")]
+  [InlineData("\"\\ \"", 1, "unknown escape sequence '\\ '")]
+  [InlineData("\"\\{\"", 1, "'\\{' is reserved for string interpolation")]
+  [InlineData("\"x = \\{x}\"", 5, "'\\{' is reserved for string interpolation")]
+  public void BadEscape_IsReportedAtTheEscape(string source, int index, string message)
+  {
+    var (tokens, diagnostics) = LexWithDiagnostics(source + " y");
+
+    var error = Assert.Single(diagnostics);
+    Assert.Equal(message, error.Message);
+    Assert.Equal(SpanAt(index, 1, index + 1, 2), error.Span);
+    Assert.Equal(new Token(TokenKind.String, source, tokens[0].Value, SpanAt(0, 1, 1, source.Length)), tokens[0]);
+    Assert.Equal([TokenKind.String, TokenKind.Identifier, TokenKind.EOF], tokens.Select(t => t.Kind));
+  }
+
+  [Fact]
+  public void SeveralBadEscapes_AreEachReported()
+  {
+    var (_, diagnostics) = LexWithDiagnostics("\"\\q ok \\n \\{ \\w\"");
+
+    Assert.Equal([1, 10, 13], diagnostics.Select(d => d.Span.Start.Index));
+  }
+
+  // A backslash right before the end of the line or the file escapes
+  // nothing: the string is unterminated, and that is the only error.
+  [Theory]
+  [InlineData("\"abc\\")]
+  [InlineData("\"abc\\\nx")]
+  [InlineData("\"abc\\\r\nx")]
+  [InlineData("\"\\\"")]
+  [InlineData("\"\\\"\nx")]
+  [InlineData("\"a\\tb")]
+  public void BackslashAtTheEnd_LeavesOnlyAnUnterminatedString(string source)
+  {
+    var (tokens, diagnostics) = LexWithDiagnostics(source);
+
+    Assert.Contains("unterminated string", Assert.Single(diagnostics).Message);
+    Assert.Equal(TokenKind.String, tokens[0].Kind);
+    Assert.Equal(1, tokens[0].Span.End.Line);
+  }
+
+  // The line break after an unterminated string stays a token of its own,
+  // escaped backslash or not.
+  [Fact]
+  public void BackslashAtTheEnd_KeepsTheNewlineAfterIt()
+  {
+    var (tokens, _) = LexWithDiagnostics("\"abc\\\nx");
+
+    Assert.Equal(
+      [TokenKind.String, TokenKind.Newline, TokenKind.Identifier, TokenKind.EOF],
+      tokens.Select(t => t.Kind));
+  }
+
   [Fact]
   public void Comment_ProducesNoTokenButKeepsTheNewline()
   {

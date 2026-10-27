@@ -338,6 +338,44 @@ public class ValueTests
     Assert.Equal("[[\"a\"], [], 1]", nested.ToString());
   }
 
+  // Inside a list, a string is written the way it would be typed in Fors:
+  // the characters that have escapes are escaped again, so the output can
+  // be pasted back as code and a stray \r from a file shows.
+  [Theory]
+  [InlineData("say \"hi\"", "\"say \\\"hi\\\"\"")]
+  [InlineData("a\nb", "\"a\\nb\"")]
+  [InlineData("a\tb", "\"a\\tb\"")]
+  [InlineData("3\r", "\"3\\r\"")]
+  [InlineData("a\\b", "\"a\\\\b\"")]
+  [InlineData("\\n", "\"\\\\n\"")]
+  [InlineData("\\\"", "\"\\\\\\\"\"")]
+  [InlineData("\r\n", "\"\\r\\n\"")]
+  [InlineData("👋 é", "\"👋 é\"")]
+  [InlineData("{x}", "\"{x}\"")]
+  public void StringInAList_IsEscaped(string text, string expected)
+  {
+    Assert.Equal($"[{expected}]", Value.List([Value.String(text)]).ToString());
+    Assert.Equal(expected, Value.QuotedIfString(Value.String(text)));
+  }
+
+  [Theory]
+  [InlineData("a\nb")]
+  [InlineData("say \"hi\"")]
+  [InlineData("a\tb\r")]
+  [InlineData("a\\b")]
+  public void StringOnItsOwn_PrintsUnescaped(string text)
+  {
+    Assert.Equal(text, Value.String(text).ToString());
+  }
+
+  [Fact]
+  public void QuotedIfString_LeavesOtherKindsAlone()
+  {
+    Assert.Equal("5", Value.QuotedIfString(Value.Int(5)));
+    Assert.Equal("none", Value.QuotedIfString(Value.None));
+    Assert.Equal("[\"a\\n\"]", Value.QuotedIfString(Value.List([Value.String("a\n")])));
+  }
+
   // Strings print without quotes, as print should show them.
   [Theory]
   [InlineData("Fizz", "Fizz")]

@@ -23,7 +23,17 @@
         {
           "name": "string.quoted.double.fors",
           "begin": "\"",
-          "end": "\"|$"
+          "end": "\"|$",
+          "patterns": [
+            {
+              "name": "constant.character.escape.fors",
+              "match": "\\\\[ntr\\\\\"]"
+            },
+            {
+              "name": "invalid.illegal.escape.fors",
+              "match": "\\\\."
+            }
+          ]
         }
       ]
     },

@@ -129,12 +129,27 @@ public class DisassemblerTests
   [InlineData("Fizz", "(\"Fizz\")")]
   [InlineData("", "(\"\")")]
   [InlineData("5", "(\"5\")")]
+  [InlineData("a\nb", "(\"a\\nb\")")]
+  [InlineData("say \"hi\"", "(\"say \\\"hi\\\"\")")]
+  [InlineData("\t\r\\", "(\"\\t\\r\\\\\")")]
   public void StringConstant_IsQuoted(string text, string expected)
   {
     var chunk = new Chunk();
     AddConstant(chunk, Value.String(text), At(1, 1));
 
     Assert.EndsWith(expected, Lines(chunk)[0]);
+  }
+
+  // A line break in a string constant is escaped, so it can't split the
+  // listing into an extra line.
+  [Fact]
+  public void StringConstantWithALineBreak_StaysOnOneLine()
+  {
+    var chunk = new Chunk();
+    AddConstant(chunk, Value.String("a\nb"), At(1, 1));
+    AddConstant(chunk, Value.Int(1), At(2, 1));
+
+    Assert.Equal(2, Lines(chunk).Length);
   }
 
   [Fact]

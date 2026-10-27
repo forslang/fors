@@ -170,6 +170,40 @@ public class StringBuiltinsTests
     Assert.Equal(expected, Run(source));
   }
 
+  // With escape sequences, programs can write line breaks and tabs
+  // themselves, and split a text into blank-line-separated groups.
+  [Theory]
+  [InlineData("\"a\\nb\" >> print", "a\nb\n")]
+  [InlineData("\"a\\tb\" >> write", "a\tb")]
+  [InlineData("\"say \\\"hi\\\"\" >> print", "say \"hi\"\n")]
+  [InlineData("\"C:\\\\temp\" >> print", "C:\\temp\n")]
+  [InlineData("\"a\\nb\\nc\" >> lines >> print", "[\"a\", \"b\", \"c\"]\n")]
+  [InlineData("\"a\\r\\nb\" >> lines >> print", "[\"a\", \"b\"]\n")]
+  [InlineData("\"1\\n2\\n\\n3\" >> split(\"\\n\\n\") >> print", "[\"1\\n2\", \"3\"]\n")]
+  [InlineData("\"a\\tb  c\" >> words >> print", "[\"a\", \"b\", \"c\"]\n")]
+  [InlineData("\" \\t x \\n\" >> trim >> print", "x\n")]
+  [InlineData("\"\\n\" >> length >> print", "1\n")]
+  [InlineData("\"\\\\\" >> length >> print", "1\n")]
+  [InlineData("[\"x\\ny\", \"\\\"\"] >> print", "[\"x\\ny\", \"\\\"\"]\n")]
+  [InlineData("((\"a\\nb\" >> lines) == [\"a\", \"b\"]) >> print", "true\n")]
+  public void Escapes_RunInAProgram(string source, string expected)
+  {
+    Assert.Equal(expected, Run(source));
+  }
+
+  // A printed list of strings is valid Fors: running its text as a list
+  // literal prints the same list again.
+  [Theory]
+  [InlineData("[\"a\\nb\", \"\\t\", \"\\\\\", \"say \\\"hi\\\"\", \"\\r\"]")]
+  [InlineData("[[\"\\n\"], \"x\"]")]
+  public void PrintedList_ReadsBackAsTheSameList(string literal)
+  {
+    var printed = Run($"{literal} >> print").TrimEnd('\n');
+
+    Assert.Equal(literal, printed);
+    Assert.Equal("true\n", Run($"({printed} == {literal}) >> print"));
+  }
+
   [Theory]
   [InlineData("5 >> lines", "expected string, found int")]
   [InlineData("none >> trim", "expected string, found none")]

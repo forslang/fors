@@ -1,4 +1,5 @@
 ﻿using System.Text;
+using Fors.Runtime;
 
 namespace Fors.Bytecode;
 
@@ -18,7 +19,7 @@ internal static class Disassembler
         case OpCode.Constant:
         {
           var constant = chunk.Constants[instruction.Operand];
-          var text = constant.IsString ? $"\"{constant}\"" : $"{constant}";
+          var text = Value.QuotedIfString(constant);
           builder.Append($"{instruction.Operand,-4} ({text})");
           break;
         }

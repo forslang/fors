@@ -154,8 +154,19 @@ internal readonly struct Value : IEquatable<Value>
     };
   }
 
-  private static string QuotedIfString(Value value)
+  internal static string QuotedIfString(Value value)
   {
-    return value.IsString ? $"\"{value.AsString}\"" : value.ToString();
+    if (value.IsString)
+    {
+      var escaped = value.AsString
+        .Replace("\\", @"\\")
+        .Replace("\"", "\\\"")
+        .Replace("\n", @"\n")
+        .Replace("\r", @"\r")
+        .Replace("\t", @"\t");
+      return $"\"{escaped}\"";
+    }
+
+    return value.ToString();
   }
 }

@@ -1,4 +1,5 @@
 using System.Collections.Frozen;
+using System.Text;
 
 namespace Fors.Lexing;
 
@@ -170,9 +171,54 @@ internal class Lexer(string source, DiagnosticBag diagnostics)
 
   private void ReadString()
   {
+    var builder = new StringBuilder();
     while (Peek() != '"' && Peek() != '\n' && Peek() != '\r' && !IsAtEnd)
     {
-      _ = Advance();
+      var escapeStart = CurrentPosition;
+      var c = Advance();
+      if (c == '\\')
+      {
+        if (Match('n'))
+        {
+          builder.Append('\n');
+        }
+        else if (Match('t'))
+        {
+          builder.Append('\t');
+        }
+        else if (Match('\\'))
+        {
+          builder.Append('\\');
+        }
+        else if (Match('"'))
+        {
+          builder.Append('"');
+        }
+        else if (Match('r'))
+        {
+          builder.Append('\r');
+        }
+        else
+        {
+          if (Peek() == '\n' || Peek() == '\r' || IsAtEnd)
+          {
+            continue;
+          }
+
+          if (Match('{'))
+          {
+            _diagnostics.Report("'\\{' is reserved for string interpolation", new Span(escapeStart, CurrentPosition));
+            continue;
+          }
+
+          var unknown = Advance();
+          _diagnostics.Report($"unknown escape sequence '\\{unknown}'", new Span(escapeStart, CurrentPosition));
+        }
+      }
+      else
+      {
+        builder.Append(c);
+      }
     }
 
     if (Peek() == '\n' || Peek() == '\r' || IsAtEnd)
@@ -183,8 +229,7 @@ internal class Lexer(string source, DiagnosticBag diagnostics)
 
     // consume the closing "
     _ = Advance();
-    var val = _source[(_tokenStart.Index + 1)..(_current - 1)];
-    AddToken(TokenKind.String, val);
+    AddToken(TokenKind.String, builder.ToString());
   }
 
   private void ReadNumber()

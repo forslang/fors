@@ -130,6 +130,28 @@ public sealed class ReadFileTests : IDisposable
     Assert.Equal("[[3, 4], [4, 3], [2, 5]]\n", Run(source));
   }
 
+  // Groups separated by blank lines, another common puzzle shape, split
+  // with an escaped separator.
+  [Fact]
+  public void PuzzleInput_SplitsIntoBlankLineSeparatedGroups()
+  {
+    var path = WriteFile("input.txt", "1000\n2000\n\n4000\n\n5000\n6000\n");
+    var source =
+      $"\"{path}\" >> read_file >> split(\"\\n\\n\") >> for group {{ group >> lines >> for n {{ n >> int }} }} >> print";
+
+    Assert.Equal("[[1000, 2000], [4000], [5000, 6000]]\n", Run(source));
+  }
+
+  // Splitting a Windows file at \n leaves a \r on every line; printed in a
+  // list it shows as \r instead of disappearing.
+  [Fact]
+  public void CarriageReturnsLeftBySplit_ShowWhenPrinted()
+  {
+    var path = WriteFile("input.txt", "3\r\n4\r\n");
+
+    Assert.Equal("[\"3\\r\", \"4\\r\", \"\"]\n", Run($"\"{path}\" >> read_file >> split(\"\\n\") >> print"));
+  }
+
   [Fact]
   public void ARelativePath_IsResolvedAgainstTheCurrentFolder()
   {
