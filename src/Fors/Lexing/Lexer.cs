@@ -33,7 +33,8 @@ internal class Lexer(string source, DiagnosticBag diagnostics)
     { "true", TokenKind.True },
     { "false", TokenKind.False },
     { "mut", TokenKind.Mut },
-    { "none", TokenKind.NoneKeyword }
+    { "none", TokenKind.NoneKeyword },
+    { "then", TokenKind.Then },
   }.ToFrozenDictionary();
 
   public LexerResult Tokenize()

@@ -406,6 +406,9 @@ internal class Compiler
       case ForExpression e:
         CompileFor(e);
         break;
+      case ThenExpression e:
+        CompileThen(e);
+        break;
 
       default:
         _diagnostics.Report($"'{expression.GetType().Name[..^"Expression".Length]}' isn't supported yet",
@@ -493,6 +496,16 @@ internal class Compiler
     _loops.Pop();
     Emit(OpCode.FinishList, e.Span);
     Emit(OpCode.PopUnder, e.Span, 2);
+  }
+
+  private void CompileThen(ThenExpression e)
+  {
+    CompileExpression(e.Value);
+    var localIndex = _locals.Count;
+    _locals.Add(new Local(e.Variable, _stackHeight - 1, false, _blockDepth));
+    CompileBlock(e.Body);
+    _locals.RemoveAt(localIndex);
+    Emit(OpCode.PopUnder, e.Span, 1);
   }
 
   private void CompileAndOr(BinaryExpression e)

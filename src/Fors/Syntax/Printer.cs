@@ -31,7 +31,8 @@ public static class Printer
         ReturnTypeOrNone(ex.ReturnType),
         Print(ex.Body)
       ),
-      ErrorExpression ex => Node("error"),
+      ThenExpression ex => Node("then", NameOrMissing(ex.Variable), Print(ex.Value), Print(ex.Body)),
+      ErrorExpression => Node("error"),
       _ => throw new Exception($"unknown expression: {expression.GetType().Name}")
     };
   }

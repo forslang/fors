@@ -272,6 +272,12 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
         var body = ParseBlock();
         left = new ForExpression(left, name.Text, body, Span.Join(left.Span, body.Span));
       }
+      else if (Match(TokenKind.Then))
+      {
+        var name = Expect(TokenKind.Identifier, "expected an identifier after 'then'");
+        var body = ParseBlock();
+        left = new ThenExpression(left, name.Text, body, Span.Join(left.Span, body.Span));
+      }
       else
       {
         var right = ParseCall();

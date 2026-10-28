@@ -19,6 +19,7 @@ public enum TokenKind
   False,
   Mut,
   NoneKeyword,
+  Then,
 
   // Operators
   Pipe,

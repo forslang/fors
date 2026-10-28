@@ -44,4 +44,6 @@ public sealed record LambdaExpression(
   BlockExpression Body,
   Span Span) : Expression(Span);
 
+public sealed record ThenExpression(Expression Value, string Variable, BlockExpression Body, Span Span) : Expression(Span);
+
 public sealed record ErrorExpression(Span Span) : Expression(Span);
