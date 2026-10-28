@@ -1,7 +1,7 @@
 namespace Fors.Tests;
 
-// The built-ins for maps (get, length, has, set, remove, keys, values,
-// entries), run as whole programs, and the list and range cases that has
+// The built-ins for maps (get, get_or, length, has, set, remove, keys,
+// values, entries), run as whole programs, and the list and range cases that has
 // and set share with them. Maps are values like lists: set and remove return a new
 // map and never change the one passed in. Keys are kept in a fixed order,
 // so keys, values and entries always come out the same way.
@@ -75,6 +75,127 @@ public class MapBuiltinsTests
   [InlineData("[\"a\": 1] >> get(print)", "can't use <native fn print> as a map key")]
   [InlineData("[\"a\": 1] >> get([print])", "can't use [<native fn print>] as a map key")]
   public void GetWithAFunctionAsKey_IsARuntimeError(string source, string message)
+  {
+    AssertErrorAtTheCall(source, message);
+  }
+
+  // get_or: get without the error. A missing key, or an index outside a
+  // list or range, gives the fallback instead.
+
+  [Theory]
+  [InlineData("[\"a\": 1] >> get_or(\"a\", 0) >> print", "1\n")]
+  [InlineData("[\"a\": 1] >> get_or(\"z\", 0) >> print", "0\n")]
+  [InlineData("[:] >> get_or(1, \"nothing\") >> print", "nothing\n")]
+  [InlineData("[1: \"a\"] >> get_or(\"1\", \"?\") >> print", "?\n")]
+  [InlineData("[[3, 4]: \"#\"] >> get_or([3, 4], \".\") >> print", "#\n")]
+  [InlineData("[[3, 4]: \"#\"] >> get_or([4, 3], \".\") >> print", ".\n")]
+  [InlineData("[none: 1] >> get_or(none, 0) >> print", "1\n")]
+  [InlineData("[:] >> get_or(\"k\", [1, 2]) >> print", "[1, 2]\n")]
+  [InlineData("[:] >> get_or(\"k\", print) >> print", "<native fn print>\n")]
+  [InlineData("get_or([\"a\": 1], \"a\", 0) >> print", "1\n")]
+  public void GetOrOnAMap_GivesTheValueOrTheFallback(string source, string expected)
+  {
+    Assert.Equal(expected, Run(source));
+  }
+
+  // A stored none is a value like any other: only a missing key falls back.
+  [Fact]
+  public void GetOrOfAStoredNone_GivesNoneNotTheFallback()
+  {
+    Assert.Equal("none\n", Run("[\"a\": none] >> get_or(\"a\", 0) >> print"));
+  }
+
+  // A function can never be in a map, so asking for one finds nothing.
+  [Theory]
+  [InlineData("[\"a\": 1] >> get_or(print, 0) >> print")]
+  [InlineData("[\"a\": 1] >> get_or([print], 0) >> print")]
+  [InlineData("[[1]: 1] >> get_or([1, print], 0) >> print")]
+  [InlineData("[:] >> get_or([\"k\": print], 0) >> print")]
+  public void GetOrWithAFunctionAsKey_GivesTheFallback(string source)
+  {
+    Assert.Equal("0\n", Run(source));
+  }
+
+  [Theory]
+  [InlineData("[5, 6] >> get_or(0, -1) >> print", "5\n")]
+  [InlineData("[5, 6] >> get_or(1, -1) >> print", "6\n")]
+  [InlineData("[5, 6] >> get_or(2, -1) >> print", "-1\n")]
+  [InlineData("[5, 6] >> get_or(-1, 0) >> print", "0\n")]
+  [InlineData("[] >> get_or(0, \"empty\") >> print", "empty\n")]
+  [InlineData("[none] >> get_or(0, 1) >> print", "none\n")]
+  [InlineData("(10..13) >> get_or(0, 0) >> print", "10\n")]
+  [InlineData("(10..13) >> get_or(2, 0) >> print", "12\n")]
+  [InlineData("(10..13) >> get_or(3, 0) >> print", "0\n")]
+  [InlineData("(10..13) >> get_or(-1, 0) >> print", "0\n")]
+  [InlineData("(1..=3) >> get_or(2, 0) >> print", "3\n")]
+  [InlineData("(-5..0) >> get_or(0, 0) >> print", "-5\n")]
+  [InlineData("(3..3) >> get_or(0, \"x\") >> print", "x\n")]
+  [InlineData("(5..1) >> get_or(0, \"x\") >> print", "x\n")]
+  public void GetOrOnAListOrRange_GivesTheItemOrTheFallback(string source, string expected)
+  {
+    Assert.Equal(expected, Run(source));
+  }
+
+  // The counting pattern get_or was made for.
+  [Fact]
+  public void GetOr_CountsWords()
+  {
+    const string source = """
+      [:] -> mut counts
+      "b a c a b a" >> words >> for w {
+        (counts >> get_or(w, 0)) + 1 -> n
+        counts >> set(w, n) => counts
+      }
+      counts >> print
+      """;
+
+    Assert.Equal("[\"a\": 3, \"b\": 2, \"c\": 1]\n", Run(source));
+  }
+
+  // Cells outside a grid of rows read as a blank, with no bounds checks.
+  [Fact]
+  public void GetOr_ReadsAroundTheEdgeOfAGrid()
+  {
+    const string source = """
+      [[".", "#"], ["#", "."]] -> grid
+      [[0, 0], [1, 0], [2, 0], [0, -1], [1, 1], [0, 2]] >> for p {
+        grid >> get_or(p >> get(1), []) >> get_or(p >> get(0), " ")
+      } >> print
+      """;
+
+    Assert.Equal("[\".\", \"#\", \" \", \" \", \".\", \" \"]\n", Run(source));
+  }
+
+  // Arguments are evaluated before the call, so the fallback is computed
+  // even when the key is found.
+  [Fact]
+  public void GetOr_EvaluatesTheFallbackEvenWhenTheKeyIsFound()
+  {
+    Assert.Equal("fallback\n1\n", Run("[\"a\": 1] >> get_or(\"a\", \"fallback\" >> print) >> print"));
+  }
+
+  [Fact]
+  public void GetOr_LeavesTheMapAlone()
+  {
+    const string source = """
+      ["a": 1] -> m
+      m >> get_or("z", 0) >> print
+      m >> print
+      """;
+
+    Assert.Equal("0\n[\"a\": 1]\n", Run(source));
+  }
+
+  // Only "not there" falls back; the wrong kind of collection or index is
+  // still a mistake in the program.
+  [Theory]
+  [InlineData("\"abc\" >> get_or(0, \"\")", "expected list, map or range, found string (use 'chars' first)")]
+  [InlineData("5 >> get_or(0, 0)", "expected list, map or range, found int")]
+  [InlineData("none >> get_or(0, 0)", "expected list, map or range, found none")]
+  [InlineData("[1, 2] >> get_or(\"a\", 0)", "expected int, found string")]
+  [InlineData("(1..3) >> get_or(none, 0)", "expected int, found none")]
+  [InlineData("[:] >> get_or(1)", "'get_or' takes 3 arguments, got 2")]
+  public void GetOrWithTheWrongArguments_IsARuntimeError(string source, string message)
   {
     AssertErrorAtTheCall(source, message);
   }
@@ -429,6 +550,7 @@ public class MapBuiltinsTests
   }
 
   [Theory]
+  [InlineData("get_or")]
   [InlineData("has")]
   [InlineData("set")]
   [InlineData("remove")]

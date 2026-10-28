@@ -117,6 +117,62 @@ internal static class Builtins
       }
     }),
 
+    new("get_or", 3, (_, arguments) =>
+    {
+      var collection = arguments[0];
+      var indexer = arguments[1];
+      var fallback = arguments[2];
+
+      if (collection.Kind is ValueKind.String)
+      {
+        throw new RuntimeError($"expected list, map or range, found {collection.Kind.Name()} (use 'chars' first)");
+      }
+
+      if (collection.Kind is not ValueKind.List and not ValueKind.Range and not ValueKind.Map)
+      {
+        throw new RuntimeError($"expected list, map or range, found {collection.Kind.Name()}");
+      }
+
+      switch (collection.Kind)
+      {
+        case ValueKind.List:
+        {
+          var index = indexer.AsInt;
+          var list = collection.AsList;
+          if (index < 0 || index >= list.Length)
+          {
+            return fallback;
+          }
+
+          return list[index];
+        }
+        case ValueKind.Range:
+        {
+          var index = indexer.AsInt;
+          var range = collection.AsRange;
+          var rangeLength = Math.Max(0, checked(range.End - range.Start));
+          if (index < 0 || index >= rangeLength)
+          {
+            return fallback;
+          }
+
+          return Value.Int(checked(range.Start + index));
+        }
+        case ValueKind.Map:
+        {
+          if (!MapKeyComparer.CanBeKey(indexer))
+          {
+            return fallback;
+          }
+
+          var map = collection.AsMap;
+          return map.GetValueOrDefault(indexer, fallback);
+        }
+        default:
+          throw new UnreachableException($"expected list, map or range, found {collection.Kind.Name()}");
+      }
+    }),
+
     new("read_file", 1, (_, arguments) =>
     {
       var filepath = arguments[0].AsString;
@@ -259,7 +315,7 @@ internal static class Builtins
       var map = arguments[0].AsMap;
       var pairs = map.Select(entry => Value.List([entry.Key, entry.Value]));
       return Value.List([.. pairs]);
-    })
+    }),
   ];
 
   private static string ReadFile(string filepath)
