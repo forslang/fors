@@ -1,0 +1,401 @@
+namespace Fors.Tests;
+
+// The built-ins for maps (get, length, has, set, remove, keys, values,
+// entries), run as whole programs, and the list cases that has and set
+// share with them. Maps are values like lists: set and remove return a new
+// map and never change the one passed in. Keys are kept in a fixed order,
+// so keys, values and entries always come out the same way.
+public class MapBuiltinsTests
+{
+  private static (string Output, IReadOnlyList<Diagnostic> Diagnostics) RunWithDiagnostics(string source)
+  {
+    var output = new StringWriter { NewLine = "\n" };
+    var diagnostics = Pipeline.Run(source, output);
+    return (output.ToString(), diagnostics);
+  }
+
+  private static string Run(string source)
+  {
+    var (output, diagnostics) = RunWithDiagnostics(source);
+    Assert.Empty(diagnostics);
+    return output;
+  }
+
+  private static Diagnostic RunError(string source) =>
+    Assert.Single(RunWithDiagnostics(source).Diagnostics);
+
+  // Errors from a built-in point at the whole call.
+  private static void AssertErrorAtTheCall(string source, string message)
+  {
+    var error = RunError(source);
+
+    Assert.Equal(message, error.Message);
+    Assert.Equal(source, source[error.Span.Start.Index..error.Span.End.Index]);
+  }
+
+  // get
+
+  [Theory]
+  [InlineData("[\"a\": 1, \"b\": 2] >> get(\"b\") >> print", "2\n")]
+  [InlineData("[0: \"zero\", 1: \"one\"] >> get(0) >> print", "zero\n")]
+  [InlineData("[[3, 4]: \"#\"] >> get([3, 4]) >> print", "#\n")]
+  [InlineData("[true: 1, false: 0] >> get(false) >> print", "0\n")]
+  [InlineData("[none: \"nothing\"] >> get(none) >> print", "nothing\n")]
+  [InlineData("[(1..3): \"r\"] >> get(1..3) >> print", "r\n")]
+  [InlineData("[[\"k\": 1]: \"m\"] >> get([\"k\": 1]) >> print", "m\n")]
+  [InlineData("[\"a\\nb\": 1] >> get(\"a\\nb\") >> print", "1\n")]
+  [InlineData("[\"f\": [1, 2]] >> get(\"f\") >> get(1) >> print", "2\n")]
+  [InlineData("get([\"a\": 1], \"a\") >> print", "1\n")]
+  public void Get_LooksUpAKey(string source, string expected)
+  {
+    Assert.Equal(expected, Run(source));
+  }
+
+  // A map with int keys is still a map: get looks up the key, it doesn't
+  // count positions.
+  [Fact]
+  public void GetOnIntKeys_IsALookupNotAnIndex()
+  {
+    Assert.Equal("ten\n", Run("[10: \"ten\", 20: \"twenty\"] >> get(10) >> print"));
+  }
+
+  [Theory]
+  [InlineData("[\"a\": 1] >> get(\"z\")", "key \"z\" not found")]
+  [InlineData("[:] >> get(1)", "key 1 not found")]
+  [InlineData("[1: \"a\"] >> get(\"1\")", "key \"1\" not found")]
+  [InlineData("[[1, 2]: true] >> get([2, 1])", "key [2, 1] not found")]
+  [InlineData("[\"a\": 1] >> get(none)", "key none not found")]
+  [InlineData("[\"a\": 1] >> get(\"a\\n\")", "key \"a\\n\" not found")]
+  public void GetOfAMissingKey_IsARuntimeError(string source, string message)
+  {
+    AssertErrorAtTheCall(source, message);
+  }
+
+  [Theory]
+  [InlineData("[\"a\": 1] >> get(print)", "can't use <native fn print> as a map key")]
+  [InlineData("[\"a\": 1] >> get([print])", "can't use [<native fn print>] as a map key")]
+  public void GetWithAFunctionAsKey_IsARuntimeError(string source, string message)
+  {
+    AssertErrorAtTheCall(source, message);
+  }
+
+  // length
+
+  [Theory]
+  [InlineData("[:] >> length >> print", "0\n")]
+  [InlineData("[\"a\": 1, \"b\": 2] >> length >> print", "2\n")]
+  [InlineData("[:] >> set(1, 1) >> set(2, 2) >> length >> print", "2\n")]
+  [InlineData("[:] >> set(1, 1) >> set(1, 2) >> length >> print", "1\n")]
+  public void Length_CountsTheEntries(string source, string expected)
+  {
+    Assert.Equal(expected, Run(source));
+  }
+
+  // has
+
+  [Theory]
+  [InlineData("[\"a\": 1] >> has(\"a\") >> print", "true\n")]
+  [InlineData("[\"a\": 1] >> has(\"b\") >> print", "false\n")]
+  [InlineData("[:] >> has(none) >> print", "false\n")]
+  [InlineData("[none: 1] >> has(none) >> print", "true\n")]
+  [InlineData("[[3, 4]: true] >> has([3, 4]) >> print", "true\n")]
+  [InlineData("[1: true] >> has(\"1\") >> print", "false\n")]
+  public void HasOnAMap_AsksAboutKeys(string source, string expected)
+  {
+    Assert.Equal(expected, Run(source));
+  }
+
+  // A function can never be a key, so it is never in a map: has says false
+  // instead of reporting an error.
+  [Theory]
+  [InlineData("[\"a\": 1] >> has(print) >> print")]
+  [InlineData("[\"a\": 1] >> has([print]) >> print")]
+  [InlineData("[[1]: 1] >> has([1, print]) >> print")]
+  public void HasWithAFunction_IsFalse(string source)
+  {
+    Assert.Equal("false\n", Run(source));
+  }
+
+  // On a list, has asks about items, not indices, compared as == does.
+  [Theory]
+  [InlineData("[5, 6] >> has(6) >> print", "true\n")]
+  [InlineData("[5, 6] >> has(1) >> print", "false\n")]
+  [InlineData("[] >> has(none) >> print", "false\n")]
+  [InlineData("[none] >> has(none) >> print", "true\n")]
+  [InlineData("[1] >> has(\"1\") >> print", "false\n")]
+  [InlineData("[[1, 2]] >> has([1, 2]) >> print", "true\n")]
+  [InlineData("[[\"a\": 1]] >> has([\"a\": 1]) >> print", "true\n")]
+  [InlineData("[print] >> has(print) >> print", "true\n")]
+  [InlineData("[print] >> has(write) >> print", "false\n")]
+  [InlineData("\"a b\" >> words >> has(\"b\") >> print", "true\n")]
+  public void HasOnAList_AsksAboutItems(string source, string expected)
+  {
+    Assert.Equal(expected, Run(source));
+  }
+
+  // set on a map
+
+  [Theory]
+  [InlineData("[:] >> set(\"a\", 1) >> print", "[\"a\": 1]\n")]
+  [InlineData("[\"a\": 1] >> set(\"a\", 2) >> print", "[\"a\": 2]\n")]
+  [InlineData("[:] >> set(\"b\", 2) >> set(\"a\", 1) >> print", "[\"a\": 1, \"b\": 2]\n")]
+  [InlineData("[:] >> set([3, 4], \"#\") >> print", "[[3, 4]: \"#\"]\n")]
+  [InlineData("[:] >> set(1, none) >> print", "[1: none]\n")]
+  [InlineData("[:] >> set(\"k\", [\"x\": [1]]) >> print", "[\"k\": [\"x\": [1]]]\n")]
+  [InlineData("set([:], 1, 2) >> print", "[1: 2]\n")]
+  public void SetOnAMap_AddsOrReplacesAnEntry(string source, string expected)
+  {
+    Assert.Equal(expected, Run(source));
+  }
+
+  // Only keys are restricted: a function can be a value, and calls work on
+  // what get returns.
+  [Fact]
+  public void SetOnAMap_TakesAFunctionAsValue()
+  {
+    const string source = """
+      [:] >> set("say", print) -> actions
+      (actions >> get("say"))("hi")
+      """;
+
+    Assert.Equal("hi\n", Run(source));
+  }
+
+  [Theory]
+  [InlineData("[:] >> set(print, 1)", "can't use <native fn print> as a map key")]
+  [InlineData("[:] >> set([1, print], 1)", "can't use [1, <native fn print>] as a map key")]
+  [InlineData("[:] >> set([\"a\": print], 1)", "can't use [\"a\": <native fn print>] as a map key")]
+  public void SetWithAFunctionAsKey_IsARuntimeError(string source, string message)
+  {
+    AssertErrorAtTheCall(source, message);
+  }
+
+  [Fact]
+  public void SetOnAMap_LeavesTheOriginalAlone()
+  {
+    const string source = """
+      ["a": 1] -> mut m
+      m -> copy
+      m >> set("a", 2) >> set("b", 3) => m
+      m >> print
+      copy >> print
+      """;
+
+    Assert.Equal("[\"a\": 2, \"b\": 3]\n[\"a\": 1]\n", Run(source));
+  }
+
+  [Fact]
+  public void SetOnAMap_CountsWords()
+  {
+    const string source = """
+      [:] -> mut counts
+      "b a c a b a" >> words >> for w {
+        if counts >> has(w) { counts >> get(w) } else { 0 } -> seen
+        counts >> set(w, seen + 1) => counts
+      }
+      counts >> print
+      """;
+
+    Assert.Equal("[\"a\": 3, \"b\": 2, \"c\": 1]\n", Run(source));
+  }
+
+  // A sparse grid keyed by [x, y], the shape Advent of Code puzzles use.
+  [Fact]
+  public void SetOnAMap_BuildsAGrid()
+  {
+    const string source = """
+      "#.\n.#" >> lines -> rows
+      [:] -> mut walls
+      0..(rows >> length) >> for y {
+        rows >> get(y) >> chars -> row
+        0..(row >> length) >> for x {
+          if row >> get(x) == "#" { walls >> set([x, y], true) => walls }
+        }
+      }
+      walls >> keys >> print
+      walls >> has([1, 1]) >> print
+      walls >> has([1, 0]) >> print
+      """;
+
+    Assert.Equal("[[0, 0], [1, 1]]\ntrue\nfalse\n", Run(source));
+  }
+
+  [Fact]
+  public void SetOnAMap_ManyEntries()
+  {
+    const string source = """
+      [:] -> mut squares
+      0..2000 >> for i { squares >> set(i, i * i) => squares }
+      squares >> length >> print
+      squares >> get(1999) >> print
+      """;
+
+    Assert.Equal("2000\n3996001\n", Run(source));
+  }
+
+  // set on a list
+
+  [Theory]
+  [InlineData("[1, 2, 3] >> set(1, 9) >> print", "[1, 9, 3]\n")]
+  [InlineData("[1, 2, 3] >> set(0, 9) >> print", "[9, 2, 3]\n")]
+  [InlineData("[1, 2, 3] >> set(2, 9) >> print", "[1, 2, 9]\n")]
+  [InlineData("[1] >> set(0, \"x\") >> print", "[\"x\"]\n")]
+  [InlineData("[1, 2] >> set(0, none) >> print", "[none, 2]\n")]
+  public void SetOnAList_ReplacesAnItem(string source, string expected)
+  {
+    Assert.Equal(expected, Run(source));
+  }
+
+  [Fact]
+  public void SetOnAList_LeavesTheOriginalAlone()
+  {
+    const string source = """
+      [1, 2, 3] -> xs
+      xs >> set(1, 9) -> ys
+      xs >> print
+      ys >> print
+      """;
+
+    Assert.Equal("[1, 2, 3]\n[1, 9, 3]\n", Run(source));
+  }
+
+  // A grid as a list of rows: changing one cell sets the cell in its row
+  // and the row in the grid.
+  [Fact]
+  public void SetOnAList_ChangesACellInAGrid()
+  {
+    const string source = """
+      [[0, 0], [0, 0]] -> mut grid
+      grid >> set(1, grid >> get(1) >> set(0, 5)) => grid
+      grid >> print
+      """;
+
+    Assert.Equal("[[0, 0], [5, 0]]\n", Run(source));
+  }
+
+  [Theory]
+  [InlineData("[1, 2, 3] >> set(3, 0)", "index 3 is out of range for a list of 3 items")]
+  [InlineData("[1] >> set(1, 0)", "index 1 is out of range for a list of 1 item")]
+  [InlineData("[] >> set(0, 1)", "index 0 is out of range for a list of 0 items")]
+  [InlineData("[1, 2] >> set(-1, 0)", "index -1 is out of range for a list of 2 items")]
+  [InlineData("[1] >> set(\"0\", 2)", "expected int, found string")]
+  [InlineData("\"abc\" >> set(0, \"x\")", "expected list or map, found string")]
+  [InlineData("(1..3) >> set(0, 1)", "expected list or map, found range")]
+  [InlineData("none >> set(0, 1)", "expected list or map, found none")]
+  [InlineData("[1] >> set(0)", "'set' takes 3 arguments, got 2")]
+  public void SetWithTheWrongArguments_IsARuntimeError(string source, string message)
+  {
+    AssertErrorAtTheCall(source, message);
+  }
+
+  // remove
+
+  [Theory]
+  [InlineData("[\"a\": 1, \"b\": 2] >> remove(\"a\") >> print", "[\"b\": 2]\n")]
+  [InlineData("[\"a\": 1] >> remove(\"a\") >> print", "[:]\n")]
+  [InlineData("[[3, 4]: true] >> remove([3, 4]) >> print", "[:]\n")]
+  public void Remove_TakesTheKeyOut(string source, string expected)
+  {
+    Assert.Equal(expected, Run(source));
+  }
+
+  // Removing what isn't there gives the same map back, a function included,
+  // since it can never be a key.
+  [Theory]
+  [InlineData("[\"a\": 1] >> remove(\"z\") >> print")]
+  [InlineData("[\"a\": 1] >> remove(print) >> print")]
+  [InlineData("[\"a\": 1] >> remove([print]) >> print")]
+  public void RemoveOfAMissingKey_GivesTheSameMap(string source)
+  {
+    Assert.Equal("[\"a\": 1]\n", Run(source));
+  }
+
+  [Fact]
+  public void Remove_LeavesTheOriginalAlone()
+  {
+    const string source = """
+      ["a": 1, "b": 2] -> m
+      m >> remove("a") -> smaller
+      m >> print
+      smaller >> print
+      """;
+
+    Assert.Equal("[\"a\": 1, \"b\": 2]\n[\"b\": 2]\n", Run(source));
+  }
+
+  // keys, values and entries
+
+  [Theory]
+  [InlineData("[\"b\": 1, \"a\": 2] >> keys >> print", "[\"a\", \"b\"]\n")]
+  [InlineData("[\"b\": 1, \"a\": 2] >> values >> print", "[2, 1]\n")]
+  [InlineData("[\"b\": 1, \"a\": 2] >> entries >> print", "[[\"a\", 2], [\"b\", 1]]\n")]
+  [InlineData("[:] >> keys >> print", "[]\n")]
+  [InlineData("[:] >> values >> print", "[]\n")]
+  [InlineData("[:] >> entries >> print", "[]\n")]
+  public void KeysValuesAndEntries_ComeInKeyOrder(string source, string expected)
+  {
+    Assert.Equal(expected, Run(source));
+  }
+
+  // Keys of different kinds come in one fixed order: ints, strings, bools,
+  // none, ranges, lists, maps.
+  [Fact]
+  public void KeysOfDifferentKinds_ComeInAFixedOrder()
+  {
+    const string source = """
+      [[1]: 1, none: 2, "a": 3, true: 4, 7: 5, (1..2): 6, ["k": 0]: 7] -> m
+      m >> keys >> print
+      m >> values >> print
+      """;
+
+    Assert.Equal("[7, \"a\", true, none, 1..2, [1], [\"k\": 0]]\n[5, 3, 4, 2, 6, 1, 7]\n", Run(source));
+  }
+
+  [Fact]
+  public void Keys_LoopOverAMap()
+  {
+    const string source = """
+      ["apples": 3, "pears": 1] -> stock
+      stock >> keys >> for name { name ++ ": " ++ (stock >> get(name) >> string) } >> print
+      """;
+
+    Assert.Equal("[\"apples: 3\", \"pears: 1\"]\n", Run(source));
+  }
+
+  [Fact]
+  public void Entries_LoopOverAMap()
+  {
+    const string source = """
+      ["x": 1, "y": 2] >> entries >> for pair { (pair >> get(0)) ++ "=" ++ (pair >> get(1) >> string) } >> print
+      """;
+
+    Assert.Equal("[\"x=1\", \"y=2\"]\n", Run(source));
+  }
+
+  [Theory]
+  [InlineData("[1] >> remove(0)", "expected map, found list")]
+  [InlineData("[1] >> keys", "expected map, found list")]
+  [InlineData("\"a\" >> values", "expected map, found string")]
+  [InlineData("none >> entries", "expected map, found none")]
+  [InlineData("5 >> has(1)", "expected list or map, found int")]
+  [InlineData("\"abc\" >> has(\"a\")", "expected list or map, found string")]
+  [InlineData("(1..3) >> has(1)", "expected list or map, found range")]
+  [InlineData("[:] >> keys(1)", "'keys' takes 1 argument, got 2")]
+  [InlineData("[:] >> remove", "'remove' takes 2 arguments, got 1")]
+  public void TheWrongArguments_AreARuntimeError(string source, string message)
+  {
+    AssertErrorAtTheCall(source, message);
+  }
+
+  [Theory]
+  [InlineData("has")]
+  [InlineData("set")]
+  [InlineData("remove")]
+  [InlineData("keys")]
+  [InlineData("values")]
+  [InlineData("entries")]
+  public void EachBuiltin_IsAValue(string name)
+  {
+    Assert.Equal($"<native fn {name}>\n", Run($"{name} >> print"));
+  }
+}

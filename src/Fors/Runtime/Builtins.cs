@@ -28,7 +28,8 @@ internal static class Builtins
         ValueKind.List => Value.Int(value.AsList.Length),
         ValueKind.Range => Value.Int(Math.Max(0, checked(value.AsRange.End - value.AsRange.Start))),
         ValueKind.String => Value.Int(value.AsString.EnumerateRunes().Count()),
-        _ => throw new RuntimeError($"expected string, list or range, found {value.Kind.Name()}")
+        ValueKind.Map => Value.Int(value.AsMap.Count),
+        _ => throw new RuntimeError($"expected string, list, map or range, found {value.Kind.Name()}")
       };
     }),
 
@@ -63,19 +64,20 @@ internal static class Builtins
       var value = arguments[0];
       if (value.Kind is ValueKind.String)
       {
-        throw new RuntimeError($"expected list or range, found {value.Kind.Name()} (use 'chars' first)");
+        throw new RuntimeError($"expected list, map or range, found {value.Kind.Name()} (use 'chars' first)");
       }
 
-      if (value.Kind is not ValueKind.List and not ValueKind.Range)
+      if (value.Kind is not ValueKind.List and not ValueKind.Range and not ValueKind.Map)
       {
-        throw new RuntimeError($"expected list or range, found {value.Kind.Name()}");
+        throw new RuntimeError($"expected list, map or range, found {value.Kind.Name()}");
       }
 
-      var index = arguments[1].AsInt;
+      var indexer = arguments[1];
       switch (value.Kind)
       {
         case ValueKind.List:
         {
+          var index = indexer.AsInt;
           var list = value.AsList;
           if (index < 0 || index >= list.Length)
           {
@@ -87,6 +89,7 @@ internal static class Builtins
         }
         case ValueKind.Range:
         {
+          var index = indexer.AsInt;
           var range = value.AsRange;
           var rangeLength = Math.Max(0, checked(range.End - range.Start));
           if (index < 0 || index >= rangeLength)
@@ -97,8 +100,20 @@ internal static class Builtins
 
           return Value.Int(checked(range.Start + index));
         }
+        case ValueKind.Map:
+        {
+          MapKeyComparer.EnsureKey(indexer);
+
+          var map = value.AsMap;
+          if (!map.TryGetValue(indexer, out var found))
+          {
+            throw new RuntimeError($"key {Value.QuotedIfString(indexer)} not found");
+          }
+
+          return found;
+        }
         default:
-          throw new UnreachableException($"expected list or range, found {value.Kind.Name()}");
+          throw new UnreachableException($"expected list, map or range, found {value.Kind.Name()}");
       }
     }),
 
@@ -146,7 +161,92 @@ internal static class Builtins
       var value = arguments[1];
       var newList = new Value[list.Length + 1];
       list.CopyTo(newList);
-      return Value.List([..list, value]);
+      return Value.List([.. list, value]);
+    }),
+
+    new("has", 2, (_, arguments) =>
+    {
+      var collection = arguments[0];
+      var item = arguments[1];
+      if (collection.IsMap)
+      {
+        if (!MapKeyComparer.CanBeKey(item))
+        {
+          return Value.Bool(false);
+        }
+
+        return Value.Bool(collection.AsMap.ContainsKey(item));
+      }
+
+      if (collection.Kind is not ValueKind.List)
+      {
+        throw new RuntimeError($"expected list or map, found {collection.Kind.Name()}");
+      }
+
+      var list = collection.AsList;
+      return Value.Bool(list.Contains(item));
+    }),
+
+    new("set", 3, (_, arguments) =>
+    {
+      var collection = arguments[0];
+      var indexer = arguments[1];
+      var value = arguments[2];
+
+      if (collection.IsMap)
+      {
+        MapKeyComparer.EnsureKey(indexer);
+        return Value.Map(collection.AsMap.SetItem(indexer, value));
+      }
+
+      if (collection.Kind is not ValueKind.List)
+      {
+        throw new RuntimeError($"expected list or map, found {collection.Kind.Name()}");
+      }
+
+      var list = collection.AsList;
+      var index = indexer.AsInt;
+      if (index < 0 || index >= list.Length)
+      {
+        var itemsStr = list.Length == 1 ? "item" : "items";
+        throw new RuntimeError($"index {index} is out of range for a list of {list.Length} {itemsStr}");
+      }
+
+      var newList = new Value[list.Length];
+      list.CopyTo(newList);
+      newList[index] = value;
+      return Value.List(newList);
+    }),
+
+    new("remove", 2, (_, arguments) =>
+    {
+      var map = arguments[0].AsMap;
+      var key = arguments[1];
+      if (!MapKeyComparer.CanBeKey(key))
+      {
+        return arguments[0];
+      }
+
+      return Value.Map(map.Remove(key));
+    }),
+
+    new("keys", 1, (_, arguments) =>
+    {
+      var map = arguments[0].AsMap;
+      return Value.List([.. map.Keys]);
+    }),
+
+    new("values", 1, (_, arguments) =>
+    {
+      var map = arguments[0].AsMap;
+      return Value.List([.. map.Values]);
+    }),
+
+    new("entries", 1, (_, arguments) =>
+    {
+      var map = arguments[0].AsMap;
+      var pairs = map.Select(entry => Value.List([entry.Key, entry.Value]));
+      return Value.List([.. pairs]);
     })
   ];
 

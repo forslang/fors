@@ -202,10 +202,7 @@ internal class VirtualMachine
             {
               var value = Pop();
               var key = Pop();
-              if (!CanBeKey(key))
-              {
-                throw new RuntimeError($"can't use {key} as a map key");
-              }
+              MapKeyComparer.EnsureKey(key);
                 
               if (!builder.TryAdd(key, value))
               {
@@ -341,21 +338,6 @@ internal class VirtualMachine
     {
       return new Diagnostic("division by zero", _chunk.Spans[_ip]);
     }
-  }
-
-  private static bool CanBeKey(Value key)
-  {
-    return key.Kind switch
-    {
-      ValueKind.Int => true,
-      ValueKind.Bool => true,
-      ValueKind.String => true,
-      ValueKind.List => key.AsList.All(CanBeKey),
-      ValueKind.Range => true,
-      ValueKind.Map => key.AsMap.All(entry => CanBeKey(entry.Key) && CanBeKey(entry.Value)),
-      ValueKind.None => true,
-      _ => false,
-    };
   }
 
   private void Push(Value value)

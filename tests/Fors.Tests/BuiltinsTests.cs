@@ -49,6 +49,12 @@ public class BuiltinsTests
   [InlineData("trim")]
   [InlineData("words")]
   [InlineData("push")]
+  [InlineData("has")]
+  [InlineData("set")]
+  [InlineData("remove")]
+  [InlineData("keys")]
+  [InlineData("values")]
+  [InlineData("entries")]
   public void Builtin_IsInTheList(string name)
   {
     Assert.Contains(Builtins.Functions, f => f.Name == name);
@@ -223,10 +229,10 @@ public class BuiltinsTests
   }
 
   [Theory]
-  [InlineData("5 >> length", "expected string, list or range, found int")]
-  [InlineData("true >> length", "expected string, list or range, found bool")]
-  [InlineData("none >> length", "expected string, list or range, found none")]
-  [InlineData("print >> length", "expected string, list or range, found function")]
+  [InlineData("5 >> length", "expected string, list, map or range, found int")]
+  [InlineData("true >> length", "expected string, list, map or range, found bool")]
+  [InlineData("none >> length", "expected string, list, map or range, found none")]
+  [InlineData("print >> length", "expected string, list, map or range, found function")]
   public void LengthOfSomethingElse_IsARuntimeErrorAtTheCall(string source, string message)
   {
     var error = RunError(source);
@@ -640,13 +646,13 @@ public class BuiltinsTests
   public void GetOfAString_SuggestsChars()
   {
     Assert.Equal(
-      "expected list or range, found string (use 'chars' first)",
+      "expected list, map or range, found string (use 'chars' first)",
       RunError("\"abc\" >> get(0)").Message);
   }
 
   [Theory]
-  [InlineData("5 >> get(0)", "expected list or range, found int")]
-  [InlineData("none >> get(0)", "expected list or range, found none")]
+  [InlineData("5 >> get(0)", "expected list, map or range, found int")]
+  [InlineData("none >> get(0)", "expected list, map or range, found none")]
   [InlineData("[1] >> get(\"0\")", "expected int, found string")]
   [InlineData("[1] >> get(true)", "expected int, found bool")]
   public void GetOfTheWrongKinds_IsARuntimeError(string source, string message)
