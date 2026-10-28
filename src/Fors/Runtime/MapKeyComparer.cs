@@ -92,7 +92,7 @@ internal sealed class MapKeyComparer : IComparer<Value>
       _ => throw new UnreachableException($"unhandled value kind {value.Kind}")
     };
   }
-  
+
   internal static bool CanBeKey(Value key)
   {
     return key.Kind switch

@@ -159,8 +159,6 @@ internal static class Builtins
     {
       var list = arguments[0].AsList;
       var value = arguments[1];
-      var newList = new Value[list.Length + 1];
-      list.CopyTo(newList);
       return Value.List([.. list, value]);
     }),
 
