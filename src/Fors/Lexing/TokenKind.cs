@@ -20,10 +20,12 @@ public enum TokenKind
   Mut,
   NoneKeyword,
   Then,
+  Use,
 
   // Operators
   Pipe,
   Arrow,
+  Dot,
   DotDot,
   DotDotEqual,
   EqualEqual,

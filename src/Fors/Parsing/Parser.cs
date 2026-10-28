@@ -291,9 +291,9 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
         {
           left = ce with { Arguments = [left, .. ce.Arguments], Span = Span.Join(left.Span, right.Span) };
         }
-        else if (right is NameExpression ne)
+        else if (right is NameExpression or FieldExpression)
         {
-          left = new CallExpression(ne, [left], Span.Join(left.Span, right.Span));
+          left = new CallExpression(right, [left], Span.Join(left.Span, right.Span));
         }
         else
         {
@@ -349,13 +349,22 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
   private Expression ParseCall()
   {
     var exp = ParsePrimary();
-    while (Match(TokenKind.LeftParen))
+    while (Check(TokenKind.LeftParen, TokenKind.Dot))
     {
-      _openBrackets++;
-      var args = ParseCommaList(TokenKind.RightParen, ParseExpression);
-      var close = Expect(TokenKind.RightParen, "expected ')'");
-      _openBrackets--;
-      exp = new CallExpression(exp, args, Span.Join(exp.Span, close.Span));
+      var t = Advance();
+      if (t.Kind == TokenKind.Dot)
+      {
+        var identifier = Expect(TokenKind.Identifier, "expected an identifier after '.'");
+        exp = new FieldExpression(exp, identifier.Text, Span.Join(exp.Span, identifier.Span));
+      }
+      else
+      {
+        _openBrackets++;
+        var args = ParseCommaList(TokenKind.RightParen, ParseExpression);
+        var close = Expect(TokenKind.RightParen, "expected ')'");
+        _openBrackets--;
+        exp = new CallExpression(exp, args, Span.Join(exp.Span, close.Span));
+      }
     }
 
     return exp;

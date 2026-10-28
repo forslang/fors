@@ -55,6 +55,11 @@ public class ParserSpanTests
   [InlineData("[\"a\": 1, \"b\": 2,]")]
   [InlineData("none")]
   [InlineData("x == none")]
+  [InlineData("a.b")]
+  [InlineData("a.b.c")]
+  [InlineData("strings.split(\",\")")]
+  [InlineData("x >> strings.lines")]
+  [InlineData("(strings\n.split)")]
   public void Node_CoversItsWholeSource(string source)
   {
     Assert.Equal(source, Covered(source, Parse(source).Span));
@@ -112,6 +117,53 @@ public class ParserSpanTests
     var outer = Assert.IsType<CallExpression>(Parse(source));
 
     Assert.Equal("f(1)", Covered(source, outer.Callee.Span));
+  }
+
+  [Fact]
+  public void ChainedField_InnerFieldCoversOnlyItsOwnPart()
+  {
+    var source = "a.b.c";
+    var outer = Assert.IsType<FieldExpression>(Parse(source));
+
+    Assert.Equal("a.b", Covered(source, outer.Target.Span));
+  }
+
+  [Fact]
+  public void FieldOfACall_TargetCoversTheCall()
+  {
+    var source = "f(1).x";
+    var field = Assert.IsType<FieldExpression>(Parse(source));
+
+    Assert.Equal("f(1)", Covered(source, field.Target.Span));
+  }
+
+  [Fact]
+  public void CallOfAField_CalleeCoversTheField()
+  {
+    var source = "strings.split(\",\")";
+    var call = Assert.IsType<CallExpression>(Parse(source));
+
+    Assert.Equal("strings.split", Covered(source, call.Callee.Span));
+  }
+
+  [Fact]
+  public void PipeIntoAField_CalleeCoversOnlyTheField()
+  {
+    var source = "x >> strings.lines";
+    var call = Assert.IsType<CallExpression>(Parse(source));
+
+    Assert.Equal("strings.lines", Covered(source, call.Callee.Span));
+  }
+
+  // A missing name gets an empty span right after the dot, so the node ends
+  // there and covers the dot it has.
+  [Fact]
+  public void FieldWithoutAName_EndsRightAfterTheDot()
+  {
+    var source = "strings.";
+    var statement = Assert.IsType<ExpressionStatement>(Pipeline.Parse(source).Program.Statements[0]);
+
+    Assert.Equal("strings.", Covered(source, statement.Expression.Span));
   }
 
   [Fact]

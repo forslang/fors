@@ -35,6 +35,7 @@ internal class Lexer(string source, DiagnosticBag diagnostics)
     { "mut", TokenKind.Mut },
     { "none", TokenKind.NoneKeyword },
     { "then", TokenKind.Then },
+    { "use", TokenKind.Use },
   }.ToFrozenDictionary();
 
   public LexerResult Tokenize()
@@ -128,21 +129,20 @@ internal class Lexer(string source, DiagnosticBag diagnostics)
             if (Match('=')) AddToken(TokenKind.DotDotEqual);
             else AddToken(TokenKind.DotDot);
           }
-          else ReportError("unexpected '.' (did you mean '..'?)");
+          else AddToken(TokenKind.Dot);
 
           break;
-
         case '"':
           ReadString();
           break;
-
         default:
           if (char.IsAsciiDigit(c))
           {
             ReadNumber();
             break;
           }
-          else if (char.IsAsciiLetter(c) || c == '_')
+
+          if (char.IsAsciiLetter(c) || c == '_')
           {
             ReadWord();
             break;

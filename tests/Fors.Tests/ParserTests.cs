@@ -191,6 +191,92 @@ public class ParserTests
     Assert.Equal(expected, ParseWithDiagnostics(source).Tree);
   }
 
+  // a.b is a postfix operator next to calls, binding as tightly and chaining
+  // from the left, so module members and later struct fields share it.
+  [Theory]
+  [InlineData("a.b", "(. a b)")]
+  [InlineData("a.b.c", "(. (. a b) c)")]
+  [InlineData("strings.split(\",\")", "(call (. strings split) \",\")")]
+  [InlineData("f(1).x", "(. (call f 1) x)")]
+  [InlineData("m.f(1)(2)", "(call (call (. m f) 1) 2)")]
+  [InlineData("a.b(c).d(e)", "(call (. (call (. a b) c) d) e)")]
+  [InlineData("(a).b", "(. (paren a) b)")]
+  [InlineData("[1].x", "(. (list 1) x)")]
+  [InlineData("5.x", "(. 5 x)")]
+  public void Field_ParsesTargetAndName(string source, string expected)
+  {
+    Assert.Equal(expected, Parse(source));
+  }
+
+  [Theory]
+  [InlineData("-a.b", "(- (. a b))")]
+  [InlineData("!a.b", "(! (. a b))")]
+  [InlineData("a.b * c.d", "(* (. a b) (. c d))")]
+  [InlineData("a.b..c.d", "(.. (. a b) (. c d))")]
+  [InlineData("a.b == c", "(== (. a b) c)")]
+  public void Field_BindsTighterThanUnaryAndBinaryOperators(string source, string expected)
+  {
+    Assert.Equal(expected, Parse(source));
+  }
+
+  [Fact]
+  public void Field_InsideParentheses_MaySpanLines()
+  {
+    Assert.Equal("(paren (. strings split))", Parse("(strings\n.split)"));
+  }
+
+  // A dot can't end a statement, so the Terminator pass drops the newline
+  // after one and the name may follow on the next line, as after a binary
+  // operator.
+  [Theory]
+  [InlineData("strings.\nsplit", "(. strings split)")]
+  [InlineData("x >> strings.\n  lines", "(call (. strings lines) x)")]
+  public void DotAtTheEndOfALine_ContinuesOnTheNext(string source, string expected)
+  {
+    Assert.Equal(expected, Parse(source));
+  }
+
+  // Outside brackets the newline after a name ends the statement, so a dot
+  // can't start the next line.
+  [Fact]
+  public void DotAtTheStartOfALine_DoesNotContinueTheStatementAbove()
+  {
+    var (_, diagnostics) = ParseWithDiagnostics("strings\n.split");
+
+    var error = Assert.Single(diagnostics);
+    Assert.Equal((2, 1), (error.Span.Start.Line, error.Span.Start.Column));
+  }
+
+  [Theory]
+  [InlineData("strings.", "(. strings <missing>)", 1, 9)]
+  [InlineData("strings.5", "(. strings <missing>)", 1, 9)]
+  [InlineData("strings.then", "(. strings <missing>)", 1, 9)]
+  [InlineData("a.(b)", "(call (. a <missing>) b)", 1, 3)]
+  public void FieldWithoutAName_IsReportedOnceAndStillBuildsTheNode(
+    string source, string expected, int line, int column)
+  {
+    var (tree, diagnostics) = ParseWithDiagnostics(source);
+
+    var error = Assert.Single(diagnostics);
+    Assert.Equal("expected an identifier after '.'", error.Message);
+    Assert.Equal((line, column), (error.Span.Start.Line, error.Span.Start.Column));
+    Assert.Equal(expected, tree);
+  }
+
+  // A field is a valid pipe target, with or without arguments, so
+  // x >> strings.lines reads like x >> lines.
+  [Theory]
+  [InlineData("x >> strings.lines", "(call (. strings lines) x)")]
+  [InlineData("x >> strings.split(\",\")", "(call (. strings split) x \",\")")]
+  [InlineData("x >> a.b.c", "(call (. (. a b) c) x)")]
+  [InlineData("x >> strings.trim >> strings.split(\",\")", "(call (. strings split) (call (. strings trim) x) \",\")")]
+  [InlineData("x\n  >> strings.trim\n  >> strings.lines", "(call (. strings lines) (call (. strings trim) x))")]
+  [InlineData("x >> f(1).g", "(call (. (call f 1) g) x)")]
+  public void Pipe_IntoAField_IsRewrittenIntoACall(string source, string expected)
+  {
+    Assert.Equal(expected, Parse(source));
+  }
+
   [Theory]
   [InlineData("a >> f", "(call f a)")]
   [InlineData("a >> f()", "(call f a)")]

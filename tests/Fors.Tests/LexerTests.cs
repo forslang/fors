@@ -68,6 +68,7 @@ public class LexerTests
   [InlineData("||", nameof(TokenKind.BarBar))]
   [InlineData("++", nameof(TokenKind.PlusPlus))]
   [InlineData("+", nameof(TokenKind.Plus))]
+  [InlineData(".", nameof(TokenKind.Dot))]
   [InlineData("..", nameof(TokenKind.DotDot))]
   [InlineData("..=", nameof(TokenKind.DotDotEqual))]
   [InlineData("*", nameof(TokenKind.Star))]
@@ -94,6 +95,33 @@ public class LexerTests
         new Token(TokenKind.EOF, "", null, SpanAt(5, 1, 6, 0)),
       ],
       Lex("1..=n"));
+  }
+
+  // A single dot is field access, two make a range; the longest match wins.
+  [Theory]
+  [InlineData("a.b", new[] { "Identifier", "Dot", "Identifier" })]
+  [InlineData("a..b", new[] { "Identifier", "DotDot", "Identifier" })]
+  [InlineData("a..=b", new[] { "Identifier", "DotDotEqual", "Identifier" })]
+  [InlineData("a...b", new[] { "Identifier", "DotDot", "Dot", "Identifier" })]
+  [InlineData("a.b.c", new[] { "Identifier", "Dot", "Identifier", "Dot", "Identifier" })]
+  [InlineData("1.5", new[] { "Int", "Dot", "Int" })]
+  [InlineData("f(1).x", new[] { "Identifier", "LeftParen", "Int", "RightParen", "Dot", "Identifier" })]
+  public void Dots_AreFieldAccessOrRanges(string source, string[] kinds)
+  {
+    Assert.Equal([.. kinds.Select(Enum.Parse<TokenKind>), TokenKind.EOF], Kinds(source));
+  }
+
+  [Fact]
+  public void Dot_HasItsOwnOneCharacterSpan()
+  {
+    Assert.Equal(
+      [
+        new Token(TokenKind.Identifier, "strings", null, SpanAt(0, 1, 1, 7)),
+        new Token(TokenKind.Dot, ".", null, SpanAt(7, 1, 8, 1)),
+        new Token(TokenKind.Identifier, "split", null, SpanAt(8, 1, 9, 5)),
+        new Token(TokenKind.EOF, "", null, SpanAt(13, 1, 14, 0)),
+      ],
+      Lex("strings.split"));
   }
 
   [Fact]
@@ -142,6 +170,9 @@ public class LexerTests
   [InlineData("false", nameof(TokenKind.False))]
   [InlineData("mut", nameof(TokenKind.Mut))]
   [InlineData("none", nameof(TokenKind.NoneKeyword))]
+  [InlineData("then", nameof(TokenKind.Then))]
+  [InlineData("use", nameof(TokenKind.Use))]
+  [InlineData("user", nameof(TokenKind.Identifier))]
   [InlineData("None", nameof(TokenKind.Identifier))]
   [InlineData("nones", nameof(TokenKind.Identifier))]
   [InlineData("format", nameof(TokenKind.Identifier))]
@@ -385,7 +416,6 @@ public class LexerTests
   [InlineData("x =", "'->'")]
   [InlineData("x &", "'&&'")]
   [InlineData("x |", "'||'")]
-  [InlineData("x .", "'..'")]
   [InlineData("x @", "'@'")]
   [InlineData("x $", "'$'")]
   public void UnexpectedCharacter_IsReportedWithHintAndBecomesAnErrorToken(string source, string expectedInMessage)
