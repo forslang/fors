@@ -41,7 +41,7 @@
       "patterns": [
         {
           "name": "keyword.control.fors",
-          "match": "\\b(if|else|while|for|break|continue)\\b"
+          "match": "\\b(if|else|while|for|then|break|continue)\\b"
         },
         {
           "name": "storage.type.function.fors",
@@ -115,7 +115,7 @@
           "match": "\\b[A-Za-z_][A-Za-z0-9_]*(?=\\s*\\()"
         },
         {
-          "match": "(>>)\\s*(?!for\\b)([A-Za-z_][A-Za-z0-9_]*)",
+          "match": "(>>)\\s*(?!(?:for|then)\\b)([A-Za-z_][A-Za-z0-9_]*)",
           "captures": {
             "1": { "name": "keyword.operator.flow.fors" },
             "2": {
