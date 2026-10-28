@@ -91,6 +91,12 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
       return new ErrorExpression(t.Span);
     }
 
+    if (Match(TokenKind.Then))
+    {
+      ReportError("`then` follows a pipe: write `x >> then n { ... }`", t.Span);
+      return new ErrorExpression(t.Span);
+    }
+
     if (Match(TokenKind.Error))
     {
       _recovering = true;

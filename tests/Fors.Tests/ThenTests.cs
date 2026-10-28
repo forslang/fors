@@ -139,6 +139,48 @@ public class ThenTests
     Assert.Equal("(then x xs (block))\ny", tree);
   }
 
+  // A then without a pipe gets a hint, like for, underlining the keyword;
+  // the rest of its line is skipped without a second error.
+  [Theory]
+  [InlineData("then n { n }\ny", "(error)\ny")]
+  [InlineData("then", "(error)")]
+  [InlineData("then n { n } -> x\ny", "(error)\ny")]
+  public void ThenWithoutAPipe_IsReportedWithAHint(string source, string expected)
+  {
+    var (tree, diagnostics) = ParseWithDiagnostics(source);
+
+    var error = Assert.Single(diagnostics);
+    Assert.Equal("`then` follows a pipe: write `x >> then n { ... }`", error.Message);
+    Assert.Equal("then", Covered(source, error.Span));
+    Assert.Equal(expected, tree);
+  }
+
+  // The hint is in ParsePrimary, so it applies wherever an expression is
+  // expected, not only at the start of a line.
+  [Theory]
+  [InlineData("f(then)", "(call f (error))")]
+  [InlineData("[then]", "(list (error))")]
+  [InlineData("1 + then", "(+ 1 (error))")]
+  public void ThenWhereAnExpressionIsExpected_GetsTheHint(string source, string expected)
+  {
+    var (tree, diagnostics) = ParseWithDiagnostics(source);
+
+    Assert.Contains(">> then", Assert.Single(diagnostics).Message);
+    Assert.Equal(expected, tree);
+  }
+
+  // Without the >>, the value parses on its own and then is left over, so
+  // the error is the general one at then.
+  [Fact]
+  public void ThenWithoutItsPipe_IsLeftOverAtThen()
+  {
+    const string source = "5 then n { n }";
+    var error = Assert.Single(ParseWithDiagnostics(source).Diagnostics);
+
+    Assert.Equal("expected end of line", error.Message);
+    Assert.Equal("then", Covered(source, error.Span));
+  }
+
   // then is a keyword, so it can't be a name any more.
   [Theory]
   [InlineData("5 -> then", "expected identifier after '->'")]
