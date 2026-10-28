@@ -166,23 +166,37 @@ internal static class Builtins
     {
       var collection = arguments[0];
       var item = arguments[1];
-      if (collection.IsMap)
+
+      switch (collection.Kind)
       {
-        if (!MapKeyComparer.CanBeKey(item))
+        case ValueKind.Map:
         {
-          return Value.Bool(false);
+          if (!MapKeyComparer.CanBeKey(item))
+          {
+            return Value.Bool(false);
+          }
+
+          return Value.Bool(collection.AsMap.ContainsKey(item));
         }
+        case ValueKind.List:
+        {
+          var list = collection.AsList;
+          return Value.Bool(list.Contains(item));
+        }
+        case ValueKind.Range:
+        {
+          var range = collection.AsRange;
+          if (!item.IsInt)
+          {
+            return Value.Bool(false);
+          }
 
-        return Value.Bool(collection.AsMap.ContainsKey(item));
+          var index = item.AsInt;
+          return Value.Bool(range.Start <= index && index < range.End);
+        }
+        default:
+          throw new RuntimeError($"expected list, map or range, found {collection.Kind.Name()}");
       }
-
-      if (collection.Kind is not ValueKind.List)
-      {
-        throw new RuntimeError($"expected list or map, found {collection.Kind.Name()}");
-      }
-
-      var list = collection.AsList;
-      return Value.Bool(list.Contains(item));
     }),
 
     new("set", 3, (_, arguments) =>

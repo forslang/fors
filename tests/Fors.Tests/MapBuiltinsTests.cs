@@ -1,8 +1,8 @@
 namespace Fors.Tests;
 
 // The built-ins for maps (get, length, has, set, remove, keys, values,
-// entries), run as whole programs, and the list cases that has and set
-// share with them. Maps are values like lists: set and remove return a new
+// entries), run as whole programs, and the list and range cases that has
+// and set share with them. Maps are values like lists: set and remove return a new
 // map and never change the one passed in. Keys are kept in a fixed order,
 // so keys, values and entries always come out the same way.
 public class MapBuiltinsTests
@@ -131,6 +131,47 @@ public class MapBuiltinsTests
   public void HasOnAList_AsksAboutItems(string source, string expected)
   {
     Assert.Equal(expected, Run(source));
+  }
+
+  // On a range, has asks whether a number is among its numbers: from the
+  // start up to, but not including, the stored end. Empty and backwards
+  // ranges have none, and a value that isn't an int is never in one.
+  [Theory]
+  [InlineData("(1..5) >> has(1) >> print", "true\n")]
+  [InlineData("(1..5) >> has(4) >> print", "true\n")]
+  [InlineData("(1..5) >> has(5) >> print", "false\n")]
+  [InlineData("(1..5) >> has(0) >> print", "false\n")]
+  [InlineData("(1..=5) >> has(5) >> print", "true\n")]
+  [InlineData("(1..=5) >> has(6) >> print", "false\n")]
+  [InlineData("(-5..0) >> has(-5) >> print", "true\n")]
+  [InlineData("(-5..0) >> has(0) >> print", "false\n")]
+  [InlineData("(3..3) >> has(3) >> print", "false\n")]
+  [InlineData("(5..1) >> has(5) >> print", "false\n")]
+  [InlineData("(5..1) >> has(3) >> print", "false\n")]
+  [InlineData("(5..1) >> has(1) >> print", "false\n")]
+  [InlineData("(0..2147483647) >> has(2147483646) >> print", "true\n")]
+  [InlineData("(0..2147483647) >> has(2147483647) >> print", "false\n")]
+  [InlineData("(1..5) >> has(\"3\") >> print", "false\n")]
+  [InlineData("(1..5) >> has(none) >> print", "false\n")]
+  [InlineData("(1..5) >> has(true) >> print", "false\n")]
+  [InlineData("(1..5) >> has([3]) >> print", "false\n")]
+  [InlineData("(1..5) >> has(2..3) >> print", "false\n")]
+  [InlineData("(1..5) >> has(print) >> print", "false\n")]
+  [InlineData("has(0..10, 7) >> print", "true\n")]
+  public void HasOnARange_AsksAboutItsNumbers(string source, string expected)
+  {
+    Assert.Equal(expected, Run(source));
+  }
+
+  [Fact]
+  public void HasOnARange_AgreesWithLoopingOverIt()
+  {
+    const string source = """
+      2..6 -> r
+      -1..=8 >> for n { (r >> has(n)) == (r >> for i { i } >> has(n)) } >> print
+      """;
+
+    Assert.Equal("[true, true, true, true, true, true, true, true, true, true]\n", Run(source));
   }
 
   // set on a map
@@ -377,9 +418,9 @@ public class MapBuiltinsTests
   [InlineData("[1] >> keys", "expected map, found list")]
   [InlineData("\"a\" >> values", "expected map, found string")]
   [InlineData("none >> entries", "expected map, found none")]
-  [InlineData("5 >> has(1)", "expected list or map, found int")]
-  [InlineData("\"abc\" >> has(\"a\")", "expected list or map, found string")]
-  [InlineData("(1..3) >> has(1)", "expected list or map, found range")]
+  [InlineData("5 >> has(1)", "expected list, map or range, found int")]
+  [InlineData("\"abc\" >> has(\"a\")", "expected list, map or range, found string")]
+  [InlineData("none >> has(none)", "expected list, map or range, found none")]
   [InlineData("[:] >> keys(1)", "'keys' takes 1 argument, got 2")]
   [InlineData("[:] >> remove", "'remove' takes 2 arguments, got 1")]
   public void TheWrongArguments_AreARuntimeError(string source, string message)
