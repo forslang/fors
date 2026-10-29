@@ -10,5 +10,6 @@ internal static class Builtins
     .. Strings.Functions,
     .. Maps.Functions,
     .. IO.Functions,
+    .. Lists.Functions
   ];
 }
