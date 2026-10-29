@@ -6,6 +6,7 @@
     { "include": "#comments" },
     { "include": "#strings" },
     { "include": "#functions" },
+    { "include": "#uses" },
     { "include": "#keywords" },
     { "include": "#constants" },
     { "include": "#numbers" },
@@ -140,6 +141,29 @@
               ]
             }
           }
+        }
+      ]
+    },
+    "uses": {
+      "patterns": [
+        {
+          "begin": "\\b(use)\\b",
+          "beginCaptures": {
+            "1": { "name": "keyword.control.import.fors" }
+          },
+          "end": "$",
+          "patterns": [
+            { "include": "#comments" },
+            {
+              "match": "(->)\\s*([A-Za-z_][A-Za-z0-9_]*)",
+              "captures": {
+                "1": { "name": "keyword.operator.flow.fors" },
+                "2": { "name": "entity.name.function.fors" }
+              }
+            },
+            { "include": "#builtins" },
+            { "include": "#modules" }
+          ]
         }
       ]
     }
