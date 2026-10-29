@@ -550,14 +550,14 @@ public class MapBuiltinsTests
   }
 
   [Theory]
-  [InlineData("get_or", "get_or")]
-  [InlineData("has", "has")]
-  [InlineData("set", "set")]
-  [InlineData("remove", "remove")]
-  [InlineData("keys", "std.maps.keys")]
-  [InlineData("values", "std.maps.values")]
-  [InlineData("entries", "std.maps.entries")]
-  public void EachBuiltin_IsAValue(string name, string fullPath)
+  [InlineData("get_or")]
+  [InlineData("has")]
+  [InlineData("set")]
+  [InlineData("remove")]
+  [InlineData("std.maps.keys")]
+  [InlineData("std.maps.values")]
+  [InlineData("std.maps.entries")]
+  public void EachBuiltin_IsAValue(string fullPath)
   {
     Assert.Equal($"<native fn {fullPath}>\n", Run($"{fullPath} >> print"));
   }
