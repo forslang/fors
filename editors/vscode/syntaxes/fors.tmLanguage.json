@@ -118,7 +118,7 @@
       "patterns": [
         {
           "name": "entity.name.namespace.fors",
-          "match": "\\b(strings|maps|io|lists|math)\\b"
+          "match": "\\b(std|strings|maps|io|lists|math)\\b"
         }
       ]
     },
