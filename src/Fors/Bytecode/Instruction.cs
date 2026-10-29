@@ -1,3 +1,3 @@
-﻿namespace Fors.Bytecode;
+namespace Fors.Bytecode;
 
 internal readonly record struct Instruction(OpCode Op, int Operand = 0);

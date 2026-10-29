@@ -1,4 +1,4 @@
-﻿using Fors.Lexing;
+using Fors.Lexing;
 using Fors.Syntax;
 
 namespace Fors.Cli;

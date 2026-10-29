@@ -1,4 +1,4 @@
-﻿using System.Diagnostics;
+using System.Diagnostics;
 using Fors.Bytecode;
 
 namespace Fors.Runtime;

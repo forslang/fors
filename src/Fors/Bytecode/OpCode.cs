@@ -1,4 +1,4 @@
-﻿namespace Fors.Bytecode;
+namespace Fors.Bytecode;
 
 internal enum OpCode
 {

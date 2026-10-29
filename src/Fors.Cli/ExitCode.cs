@@ -1,4 +1,4 @@
-﻿namespace Fors.Cli;
+namespace Fors.Cli;
 
 public static class ExitCode
 {

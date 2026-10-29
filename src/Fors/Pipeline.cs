@@ -1,4 +1,4 @@
-﻿using System.Diagnostics.CodeAnalysis;
+using System.Diagnostics.CodeAnalysis;
 using Fors.Bytecode;
 using Fors.Compiling;
 using Fors.Lexing;

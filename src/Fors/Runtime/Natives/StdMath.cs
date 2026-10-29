@@ -1,4 +1,4 @@
-﻿namespace Fors.Runtime.Natives;
+namespace Fors.Runtime.Natives;
 
 internal static class StdMath
 {

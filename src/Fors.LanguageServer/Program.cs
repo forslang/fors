@@ -1,4 +1,4 @@
-﻿using Fors.LanguageServer;
+using Fors.LanguageServer;
 using Fors.LanguageServer.Protocol;
 
 var input = Console.OpenStandardInput();

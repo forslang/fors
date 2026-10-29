@@ -1,4 +1,4 @@
-﻿using Fors.Cli;
+using Fors.Cli;
 using Fors.Cli.Commands;
 
 Console.OutputEncoding = System.Text.Encoding.UTF8;

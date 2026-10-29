@@ -1,4 +1,4 @@
-﻿using Fors.Bytecode;
+using Fors.Bytecode;
 
 namespace Fors.Runtime;
 

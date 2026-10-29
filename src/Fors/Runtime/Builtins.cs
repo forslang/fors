@@ -1,4 +1,4 @@
-﻿using Fors.Runtime.Natives;
+using Fors.Runtime.Natives;
 
 namespace Fors.Runtime;
 

@@ -1,4 +1,4 @@
-﻿namespace Fors.Runtime;
+namespace Fors.Runtime;
 
 internal sealed class NativeFunctionObject(string name, int arity, NativeBody implementation, string? module = null)
 {
