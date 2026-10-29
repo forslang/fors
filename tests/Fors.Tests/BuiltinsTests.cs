@@ -548,7 +548,7 @@ public class BuiltinsTests
   [InlineData("12", "[\"1\", \"2\"]")]
   public void Chars_SplitsAStringIntoCharacters(string text, string expected)
   {
-    Assert.Equal(expected + "\n", Run($"(\"{text}\" >> chars) >> print"));
+    Assert.Equal(expected + "\n", Run($"(\"{text}\" >> std.strings.chars) >> print"));
   }
 
   // A character is one code point, so an emoji (two UTF-16 units in C#)
@@ -560,7 +560,7 @@ public class BuiltinsTests
   [InlineData("åäö", "[\"å\", \"ä\", \"ö\"]")]
   public void Chars_KeepsEachCodePointWhole(string text, string expected)
   {
-    Assert.Equal(expected + "\n", Run($"(\"{text}\" >> chars) >> print"));
+    Assert.Equal(expected + "\n", Run($"(\"{text}\" >> std.strings.chars) >> print"));
   }
 
   // Code points, not what a reader sees: an e followed by a combining
@@ -569,7 +569,7 @@ public class BuiltinsTests
   [Fact]
   public void Chars_SplitsACombiningAccentFromItsLetter()
   {
-    Assert.Equal("2\n1\n", Run("(\"é\" >> chars >> length) >> print\n(\"é\" >> chars >> length) >> print"));
+    Assert.Equal("2\n1\n", Run("(\"é\" >> std.strings.chars >> length) >> print\n(\"é\" >> std.strings.chars >> length) >> print"));
   }
 
   // chars and length use the same unit, so they always agree.
@@ -581,19 +581,19 @@ public class BuiltinsTests
   [InlineData("é")]
   public void CharsAndLength_Agree(string text)
   {
-    Assert.Equal("true\n", Run($"(\"{text}\" >> chars >> length == (\"{text}\" >> length)) >> print"));
+    Assert.Equal("true\n", Run($"(\"{text}\" >> std.strings.chars >> length == (\"{text}\" >> length)) >> print"));
   }
 
   [Fact]
   public void Chars_GivesStrings()
   {
-    Assert.Equal("[\"a!\", \"b!\"]\n", Run("\"ab\" >> chars >> for c { c ++ \"!\" } >> print"));
+    Assert.Equal("[\"a!\", \"b!\"]\n", Run("\"ab\" >> std.strings.chars >> for c { c ++ \"!\" } >> print"));
   }
 
   [Fact]
   public void Chars_CanBeLoopedOver()
   {
-    Assert.Equal("H\ni\n", Run("\"Hi\" >> chars >> for c { c >> print }"));
+    Assert.Equal("H\ni\n", Run("\"Hi\" >> std.strings.chars >> for c { c >> print }"));
   }
 
   // Joining the characters again gives the string back.
@@ -602,19 +602,19 @@ public class BuiltinsTests
   {
     Assert.Equal(
       "héllo \U0001F44B\n",
-      Run("\"\" -> mut s\n\"héllo \U0001F44B\" >> chars >> for c { s ++ c => s }\ns >> print"));
+      Run("\"\" -> mut s\n\"héllo \U0001F44B\" >> std.strings.chars >> for c { s ++ c => s }\ns >> print"));
   }
 
   [Fact]
   public void Chars_LeavesTheStringUnchanged()
   {
-    Assert.Equal("abc\n", Run("\"abc\" -> s\ns >> chars -> cs\ns >> print"));
+    Assert.Equal("abc\n", Run("\"abc\" -> s\ns >> std.strings.chars -> cs\ns >> print"));
   }
 
   [Theory]
-  [InlineData("5 >> chars", "expected string, found int")]
-  [InlineData("[\"a\"] >> chars", "expected string, found list")]
-  [InlineData("none >> chars", "expected string, found none")]
+  [InlineData("5 >> std.strings.chars", "expected string, found int")]
+  [InlineData("[\"a\"] >> std.strings.chars", "expected string, found list")]
+  [InlineData("none >> std.strings.chars", "expected string, found none")]
   public void CharsOfSomethingElse_IsARuntimeErrorAtTheCall(string source, string message)
   {
     var error = RunError(source);
@@ -624,8 +624,8 @@ public class BuiltinsTests
   }
 
   [Theory]
-  [InlineData("chars()", "'chars' takes 1 argument, got 0")]
-  [InlineData("chars(\"a\", \"b\")", "'chars' takes 1 argument, got 2")]
+  [InlineData("std.strings.chars()", "'std.strings.chars' takes 1 argument, got 0")]
+  [InlineData("std.strings.chars(\"a\", \"b\")", "'std.strings.chars' takes 1 argument, got 2")]
   public void CharsWithTheWrongNumberOfArguments_IsARuntimeError(string source, string message)
   {
     Assert.Equal(message, RunError(source).Message);
@@ -665,7 +665,7 @@ public class BuiltinsTests
   {
     Assert.Equal(
       "b\n\U0001F44B\n",
-      Run("\"ab\" >> chars >> get(1) >> print\n\"a\U0001F44Bb\" >> chars -> cs\ncs >> get(1) >> print"));
+      Run("\"ab\" >> std.strings.chars >> get(1) >> print\n\"a\U0001F44Bb\" >> std.strings.chars -> cs\ncs >> get(1) >> print"));
   }
 
   [Fact]
@@ -673,7 +673,7 @@ public class BuiltinsTests
   {
     Assert.Equal(
       "[\"c\", \"b\", \"a\"]\n",
-      Run("\"abc\" >> chars -> cs\n0..(cs >> length) >> for i { cs >> get((cs >> length) - 1 - i) } >> print"));
+      Run("\"abc\" >> std.strings.chars -> cs\n0..(cs >> length) >> for i { cs >> get((cs >> length) - 1 - i) } >> print"));
   }
 
   [Fact]

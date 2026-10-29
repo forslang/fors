@@ -285,7 +285,7 @@ internal class VirtualMachine
             if (isNativeFunc)
             {
               var nativeFn = callee.AsNativeFunction;
-              AssertArity(nativeFn.Name, nativeFn.Arity, argCount);
+              AssertArity(nativeFn.FullPath, nativeFn.Arity, argCount);
 
               var args = _stack[(calleeSlot + 1).._top];
               var result = nativeFn.Implementation(_writer, args);

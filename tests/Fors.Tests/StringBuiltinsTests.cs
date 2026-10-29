@@ -63,9 +63,9 @@ public class StringBuiltinsTests
   }
 
   [Theory]
-  [InlineData("\"abc\" >> lines >> print", "[\"abc\"]\n")]
-  [InlineData("\"\" >> lines >> length >> print", "0\n")]
-  [InlineData("\"a b\" >> lines >> get(0) >> print", "a b\n")]
+  [InlineData("\"abc\" >> std.strings.lines >> print", "[\"abc\"]\n")]
+  [InlineData("\"\" >> std.strings.lines >> length >> print", "0\n")]
+  [InlineData("\"a b\" >> std.strings.lines >> get(0) >> print", "a b\n")]
   public void Lines_RunsInAProgram(string source, string expected)
   {
     Assert.Equal(expected, Run(source));
@@ -97,10 +97,10 @@ public class StringBuiltinsTests
   }
 
   [Theory]
-  [InlineData("\"a,b\" >> split(\",\") >> print", "[\"a\", \"b\"]\n")]
-  [InlineData("split(\"1-2\", \"-\") >> print", "[\"1\", \"2\"]\n")]
-  [InlineData("\"1,2,3\" >> split(\",\") >> for x { x >> int } >> print", "[1, 2, 3]\n")]
-  [InlineData("\"x=1\" >> split(\"=\") >> get(1) >> int >> print", "1\n")]
+  [InlineData("\"a,b\" >> std.strings.split(\",\") >> print", "[\"a\", \"b\"]\n")]
+  [InlineData("std.strings.split(\"1-2\", \"-\") >> print", "[\"1\", \"2\"]\n")]
+  [InlineData("\"1,2,3\" >> std.strings.split(\",\") >> for x { x >> int } >> print", "[1, 2, 3]\n")]
+  [InlineData("\"x=1\" >> std.strings.split(\"=\") >> get(1) >> int >> print", "1\n")]
   public void Split_RunsInAProgram(string source, string expected)
   {
     Assert.Equal(expected, Run(source));
@@ -109,7 +109,7 @@ public class StringBuiltinsTests
   [Fact]
   public void SplitByAnEmptySeparator_SuggestsChars()
   {
-    const string source = "\"abc\" >> split(\"\")";
+    const string source = "\"abc\" >> std.strings.split(\"\")";
 
     var error = RunError(source);
 
@@ -135,9 +135,9 @@ public class StringBuiltinsTests
   }
 
   [Theory]
-  [InlineData("\"  hi  \" >> trim >> print", "hi\n")]
-  [InlineData("\"   \" >> trim >> length >> print", "0\n")]
-  [InlineData("\" 42 \" >> trim >> int >> print", "42\n")]
+  [InlineData("\"  hi  \" >> std.strings.trim >> print", "hi\n")]
+  [InlineData("\"   \" >> std.strings.trim >> length >> print", "0\n")]
+  [InlineData("\" 42 \" >> std.strings.trim >> int >> print", "42\n")]
   public void Trim_RunsInAProgram(string source, string expected)
   {
     Assert.Equal(expected, Run(source));
@@ -162,9 +162,9 @@ public class StringBuiltinsTests
   }
 
   [Theory]
-  [InlineData("\"3   4\" >> words >> print", "[\"3\", \"4\"]\n")]
-  [InlineData("\"3   4\" >> words >> for n { n >> int } >> print", "[3, 4]\n")]
-  [InlineData("\"   \" >> words >> length >> print", "0\n")]
+  [InlineData("\"3   4\" >> std.strings.words >> print", "[\"3\", \"4\"]\n")]
+  [InlineData("\"3   4\" >> std.strings.words >> for n { n >> int } >> print", "[3, 4]\n")]
+  [InlineData("\"   \" >> std.strings.words >> length >> print", "0\n")]
   public void Words_RunsInAProgram(string source, string expected)
   {
     Assert.Equal(expected, Run(source));
@@ -177,15 +177,15 @@ public class StringBuiltinsTests
   [InlineData("\"a\\tb\" >> write", "a\tb")]
   [InlineData("\"say \\\"hi\\\"\" >> print", "say \"hi\"\n")]
   [InlineData("\"C:\\\\temp\" >> print", "C:\\temp\n")]
-  [InlineData("\"a\\nb\\nc\" >> lines >> print", "[\"a\", \"b\", \"c\"]\n")]
-  [InlineData("\"a\\r\\nb\" >> lines >> print", "[\"a\", \"b\"]\n")]
-  [InlineData("\"1\\n2\\n\\n3\" >> split(\"\\n\\n\") >> print", "[\"1\\n2\", \"3\"]\n")]
-  [InlineData("\"a\\tb  c\" >> words >> print", "[\"a\", \"b\", \"c\"]\n")]
-  [InlineData("\" \\t x \\n\" >> trim >> print", "x\n")]
+  [InlineData("\"a\\nb\\nc\" >> std.strings.lines >> print", "[\"a\", \"b\", \"c\"]\n")]
+  [InlineData("\"a\\r\\nb\" >> std.strings.lines >> print", "[\"a\", \"b\"]\n")]
+  [InlineData("\"1\\n2\\n\\n3\" >> std.strings.split(\"\\n\\n\") >> print", "[\"1\\n2\", \"3\"]\n")]
+  [InlineData("\"a\\tb  c\" >> std.strings.words >> print", "[\"a\", \"b\", \"c\"]\n")]
+  [InlineData("\" \\t x \\n\" >> std.strings.trim >> print", "x\n")]
   [InlineData("\"\\n\" >> length >> print", "1\n")]
   [InlineData("\"\\\\\" >> length >> print", "1\n")]
   [InlineData("[\"x\\ny\", \"\\\"\"] >> print", "[\"x\\ny\", \"\\\"\"]\n")]
-  [InlineData("((\"a\\nb\" >> lines) == [\"a\", \"b\"]) >> print", "true\n")]
+  [InlineData("((\"a\\nb\" >> std.strings.lines) == [\"a\", \"b\"]) >> print", "true\n")]
   public void Escapes_RunInAProgram(string source, string expected)
   {
     Assert.Equal(expected, Run(source));
@@ -205,14 +205,14 @@ public class StringBuiltinsTests
   }
 
   [Theory]
-  [InlineData("5 >> lines", "expected string, found int")]
-  [InlineData("none >> trim", "expected string, found none")]
-  [InlineData("[\"a\"] >> words", "expected string, found list")]
-  [InlineData("5 >> split(\",\")", "expected string, found int")]
-  [InlineData("\"a,b\" >> split(5)", "expected string, found int")]
-  [InlineData("\"a\" >> split", "'split' takes 2 arguments, got 1")]
-  [InlineData("\"a\" >> trim(\" \")", "'trim' takes 1 argument, got 2")]
-  [InlineData("lines()", "'lines' takes 1 argument, got 0")]
+  [InlineData("5 >> std.strings.lines", "expected string, found int")]
+  [InlineData("none >> std.strings.trim", "expected string, found none")]
+  [InlineData("[\"a\"] >> std.strings.words", "expected string, found list")]
+  [InlineData("5 >> std.strings.split(\",\")", "expected string, found int")]
+  [InlineData("\"a,b\" >> std.strings.split(5)", "expected string, found int")]
+  [InlineData("\"a\" >> std.strings.split", "'std.strings.split' takes 2 arguments, got 1")]
+  [InlineData("\"a\" >> std.strings.trim(\" \")", "'std.strings.trim' takes 1 argument, got 2")]
+  [InlineData("std.strings.lines()", "'std.strings.lines' takes 1 argument, got 0")]
   public void TheWrongArguments_AreARuntimeError(string source, string message)
   {
     Assert.Equal(message, RunError(source).Message);
@@ -225,7 +225,7 @@ public class StringBuiltinsTests
   [InlineData("words")]
   public void EachBuiltin_IsAValue(string name)
   {
-    Assert.Equal($"<native fn std.strings.{name}>\n", Run($"{name} >> print"));
+    Assert.Equal($"<native fn std.strings.{name}>\n", Run($"std.strings.{name} >> print"));
   }
 
   // The empty separator check doesn't depend on the text.

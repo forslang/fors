@@ -133,7 +133,7 @@ public class BytecodeFileTests
     + "fn odd(n: int): bool { if n == 0 { false } else { even(n - 1) } }\n"
     + "7 >> odd >> print",
     "fn greet(name: string) { \"hi \" ++ name >> print }\ngreet -> g\n\"Fors\" >> g",
-    "\"abc\" >> chars >> get(1) >> print\n\"42\" >> int >> string >> write");
+    "use std.strings.chars\n\"abc\" >> chars >> get(1) >> print\n\"42\" >> int >> string >> write");
 
   [Theory]
   [MemberData(nameof(Programs))]

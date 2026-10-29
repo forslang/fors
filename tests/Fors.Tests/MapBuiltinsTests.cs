@@ -142,7 +142,7 @@ public class MapBuiltinsTests
   {
     const string source = """
       [:] -> mut counts
-      "b a c a b a" >> words >> for w {
+      "b a c a b a" >> std.strings.words >> for w {
         (counts >> get_or(w, 0)) + 1 -> n
         counts >> set(w, n) => counts
       }
@@ -248,7 +248,7 @@ public class MapBuiltinsTests
   [InlineData("[[\"a\": 1]] >> has([\"a\": 1]) >> print", "true\n")]
   [InlineData("[print] >> has(print) >> print", "true\n")]
   [InlineData("[print] >> has(write) >> print", "false\n")]
-  [InlineData("\"a b\" >> words >> has(\"b\") >> print", "true\n")]
+  [InlineData("\"a b\" >> std.strings.words >> has(\"b\") >> print", "true\n")]
   public void HasOnAList_AsksAboutItems(string source, string expected)
   {
     Assert.Equal(expected, Run(source));
@@ -351,7 +351,7 @@ public class MapBuiltinsTests
   {
     const string source = """
       [:] -> mut counts
-      "b a c a b a" >> words >> for w {
+      "b a c a b a" >> std.strings.words >> for w {
         if counts >> has(w) { counts >> get(w) } else { 0 } -> seen
         counts >> set(w, seen + 1) => counts
       }
@@ -366,15 +366,15 @@ public class MapBuiltinsTests
   public void SetOnAMap_BuildsAGrid()
   {
     const string source = """
-      "#.\n.#" >> lines -> rows
+      "#.\n.#" >> std.strings.lines -> rows
       [:] -> mut walls
       0..(rows >> length) >> for y {
-        rows >> get(y) >> chars -> row
+        rows >> get(y) >> std.strings.chars -> row
         0..(row >> length) >> for x {
           if row >> get(x) == "#" { walls >> set([x, y], true) => walls }
         }
       }
-      walls >> keys >> print
+      walls >> std.maps.keys >> print
       walls >> has([1, 1]) >> print
       walls >> has([1, 0]) >> print
       """;
@@ -488,12 +488,12 @@ public class MapBuiltinsTests
   // keys, values and entries
 
   [Theory]
-  [InlineData("[\"b\": 1, \"a\": 2] >> keys >> print", "[\"a\", \"b\"]\n")]
-  [InlineData("[\"b\": 1, \"a\": 2] >> values >> print", "[2, 1]\n")]
-  [InlineData("[\"b\": 1, \"a\": 2] >> entries >> print", "[[\"a\", 2], [\"b\", 1]]\n")]
-  [InlineData("[:] >> keys >> print", "[]\n")]
-  [InlineData("[:] >> values >> print", "[]\n")]
-  [InlineData("[:] >> entries >> print", "[]\n")]
+  [InlineData("[\"b\": 1, \"a\": 2] >> std.maps.keys >> print", "[\"a\", \"b\"]\n")]
+  [InlineData("[\"b\": 1, \"a\": 2] >> std.maps.values >> print", "[2, 1]\n")]
+  [InlineData("[\"b\": 1, \"a\": 2] >> std.maps.entries >> print", "[[\"a\", 2], [\"b\", 1]]\n")]
+  [InlineData("[:] >> std.maps.keys >> print", "[]\n")]
+  [InlineData("[:] >> std.maps.values >> print", "[]\n")]
+  [InlineData("[:] >> std.maps.entries >> print", "[]\n")]
   public void KeysValuesAndEntries_ComeInKeyOrder(string source, string expected)
   {
     Assert.Equal(expected, Run(source));
@@ -506,8 +506,8 @@ public class MapBuiltinsTests
   {
     const string source = """
       [[1]: 1, none: 2, "a": 3, true: 4, 7: 5, (1..2): 6, ["k": 0]: 7] -> m
-      m >> keys >> print
-      m >> values >> print
+      m >> std.maps.keys >> print
+      m >> std.maps.values >> print
       """;
 
     Assert.Equal("[7, \"a\", true, none, 1..2, [1], [\"k\": 0]]\n[5, 3, 4, 2, 6, 1, 7]\n", Run(source));
@@ -518,7 +518,7 @@ public class MapBuiltinsTests
   {
     const string source = """
       ["apples": 3, "pears": 1] -> stock
-      stock >> keys >> for name { name ++ ": " ++ (stock >> get(name) >> string) } >> print
+      stock >> std.maps.keys >> for name { name ++ ": " ++ (stock >> get(name) >> string) } >> print
       """;
 
     Assert.Equal("[\"apples: 3\", \"pears: 1\"]\n", Run(source));
@@ -528,7 +528,7 @@ public class MapBuiltinsTests
   public void Entries_LoopOverAMap()
   {
     const string source = """
-      ["x": 1, "y": 2] >> entries >> for pair { (pair >> get(0)) ++ "=" ++ (pair >> get(1) >> string) } >> print
+      ["x": 1, "y": 2] >> std.maps.entries >> for pair { (pair >> get(0)) ++ "=" ++ (pair >> get(1) >> string) } >> print
       """;
 
     Assert.Equal("[\"x=1\", \"y=2\"]\n", Run(source));
@@ -536,13 +536,13 @@ public class MapBuiltinsTests
 
   [Theory]
   [InlineData("[1] >> remove(0)", "expected map, found list")]
-  [InlineData("[1] >> keys", "expected map, found list")]
-  [InlineData("\"a\" >> values", "expected map, found string")]
-  [InlineData("none >> entries", "expected map, found none")]
+  [InlineData("[1] >> std.maps.keys", "expected map, found list")]
+  [InlineData("\"a\" >> std.maps.values", "expected map, found string")]
+  [InlineData("none >> std.maps.entries", "expected map, found none")]
   [InlineData("5 >> has(1)", "expected list, map or range, found int")]
   [InlineData("\"abc\" >> has(\"a\")", "expected list, map or range, found string")]
   [InlineData("none >> has(none)", "expected list, map or range, found none")]
-  [InlineData("[:] >> keys(1)", "'keys' takes 1 argument, got 2")]
+  [InlineData("[:] >> std.maps.keys(1)", "'std.maps.keys' takes 1 argument, got 2")]
   [InlineData("[:] >> remove", "'remove' takes 2 arguments, got 1")]
   public void TheWrongArguments_AreARuntimeError(string source, string message)
   {
@@ -559,6 +559,6 @@ public class MapBuiltinsTests
   [InlineData("entries", "std.maps.entries")]
   public void EachBuiltin_IsAValue(string name, string fullPath)
   {
-    Assert.Equal($"<native fn {fullPath}>\n", Run($"{name} >> print"));
+    Assert.Equal($"<native fn {fullPath}>\n", Run($"{fullPath} >> print"));
   }
 }

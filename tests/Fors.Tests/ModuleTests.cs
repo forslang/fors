@@ -1,0 +1,256 @@
+namespace Fors.Tests;
+
+// The built-in modules under std and the use declaration, run as whole
+// programs. A module native is reached by its full path (std.strings.split)
+// or through a use, which adds a name for the whole file; the prelude stays
+// visible everywhere without either.
+public class ModuleTests
+{
+  private static (string Output, IReadOnlyList<Diagnostic> Diagnostics) RunWithDiagnostics(string source)
+  {
+    var output = new StringWriter { NewLine = "\n" };
+    var diagnostics = Pipeline.Run(source, output);
+    return (output.ToString(), diagnostics);
+  }
+
+  private static string Run(string source)
+  {
+    var (output, diagnostics) = RunWithDiagnostics(source);
+    Assert.Empty(diagnostics);
+    return output;
+  }
+
+  // Exactly one error, with its message and the source text it underlines.
+  private static void AssertError(string source, string message, string covered)
+  {
+    var error = Assert.Single(RunWithDiagnostics(source).Diagnostics);
+
+    Assert.Equal(message, error.Message);
+    Assert.Equal(covered, source[error.Span.Start.Index..error.Span.End.Index]);
+  }
+
+  private static void AssertErrorMessage(string source, string message)
+  {
+    Assert.Equal(message, Assert.Single(RunWithDiagnostics(source).Diagnostics).Message);
+  }
+
+  // Full paths
+
+  [Theory]
+  [InlineData("\"a,b\" >> std.strings.split(\",\") >> print", "[\"a\", \"b\"]\n")]
+  [InlineData("std.strings.split(\"a,b\", \",\") >> print", "[\"a\", \"b\"]\n")]
+  [InlineData("[\"b\": 1, \"a\": 2] >> std.maps.keys >> print", "[\"a\", \"b\"]\n")]
+  [InlineData("\" x \" >> std.strings.trim >> std.strings.chars >> print", "[\"x\"]\n")]
+  [InlineData("std.strings.trim -> t\n\" x \" >> t >> print", "x\n")]
+  [InlineData("std.strings.lines >> print", "<native fn std.strings.lines>\n")]
+  public void FullPath_ReachesAModuleNative(string source, string expected)
+  {
+    Assert.Equal(expected, Run(source));
+  }
+
+  [Fact]
+  public void FullPath_WorksInsideAFunction()
+  {
+    const string source = """
+      fn words_of(s: string): [string] { s >> std.strings.words }
+      "a b" >> words_of >> print
+      """;
+
+    Assert.Equal("[\"a\", \"b\"]\n", Run(source));
+  }
+
+  // The prelude needs neither a path nor a use.
+  [Theory]
+  [InlineData("[\"a\": 1] >> remove(\"a\") >> print", "[:]\n")]
+  [InlineData("[1] >> push(2) >> length >> print", "2\n")]
+  [InlineData("[\"a\": 1] >> get_or(\"b\", 0) >> print", "0\n")]
+  public void Prelude_IsVisibleEverywhere(string source, string expected)
+  {
+    Assert.Equal(expected, Run(source));
+  }
+
+  // A module native has no bare name unless a use gives it one.
+  [Theory]
+  [InlineData("\"a\" >> lines", "'lines' is not defined", "lines")]
+  [InlineData("[\"a\": 1] >> keys", "'keys' is not defined", "keys")]
+  [InlineData("\"x\" >> read_file", "'read_file' is not defined", "read_file")]
+  public void ModuleNative_HasNoBareName(string source, string message, string covered)
+  {
+    AssertError(source, message, covered);
+  }
+
+  [Theory]
+  [InlineData("std.strings >> print", "'std.strings' is a module, not a value", "std.strings")]
+  [InlineData("std >> print", "'std' is a module, not a value", "std")]
+  [InlineData("\"a\" >> std.strings.splitt(\",\")", "'std.strings' has no member 'splitt'", "std.strings.splitt")]
+  [InlineData("\"a\" >> std.strng.split(\",\")", "'std.strng' is not a module", "std.strng.split")]
+  [InlineData("\"a\" >> std.lines", "'std' is not a module", "std.lines")]
+  [InlineData("1 -> x\nx.y", "'Field' isn't supported yet", "x.y")]
+  [InlineData("print(1).y", "'Field' isn't supported yet", "print(1).y")]
+  public void BadPath_IsAnError(string source, string message, string covered)
+  {
+    AssertError(source, message, covered);
+  }
+
+  // A variable can't be called stdout.x just because std is a module.
+  [Fact]
+  public void NameStartingWithStd_IsNotAModulePath()
+  {
+    AssertErrorMessage("1 -> stdout\nstdout.x", "'Field' isn't supported yet");
+  }
+
+  // use
+
+  [Theory]
+  [InlineData("use std.strings.lines\n\"a\\nb\" >> lines >> print", "[\"a\", \"b\"]\n")]
+  [InlineData("use std.strings.lines -> ls\n\"a\\nb\" >> ls >> print", "[\"a\", \"b\"]\n")]
+  [InlineData("use std.strings.{split -> cut, chars}\n\"a,b\" >> cut(\",\") >> print\n\"hé\" >> chars >> print",
+    "[\"a\", \"b\"]\n[\"h\", \"é\"]\n")]
+  [InlineData("use std.strings\n\"a,b\" >> strings.split(\",\") >> print", "[\"a\", \"b\"]\n")]
+  [InlineData("use std.maps -> m\n[\"x\": 1] >> m.keys >> print", "[\"x\"]\n")]
+  [InlineData("use std.maps -> m\n[\"x\": 1] >> std.maps.keys >> print", "[\"x\"]\n")]
+  [InlineData("use std.strings.{lines, words}\nuse std.maps.{keys}\n\"a b\" >> words >> print", "[\"a\", \"b\"]\n")]
+  [InlineData("use std.io.read_file\nread_file >> print", "<native fn std.io.read_file>\n")]
+  public void Use_GivesAName(string source, string expected)
+  {
+    Assert.Equal(expected, Run(source));
+  }
+
+  [Fact]
+  public void UseList_CanSpanSeveralLines()
+  {
+    const string source = """
+      use std.strings.{
+        lines,
+        words -> ws
+      }
+      "a b" >> ws >> print
+      """;
+
+    Assert.Equal("[\"a\", \"b\"]\n", Run(source));
+  }
+
+  // A use applies to the whole file, wherever it stands at the top level.
+  [Fact]
+  public void Use_AppliesToTheWholeFile()
+  {
+    const string source = """
+      "a b" >> words >> print
+      use std.strings.words
+      """;
+
+    Assert.Equal("[\"a\", \"b\"]\n", Run(source));
+  }
+
+  [Fact]
+  public void UsedName_WorksInsideAFunction()
+  {
+    const string source = """
+      use std.strings.lines
+      fn count(s: string): int { s >> lines >> length }
+      "a\nb\nc" >> count >> print
+      """;
+
+    Assert.Equal("3\n", Run(source));
+  }
+
+  // A renamed name replaces the original: only the alias exists.
+  [Theory]
+  [InlineData("use std.strings.lines -> ls\n\"a\" >> lines", "'lines' is not defined")]
+  [InlineData("use std.strings.{split -> cut}\n\"a\" >> split(\",\")", "'split' is not defined")]
+  [InlineData("use std.strings -> s\n\"a\" >> strings.trim", "'Field' isn't supported yet")]
+  public void RenamedName_ReplacesTheOriginal(string source, string message)
+  {
+    AssertErrorMessage(source, message);
+  }
+
+  // A use may replace a prelude built-in, as a program's own fn may.
+  [Fact]
+  public void Use_CanReplaceAPreludeBuiltin()
+  {
+    Assert.Equal("[\"a\", \"b\"]", Run("use std.strings.lines -> print\n\"a\\nb\" >> print >> write"));
+  }
+
+  [Theory]
+  [InlineData("use std", "'std' is not a module", "std")]
+  [InlineData("use strings", "'strings' is not a module", "strings")]
+  [InlineData("use std.strng.split", "'std.strng' is not a module", "std.strng")]
+  [InlineData("use std.strings.splitt", "'std.strings' has no member 'splitt'", "splitt")]
+  [InlineData("use std.strings.{trim, splitt}", "'std.strings' has no member 'splitt'", "splitt")]
+  [InlineData("use std.strng.{trim}", "'std.strng' is not a module", "std.strng")]
+  public void BadUse_IsAnErrorAtTheName(string source, string message, string covered)
+  {
+    AssertError(source, message, covered);
+  }
+
+  [Fact]
+  public void SeveralBadUses_AreEachReported()
+  {
+    var (_, diagnostics) = RunWithDiagnostics("use std.strng.x\nuse std.strings.splitt");
+
+    Assert.Equal(2, diagnostics.Count);
+  }
+
+  // Clashes: a used name or module can't also be something else.
+  [Theory]
+  [InlineData("use std.strings.lines\nuse std.maps.keys -> lines")]
+  [InlineData("use std.strings.{lines, lines}")]
+  [InlineData("use std.strings\nuse std.maps -> strings")]
+  [InlineData("use std.strings\nuse std.maps.keys -> strings")]
+  [InlineData("use std.maps -> print")]
+  public void UseClash_IsAlreadyDefinedAtTheSecondName(string source)
+  {
+    var error = Assert.Single(RunWithDiagnostics(source).Diagnostics);
+
+    Assert.EndsWith("is already defined", error.Message);
+    Assert.Equal(source.Split('\n').Length, error.Span.Start.Line);
+  }
+
+  [Theory]
+  [InlineData("use std.strings.lines\n1 -> lines", "'lines' is already defined")]
+  [InlineData("use std.strings.lines\nfn lines(): int { 1 }", "'lines' is already defined")]
+  [InlineData("use std.strings\n\"x\" -> strings", "'strings' is already defined")]
+  [InlineData("use std.strings\nfn f(strings: string) { }", "'strings' is already defined")]
+  [InlineData("use std.maps -> m\n[1] >> for m { m }", "'m' is already defined")]
+  [InlineData("use std.maps -> m\n1 >> then m { m }", "'m' is already defined")]
+  [InlineData("use std.maps -> m\n{ 1 -> m }", "'m' is already defined")]
+  [InlineData("use std.maps -> m\nfn f() { [:] -> mut m }", "'m' is already defined")]
+  [InlineData("use std.strings\nstrings >> print", "'strings' is a module, not a value")]
+  public void UsedNameOrModule_ClashesWithOtherNames(string source, string message)
+  {
+    AssertErrorMessage(source, message);
+  }
+
+  // A local may shadow a used function, as locals shadow every global: both
+  // the name and a call then mean the local.
+  [Fact]
+  public void Local_ShadowsAUsedFunction()
+  {
+    const string source = """
+      use std.strings.lines
+      { 7 -> lines
+        lines >> print }
+      """;
+
+    Assert.Equal("7\n", Run(source));
+  }
+
+  // A use is resolved at compile time, so a built file runs the same.
+  [Fact]
+  public void BuiltFile_RunsWithUses()
+  {
+    const string source = """
+      use std.strings.{split -> cut}
+      use std.maps -> m
+      "a,b" >> cut(",") >> print
+      ["k": 1] >> m.keys >> print
+      """;
+    var bytes = Pipeline.Build(source, "test.fors").Bytes;
+    var output = new StringWriter { NewLine = "\n" };
+
+    var result = Pipeline.RunBytecode(bytes, output);
+
+    Assert.Empty(result.Diagnostics);
+    Assert.Equal("[\"a\", \"b\"]\n[\"k\"]\n", output.ToString());
+  }
+}

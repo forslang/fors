@@ -142,7 +142,7 @@ public class PipelineTests
   public static TheoryData<string> Programs() => new(
     "",
     "1 + 2 * 3 >> print",
-    "\"a\" ++ \"b\" >> print\n\"héj 👋\" >> chars >> print",
+    "\"a\" ++ \"b\" >> print\n\"héj 👋\" >> std.strings.chars >> print",
     "[1, 2] ++ [3] >> print\n(1..=3) >> print",
     "0 -> mut i\nwhile i < 3 { i >> write\n i + 1 => i }\n\"\" >> print",
     "1..=20 >> for n { if n > 10 { break n }\n if n % 3 == 0 { continue }\n n } >> print",

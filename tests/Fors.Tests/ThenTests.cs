@@ -300,7 +300,7 @@ public class ThenTests
 
   [Theory]
   [InlineData("5 >> then n { n * n + 1 } >> print", "26")]
-  [InlineData("\"  hello  \" >> trim >> then word { word ++ \" \" ++ word } >> print", "hello hello")]
+  [InlineData("\"  hello  \" >> std.strings.trim >> then word { word ++ \" \" ++ word } >> print", "hello hello")]
   [InlineData("[3, 1, 2] >> then xs { [xs >> length, xs >> get(0)] } >> print", "[3, 3]")]
   [InlineData("[\"a\": 1] >> then m { m >> set(\"b\", 2) } >> print", "[\"a\": 1, \"b\": 2]")]
   [InlineData("(1..4) >> then r { r >> length } >> print", "3")]

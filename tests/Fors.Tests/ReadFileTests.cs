@@ -58,7 +58,7 @@ public sealed class ReadFileTests : IDisposable
 
   // The text is written with write, which adds nothing, so the output is
   // exactly what read_file returned.
-  private static string Read(string path) => Run($"\"{path}\" >> read_file >> write");
+  private static string Read(string path) => Run($"\"{path}\" >> std.io.read_file >> write");
 
   [Fact]
   public void ReadFile_ReturnsTheWholeText()
@@ -96,7 +96,7 @@ public sealed class ReadFileTests : IDisposable
   {
     var path = WriteFile("bom.txt", "hé", new UTF8Encoding(encoderShouldEmitUTF8Identifier: true));
 
-    Assert.Equal("2\n", Run($"\"{path}\" >> read_file >> length >> print"));
+    Assert.Equal("2\n", Run($"\"{path}\" >> std.io.read_file >> length >> print"));
   }
 
   [Fact]
@@ -104,7 +104,7 @@ public sealed class ReadFileTests : IDisposable
   {
     var path = WriteFile("empty.txt", "");
 
-    Assert.Equal("true\n", Run($"((\"{path}\" >> read_file) == \"\") >> print"));
+    Assert.Equal("true\n", Run($"((\"{path}\" >> std.io.read_file) == \"\") >> print"));
   }
 
   [Fact]
@@ -112,8 +112,8 @@ public sealed class ReadFileTests : IDisposable
   {
     var path = WriteFile("input.txt", "ab");
 
-    Assert.Equal("[\"a\", \"b\"]\n", Run($"\"{path}\" >> read_file >> chars >> print"));
-    Assert.Equal("ab!\n", Run($"read_file(\"{path}\") ++ \"!\" >> print"));
+    Assert.Equal("[\"a\", \"b\"]\n", Run($"\"{path}\" >> std.io.read_file >> std.strings.chars >> print"));
+    Assert.Equal("ab!\n", Run($"std.io.read_file(\"{path}\") ++ \"!\" >> print"));
   }
 
   // A puzzle input as Advent of Code gives it: columns lined up with
@@ -125,7 +125,7 @@ public sealed class ReadFileTests : IDisposable
   public void PuzzleInput_ReadsAsLinesOfNumbers(string text)
   {
     var path = WriteFile("input.txt", text);
-    var source = $"\"{path}\" >> read_file >> lines >> for line {{ line >> words >> for n {{ n >> int }} }} >> print";
+    var source = $"\"{path}\" >> std.io.read_file >> std.strings.lines >> for line {{ line >> std.strings.words >> for n {{ n >> int }} }} >> print";
 
     Assert.Equal("[[3, 4], [4, 3], [2, 5]]\n", Run(source));
   }
@@ -137,7 +137,7 @@ public sealed class ReadFileTests : IDisposable
   {
     var path = WriteFile("input.txt", "1000\n2000\n\n4000\n\n5000\n6000\n");
     var source =
-      $"\"{path}\" >> read_file >> split(\"\\n\\n\") >> for group {{ group >> lines >> for n {{ n >> int }} }} >> print";
+      $"\"{path}\" >> std.io.read_file >> std.strings.split(\"\\n\\n\") >> for group {{ group >> std.strings.lines >> for n {{ n >> int }} }} >> print";
 
     Assert.Equal("[[1000, 2000], [4000], [5000, 6000]]\n", Run(source));
   }
@@ -149,7 +149,7 @@ public sealed class ReadFileTests : IDisposable
   {
     var path = WriteFile("input.txt", "3\r\n4\r\n");
 
-    Assert.Equal("[\"3\\r\", \"4\\r\", \"\"]\n", Run($"\"{path}\" >> read_file >> split(\"\\n\") >> print"));
+    Assert.Equal("[\"3\\r\", \"4\\r\", \"\"]\n", Run($"\"{path}\" >> std.io.read_file >> std.strings.split(\"\\n\") >> print"));
   }
 
   [Fact]
@@ -167,7 +167,7 @@ public sealed class ReadFileTests : IDisposable
   {
     var path = InFolder("missing.txt");
 
-    Assert.Equal($"\"{path}\" not found", RunError($"\"{path}\" >> read_file").Message);
+    Assert.Equal($"\"{path}\" not found", RunError($"\"{path}\" >> std.io.read_file").Message);
   }
 
   [Fact]
@@ -175,7 +175,7 @@ public sealed class ReadFileTests : IDisposable
   {
     var path = InFolder("no-such-folder/input.txt");
 
-    Assert.Equal($"\"{path}\" not found", RunError($"\"{path}\" >> read_file").Message);
+    Assert.Equal($"\"{path}\" not found", RunError($"\"{path}\" >> std.io.read_file").Message);
   }
 
   [Fact]
@@ -184,13 +184,13 @@ public sealed class ReadFileTests : IDisposable
     var path = InFolder("day01");
     Directory.CreateDirectory(path);
 
-    Assert.Equal($"\"{path}\" is a directory, not a file", RunError($"\"{path}\" >> read_file").Message);
+    Assert.Equal($"\"{path}\" is a directory, not a file", RunError($"\"{path}\" >> std.io.read_file").Message);
   }
 
   [Fact]
   public void AnEmptyPath_IsInvalid()
   {
-    Assert.Equal("can't read \"\": invalid path", RunError("\"\" >> read_file").Message);
+    Assert.Equal("can't read \"\": invalid path", RunError("\"\" >> std.io.read_file").Message);
   }
 
   // Only where file permissions can be taken away, and not when running
@@ -210,7 +210,7 @@ public sealed class ReadFileTests : IDisposable
       return;
     }
 
-    Assert.Equal($"can't read \"{path}\": permission denied", RunError($"\"{path}\" >> read_file").Message);
+    Assert.Equal($"can't read \"{path}\": permission denied", RunError($"\"{path}\" >> std.io.read_file").Message);
   }
 
   private static bool CanRead(string path)
@@ -231,12 +231,12 @@ public sealed class ReadFileTests : IDisposable
   public void TheError_IsReportedAtTheCall()
   {
     var path = InFolder("missing.txt");
-    var source = $"1 -> x\n\"{path}\" >> read_file -> text";
+    var source = $"1 -> x\n\"{path}\" >> std.io.read_file -> text";
 
     var error = RunError(source);
 
     Assert.Equal(2, error.Span.Start.Line);
-    Assert.Equal($"\"{path}\" >> read_file", source[error.Span.Start.Index..error.Span.End.Index]);
+    Assert.Equal($"\"{path}\" >> std.io.read_file", source[error.Span.Start.Index..error.Span.End.Index]);
   }
 
   // A runtime error stops the program, and what was printed before it
@@ -246,18 +246,18 @@ public sealed class ReadFileTests : IDisposable
   {
     var path = InFolder("missing.txt");
 
-    var (output, diagnostics) = RunWithDiagnostics($"\"before\" >> print\n\"{path}\" >> read_file\n\"after\" >> print");
+    var (output, diagnostics) = RunWithDiagnostics($"\"before\" >> print\n\"{path}\" >> std.io.read_file\n\"after\" >> print");
 
     Assert.Equal("before\n", output);
     Assert.Single(diagnostics);
   }
 
   [Theory]
-  [InlineData("5 >> read_file", "expected string, found int")]
-  [InlineData("none >> read_file", "expected string, found none")]
-  [InlineData("[\"input.txt\"] >> read_file", "expected string, found list")]
-  [InlineData("read_file()", "'read_file' takes 1 argument, got 0")]
-  [InlineData("\"a\" >> read_file(\"b\")", "'read_file' takes 1 argument, got 2")]
+  [InlineData("5 >> std.io.read_file", "expected string, found int")]
+  [InlineData("none >> std.io.read_file", "expected string, found none")]
+  [InlineData("[\"input.txt\"] >> std.io.read_file", "expected string, found list")]
+  [InlineData("std.io.read_file()", "'std.io.read_file' takes 1 argument, got 0")]
+  [InlineData("\"a\" >> std.io.read_file(\"b\")", "'std.io.read_file' takes 1 argument, got 2")]
   public void TheWrongArguments_AreARuntimeError(string source, string message)
   {
     Assert.Equal(message, RunError(source).Message);
@@ -268,7 +268,7 @@ public sealed class ReadFileTests : IDisposable
   {
     var path = WriteFile("input.txt", "via a variable");
 
-    Assert.Equal("<native fn std.io.read_file>\n", Run("read_file >> print"));
-    Assert.Equal("via a variable", Run($"read_file -> load\n\"{path}\" >> load >> write"));
+    Assert.Equal("<native fn std.io.read_file>\n", Run("std.io.read_file >> print"));
+    Assert.Equal("via a variable", Run($"std.io.read_file -> load\n\"{path}\" >> load >> write"));
   }
 }

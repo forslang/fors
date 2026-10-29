@@ -1,4 +1,6 @@
 ﻿using System.Diagnostics;
+using System.Diagnostics.CodeAnalysis;
+using System.Runtime.InteropServices;
 using Fors.Bytecode;
 using Fors.Runtime;
 using Fors.Syntax;
@@ -25,6 +27,8 @@ internal class Compiler
 
   private readonly Dictionary<string, Global> _globals;
 
+  private readonly Dictionary<string, Dictionary<string, Global>> _modules;
+
   private readonly List<Local> _locals = [];
 
   private readonly Stack<Loop> _loops = [];
@@ -43,11 +47,13 @@ internal class Compiler
 
   private int _statementIndex;
 
-  private Compiler(Dictionary<string, Global> globals, DiagnosticBag diagnostics, Chunk chunk)
+  private Compiler(Dictionary<string, Global> globals, Dictionary<string, Dictionary<string, Global>> modules,
+    DiagnosticBag diagnostics, Chunk chunk)
   {
     _diagnostics = diagnostics;
     _chunk = chunk;
     _globals = globals;
+    _modules = modules;
   }
 
   public Compiler(ProgramNode program, DiagnosticBag diagnostics)
@@ -56,6 +62,7 @@ internal class Compiler
     _diagnostics = diagnostics;
     _chunk = new Chunk();
     _globals = new Dictionary<string, Global>();
+    _modules = new Dictionary<string, Dictionary<string, Global>>();
   }
 
   public Chunk Compile()
@@ -69,8 +76,19 @@ internal class Compiler
     {
       var slot = _globalCount;
       _globalCount++;
-      _globals[nativeFunc.Name] = new Global(slot, false, true, true);
+      if (nativeFunc.Module is { } module)
+      {
+        ref var inner = ref CollectionsMarshal.GetValueRefOrAddDefault(_modules, module, out _);
+        inner ??= new Dictionary<string, Global>();
+        inner[nativeFunc.Name] = new Global(slot, false, true, true);
+      }
+      else
+      {
+        _globals[nativeFunc.Name] = new Global(slot, false, true, true);
+      }
     }
+
+    CompileUses(_program.Uses);
 
     var globalFuncs = new List<FunctionObject>();
     var globalFuncDeclarations = new List<FunctionDeclaration>();
@@ -111,7 +129,7 @@ internal class Compiler
     {
       var func = globalFuncs[i];
       var funcDecl = globalFuncDeclarations[i];
-      var compiler = new Compiler(_globals, _diagnostics, func.Chunk);
+      var compiler = new Compiler(_globals, _modules, _diagnostics, func.Chunk);
       compiler.CompileFunction(funcDecl);
       bodyUses[_globals[funcDecl.Name].Slot] = compiler._usedGlobals;
     }
@@ -171,11 +189,13 @@ internal class Compiler
         CompileExpression(s.Value);
         if (_blockDepth > 0)
         {
+          ReportIfModule(s.Name, s.Span);
           _locals.Add(new Local(s.Name, _stackHeight - 1, s.Mutable, _blockDepth));
         }
         else
         {
-          if (_globals.TryGetValue(s.Name, out var existing) && existing is { IsFunction: true, IsBuiltin: false })
+          if ((_globals.TryGetValue(s.Name, out var existing) && existing is { IsFunction: true, IsBuiltin: false }) ||
+              _modules.ContainsKey(s.Name))
           {
             _diagnostics.Report($"'{s.Name}' is already defined", s.Span);
             Emit(OpCode.Pop, s.Span);
@@ -383,22 +403,20 @@ internal class Compiler
 
         if (!_globals.TryGetValue(e.Name, out var global))
         {
-          _diagnostics.Report($"'{e.Name}' is not defined", e.Span);
+          if (_modules.ContainsKey(e.Name) || e.Name == Modules.Root)
+          {
+            _diagnostics.Report($"'{e.Name}' is a module, not a value", e.Span);
+          }
+          else
+          {
+            _diagnostics.Report($"'{e.Name}' is not defined", e.Span);
+          }
+
           EmitConstant(Value.None, e.Span);
         }
         else
         {
-          if (global.IsFunction && _program is not null)
-          {
-            _functionUses.Add(new FunctionUse(e.Name, global.Slot, _statementIndex, e.Span));
-          }
-
-          if (_program is null)
-          {
-            _usedGlobals.Add(global.Slot);
-          }
-
-          Emit(OpCode.GetGlobal, e.Span, global.Slot);
+          EmitGlobal(e.Name, global, e.Span);
         }
 
         break;
@@ -408,6 +426,9 @@ internal class Compiler
         break;
       case ThenExpression e:
         CompileThen(e);
+        break;
+      case FieldExpression e:
+        CompileField(e);
         break;
 
       default:
@@ -424,6 +445,7 @@ internal class Compiler
     for (var i = 0; i < e.Parameters.Count; i++)
     {
       var parameter = e.Parameters[i];
+      ReportIfModule(parameter.Name, parameter.Span);
       _locals.Add(new Local(parameter.Name, i + 1, false, 0));
     }
 
@@ -469,6 +491,7 @@ internal class Compiler
     Emit(OpCode.GetLocal, e.Span, indexSlot);
     Emit(OpCode.GetItem, e.Span);
     var localIndex = _locals.Count;
+    ReportIfModule(e.Variable, e.Span);
     _locals.Add(new Local(e.Variable, _stackHeight - 1, false, _blockDepth));
     CompileBlock(e.Body);
     Emit(OpCode.Append, e.Body.Span, bufferSlot);
@@ -502,10 +525,47 @@ internal class Compiler
   {
     CompileExpression(e.Value);
     var localIndex = _locals.Count;
+    ReportIfModule(e.Variable, e.Span);
     _locals.Add(new Local(e.Variable, _stackHeight - 1, false, _blockDepth));
     CompileBlock(e.Body);
     _locals.RemoveAt(localIndex);
     Emit(OpCode.PopUnder, e.Span, 1);
+  }
+
+  private void CompileField(FieldExpression e)
+  {
+    if (TryGetPath(e, out var path) && _modules.ContainsKey(path))
+    {
+      _diagnostics.Report($"'{path}' is a module, not a value", e.Span);
+      EmitConstant(Value.None, e.Span);
+      return;
+    }
+
+    if (TryGetPath(e.Target, out var targetPath))
+    {
+      if (_modules.TryGetValue(targetPath, out var module))
+      {
+        if (!module.TryGetValue(e.Name, out var global))
+        {
+          _diagnostics.Report($"'{targetPath}' has no member '{e.Name}'", e.Span);
+          EmitConstant(Value.None, e.Span);
+          return;
+        }
+
+        EmitGlobal($"{targetPath}.{e.Name}", global, e.Span);
+        return;
+      }
+
+      if (targetPath.StartsWith($"{Modules.Root}.", StringComparison.Ordinal) || targetPath == Modules.Root)
+      {
+        _diagnostics.Report($"'{targetPath}' is not a module", e.Span);
+        EmitConstant(Value.None, e.Span);
+        return;
+      }
+    }
+
+    _diagnostics.Report($"'Field' isn't supported yet", e.Span);
+    EmitConstant(Value.None, e.Span);
   }
 
   private void CompileAndOr(BinaryExpression e)
@@ -623,6 +683,75 @@ internal class Compiler
     _blockDepth--;
   }
 
+  private void CompileUses(IReadOnlyList<UseDeclaration> uses)
+  {
+    foreach (var use in uses)
+    {
+      if (use.Items is null)
+      {
+        var fullPath = string.Join('.', use.Path.Select(p => p.Text));
+        var path = string.Join('.', use.Path.SkipLast(1).Select(p => p.Text));
+        var memberName = use.Path[^1].Text;
+
+        if (_modules.TryGetValue(fullPath, out var existingModule))
+        {
+          var used = use.Alias ?? use.Path[^1];
+          // adds the alias unless the name is taken
+          if (_globals.ContainsKey(used.Text) || !_modules.TryAdd(used.Text, existingModule))
+          {
+            _diagnostics.Report($"'{used.Text}' is already defined", used.Span);
+          }
+
+          continue;
+        }
+
+        if (!_modules.TryGetValue(path, out var module))
+        {
+          var isSingle = use.Path.Count == 1;
+          var first = use.Path[0];
+          var last = isSingle ? first : use.Path[^2];
+          _diagnostics.Report($"'{(isSingle ? fullPath : path)}' is not a module",
+            Span.Join(first.Span, last.Span));
+          continue;
+        }
+
+        UseMember(path, module, use.Path[^1], use.Alias);
+      }
+      else
+      {
+        var path = string.Join('.', use.Path.Select(p => p.Text));
+        if (!_modules.TryGetValue(path, out var module))
+        {
+          _diagnostics.Report($"'{path}' is not a module", Span.Join(use.Path[0].Span, use.Path[^1].Span));
+          continue;
+        }
+
+        foreach (var useItem in use.Items)
+        {
+          UseMember(path, module, useItem.Name, useItem.Alias);
+        }
+      }
+    }
+  }
+
+  private void UseMember(string modulePath, Dictionary<string, Global> module, UseName member, UseName? alias)
+  {
+    if (!module.TryGetValue(member.Text, out var foundMember))
+    {
+      _diagnostics.Report($"'{modulePath}' has no member '{member.Text}'", member.Span);
+      return;
+    }
+
+    var used = alias ?? member;
+    if ((_globals.TryGetValue(used.Text, out var global) && !global.IsBuiltin) || _modules.ContainsKey(used.Text))
+    {
+      _diagnostics.Report($"'{used.Text}' is already defined", used.Span);
+      return;
+    }
+
+    _globals[used.Text] = foundMember with { IsBuiltin = false };
+  }
+
   private void JumpOutOf(Loop loop, List<int> jumps, Span span)
   {
     var height = _stackHeight;
@@ -655,6 +784,36 @@ internal class Compiler
       default:
         value = default;
         return false;
+    }
+  }
+
+  private static bool TryGetPath(Expression expression, [NotNullWhen(true)] out string? path)
+  {
+    switch (expression)
+    {
+      case NameExpression e:
+        path = e.Name;
+        return true;
+      case FieldExpression e:
+        if (!TryGetPath(e.Target, out var target))
+        {
+          path = null;
+          return false;
+        }
+
+        path = $"{target}.{e.Name}";
+        return true;
+      default:
+        path = null;
+        return false;
+    }
+  }
+
+  private void ReportIfModule(string name, Span span)
+  {
+    if (_modules.ContainsKey(name))
+    {
+      _diagnostics.Report($"'{name}' is already defined", span);
     }
   }
 
@@ -729,5 +888,20 @@ internal class Compiler
   {
     var index = _chunk.AddConstant(value);
     Emit(OpCode.Constant, span, index);
+  }
+
+  private void EmitGlobal(string name, Global global, Span span)
+  {
+    if (global.IsFunction && _program is not null)
+    {
+      _functionUses.Add(new FunctionUse(name, global.Slot, _statementIndex, span));
+    }
+
+    if (_program is null)
+    {
+      _usedGlobals.Add(global.Slot);
+    }
+
+    Emit(OpCode.GetGlobal, span, global.Slot);
   }
 }
