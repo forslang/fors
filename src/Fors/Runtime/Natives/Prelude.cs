@@ -255,5 +255,12 @@ internal static class Prelude
 
       return Value.Map(map.Remove(key));
     }),
+
+    new("dbg", 1, (context, arguments) =>
+    {
+      var value = arguments[0];
+      context.Debug.Write($"{context.Call.End.Line}:{context.Call.End.Column}: {Value.QuotedIfString(value)}\n");
+      return value;
+    })
   ];
 }
