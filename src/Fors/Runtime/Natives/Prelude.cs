@@ -1,0 +1,257 @@
+using System.Diagnostics;
+using System.Globalization;
+
+namespace Fors.Runtime.Natives;
+
+internal static class Prelude
+{
+  public static readonly IReadOnlyList<NativeFunctionObject> Functions =
+  [
+    new("print", 1, (output, arguments) =>
+    {
+      output.Write(arguments[0].ToString());
+      output.Write('\n');
+      return Value.None;
+    }),
+
+    new("write", 1, (output, arguments) =>
+    {
+      output.Write(arguments[0].ToString());
+      return Value.None;
+    }),
+
+    new("length", 1, (_, arguments) =>
+    {
+      var value = arguments[0];
+      return value.Kind switch
+      {
+        ValueKind.List => Value.Int(value.AsList.Length),
+        ValueKind.Range => Value.Int(Math.Max(0, checked(value.AsRange.End - value.AsRange.Start))),
+        ValueKind.String => Value.Int(value.AsString.EnumerateRunes().Count()),
+        ValueKind.Map => Value.Int(value.AsMap.Count),
+        _ => throw new RuntimeError($"expected string, list, map or range, found {value.Kind.Name()}")
+      };
+    }),
+
+    new("string", 1, (_, arguments) => Value.String(arguments[0].ToString())),
+
+    new("int", 1, (_, arguments) =>
+    {
+      var value = arguments[0];
+      if (value.Kind is not ValueKind.Int and not ValueKind.String)
+      {
+        throw new RuntimeError($"expected string or int, found {value.Kind.Name()}");
+      }
+
+      if (value.Kind is ValueKind.Int)
+      {
+        return value;
+      }
+
+      return int.TryParse(value.AsString, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var num)
+        ? Value.Int(num)
+        : throw new RuntimeError($"can't convert \"{value.AsString}\" to int");
+    }),
+
+    new("get", 2, (_, arguments) =>
+    {
+      var value = arguments[0];
+      if (value.Kind is ValueKind.String)
+      {
+        throw new RuntimeError($"expected list, map or range, found {value.Kind.Name()} (use '{Modules.Strings}.chars' first)");
+      }
+
+      if (value.Kind is not ValueKind.List and not ValueKind.Range and not ValueKind.Map)
+      {
+        throw new RuntimeError($"expected list, map or range, found {value.Kind.Name()}");
+      }
+
+      var indexer = arguments[1];
+      switch (value.Kind)
+      {
+        case ValueKind.List:
+        {
+          var index = indexer.AsInt;
+          var list = value.AsList;
+          if (index < 0 || index >= list.Length)
+          {
+            var itemsStr = list.Length == 1 ? "item" : "items";
+            throw new RuntimeError($"index {index} is out of range for a list of {list.Length} {itemsStr}");
+          }
+
+          return list[index];
+        }
+        case ValueKind.Range:
+        {
+          var index = indexer.AsInt;
+          var range = value.AsRange;
+          var rangeLength = Math.Max(0, checked(range.End - range.Start));
+          if (index < 0 || index >= rangeLength)
+          {
+            var itemsStr = rangeLength == 1 ? "item" : "items";
+            throw new RuntimeError($"index {index} is out of range for a range of {rangeLength} {itemsStr}");
+          }
+
+          return Value.Int(checked(range.Start + index));
+        }
+        case ValueKind.Map:
+        {
+          MapKeyComparer.EnsureKey(indexer);
+
+          var map = value.AsMap;
+          if (!map.TryGetValue(indexer, out var found))
+          {
+            throw new RuntimeError($"key {Value.QuotedIfString(indexer)} not found");
+          }
+
+          return found;
+        }
+        default:
+          throw new UnreachableException($"expected list, map or range, found {value.Kind.Name()}");
+      }
+    }),
+
+    new("get_or", 3, (_, arguments) =>
+    {
+      var collection = arguments[0];
+      var indexer = arguments[1];
+      var fallback = arguments[2];
+
+      if (collection.Kind is ValueKind.String)
+      {
+        throw new RuntimeError($"expected list, map or range, found {collection.Kind.Name()} (use '{Modules.Strings}.chars' first)");
+      }
+
+      if (collection.Kind is not ValueKind.List and not ValueKind.Range and not ValueKind.Map)
+      {
+        throw new RuntimeError($"expected list, map or range, found {collection.Kind.Name()}");
+      }
+
+      switch (collection.Kind)
+      {
+        case ValueKind.List:
+        {
+          var index = indexer.AsInt;
+          var list = collection.AsList;
+          if (index < 0 || index >= list.Length)
+          {
+            return fallback;
+          }
+
+          return list[index];
+        }
+        case ValueKind.Range:
+        {
+          var index = indexer.AsInt;
+          var range = collection.AsRange;
+          var rangeLength = Math.Max(0, checked(range.End - range.Start));
+          if (index < 0 || index >= rangeLength)
+          {
+            return fallback;
+          }
+
+          return Value.Int(checked(range.Start + index));
+        }
+        case ValueKind.Map:
+        {
+          if (!MapKeyComparer.CanBeKey(indexer))
+          {
+            return fallback;
+          }
+
+          var map = collection.AsMap;
+          return map.GetValueOrDefault(indexer, fallback);
+        }
+        default:
+          throw new UnreachableException($"expected list, map or range, found {collection.Kind.Name()}");
+      }
+    }),
+
+    new("has", 2, (_, arguments) =>
+    {
+      var collection = arguments[0];
+      var item = arguments[1];
+
+      switch (collection.Kind)
+      {
+        case ValueKind.Map:
+        {
+          if (!MapKeyComparer.CanBeKey(item))
+          {
+            return Value.Bool(false);
+          }
+
+          return Value.Bool(collection.AsMap.ContainsKey(item));
+        }
+        case ValueKind.List:
+        {
+          var list = collection.AsList;
+          return Value.Bool(list.Contains(item));
+        }
+        case ValueKind.Range:
+        {
+          var range = collection.AsRange;
+          if (!item.IsInt)
+          {
+            return Value.Bool(false);
+          }
+
+          var index = item.AsInt;
+          return Value.Bool(range.Start <= index && index < range.End);
+        }
+        default:
+          throw new RuntimeError($"expected list, map or range, found {collection.Kind.Name()}");
+      }
+    }),
+
+    new("set", 3, (_, arguments) =>
+    {
+      var collection = arguments[0];
+      var indexer = arguments[1];
+      var value = arguments[2];
+
+      if (collection.IsMap)
+      {
+        MapKeyComparer.EnsureKey(indexer);
+        return Value.Map(collection.AsMap.SetItem(indexer, value));
+      }
+
+      if (collection.Kind is not ValueKind.List)
+      {
+        throw new RuntimeError($"expected list or map, found {collection.Kind.Name()}");
+      }
+
+      var list = collection.AsList;
+      var index = indexer.AsInt;
+      if (index < 0 || index >= list.Length)
+      {
+        var itemsStr = list.Length == 1 ? "item" : "items";
+        throw new RuntimeError($"index {index} is out of range for a list of {list.Length} {itemsStr}");
+      }
+
+      var newList = new Value[list.Length];
+      list.CopyTo(newList);
+      newList[index] = value;
+      return Value.List(newList);
+    }),
+
+    new("push", 2, (_, arguments) =>
+    {
+      var list = arguments[0].AsList;
+      var value = arguments[1];
+      return Value.List([.. list, value]);
+    }),
+    
+    new("remove", 2, (_, arguments) =>
+    {
+      var map = arguments[0].AsMap;
+      var key = arguments[1];
+      if (!MapKeyComparer.CanBeKey(key))
+      {
+        return arguments[0];
+      }
+
+      return Value.Map(map.Remove(key));
+    }),
+  ];
+}

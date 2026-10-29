@@ -268,7 +268,7 @@ public sealed class ReadFileTests : IDisposable
   {
     var path = WriteFile("input.txt", "via a variable");
 
-    Assert.Equal("<native fn read_file>\n", Run("read_file >> print"));
+    Assert.Equal("<native fn std.io.read_file>\n", Run("read_file >> print"));
     Assert.Equal("via a variable", Run($"read_file -> load\n\"{path}\" >> load >> write"));
   }
 }

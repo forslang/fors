@@ -211,7 +211,7 @@ internal readonly struct Value : IEquatable<Value>
         ? "[:]"
         : $"[{string.Join(", ", AsMap.Select(entry => $"{QuotedIfString(entry.Key)}: {QuotedIfString(entry.Value)}"))}]",
       ValueKind.Function => $"<fn {AsFunction.Name}>",
-      ValueKind.NativeFunction => $"<native fn {AsNativeFunction.Name}>",
+      ValueKind.NativeFunction => $"<native fn {AsNativeFunction.FullPath}>",
       ValueKind.None => "none",
       _ => throw new UnreachableException($"unhandled value kind: '{_kind.Name()}'")
     };

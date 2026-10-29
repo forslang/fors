@@ -24,7 +24,7 @@ internal static class ChunkWriter
     writer.Write(Builtins.Functions.Count);
     foreach (var func in Builtins.Functions)
     {
-      writer.Write(func.Name);
+      writer.Write(func.FullPath);
     }
 
     writer.Write(sourceName);

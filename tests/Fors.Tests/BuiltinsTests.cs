@@ -35,6 +35,65 @@ public class BuiltinsTests
     Assert.Equal(names.Count, names.Distinct().Count());
   }
 
+  [Fact]
+  public void Builtins_HaveDistinctFullPaths()
+  {
+    var paths = Builtins.Functions.Select(f => f.FullPath).ToList();
+
+    Assert.Equal(paths.Count, paths.Distinct().Count());
+  }
+
+  // The prelude holds the basic operations on collections plus print,
+  // write, int and string; everything else lives in a module under std.
+  [Theory]
+  [InlineData("print", null)]
+  [InlineData("write", null)]
+  [InlineData("length", null)]
+  [InlineData("string", null)]
+  [InlineData("int", null)]
+  [InlineData("get", null)]
+  [InlineData("get_or", null)]
+  [InlineData("has", null)]
+  [InlineData("set", null)]
+  [InlineData("push", null)]
+  [InlineData("remove", null)]
+  [InlineData("chars", "std.strings")]
+  [InlineData("lines", "std.strings")]
+  [InlineData("words", "std.strings")]
+  [InlineData("split", "std.strings")]
+  [InlineData("trim", "std.strings")]
+  [InlineData("keys", "std.maps")]
+  [InlineData("values", "std.maps")]
+  [InlineData("entries", "std.maps")]
+  [InlineData("read_file", "std.io")]
+  public void Builtin_IsInItsModule(string name, string? module)
+  {
+    var native = Assert.Single(Builtins.Functions, f => f.Name == name);
+
+    Assert.Equal(module, native.Module);
+    Assert.Equal(module is null ? name : $"{module}.{name}", native.FullPath);
+  }
+
+  [Fact]
+  public void EveryModule_IsUnderStd()
+  {
+    Assert.All(
+      Builtins.Functions.Where(f => f.Module is not null),
+      f => Assert.StartsWith("std.", f.Module));
+  }
+
+  // Bytecode files record each built-in by its full path, so a function
+  // moving between modules also refuses files built before.
+  [Fact]
+  public void BuiltFile_RecordsTheFullPaths()
+  {
+    var bytes = Pipeline.Build("1 >> print", "test.fors").Bytes;
+    var text = System.Text.Encoding.UTF8.GetString(bytes);
+
+    Assert.Contains("std.strings.lines", text);
+    Assert.Contains("std.io.read_file", text);
+  }
+
   [Theory]
   [InlineData("print")]
   [InlineData("length")]
@@ -646,7 +705,7 @@ public class BuiltinsTests
   public void GetOfAString_SuggestsChars()
   {
     Assert.Equal(
-      "expected list, map or range, found string (use 'chars' first)",
+      "expected list, map or range, found string (use 'std.strings.chars' first)",
       RunError("\"abc\" >> get(0)").Message);
   }
 

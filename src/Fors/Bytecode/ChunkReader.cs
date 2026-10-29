@@ -67,7 +67,7 @@ internal static class ChunkReader
     for (var i = 0; i < builtinCount; i++)
     {
       var name = reader.ReadString();
-      var builtinName = Builtins.Functions[i].Name;
+      var builtinName = Builtins.Functions[i].FullPath;
       if (name != builtinName)
       {
         throw new BadFileException("built with different built-ins, build it again");

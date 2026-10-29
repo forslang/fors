@@ -189,7 +189,7 @@ public class MapBuiltinsTests
   // Only "not there" falls back; the wrong kind of collection or index is
   // still a mistake in the program.
   [Theory]
-  [InlineData("\"abc\" >> get_or(0, \"\")", "expected list, map or range, found string (use 'chars' first)")]
+  [InlineData("\"abc\" >> get_or(0, \"\")", "expected list, map or range, found string (use 'std.strings.chars' first)")]
   [InlineData("5 >> get_or(0, 0)", "expected list, map or range, found int")]
   [InlineData("none >> get_or(0, 0)", "expected list, map or range, found none")]
   [InlineData("[1, 2] >> get_or(\"a\", 0)", "expected int, found string")]
@@ -550,15 +550,15 @@ public class MapBuiltinsTests
   }
 
   [Theory]
-  [InlineData("get_or")]
-  [InlineData("has")]
-  [InlineData("set")]
-  [InlineData("remove")]
-  [InlineData("keys")]
-  [InlineData("values")]
-  [InlineData("entries")]
-  public void EachBuiltin_IsAValue(string name)
+  [InlineData("get_or", "get_or")]
+  [InlineData("has", "has")]
+  [InlineData("set", "set")]
+  [InlineData("remove", "remove")]
+  [InlineData("keys", "std.maps.keys")]
+  [InlineData("values", "std.maps.values")]
+  [InlineData("entries", "std.maps.entries")]
+  public void EachBuiltin_IsAValue(string name, string fullPath)
   {
-    Assert.Equal($"<native fn {name}>\n", Run($"{name} >> print"));
+    Assert.Equal($"<native fn {fullPath}>\n", Run($"{name} >> print"));
   }
 }

@@ -113,7 +113,7 @@ public class StringBuiltinsTests
 
     var error = RunError(source);
 
-    Assert.Equal("the separator can't be empty (use 'chars' to split into characters)", error.Message);
+    Assert.Equal("the separator can't be empty (use 'std.strings.chars' to split into characters)", error.Message);
     Assert.Equal(source, source[error.Span.Start.Index..error.Span.End.Index]);
   }
 
@@ -225,7 +225,7 @@ public class StringBuiltinsTests
   [InlineData("words")]
   public void EachBuiltin_IsAValue(string name)
   {
-    Assert.Equal($"<native fn {name}>\n", Run($"{name} >> print"));
+    Assert.Equal($"<native fn std.strings.{name}>\n", Run($"{name} >> print"));
   }
 
   // The empty separator check doesn't depend on the text.
