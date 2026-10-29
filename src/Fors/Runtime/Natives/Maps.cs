@@ -1,6 +1,6 @@
 namespace Fors.Runtime.Natives;
 
-internal class Maps
+internal static class Maps
 {
   private const string Module = Modules.Maps;
 
