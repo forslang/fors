@@ -9,10 +9,11 @@
     { "include": "#keywords" },
     { "include": "#constants" },
     { "include": "#numbers" },
-    { "include": "#calls" },
-    { "include": "#operators" },
     { "include": "#types" },
-    { "include": "#builtins" }
+    { "include": "#builtins" },
+    { "include": "#modules" },
+    { "include": "#calls" },
+    { "include": "#operators" }
   ],
   "repository": {
     "comments": {
@@ -50,6 +51,10 @@
         {
           "name": "storage.modifier.fors",
           "match": "\\bmut\\b"
+        },
+        {
+          "name": "keyword.control.import.fors",
+          "match": "\\buse\\b"
         }
       ]
     },
@@ -108,6 +113,14 @@
         }
       ]
     },
+    "modules": {
+      "patterns": [
+        {
+          "name": "entity.name.namespace.fors",
+          "match": "\\b(strings|maps|io|lists|math)\\b"
+        }
+      ]
+    },
     "calls": {
       "patterns": [
         {
@@ -122,6 +135,7 @@
               "patterns": [
                 { "include": "#types" },
                 { "include": "#builtins" },
+                { "include": "#modules" },
                 { "match": ".+", "name": "entity.name.function.call.fors" }
               ]
             }
