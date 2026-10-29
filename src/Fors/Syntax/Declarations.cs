@@ -9,4 +9,17 @@ public sealed record FunctionDeclaration(
   BlockExpression Body,
   Span Span);
 
-public sealed record ProgramNode(IReadOnlyList<FunctionDeclaration> Functions, IReadOnlyList<Statement> Statements);
+public sealed record UseName(string Text, Span Span);
+
+public sealed record UseItem(UseName Name, UseName? Alias, Span Span);
+
+public sealed record UseDeclaration(
+  IReadOnlyList<UseName> Path,
+  UseName? Alias,
+  IReadOnlyList<UseItem>? Items,
+  Span Span);
+
+public sealed record ProgramNode(
+  IReadOnlyList<UseDeclaration> Uses,
+  IReadOnlyList<FunctionDeclaration> Functions,
+  IReadOnlyList<Statement> Statements);

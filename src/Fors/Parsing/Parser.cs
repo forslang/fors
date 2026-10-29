@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Text;
 using Fors.Lexing;
 using Fors.Syntax;
 
@@ -16,11 +17,14 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
 
   private int _current = 0;
 
+  private readonly List<FunctionDeclaration> _functions = [];
+
+  private readonly List<UseDeclaration> _uses = [];
+
   public ProgramNode Parse()
   {
-    var functions = new List<FunctionDeclaration>();
-    var statements = ParseStatements(TokenKind.EOF, functions);
-    return new ProgramNode([.. functions], statements);
+    var statements = ParseStatements(TokenKind.EOF, topLevel: true);
+    return new ProgramNode([.. _uses], [.. _functions], statements);
   }
 
   private Expression ParsePrimary()
@@ -528,14 +532,13 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
     return ParseExpression();
   }
 
-  private IReadOnlyList<Statement> ParseStatements(TokenKind stop, List<FunctionDeclaration>? functions = null)
+  private IReadOnlyList<Statement> ParseStatements(TokenKind stop, bool topLevel = false)
   {
     var statements = new List<Statement>();
     while (true)
     {
       while (Match(TokenKind.Terminator))
       {
-        continue;
       }
 
       if (Check(stop) || IsAtEnd())
@@ -550,14 +553,26 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
 
       if (Check(TokenKind.Fn) && Peek(1).Kind == TokenKind.Identifier)
       {
-        if (functions != null)
+        if (topLevel)
         {
-          functions.Add(ParseFunction());
+          _functions.Add(ParseFunction());
         }
         else
         {
           ReportError("functions can only be declared at the top level", Peek().Span);
           _ = ParseFunction();
+        }
+      }
+      else if (Check(TokenKind.Use))
+      {
+        if (topLevel)
+        {
+          _uses.Add(ParseUse());
+        }
+        else
+        {
+          ReportError("'use' can only be declared at the top level", Peek().Span);
+          _ = ParseUse();
         }
       }
       else
@@ -581,6 +596,55 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
     }
 
     return [.. statements];
+  }
+
+  private UseDeclaration ParseUse()
+  {
+    var useToken = Expect(TokenKind.Use, "expected 'use'");
+    var name = Expect(TokenKind.Identifier, "expected an identifier after 'use'");
+    var path = new List<UseName>([new UseName(name.Text, name.Span)]);
+    while (Check(TokenKind.Dot))
+    {
+      _ = Advance();
+      if (Check(TokenKind.LeftBrace))
+      {
+        break;
+      }
+
+      var n = Expect(TokenKind.Identifier, "expected an identifier after '.'");
+      path.Add(new UseName(n.Text, n.Span));
+    }
+
+    if (Check(TokenKind.LeftBrace) && Previous().Kind == TokenKind.Dot)
+    {
+      _ = Advance();
+      var items = ParseCommaList(TokenKind.RightBrace, ParseUseItem);
+      _ = Match(TokenKind.Terminator);
+      var close = Expect(TokenKind.RightBrace, "expected '}'");
+      return new UseDeclaration(path, null, items, Span.Join(useToken.Span, close.Span));
+    }
+
+    UseName? alias = null;
+    if (Match(TokenKind.Arrow))
+    {
+      var aliasToken = Expect(TokenKind.Identifier, "expected an identifier after '->'");
+      alias = new UseName(aliasToken.Text, aliasToken.Span);
+    }
+
+    return new UseDeclaration(path, alias, null, Span.Join(useToken.Span, Previous().Span));
+  }
+
+  private UseItem ParseUseItem()
+  {
+    var name = Expect(TokenKind.Identifier, "expected a name in 'use'");
+    UseName? alias = null;
+    if (Match(TokenKind.Arrow))
+    {
+      var aliasToken = Expect(TokenKind.Identifier, "expected an identifier after '->'");
+      alias = new UseName(aliasToken.Text, aliasToken.Span);
+    }
+
+    return new UseItem(new UseName(name.Text, name.Span), alias, Span.Join(name.Span, Previous().Span));
   }
 
   private IReadOnlyList<T> ParseCommaList<T>(TokenKind stop, Func<T> parseItem)

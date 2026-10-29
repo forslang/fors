@@ -94,11 +94,44 @@ public static class Printer
     );
   }
 
+  public static string Print(UseDeclaration use)
+  {
+    var path = string.Join('.', use.Path.Select(Print));
+    if (use.Alias is not null)
+    {
+      return Node("use", path, "->", Print(use.Alias));
+    }
+
+    if (use.Items is not null)
+    {
+      var items = use.Items.Select(Print);
+      return Node("use", path, $"({string.Join(' ', items)})");
+    }
+
+    return Node("use", path);
+  }
+
+  public static string Print(UseName useName)
+  {
+    return NameOrMissing(useName.Text);
+  }
+
+  public static string Print(UseItem useItem)
+  {
+    if (useItem.Alias is not null)
+    {
+      return Node(Print(useItem.Name), "->", Print(useItem.Alias));
+    }
+
+    return Print(useItem.Name);
+  }
+
   public static string Print(ProgramNode programNode)
   {
+    var uses = programNode.Uses.Select(Print);
     var functions = programNode.Functions.Select(Print);
     var statements = programNode.Statements.Select(Print);
-    return string.Join("\n", [.. functions, .. statements]);
+    return string.Join("\n", [.. uses, .. functions, .. statements]);
   }
 
   private static string Node(string head, params IEnumerable<string> children)

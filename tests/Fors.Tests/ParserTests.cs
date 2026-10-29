@@ -984,6 +984,96 @@ public class ParserTests
     Assert.Equal(expected, tree);
   }
 
+  // use is a top-level declaration: a dotted path, then -> and an alias or,
+  // right after a dot, a {…} list of names, each with an optional alias.
+  // Which part of the path is the module is left to the compiler.
+  [Theory]
+  [InlineData("use strings", "(use strings)")]
+  [InlineData("use strings.split", "(use strings.split)")]
+  [InlineData("use parsing.lexer.tokenize", "(use parsing.lexer.tokenize)")]
+  [InlineData("use strings.split -> cut", "(use strings.split -> cut)")]
+  [InlineData("use lexer -> lex", "(use lexer -> lex)")]
+  [InlineData("use strings.{trim}", "(use strings (trim))")]
+  [InlineData("use strings.{trim, split}", "(use strings (trim split))")]
+  [InlineData("use strings.{trim, split -> s}", "(use strings (trim (split -> s)))")]
+  [InlineData("use strings.{trim -> t, split -> s,}", "(use strings ((trim -> t) (split -> s)))")]
+  [InlineData("use strings.{}", "(use strings ())")]
+  [InlineData("use std.strings.{trim}", "(use std.strings (trim))")]
+  public void Use_ParsesPathAliasAndItems(string source, string expected)
+  {
+    Assert.Equal(expected, Parse(source));
+  }
+
+  // Inside { newlines count, but only a name can end a line there, so the
+  // one Terminator possible is before the } when the last item has no
+  // trailing comma.
+  [Theory]
+  [InlineData("use strings.{\n  trim,\n  split\n}\nx", "(use strings (trim split))\nx")]
+  [InlineData("use strings.{\n  trim,\n  split,\n}\nx", "(use strings (trim split))\nx")]
+  [InlineData("use strings.{trim,\n  split -> s}\nx", "(use strings (trim (split -> s)))\nx")]
+  [InlineData("use strings.\n  split", "(use strings.split)")]
+  public void MultiLineUse_Parses(string source, string expected)
+  {
+    Assert.Equal(expected, Parse(source));
+  }
+
+  // Uses print first, then functions, then statements, wherever they stand.
+  [Fact]
+  public void Uses_MayStandAnywhereAtTheTopLevel()
+  {
+    Assert.Equal(
+      "(use a.b)\n(use c.d)\n(fn f () none (block))\nx\ny",
+      Parse("use a.b\nx\nfn f() {}\nuse c.d\ny"));
+  }
+
+  [Theory]
+  [InlineData("use", "(use <missing>)", "expected an identifier after 'use'", 1, 4)]
+  [InlineData("use 5", "(use <missing>)", "expected an identifier after 'use'", 1, 5)]
+  [InlineData("use strings.", "(use strings.<missing>)", "expected an identifier after '.'", 1, 13)]
+  [InlineData("use strings.split ->", "(use strings.split -> <missing>)", "expected an identifier after '->'", 1, 21)]
+  [InlineData("use strings.{trim", "(use strings (trim))", "expected '}'", 1, 18)]
+  [InlineData("use strings.{, x}", "(use strings (<missing> x))", "expected a name in 'use'", 1, 14)]
+  [InlineData("use strings.{trim ->}", "(use strings ((trim -> <missing>)))", "expected an identifier after '->'", 1, 21)]
+  [InlineData("use strings.{trim\n  split}", "(use strings (trim))", "expected '}'", 2, 3)]
+  [InlineData("use strings.{trim} -> x", "(use strings (trim))", "expected end of line", 1, 20)]
+  [InlineData("use strings {trim}", "(use strings)", "expected end of line", 1, 13)]
+  public void BrokenUse_IsReportedOnceAndStillBuildsTheDeclaration(
+    string source, string expected, string message, int line, int column)
+  {
+    var (tree, diagnostics) = ParseWithDiagnostics(source);
+
+    var error = Assert.Single(diagnostics);
+    Assert.Equal(message, error.Message);
+    Assert.Equal((line, column), (error.Span.Start.Line, error.Span.Start.Column));
+    Assert.Equal(expected, tree);
+  }
+
+  [Fact]
+  public void BrokenUse_DoesNotSwallowTheNextLine()
+  {
+    var (tree, diagnostics) = ParseWithDiagnostics("use strings.{trim} -> x\nuse maps.keys\ny");
+
+    Assert.Single(diagnostics);
+    Assert.Equal("(use strings (trim))\n(use maps.keys)\ny", tree);
+  }
+
+  // Like fn, use is only allowed at the top level: one inside a block is
+  // reported once, parsed anyway so its mistakes stay silent, and dropped.
+  [Theory]
+  [InlineData("{\n  use strings.split\n  y\n}", "(block y)")]
+  [InlineData("{\n  use strings.{trim, split -> s}\n  y\n}", "(block y)")]
+  [InlineData("fn f() {\n  use strings.{trim, }\n  y\n}", "(fn f () none (block y))")]
+  [InlineData("if a {\n  use strings.\n  y\n}", "(if a (block))")]
+  public void UseInsideABlock_IsReportedOnceAndDropped(string source, string expected)
+  {
+    var (tree, diagnostics) = ParseWithDiagnostics(source);
+
+    var error = Assert.Single(diagnostics);
+    Assert.Equal("'use' can only be declared at the top level", error.Message);
+    Assert.Equal((2, 3), (error.Span.Start.Line, error.Span.Start.Column));
+    Assert.Equal(expected, tree);
+  }
+
   // Skipping a broken line steps over a nested block as a whole, so its
   // newlines and its } don't end the outer statement or the outer block.
   [Fact]

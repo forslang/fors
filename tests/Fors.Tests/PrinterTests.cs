@@ -257,17 +257,55 @@ public class PrinterTests
       Type("int"),
       Block(Binary(BinaryOperator.Multiply, Name("n"), Int(2))),
       P);
-    var program = new ProgramNode([doubleFn], [Stmt(Call("print", Call("double", Int(5))))]);
+    var program = new ProgramNode([], [doubleFn], [Stmt(Call("print", Call("double", Int(5))))]);
 
     Assert.Equal(
       "(fn double ((n int)) int (block (* n 2)))\n(call print (call double 5))",
       Printer.Print(program));
   }
 
+  private static UseName UseName(string text) => new(text, P);
+
+  [Fact]
+  public void Use_PrintsItsPathAliasAndItems()
+  {
+    Assert.Equal("(use strings.split)",
+      Printer.Print(new UseDeclaration([UseName("strings"), UseName("split")], null, null, P)));
+    Assert.Equal("(use strings.split -> cut)",
+      Printer.Print(new UseDeclaration([UseName("strings"), UseName("split")], UseName("cut"), null, P)));
+    Assert.Equal("(use strings (trim (split -> s)))",
+      Printer.Print(new UseDeclaration(
+        [UseName("strings")],
+        null,
+        [new UseItem(UseName("trim"), null, P), new UseItem(UseName("split"), UseName("s"), P)],
+        P)));
+  }
+
+  // A name the parser made up has empty text and prints as <missing>.
+  [Fact]
+  public void UseWithMissingNames_PrintsMissing()
+  {
+    Assert.Equal("(use strings.<missing>)",
+      Printer.Print(new UseDeclaration([UseName("strings"), UseName("")], null, null, P)));
+    Assert.Equal("(use strings ((<missing> -> <missing>)))",
+      Printer.Print(new UseDeclaration([UseName("strings")], null, [new UseItem(UseName(""), UseName(""), P)], P)));
+  }
+
+  [Fact]
+  public void Program_PrintsUsesFirst()
+  {
+    var program = new ProgramNode(
+      [new UseDeclaration([UseName("strings"), UseName("lines")], null, null, P)],
+      [new FunctionDeclaration("f", [], null, Block(), P)],
+      [Stmt(Name("x"))]);
+
+    Assert.Equal("(use strings.lines)\n(fn f () none (block))\nx", Printer.Print(program));
+  }
+
   [Fact]
   public void EmptyProgram_PrintsNothing()
   {
-    Assert.Equal("", Printer.Print(new ProgramNode([], [])));
+    Assert.Equal("", Printer.Print(new ProgramNode([], [], [])));
   }
 
   [Fact]

@@ -166,6 +166,47 @@ public class ParserSpanTests
     Assert.Equal("strings.", Covered(source, statement.Expression.Span));
   }
 
+  private static UseDeclaration ParseUse(string source)
+  {
+    var result = Pipeline.Parse(source);
+    Assert.Empty(result.Diagnostics);
+    return Assert.Single(result.Program.Uses);
+  }
+
+  [Theory]
+  [InlineData("use strings")]
+  [InlineData("use strings.split")]
+  [InlineData("use strings.split -> cut")]
+  [InlineData("use strings.{trim, split -> s}")]
+  [InlineData("use strings.{\n  trim,\n  split\n}")]
+  public void Use_CoversFromUseToItsEnd(string source)
+  {
+    Assert.Equal(source, Covered(source, ParseUse(source).Span));
+  }
+
+  // Every name keeps its own span, so an error about one of them can
+  // underline just that name.
+  [Fact]
+  public void UseNames_KeepTheirOwnSpans()
+  {
+    const string source = "use std.strings.split -> cut";
+    var use = ParseUse(source);
+
+    Assert.Equal(["std", "strings", "split"], use.Path.Select(name => Covered(source, name.Span)));
+    Assert.Equal("cut", Covered(source, use.Alias!.Span));
+  }
+
+  [Fact]
+  public void UseItems_CoverTheirNameAndAlias()
+  {
+    const string source = "use strings.{trim, split -> s}";
+    var items = ParseUse(source).Items!;
+
+    Assert.Equal(["trim", "split -> s"], items.Select(item => Covered(source, item.Span)));
+    Assert.Equal("split", Covered(source, items[1].Name.Span));
+    Assert.Equal("s", Covered(source, items[1].Alias!.Span));
+  }
+
   [Fact]
   public void CallArguments_CoverTheirOwnExpressions()
   {
