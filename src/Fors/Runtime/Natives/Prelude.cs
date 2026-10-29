@@ -7,16 +7,16 @@ internal static class Prelude
 {
   public static readonly IReadOnlyList<NativeFunctionObject> Functions =
   [
-    new("print", 1, (output, arguments) =>
+    new("print", 1, (context, arguments) =>
     {
-      output.Write(arguments[0].ToString());
-      output.Write('\n');
+      context.Output.Write(arguments[0].ToString());
+      context.Output.Write('\n');
       return Value.None;
     }),
 
-    new("write", 1, (output, arguments) =>
+    new("write", 1, (context, arguments) =>
     {
-      output.Write(arguments[0].ToString());
+      context.Output.Write(arguments[0].ToString());
       return Value.None;
     }),
 
@@ -58,7 +58,8 @@ internal static class Prelude
       var value = arguments[0];
       if (value.Kind is ValueKind.String)
       {
-        throw new RuntimeError($"expected list, map or range, found {value.Kind.Name()} (use '{Modules.Strings}.chars' first)");
+        throw new RuntimeError(
+          $"expected list, map or range, found {value.Kind.Name()} (use '{Modules.Strings}.chars' first)");
       }
 
       if (value.Kind is not ValueKind.List and not ValueKind.Range and not ValueKind.Map)
@@ -119,7 +120,8 @@ internal static class Prelude
 
       if (collection.Kind is ValueKind.String)
       {
-        throw new RuntimeError($"expected list, map or range, found {collection.Kind.Name()} (use '{Modules.Strings}.chars' first)");
+        throw new RuntimeError(
+          $"expected list, map or range, found {collection.Kind.Name()} (use '{Modules.Strings}.chars' first)");
       }
 
       if (collection.Kind is not ValueKind.List and not ValueKind.Range and not ValueKind.Map)
@@ -241,7 +243,7 @@ internal static class Prelude
       var value = arguments[1];
       return Value.List([.. list, value]);
     }),
-    
+
     new("remove", 2, (_, arguments) =>
     {
       var map = arguments[0].AsMap;

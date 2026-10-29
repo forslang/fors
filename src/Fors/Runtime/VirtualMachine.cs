@@ -15,6 +15,8 @@ internal class VirtualMachine
 
   private readonly TextWriter _writer;
 
+  private readonly TextWriter _debug;
+
   private readonly Value[] _stack = new Value[StackSize];
 
   private readonly Value[] _globals;
@@ -25,10 +27,11 @@ internal class VirtualMachine
 
   private int _ip;
 
-  public VirtualMachine(Chunk chunk, TextWriter writer)
+  public VirtualMachine(Chunk chunk, TextWriter writer, TextWriter? debug = null)
   {
     _chunk = chunk;
     _writer = writer;
+    _debug = debug ?? writer;
     _globals = new Value[chunk.GlobalCount];
 
     for (var i = 0; i < Builtins.Functions.Count; i++)
@@ -203,7 +206,7 @@ internal class VirtualMachine
               var value = Pop();
               var key = Pop();
               MapKeyComparer.EnsureKey(key);
-                
+
               if (!builder.TryAdd(key, value))
               {
                 throw new RuntimeError($"duplicate key {Value.QuotedIfString(key)} in map literal");
@@ -288,7 +291,7 @@ internal class VirtualMachine
               AssertArity(nativeFn.FullPath, nativeFn.Arity, argCount);
 
               var args = _stack[(calleeSlot + 1).._top];
-              var result = nativeFn.Implementation(_writer, args);
+              var result = nativeFn.Implementation(new NativeContext(_writer, _debug, _chunk.Spans[_ip]), args);
               _top = calleeSlot;
               Push(result);
               break;

@@ -8,9 +8,13 @@ namespace Fors.Tests;
 // string; everything a Fors string can express also runs as a program.
 public class StringBuiltinsTests
 {
+  // These natives never use their context, so it only has to be valid.
+  private static readonly NativeContext NoContext =
+    new(TextWriter.Null, TextWriter.Null, Span.Empty(new Position(0, 1, 1)));
+
   private static Value Call(string name, params string[] arguments) =>
     Builtins.Functions.Single(f => f.Name == name)
-      .Implementation(TextWriter.Null, [.. arguments.Select(Value.String)]);
+      .Implementation(NoContext, [.. arguments.Select(Value.String)]);
 
   private static string[] Strings(Value list) => [.. list.AsList.Select(v => v.AsString)];
 

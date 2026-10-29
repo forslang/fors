@@ -24,21 +24,21 @@ public static class Pipeline
       ]);
   }
 
-  public static IReadOnlyList<Diagnostic> Run(string source, TextWriter output)
+  public static IReadOnlyList<Diagnostic> Run(string source, TextWriter output, TextWriter? debug = null)
   {
     return TryCompile(source, out var chunk, out var diagnostics)
-      ? RunChunk(chunk, output)
+      ? RunChunk(chunk, output, debug)
       : diagnostics;
   }
 
-  public static BytecodeRunResult RunBytecode(byte[] bytecode, TextWriter output)
+  public static BytecodeRunResult RunBytecode(byte[] bytecode, TextWriter output, TextWriter? debug = null)
   {
     if (!ChunkReader.TryRead(bytecode, out var chunk, out var sourceName, out var error))
     {
       return new BytecodeRunResult(error, sourceName, []);
     }
 
-    var diagnostics = RunChunk(chunk, output);
+    var diagnostics = RunChunk(chunk, output, debug);
     return new BytecodeRunResult(null, sourceName, diagnostics);
   }
 
@@ -86,9 +86,9 @@ public static class Pipeline
     return true;
   }
 
-  private static IReadOnlyList<Diagnostic> RunChunk(Chunk chunk, TextWriter output)
+  private static IReadOnlyList<Diagnostic> RunChunk(Chunk chunk, TextWriter output, TextWriter? debug)
   {
-    var vm = new VirtualMachine(chunk, output);
+    var vm = new VirtualMachine(chunk, output, debug);
     var diagnostic = vm.Run();
     return diagnostic is not null ? [diagnostic] : [];
   }

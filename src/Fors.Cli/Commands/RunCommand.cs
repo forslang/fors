@@ -72,7 +72,7 @@ public class RunCommand : Command
       return ConsoleWriter.Fail(error);
     }
 
-    var result = Pipeline.RunBytecode(bytes, Console.Out);
+    var result = Pipeline.RunBytecode(bytes, Console.Out, Console.Error);
     return result is { FileError: null, SourceName: { } sourceName }
       ? Finish(result.Diagnostics, sourceName)
       : ConsoleWriter.Fail($"{path}: {result.FileError}");
@@ -80,7 +80,7 @@ public class RunCommand : Command
 
   private static int RunSource(string source, string path)
   {
-    var diagnostics = Pipeline.Run(source, Console.Out);
+    var diagnostics = Pipeline.Run(source, Console.Out, Console.Error);
     return Finish(diagnostics, path);
   }
 
