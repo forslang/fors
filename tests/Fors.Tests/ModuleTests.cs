@@ -71,9 +71,9 @@ public class ModuleTests
 
   // A module native has no bare name unless a use gives it one.
   [Theory]
-  [InlineData("\"a\" >> lines", "'lines' is not defined", "lines")]
-  [InlineData("[\"a\": 1] >> keys", "'keys' is not defined", "keys")]
-  [InlineData("\"x\" >> read_file", "'read_file' is not defined", "read_file")]
+  [InlineData("\"a\" >> lines", "'lines' is not defined (did you mean 'std.strings.lines'?)", "lines")]
+  [InlineData("[\"a\": 1] >> keys", "'keys' is not defined (did you mean 'std.maps.keys'?)", "keys")]
+  [InlineData("\"x\" >> read_file", "'read_file' is not defined (did you mean 'std.io.read_file'?)", "read_file")]
   public void ModuleNative_HasNoBareName(string source, string message, string covered)
   {
     AssertError(source, message, covered);
@@ -90,6 +90,44 @@ public class ModuleTests
   public void BadPath_IsAnError(string source, string message, string covered)
   {
     AssertError(source, message, covered);
+  }
+
+  // A field on a name that isn't defined at all is reported at that name,
+  // however long the chain.
+  [Theory]
+  [InlineData("\"a\" >> strngs.trim", "'strngs' is not defined", "strngs")]
+  [InlineData("a.b.c", "'a' is not defined", "a")]
+  [InlineData("\"a\" >> lines.x", "'lines' is not defined (did you mean 'std.strings.lines'?)", "lines")]
+  public void FieldOnAnUndefinedName_IsReportedAtTheName(string source, string message, string covered)
+  {
+    AssertError(source, message, covered);
+  }
+
+  // A field on something that does exist waits for structs.
+  [Theory]
+  [InlineData("1 -> x\nx.y")]
+  [InlineData("{ 1 -> x\nx.y }")]
+  [InlineData("fn f(p: int): int { p.y }")]
+  [InlineData("[1] >> for x { x.y }")]
+  [InlineData("fn f(): int { 1 }\nf.y")]
+  [InlineData("print.y")]
+  public void FieldOnADefinedName_IsNotSupportedYet(string source)
+  {
+    AssertErrorMessage(source, "'Field' isn't supported yet");
+  }
+
+  // The hint only names a module that really has the member, and always
+  // its full std path, never a use alias.
+  [Theory]
+  [InlineData("\"a\" >> nothing", "'nothing' is not defined")]
+  [InlineData("1 >> g", "'g' is not defined")]
+  [InlineData("use std.maps -> m\n[\"a\": 1] >> keys", "'keys' is not defined (did you mean 'std.maps.keys'?)")]
+  [InlineData("use std.strings\n\"a\" >> words", "'words' is not defined (did you mean 'std.strings.words'?)")]
+  [InlineData("fn f(): int { lines }", "'lines' is not defined (did you mean 'std.strings.lines'?)")]
+  [InlineData("1 => trim", "'trim' is not defined")]
+  public void UndefinedName_HintsAtTheModuleThatHasIt(string source, string message)
+  {
+    AssertErrorMessage(source, message);
   }
 
   // A variable can't be called stdout.x just because std is a module.
@@ -156,9 +194,9 @@ public class ModuleTests
 
   // A renamed name replaces the original: only the alias exists.
   [Theory]
-  [InlineData("use std.strings.lines -> ls\n\"a\" >> lines", "'lines' is not defined")]
-  [InlineData("use std.strings.{split -> cut}\n\"a\" >> split(\",\")", "'split' is not defined")]
-  [InlineData("use std.strings -> s\n\"a\" >> strings.trim", "'Field' isn't supported yet")]
+  [InlineData("use std.strings.lines -> ls\n\"a\" >> lines", "'lines' is not defined (did you mean 'std.strings.lines'?)")]
+  [InlineData("use std.strings.{split -> cut}\n\"a\" >> split(\",\")", "'split' is not defined (did you mean 'std.strings.split'?)")]
+  [InlineData("use std.strings -> s\n\"a\" >> strings.trim", "'strings' is not defined")]
   public void RenamedName_ReplacesTheOriginal(string source, string message)
   {
     AssertErrorMessage(source, message);

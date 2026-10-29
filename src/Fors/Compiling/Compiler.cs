@@ -409,7 +409,7 @@ internal class Compiler
           }
           else
           {
-            _diagnostics.Report($"'{e.Name}' is not defined", e.Span);
+            _diagnostics.Report(NotDefined(e.Name), e.Span);
           }
 
           EmitConstant(Value.None, e.Span);
@@ -562,6 +562,16 @@ internal class Compiler
         EmitConstant(Value.None, e.Span);
         return;
       }
+    }
+
+    if (RootName(e.Target) is { } root
+        && _locals.All(x => x.Name != root.Name)
+        && !_globals.ContainsKey(root.Name)
+        && !_modules.ContainsKey(root.Name))
+    {
+      _diagnostics.Report(NotDefined(root.Name), root.Span);
+      EmitConstant(Value.None, e.Span);
+      return;
     }
 
     _diagnostics.Report($"'Field' isn't supported yet", e.Span);
@@ -752,6 +762,16 @@ internal class Compiler
     _globals[used.Text] = foundMember with { IsBuiltin = false };
   }
 
+  private static NameExpression? RootName(Expression expression)
+  {
+    return expression switch
+    {
+      NameExpression name => name,
+      FieldExpression field => RootName(field.Target),
+      _ => null
+    };
+  }
+
   private void JumpOutOf(Loop loop, List<int> jumps, Span span)
   {
     var height = _stackHeight;
@@ -807,6 +827,19 @@ internal class Compiler
         path = null;
         return false;
     }
+  }
+
+  private string NotDefined(string name)
+  {
+    foreach (var (path, values) in _modules.Where(x => x.Key.StartsWith($"{Modules.Root}.", StringComparison.Ordinal)))
+    {
+      if (values.ContainsKey(name))
+      {
+        return $"'{name}' is not defined (did you mean '{path}.{name}'?)";
+      }
+    }
+
+    return $"'{name}' is not defined";
   }
 
   private void ReportIfModule(string name, Span span)
