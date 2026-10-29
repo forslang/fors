@@ -24,6 +24,75 @@ internal static class Lists
 
       return Value.List(sorted);
     }),
+
+    Native("min", 1, (_, arguments) =>
+    {
+      var list = arguments[0].AsList;
+      if (list.Length == 0)
+      {
+        throw new RuntimeError("min of an empty list");
+      }
+
+      var best = list[0];
+      foreach (var value in list.Skip(1))
+      {
+        if (Compare(best, value) > 0)
+        {
+          best = value;
+        }
+      }
+
+      return best;
+    }),
+
+    Native("max", 1, (_, arguments) =>
+    {
+      var list = arguments[0].AsList;
+      if (list.Length == 0)
+      {
+        throw new RuntimeError("max of an empty list");
+      }
+
+      var best = list[0];
+      foreach (var value in list.Skip(1))
+      {
+        if (Compare(best, value) < 0)
+        {
+          best = value;
+        }
+      }
+
+      return best;
+    }),
+
+    Native("sum", 1, (_, arguments) =>
+    {
+      var collection = arguments[0];
+      switch (collection.Kind)
+      {
+        case ValueKind.List:
+        {
+          var list = collection.AsList;
+          return Value.Int(list.Select(x => x.AsInt).Sum());
+        }
+        case ValueKind.Range:
+        {
+          var range = collection.AsRange;
+          if (range.End <= range.Start)
+          {
+            return Value.Int(0);
+          }
+
+          var count = (long)range.End - range.Start;
+          long start = range.Start;
+          long end = range.End - 1;
+          var sum = count * (start + end) / 2;
+          return Value.Int(checked((int)sum));
+        }
+        default:
+          throw new RuntimeError($"expected list or range, found {collection.Kind.Name()}");
+      }
+    })
   ];
 
   private static NativeFunctionObject Native(string name, int arity, NativeBody implementation)

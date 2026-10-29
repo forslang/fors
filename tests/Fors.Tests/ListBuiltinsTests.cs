@@ -331,4 +331,246 @@ public class ListBuiltinsTests
     Assert.Equal("<native fn std.lists.sort>\n", Run("std.lists.sort >> print"));
     Assert.Equal("[1, 2]\n", Run("std.lists.sort -> order\n[2, 1] >> order >> print"));
   }
+
+  // min and max take a non-empty list of all ints or all strings, compared
+  // as sort compares them. Two values go through a list: [a, b] >> max.
+  [Theory]
+  [InlineData("[3, 1, 2]", "1", "3")]
+  [InlineData("[1, 2, 3]", "1", "3")]
+  [InlineData("[3, 2, 1]", "1", "3")]
+  [InlineData("[2, 2, 2]", "2", "2")]
+  [InlineData("[4, 9]", "4", "9")]
+  [InlineData("[9, 4]", "4", "9")]
+  [InlineData("[-5, -2, -9]", "-9", "-2")]
+  [InlineData("[0, -1, 1]", "-1", "1")]
+  [InlineData("[2147483647, -2147483647 - 1, 0]", "-2147483648", "2147483647")]
+  [InlineData("[\"b\", \"c\", \"a\"]", "a", "c")]
+  [InlineData("[\"b\", \"B\", \"a\", \"A\"]", "A", "b")]
+  [InlineData("[\"ab\", \"a\", \"abc\", \"\"]", "", "abc")]
+  [InlineData("[\"10\", \"9\", \"1\"]", "1", "9")]
+  [InlineData("[\"é\", \"z\", \"a\"]", "a", "é")]
+  public void MinAndMax_GiveTheSmallestAndLargestItem(string list, string min, string max)
+  {
+    Assert.Equal(min + "\n", Run($"{list} >> std.lists.min >> print"));
+    Assert.Equal(max + "\n", Run($"{list} >> std.lists.max >> print"));
+  }
+
+  // A single item is never compared, so it comes back whatever it is.
+  [Theory]
+  [InlineData("[5]", "5")]
+  [InlineData("[\"a\"]", "a")]
+  [InlineData("[true]", "true")]
+  [InlineData("[none]", "none")]
+  [InlineData("[[2, 1]]", "[2, 1]")]
+  public void MinAndMax_OfOneItem_IsThatItem(string list, string expected)
+  {
+    Assert.Equal(expected + "\n", Run($"{list} >> std.lists.min >> print"));
+    Assert.Equal(expected + "\n", Run($"{list} >> std.lists.max >> print"));
+  }
+
+  // min and max agree with the ends of the sorted list.
+  [Fact]
+  public void MinAndMax_AgreeWithSort()
+  {
+    const string source = """
+      use std.lists.{sort, min, max}
+      [42, -7, 13, 0, 99, -7, 5] -> xs
+      xs >> sort -> sorted
+      ((xs >> min) == (sorted >> get(0))) >> print
+      ((xs >> max) == (sorted >> get(6))) >> print
+      """;
+
+    Assert.Equal("true\ntrue\n", Run(source));
+  }
+
+  [Fact]
+  public void MinAndMax_LeaveTheListAlone()
+  {
+    const string source = """
+      [3, 1, 2] -> xs
+      xs >> std.lists.min >> print
+      xs >> std.lists.max >> print
+      xs >> print
+      """;
+
+    Assert.Equal("1\n3\n[3, 1, 2]\n", Run(source));
+  }
+
+  [Fact]
+  public void MinAndMax_ManyItems()
+  {
+    const string source = """
+      0..2000 >> for i { (i * 7919) % 2000 - 1000 } -> xs
+      xs >> std.lists.min >> print
+      xs >> std.lists.max >> print
+      """;
+
+    Assert.Equal("-1000\n999\n", Run(source));
+  }
+
+  // A typical puzzle step: the largest group total.
+  [Fact]
+  public void Max_OfComputedTotals()
+  {
+    const string source = """
+      use std.lists.{max, sum}
+      [[1, 2], [10], [3, 3, 3]] >> for group { group >> sum } >> max >> print
+      """;
+
+    Assert.Equal("10\n", Run(source));
+  }
+
+  // The walk compares every item with the best so far, which always has
+  // the first item's kind, so a mixed list names the first kind first, as
+  // sort does. Ranges aren't taken: their bounds are already known.
+  [Theory]
+  [InlineData("[] >> std.lists.min", "min of an empty list")]
+  [InlineData("[] >> std.lists.max", "max of an empty list")]
+  [InlineData("[1, \"a\"] >> std.lists.min", "can't compare int with string")]
+  [InlineData("[1, \"a\"] >> std.lists.max", "can't compare int with string")]
+  [InlineData("[\"a\", 1] >> std.lists.min", "can't compare string with int")]
+  [InlineData("[3, 2, 1, none] >> std.lists.min", "can't compare int with none")]
+  [InlineData("[1, 2, 3, none] >> std.lists.max", "can't compare int with none")]
+  [InlineData("[true, false] >> std.lists.min", "can't order bool values")]
+  [InlineData("[none, none] >> std.lists.max", "can't order none values")]
+  [InlineData("[[1], [2]] >> std.lists.max", "can't order list values")]
+  [InlineData("[print, write] >> std.lists.min", "can't order function values")]
+  [InlineData("(1..3) >> std.lists.min", "expected list, found range")]
+  [InlineData("(1..3) >> std.lists.max", "expected list, found range")]
+  [InlineData("\"abc\" >> std.lists.max", "expected list, found string")]
+  [InlineData("[\"a\": 1] >> std.lists.min", "expected list, found map")]
+  [InlineData("5 >> std.lists.max", "expected list, found int")]
+  [InlineData("[1, 2] >> std.lists.min(3)", "'std.lists.min' takes 1 argument, got 2")]
+  [InlineData("std.lists.max()", "'std.lists.max' takes 1 argument, got 0")]
+  public void MinAndMax_WithTheWrongArguments_AreARuntimeErrorAtTheCall(string source, string message)
+  {
+    var error = RunError(source);
+
+    Assert.Equal(message, error.Message);
+    Assert.Equal(source, source[error.Span.Start.Index..error.Span.End.Index]);
+  }
+
+  [Fact]
+  public void MinAndMax_AreValues()
+  {
+    Assert.Equal("<native fn std.lists.min>\n", Run("std.lists.min >> print"));
+    Assert.Equal("<native fn std.lists.max>\n", Run("std.lists.max >> print"));
+    Assert.Equal("1\n", Run("std.lists.min -> smallest\n[2, 1] >> smallest >> print"));
+  }
+
+  // sum adds the ints of a list, or the numbers of a range without
+  // building a list. Nothing to add gives 0.
+  [Theory]
+  [InlineData("[]", "0")]
+  [InlineData("[5]", "5")]
+  [InlineData("[1, 2, 3]", "6")]
+  [InlineData("[-1, -2, -3]", "-6")]
+  [InlineData("[10, -10]", "0")]
+  [InlineData("[2147483647]", "2147483647")]
+  [InlineData("[2147483647, -1, 1]", "2147483647")]
+  [InlineData("[-2147483647 - 1, 2147483647]", "-1")]
+  public void Sum_AddsTheItemsOfAList(string list, string expected)
+  {
+    Assert.Equal(expected + "\n", Run($"{list} >> std.lists.sum >> print"));
+  }
+
+  [Theory]
+  [InlineData("1..=3", "6")]
+  [InlineData("1..4", "6")]
+  [InlineData("1..=100", "5050")]
+  [InlineData("0..=100", "5050")]
+  [InlineData("5..6", "5")]
+  [InlineData("-3..=3", "0")]
+  [InlineData("-5..0", "-15")]
+  [InlineData("-10..-5", "-40")]
+  [InlineData("0..65536", "2147450880")]
+  [InlineData("-65535..=0", "-2147450880")]
+  [InlineData("2147483646..2147483647", "2147483646")]
+  [InlineData("-2147483647 - 1..-2147483647", "-2147483648")]
+  [InlineData("-1..2", "0")]
+  [InlineData("3..3", "0")]
+  [InlineData("5..1", "0")]
+  [InlineData("0..-2147483647 - 1", "0")]
+  [InlineData("2147483647..-2147483647 - 1", "0")]
+  public void Sum_AddsTheNumbersOfARange(string range, string expected)
+  {
+    Assert.Equal(expected + "\n", Run($"({range}) >> std.lists.sum >> print"));
+  }
+
+  // The range is summed with Gauss's formula; it must agree with adding the
+  // same numbers one by one, for every start, length and sign.
+  [Fact]
+  public void Sum_OfARange_AgreesWithSummingItsItems()
+  {
+    const string source = """
+      use std.lists.sum
+      0 -> mut checked
+      0 -> mut mismatches
+      -40..=40 >> for a {
+        0..=12 >> for n {
+          a..(a + n) -> r
+          if (r >> sum) != (r >> for i { i } >> sum) { mismatches + 1 => mismatches }
+          checked + 1 => checked
+        }
+      }
+      checked >> print
+      mismatches >> print
+      """;
+
+    Assert.Equal("1053\n0\n", Run(source));
+  }
+
+  [Fact]
+  public void Sum_WorksWithUseAndInAPipe()
+  {
+    const string source = """
+      use std.lists.sum
+      "4 8 15 16 23 42" >> std.strings.words >> for w { w >> int } >> sum >> print
+      1..=10 >> for n { n * n } >> sum >> print
+      """;
+
+    Assert.Equal("108\n385\n", Run(source));
+  }
+
+  [Fact]
+  public void Sum_LeavesTheListAlone()
+  {
+    Assert.Equal("6\n[1, 2, 3]\n", Run("[1, 2, 3] -> xs\nxs >> std.lists.sum >> print\nxs >> print"));
+  }
+
+  // Overflow is the usual runtime error, for lists and ranges alike, even
+  // where only the final sum is too big and every step of the range fits.
+  [Theory]
+  [InlineData("[2147483647, 1] >> std.lists.sum", "integer overflow")]
+  [InlineData("[-2147483647 - 1, -1] >> std.lists.sum", "integer overflow")]
+  [InlineData("[2147483647, 2147483647, -2147483647] >> std.lists.sum", "integer overflow")]
+  [InlineData("(0..100000) >> std.lists.sum", "integer overflow")]
+  [InlineData("(0..65537) >> std.lists.sum", "integer overflow")]
+  [InlineData("(-2147483647 - 1..2147483647) >> std.lists.sum", "integer overflow")]
+  [InlineData("(-65536..0) >> std.lists.sum", "integer overflow")]
+  [InlineData("(2147483645..2147483647) >> std.lists.sum", "integer overflow")]
+  [InlineData("[1, \"a\"] >> std.lists.sum", "expected int, found string")]
+  [InlineData("[1, 2, none] >> std.lists.sum", "expected int, found none")]
+  [InlineData("[[1], [2]] >> std.lists.sum", "expected int, found list")]
+  [InlineData("[\"a\", \"b\"] >> std.lists.sum", "expected int, found string")]
+  [InlineData("\"abc\" >> std.lists.sum", "expected list or range, found string")]
+  [InlineData("[\"a\": 1] >> std.lists.sum", "expected list or range, found map")]
+  [InlineData("5 >> std.lists.sum", "expected list or range, found int")]
+  [InlineData("none >> std.lists.sum", "expected list or range, found none")]
+  [InlineData("[1] >> std.lists.sum(2)", "'std.lists.sum' takes 1 argument, got 2")]
+  [InlineData("std.lists.sum()", "'std.lists.sum' takes 1 argument, got 0")]
+  public void Sum_WithTheWrongArguments_IsARuntimeErrorAtTheCall(string source, string message)
+  {
+    var error = RunError(source);
+
+    Assert.Equal(message, error.Message);
+    Assert.Equal(source, source[error.Span.Start.Index..error.Span.End.Index]);
+  }
+
+  [Fact]
+  public void Sum_IsAValue()
+  {
+    Assert.Equal("<native fn std.lists.sum>\n", Run("std.lists.sum >> print"));
+    Assert.Equal("3\n", Run("std.lists.sum -> total\n[1, 2] >> total >> print"));
+  }
 }
