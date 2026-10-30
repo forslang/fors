@@ -1,4 +1,5 @@
 ﻿using System.Diagnostics.CodeAnalysis;
+using System.Runtime.InteropServices;
 using Fors.Bytecode;
 using Fors.Compiling;
 using Fors.Lexing;
@@ -9,13 +10,12 @@ namespace Fors;
 
 public static class Pipeline
 {
-  public static readonly IReadOnlyList<BuiltinInfo> Builtins =
-  [
-    .. Runtime.Builtins.Functions.Select(f => new BuiltinInfo(f.Name, f.Module, f.Arity))
-  ];
+  private static readonly Lazy<IReadOnlyList<BuiltinInfo>> LazyBuiltins = new(LoadBuiltins);
+
+  public static IReadOnlyList<BuiltinInfo> Builtins => LazyBuiltins.Value;
 
   public static readonly IReadOnlyList<string> Keywords = [.. Lexer.Keywords.Keys];
-  
+
   public static ParseResult Parse(string source)
   {
     var diagnostics = new DiagnosticBag();
@@ -98,5 +98,49 @@ public static class Pipeline
     var vm = new VirtualMachine(chunk, output, debug);
     var diagnostic = vm.Run();
     return diagnostic is not null ? [diagnostic] : [];
+  }
+
+  private static IReadOnlyList<BuiltinInfo> LoadBuiltins()
+  {
+    var declarations = new Dictionary<(string? Module, string Name), List<BuiltinDeclaration>>();
+    var folder = Path.Combine(AppContext.BaseDirectory, "Std");
+
+    if (Directory.Exists(folder))
+    {
+      foreach (var path in Directory.EnumerateFiles(folder, "*.fors"))
+      {
+        var filename = Path.GetFileNameWithoutExtension(path);
+        var module = filename == "prelude" ? null : $"{Modules.Root}.{filename}";
+
+        string source;
+        try
+        {
+          source = File.ReadAllText(path);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+          // skip file if reading fails
+          continue;
+        }
+
+        var result = Parse(source);
+        foreach (var native in result.Program.NativeFunctions)
+        {
+          var signature = source[(native.Span.Start.Index + "native".Length)..native.Span.End.Index].TrimStart();
+          var documentation = DocumentationComments.Above(result.Comments, native.Span.Start.Line);
+          var key = (module, native.Name);
+          ref var inner = ref CollectionsMarshal.GetValueRefOrAddDefault(declarations, key, out _);
+          inner ??= [];
+          inner.Add(new BuiltinDeclaration(signature, documentation, path, native.Span));
+        }
+      }
+    }
+
+    return
+    [
+      .. Runtime.Builtins.Functions.Select(f => new BuiltinInfo(
+        f.Name, f.Module, f.Arity,
+        declarations.TryGetValue((f.Module, f.Name), out var found) ? found : []))
+    ];
   }
 }

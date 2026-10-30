@@ -233,7 +233,7 @@ public class PipelineTests
   [InlineData("abs", "std.math", 1)]
   public void Builtins_ListsEachNative(string name, string? module, int arity)
   {
-    Assert.Contains(new BuiltinInfo(name, module, arity), Pipeline.Builtins);
+    Assert.Contains(Pipeline.Builtins, b => b.Name == name && b.Module == module && b.Arity == arity);
   }
 
   [Fact]
