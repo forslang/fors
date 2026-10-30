@@ -78,6 +78,11 @@ public static class Printer
     return Node(NameOrMissing(parameterDeclaration.Name), Print(parameterDeclaration.Type));
   }
 
+  public static string Print(TypeParameter typeParameter)
+  {
+    return NameOrMissing(typeParameter.Name);
+  }
+
   public static string Print(MapEntry mapEntry)
   {
     return Node(Print(mapEntry.Key), Print(mapEntry.Value));
@@ -85,6 +90,18 @@ public static class Printer
 
   public static string Print(FunctionDeclaration fn)
   {
+    if (fn.TypeParameters.Count > 0)
+    {
+      return Node(
+        "fn",
+        NameOrMissing(fn.Name),
+        $"[{string.Join(" ", fn.TypeParameters.Select(Print))}]",
+        $"({string.Join(" ", fn.Parameters.Select(Print))})",
+        ReturnTypeOrNone(fn.ReturnType),
+        Print(fn.Body)
+      );
+    }
+
     return Node(
       "fn",
       NameOrMissing(fn.Name),

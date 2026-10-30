@@ -430,8 +430,40 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
   {
     var fnToken = Expect(TokenKind.Fn, "expected 'fn'");
     var name = Expect(TokenKind.Identifier, "expected a function name");
+    var typeParameters = ParseTypeParameters();
     var (parameters, returnType, body) = ParseFunctionRest();
-    return new FunctionDeclaration(name.Text, parameters, returnType, body, Span.Join(fnToken.Span, body.Span));
+    return new FunctionDeclaration(name.Text, typeParameters, parameters, returnType, body,
+      Span.Join(fnToken.Span, body.Span));
+  }
+
+  private IReadOnlyList<TypeParameter> ParseTypeParameters()
+  {
+    // Consume the '[' token, if found
+    if (!Match(TokenKind.LeftBracket))
+    {
+      return [];
+    }
+
+    _openBrackets++;
+    var typeParameters = ParseCommaList(TokenKind.RightBracket, ParseTypeParameter);
+    _ = Expect(TokenKind.RightBracket, "expected ']'");
+    _openBrackets--;
+
+    return typeParameters;
+  }
+
+  private TypeParameter ParseTypeParameter()
+  {
+    var name = Expect(TokenKind.Identifier, "expected a type parameter name");
+    return new TypeParameter(name.Text, name.Span);
+  }
+
+  private ParameterDeclaration ParseParameter()
+  {
+    var name = Expect(TokenKind.Identifier, "expected a parameter name");
+    _ = Expect(TokenKind.Colon, "expected ':' after parameter name");
+    var type = ParseType();
+    return new ParameterDeclaration(name.Text, type, Span.Join(name.Span, type.Span));
   }
 
   private (IReadOnlyList<ParameterDeclaration> Parameters, TypeNode? ReturnType, BlockExpression Body)
@@ -455,14 +487,6 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
 
     var body = ParseBlock();
     return (parameters, returnType, body);
-  }
-
-  private ParameterDeclaration ParseParameter()
-  {
-    var name = Expect(TokenKind.Identifier, "expected a parameter name");
-    _ = Expect(TokenKind.Colon, "expected ':' after parameter name");
-    var type = ParseType();
-    return new ParameterDeclaration(name.Text, type, Span.Join(name.Span, type.Span));
   }
 
   private void ParseStatement(List<Statement> statements)

@@ -2,8 +2,11 @@ namespace Fors.Syntax;
 
 public sealed record ParameterDeclaration(string Name, TypeNode Type, Span Span);
 
+public sealed record TypeParameter(string Name, Span Span);
+
 public sealed record FunctionDeclaration(
   string Name,
+  IReadOnlyList<TypeParameter> TypeParameters,
   IReadOnlyList<ParameterDeclaration> Parameters,
   TypeNode? ReturnType,
   BlockExpression Body,
