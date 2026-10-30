@@ -222,4 +222,34 @@ public class PipelineTests
     Assert.Equal("[1, 2, 3]\n", first.ToString());
     Assert.Equal(first.ToString(), second.ToString());
   }
+
+  // What the language server may know about the language, through the public
+  // API.
+  [Theory]
+  [InlineData("print", null, 1)]
+  [InlineData("get_or", null, 3)]
+  [InlineData("split", "std.strings", 2)]
+  [InlineData("keys", "std.maps", 1)]
+  [InlineData("abs", "std.math", 1)]
+  public void Builtins_ListsEachNative(string name, string? module, int arity)
+  {
+    Assert.Contains(new BuiltinInfo(name, module, arity), Pipeline.Builtins);
+  }
+
+  [Fact]
+  public void Builtins_HasEveryNative()
+  {
+    Assert.Equal(Fors.Runtime.Builtins.Functions.Count, Pipeline.Builtins.Count);
+  }
+
+  [Theory]
+  [InlineData("fn")]
+  [InlineData("while")]
+  [InlineData("then")]
+  [InlineData("use")]
+  [InlineData("none")]
+  public void Keywords_ListsTheKeywords(string keyword)
+  {
+    Assert.Contains(keyword, Pipeline.Keywords);
+  }
 }

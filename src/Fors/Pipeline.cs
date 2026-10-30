@@ -1,4 +1,4 @@
-using System.Diagnostics.CodeAnalysis;
+﻿using System.Diagnostics.CodeAnalysis;
 using Fors.Bytecode;
 using Fors.Compiling;
 using Fors.Lexing;
@@ -9,6 +9,13 @@ namespace Fors;
 
 public static class Pipeline
 {
+  public static readonly IReadOnlyList<BuiltinInfo> Builtins =
+  [
+    .. Runtime.Builtins.Functions.Select(f => new BuiltinInfo(f.Name, f.Module, f.Arity))
+  ];
+
+  public static readonly IReadOnlyList<string> Keywords = [.. Lexer.Keywords.Keys];
+  
   public static ParseResult Parse(string source)
   {
     var diagnostics = new DiagnosticBag();

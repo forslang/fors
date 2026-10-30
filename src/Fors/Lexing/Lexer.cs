@@ -21,7 +21,7 @@ internal class Lexer(string source, DiagnosticBag diagnostics)
 
   private Position _tokenStart = new(0, 1, 1);
 
-  private static readonly FrozenDictionary<string, TokenKind> Keywords = new Dictionary<string, TokenKind>()
+  internal static readonly FrozenDictionary<string, TokenKind> Keywords = new Dictionary<string, TokenKind>()
   {
     { "fn", TokenKind.Fn },
     { "for", TokenKind.For },

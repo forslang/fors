@@ -654,4 +654,239 @@ public class LanguageServerTests
     Assert.Equal(2, session.Responses.Length);
     Assert.Contains("didOpen", session.Log);
   }
+
+  // Completion: a request, so it is always answered, with an empty list when
+  // nothing fits. The text before the cursor decides: after a path with a
+  // dot it offers what the path holds, otherwise everything visible without
+  // a path.
+
+  private static string CompletionRequest(int line, int character, string uri = Uri) =>
+    $$$$"""{"jsonrpc":"2.0","id":9,"method":"textDocument/completion","params":{"textDocument":{"uri":{{{{Json(uri)}}}}},"position":{"line":{{{{line}}}},"character":{{{{character}}}}}}}""";
+
+  private static JsonElement[] CompletionsIn(Session session) =>
+  [
+    .. session.Responses
+      .Single(r => r.TryGetProperty("id", out var id) && id.ValueKind == JsonValueKind.Number && id.GetInt32() == 9)
+      .GetProperty("result").EnumerateArray()
+  ];
+
+  private static JsonElement[] Complete(string text, int line, int character) =>
+    CompletionsIn(Run(Initialize, DidOpen(text), CompletionRequest(line, character)));
+
+  // The labels of the completions at the end of a one-line text.
+  private static string[] LabelsAfter(string text) =>
+    [.. Complete(text, 0, text.Length).Select(i => i.GetProperty("label").GetString()!).Order(StringComparer.Ordinal)];
+
+  private static int KindOf(JsonElement[] items, string label) =>
+    items.Single(i => i.GetProperty("label").GetString() == label).GetProperty("kind").GetInt32();
+
+  private const int FunctionKind = 3;
+  private const int ModuleKind = 9;
+  private const int KeywordKind = 14;
+
+  private static readonly string[] StdModules = ["io", "lists", "maps", "math", "strings"];
+
+  [Fact]
+  public void Initialize_AdvertisesCompletionAfterADot()
+  {
+    var provider = Single(Initialize).GetProperty("result").GetProperty("capabilities").GetProperty("completionProvider");
+
+    Assert.Equal(["."], provider.GetProperty("triggerCharacters").EnumerateArray().Select(t => t.GetString()));
+  }
+
+  [Fact]
+  public void Completion_WithoutADot_OffersWhatIsVisibleEverywhere()
+  {
+    var items = Complete("", 0, 0);
+
+    Assert.Equal(ModuleKind, KindOf(items, "std"));
+    Assert.Equal(FunctionKind, KindOf(items, "print"));
+    Assert.Equal(FunctionKind, KindOf(items, "get_or"));
+    Assert.Equal(FunctionKind, KindOf(items, "remove"));
+    Assert.Equal(KeywordKind, KindOf(items, "fn"));
+    Assert.Equal(KeywordKind, KindOf(items, "while"));
+    Assert.Equal(KeywordKind, KindOf(items, "use"));
+  }
+
+  // Module natives need a path or a use, so offering them bare would give
+  // "not defined".
+  [Theory]
+  [InlineData("lines")]
+  [InlineData("split")]
+  [InlineData("keys")]
+  [InlineData("sort")]
+  [InlineData("abs")]
+  [InlineData("read_file")]
+  public void Completion_WithoutADot_LeavesOutModuleNatives(string name)
+  {
+    Assert.DoesNotContain(LabelsAfter(""), label => label == name);
+  }
+
+  [Theory]
+  [InlineData("std.")]
+  [InlineData("x >> std.")]
+  [InlineData("use std.")]
+  [InlineData("    std.")]
+  [InlineData("f(std.")]
+  [InlineData("[std.")]
+  public void CompletionAfterStd_OffersTheModules(string text)
+  {
+    var items = Complete(text, 0, text.Length);
+
+    Assert.Equal(StdModules, items.Select(i => i.GetProperty("label").GetString()).Order(StringComparer.Ordinal));
+    Assert.All(items, i => Assert.Equal(ModuleKind, i.GetProperty("kind").GetInt32()));
+  }
+
+  [Theory]
+  [InlineData("std.strings.", new[] { "chars", "lines", "split", "trim", "words" })]
+  [InlineData("std.maps.", new[] { "entries", "keys", "values" })]
+  [InlineData("std.io.", new[] { "read_file" })]
+  [InlineData("std.math.", new[] { "abs" })]
+  [InlineData("std.lists.", new[] { "max", "min", "sort", "sum" })]
+  [InlineData("x >> std.strings.", new[] { "chars", "lines", "split", "trim", "words" })]
+  [InlineData("use std.maps.", new[] { "entries", "keys", "values" })]
+  public void CompletionAfterAModule_OffersItsMembers(string text, string[] expected)
+  {
+    var items = Complete(text, 0, text.Length);
+
+    Assert.Equal(expected, items.Select(i => i.GetProperty("label").GetString()).Order(StringComparer.Ordinal));
+    Assert.All(items, i => Assert.Equal(FunctionKind, i.GetProperty("kind").GetInt32()));
+  }
+
+  // What is typed after the dot doesn't narrow the answer: the editor filters.
+  [Theory]
+  [InlineData("std.strings.sp", "std.strings.")]
+  [InlineData("std.st", "std.")]
+  public void APartialWord_GivesTheSameList(string text, string without)
+  {
+    Assert.Equal(LabelsAfter(without), LabelsAfter(text));
+  }
+
+  // A dot that isn't a known path gives no popup at all: no keywords while
+  // typing a range.
+  [Theory]
+  [InlineData("1..")]
+  [InlineData("x.")]
+  [InlineData("std.nope.")]
+  [InlineData("strings.")]
+  [InlineData("std.strings.split.")]
+  public void AnUnknownPath_OffersNothing(string text)
+  {
+    Assert.Empty(Complete(text, 0, text.Length));
+  }
+
+  // A plain word without a dot is the start of a name: everything is offered
+  // and the editor filters.
+  [Theory]
+  [InlineData("pri")]
+  [InlineData("x >> pri")]
+  [InlineData("x >> ")]
+  [InlineData("1..=")]
+  public void AWordWithoutADot_OffersTheGeneralList(string text)
+  {
+    Assert.Contains("print", LabelsAfter(text));
+    Assert.Contains("std", LabelsAfter(text));
+  }
+
+  // Only the text before the cursor counts, on the cursor's own line.
+  [Theory]
+  [InlineData("std.strings.x", 0, 4)]
+  [InlineData("std.\nprint", 0, 4)]
+  [InlineData("1\n2\nstd.", 2, 4)]
+  [InlineData("1\r\n2\r\nstd.", 2, 4)]
+  [InlineData("1\r\nstd.\r\n3", 1, 4)]
+  public void TheCursorsPosition_Decides(string text, int line, int character)
+  {
+    Assert.Equal(StdModules, Complete(text, line, character).Select(i => i.GetProperty("label").GetString())
+      .Order(StringComparer.Ordinal));
+  }
+
+  // The same text with the cursor earlier on the line is no path at all.
+  [Fact]
+  public void TextAfterTheCursor_DoesNotCount()
+  {
+    Assert.Contains(Complete("x >> std.strings.", 0, 5), i => i.GetProperty("label").GetString() == "print");
+  }
+
+  // LSP characters are UTF-16 units: an emoji before the cursor counts two.
+  [Fact]
+  public void TheCharacter_CountsUtf16Units()
+  {
+    const string text = "\"👋\" >> std.";
+
+    Assert.Equal(StdModules, Complete(text, 0, text.Length).Select(i => i.GetProperty("label").GetString())
+      .Order(StringComparer.Ordinal));
+  }
+
+  // A position beyond the text can happen for a moment, when the editor and
+  // the server are out of step; it must not throw.
+  [Theory]
+  [InlineData("std.", 0, 99, ModuleKind, "io")]
+  [InlineData("std.\nx", 0, 99, ModuleKind, "io")]
+  [InlineData("std.", 5, 0, ModuleKind, "std")]
+  [InlineData("", 0, 3, ModuleKind, "std")]
+  public void APositionBeyondTheText_IsClamped(string text, int line, int character, int kind, string label)
+  {
+    Assert.Equal(kind, KindOf(Complete(text, line, character), label));
+  }
+
+  // The answer follows the document as it changes, and stops when it closes.
+  [Fact]
+  public void Completion_ReadsTheCurrentText()
+  {
+    var items = CompletionsIn(Run(Initialize, DidOpen("x"), DidChange("std."), CompletionRequest(0, 4)));
+
+    Assert.Equal(ModuleKind, KindOf(items, "io"));
+  }
+
+  [Fact]
+  public void CompletionInAClosedDocument_IsAnEmptyList()
+  {
+    Assert.Empty(CompletionsIn(Run(Initialize, DidOpen("std."), DidClose(), CompletionRequest(0, 4))));
+  }
+
+  [Fact]
+  public void CompletionInAnUnknownDocument_IsAnEmptyList()
+  {
+    var session = Run(Initialize, DidOpen("std."), CompletionRequest(0, 4, "file:///other.fors"));
+
+    Assert.Empty(CompletionsIn(session));
+    Assert.Contains("not opened", session.Log);
+  }
+
+  // A request is always answered, so broken params get an empty list, with
+  // the request's id, and the server goes on.
+  [Theory]
+  [InlineData("{}")]
+  [InlineData("null")]
+  [InlineData("""{"textDocument":{"uri":"file:///x.fors"}}""")]
+  [InlineData("""{"position":{"line":0,"character":0}}""")]
+  [InlineData("""{"textDocument":{},"position":{"line":0,"character":0}}""")]
+  [InlineData("""{"textDocument":5,"position":{"line":0,"character":0}}""")]
+  [InlineData("""{"textDocument":{"uri":"file:///x.fors"},"position":"here"}""")]
+  public void BrokenCompletionParams_GetAnEmptyList(string parameters)
+  {
+    var session = Run(
+      Initialize,
+      $$$"""{"jsonrpc":"2.0","id":9,"method":"textDocument/completion","params":{{{parameters}}}}""",
+      Shutdown,
+      Exit);
+
+    Assert.Empty(CompletionsIn(session));
+    Assert.Equal(0, session.ExitCode);
+  }
+
+  [Fact]
+  public void MissingCompletionParams_GetAnEmptyList()
+  {
+    var session = Run(Initialize, """{"jsonrpc":"2.0","id":9,"method":"textDocument/completion"}""");
+
+    Assert.Empty(CompletionsIn(session));
+  }
+
+  [Fact]
+  public void CompletionBeforeInitialize_IsRefused()
+  {
+    Assert.Equal(-32002, ErrorCode(Single(CompletionRequest(0, 0))));
+  }
 }

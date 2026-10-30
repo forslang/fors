@@ -72,6 +72,9 @@ internal class LanguageServer(MessageTransport transport, TextWriter logger)
       case "shutdown":
         Shutdown(id);
         break;
+      case "textDocument/completion":
+        Completion(id, envelope);
+        break;
       default:
         MethodNotFound(id);
         break;
@@ -193,7 +196,7 @@ internal class LanguageServer(MessageTransport transport, TextWriter logger)
 
   private void Initialize(JsonElement id)
   {
-    var capabilities = new ServerCapabilities(1);
+    var capabilities = new ServerCapabilities(1, new CompletionOptions(["."]));
     var result = new InitializeResult(capabilities);
     var response = new Response<InitializeResult>(id, result);
     Send(response, LspJsonContext.Default.ResponseInitializeResult);
@@ -207,9 +210,111 @@ internal class LanguageServer(MessageTransport transport, TextWriter logger)
     _shutdown = true;
   }
 
+  private void Completion(JsonElement id, Envelope envelope)
+  {
+    try
+    {
+      if (envelope.Params?.Deserialize(LspJsonContext.Default.CompletionParams) is not
+          { TextDocument: { Uri: not null } textDocument, Position: { } position })
+      {
+        _logger.WriteLine("completions: missing or incomplete params");
+        SendEmptyCompletions();
+        return;
+      }
+
+      if (!_textDocuments.TryGetValue(textDocument.Uri, out var fullText))
+      {
+        _logger.WriteLine($"completions: {textDocument.Uri} not opened");
+        SendEmptyCompletions();
+        return;
+      }
+
+      var result = GetCompletions(TextBeforeCursor(fullText, position));
+      Send(new Response<CompletionItem[]>(id, result), LspJsonContext.Default.ResponseCompletionItemArray);
+    }
+    catch (JsonException ex)
+    {
+      _logger.WriteLine($"completions: parse error ({ex.Message})");
+      SendEmptyCompletions();
+    }
+
+    return;
+
+    void SendEmptyCompletions()
+    {
+      Send(new Response<CompletionItem[]>(id, []), LspJsonContext.Default.ResponseCompletionItemArray);
+    }
+  }
+
   private void Exit()
   {
     _exitCode = _shutdown ? 0 : 1;
+  }
+
+  private static string TextBeforeCursor(string text, Lsp.Position position)
+  {
+    var start = 0;
+    for (var i = 0; i < position.Line; i++)
+    {
+      var lineBreak = text.IndexOf('\n', start);
+      if (lineBreak < 0)
+      {
+        return "";
+      }
+
+      start = lineBreak + 1;
+    }
+
+    var end = text.IndexOf('\n', start);
+    if (end < 0)
+    {
+      end = text.Length;
+    }
+
+    return text[start..Math.Min(start + position.Character, end)];
+  }
+
+  private static string PathBeforeCursor(string before)
+  {
+    var start = before.Length;
+    while (start > 0 && IsPathChar(before[start - 1]))
+    {
+      start--;
+    }
+
+    return before[start..];
+  }
+
+  private static bool IsPathChar(char c) => char.IsAsciiLetterOrDigit(c) || c is '_' or '.';
+
+  private static CompletionItem[] GetCompletions(string before)
+  {
+    var path = PathBeforeCursor(before);
+    var dot = path.LastIndexOf('.');
+    if (dot < 0)
+    {
+      return
+      [
+        new("std", CompletionItemKind.Module),
+        .. Pipeline.Builtins.Where(b => b.Module == null)
+          .Select(b => new CompletionItem(b.Name, CompletionItemKind.Function)),
+        .. Pipeline.Keywords.Select(k => new CompletionItem(k, CompletionItemKind.Keyword)),
+      ];
+    }
+
+    var prefix = path[..dot];
+    var modulePrefix = $"{prefix}.";
+    return
+    [
+      .. Pipeline.Builtins.Where(b => b.Module == prefix)
+        .Select(b => new CompletionItem(b.Name, CompletionItemKind.Function)),
+      .. Pipeline.Builtins.Select(b => b.Module)
+        .OfType<string>()
+        .Where(m => m.StartsWith(modulePrefix, StringComparison.Ordinal))
+        .Select(m => m[modulePrefix.Length..].Split('.')[0])
+        .Distinct()
+        .Select(m => new CompletionItem(m, CompletionItemKind.Module))
+    ];
   }
 
   private void MethodNotFound(JsonElement id)
