@@ -273,7 +273,11 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
 
   private Expression ParsePipe()
   {
-    var left = ParseRange();
+    return ParsePipeTail(ParseRange());
+  }
+
+  private Expression ParsePipeTail(Expression left)
+  {
     while (Match(TokenKind.Pipe))
     {
       if (Match(TokenKind.For))
@@ -461,38 +465,54 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
     return new ParameterDeclaration(name.Text, type, Span.Join(name.Span, type.Span));
   }
 
-  private Statement ParseStatement()
+  private void ParseStatement(List<Statement> statements)
   {
     if (Check(TokenKind.While))
     {
-      return ParseWhile();
+      statements.Add(ParseWhile());
+      return;
     }
 
     if (Check(TokenKind.Continue))
     {
-      return ParseContinue();
+      statements.Add(ParseContinue());
+      return;
     }
 
     if (Check(TokenKind.Break))
     {
-      return ParseBreak();
+      statements.Add(ParseBreak());
+      return;
     }
 
     var exp = ParseExpression();
-    if (Match(TokenKind.Arrow))
+    while (true)
     {
-      var mutable = Match(TokenKind.Mut);
-      var name = Expect(TokenKind.Identifier, "expected identifier after '->'");
-      return new BindStatement(exp, name.Text, mutable, Span.Join(exp.Span, name.Span));
-    }
+      Token name;
+      if (Match(TokenKind.Arrow))
+      {
+        var mutable = Match(TokenKind.Mut);
+        name = Expect(TokenKind.Identifier, "expected identifier after '->'");
+        statements.Add(new BindStatement(exp, name.Text, mutable, Span.Join(exp.Span, name.Span)));
+      }
+      else if (Match(TokenKind.FatArrow))
+      {
+        name = Expect(TokenKind.Identifier, "expected identifier after '=>'");
+        statements.Add(new AssignStatement(exp, name.Text, Span.Join(exp.Span, name.Span)));
+      }
+      else
+      {
+        statements.Add(new ExpressionStatement(exp, exp.Span));
+        return;
+      }
 
-    if (Match(TokenKind.FatArrow))
-    {
-      var name = Expect(TokenKind.Identifier, "expected identifier after '=>'");
-      return new AssignStatement(exp, name.Text, Span.Join(exp.Span, name.Span));
-    }
+      if (IsMissing(name) || !Check(TokenKind.Pipe))
+      {
+        return;
+      }
 
-    return new ExpressionStatement(exp, exp.Span);
+      exp = ParsePipeTail(new NameExpression(name.Text, name.Span));
+    }
   }
 
   private Statement ParseContinue()
@@ -577,7 +597,7 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
       }
       else
       {
-        statements.Add(ParseStatement());
+        ParseStatement(statements);
       }
 
       if (Match(TokenKind.Terminator) || Check(stop))
