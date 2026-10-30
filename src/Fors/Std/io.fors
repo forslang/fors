@@ -1,0 +1,5 @@
+﻿# std.io: reading files.
+
+# Reads the whole file as text, keeping its line endings.
+# The path is relative to the current folder. A missing file is an error.
+native fn read_file(path: string): string

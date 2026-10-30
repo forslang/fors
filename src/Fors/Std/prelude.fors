@@ -1,0 +1,66 @@
+﻿# The prelude: functions visible everywhere, without a `use`.
+
+# Writes the value followed by a line break.
+native fn print[T](value: T): none
+
+# Writes the value without a line break.
+native fn write[T](value: T): none
+
+# Gives the number of characters. An emoji counts as one.
+native fn length(text: string): int
+# Gives the number of items.
+native fn length[T](items: [T]): int
+# Gives the number of integers in the range, 0 when it is empty.
+native fn length(numbers: range): int
+# Gives the number of entries.
+native fn length[K, V](entries: [K: V]): int
+
+# Gives the value as text, as `print` would show it.
+# Inside a list, strings are quoted and escaped.
+native fn string[T](value: T): string
+
+# Parses a whole number such as "42", "-7" or "+3".
+# Anything else is an error, surrounding spaces included.
+native fn int(text: string): int
+# Gives the number back unchanged.
+native fn int(number: int): int
+
+# Gives the item at `index`, counting from 0.
+# An index outside the list is an error; `get_or` gives a fallback instead.
+native fn get[T](items: [T], index: int): T
+# Gives number `index` of the range, counting from 0: `(10..13) >> get(2)` is 12.
+# An index outside the range is an error; `get_or` gives a fallback instead.
+native fn get(numbers: range, index: int): int
+# Gives the value stored under `key`.
+# A missing key is an error; `get_or` gives a fallback instead.
+native fn get[K, V](entries: [K: V], key: K): V
+
+# Gives the item at `index`, or `fallback` when the index is outside the list.
+native fn get_or[T](items: [T], index: int, fallback: T): T
+# Gives number `index` of the range, or `fallback` when the index is outside it.
+native fn get_or(numbers: range, index: int, fallback: int): int
+# Gives the value stored under `key`, or `fallback` when the key is missing.
+native fn get_or[K, V](entries: [K: V], key: K, fallback: V): V
+
+# Tells whether the list contains `item`.
+native fn has[T](items: [T], item: T): bool
+# Tells whether the map has an entry for `key`.
+native fn has[K, V](entries: [K: V], key: K): bool
+# Tells whether `number` lies in the range. A `..` range leaves out its end.
+native fn has(numbers: range, number: int): bool
+
+# Gives a new list with the item at `index` replaced. The list passed in doesn't change.
+native fn set[T](items: [T], index: int, item: T): [T]
+# Gives a new map with `key` set to `value`, added or replaced. The map passed in doesn't change.
+native fn set[K, V](entries: [K: V], key: K, value: V): [K: V]
+
+# Gives a new list with `item` added at the end. The list passed in doesn't change,
+# so grow a list with `items >> push(item) => items`.
+native fn push[T](items: [T], item: T): [T]
+
+# Gives a new map without `key`. A missing key leaves the map as it was.
+native fn remove[K, V](entries: [K: V], key: K): [K: V]
+
+# Writes the value and where `dbg` is to the debug output, then gives the value
+# back unchanged, so it fits anywhere in a pipe.
+native fn dbg[T](value: T): T

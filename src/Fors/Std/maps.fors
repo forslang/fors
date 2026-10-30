@@ -1,0 +1,11 @@
+﻿# std.maps: views of a map's keys, values and entries.
+
+# Gives the keys in order. Maps keep their keys sorted, so the order is the same every run.
+native fn keys[K, V](entries: [K: V]): [K]
+
+# Gives the values, in the order of their keys.
+native fn values[K, V](entries: [K: V]): [V]
+
+# Gives each entry as a `[key, value]` list, in the order of the keys.
+# Temporary: entries will become tuples.
+native fn entries[K, V](entries: [K: V]): [[unknown]]

@@ -1,0 +1,19 @@
+﻿# std.strings: taking text apart. After `use std.strings`, write `text >> strings.lines`.
+
+# Splits the text into characters, one string each. An emoji stays whole.
+native fn chars(text: string): [string]
+
+# Splits the text into lines at "\n", "\r\n" or "\r".
+# A final line break adds no empty line; blank lines in between are kept.
+native fn lines(text: string): [string]
+
+# Splits the text at every `separator`, keeping empty items.
+# An empty separator is an error; use `chars` to split into characters.
+native fn split(text: string, separator: string): [string]
+
+# Removes whitespace from both ends of the text.
+native fn trim(text: string): string
+
+# Splits the text at runs of whitespace, dropping empty items,
+# for columns separated by any number of spaces.
+native fn words(text: string): [string]

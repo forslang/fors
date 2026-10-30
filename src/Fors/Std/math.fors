@@ -1,0 +1,11 @@
+﻿# std.math: arithmetic on numbers.
+
+# Gives the distance from zero.
+# The smallest int has no positive counterpart, so its `abs` is an error.
+native fn abs(number: int): int
+
+# TODO : add math.min
+# Gives the smaller of the two numbers.
+
+# TODO : add math.max
+# Gives the larger of the two numbers.

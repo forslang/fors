@@ -12,4 +12,10 @@
     <InternalsVisibleTo Include="Fors.Tests" />
   </ItemGroup>
 
+  <!-- The standard library's declaration files, read by the language server
+       for signatures, documentation and go-to-definition. -->
+  <ItemGroup>
+    <None Include="Std\*.fors" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
 </Project>
