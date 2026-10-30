@@ -11,7 +11,6 @@
     { "include": "#constants" },
     { "include": "#numbers" },
     { "include": "#types" },
-    { "include": "#builtins" },
     { "include": "#modules" },
     { "include": "#calls" },
     { "include": "#operators" }
@@ -51,7 +50,7 @@
         },
         {
           "name": "storage.modifier.fors",
-          "match": "\\bmut\\b"
+          "match": "\\b(mut|native)\\b"
         },
         {
           "name": "keyword.control.import.fors",
@@ -102,7 +101,7 @@
       "patterns": [
         {
           "name": "support.type.fors",
-          "match": "\\b(int|string|bool)\\b"
+          "match": "\\b(int|string|bool|range)\\b"
         }
       ]
     },
@@ -117,6 +116,12 @@
     "modules": {
       "patterns": [
         {
+          "match": "(?<=\\b(?:strings|maps|io|lists|math)\\.)([A-Za-z_][A-Za-z0-9_]*)",
+          "captures": {
+            "1": { "patterns": [{ "include": "#builtins" }] }
+          }
+        },
+        {
           "name": "entity.name.namespace.fors",
           "match": "\\b(strings|maps|io|lists|math)\\b"
         },
@@ -129,8 +134,16 @@
     "calls": {
       "patterns": [
         {
-          "name": "entity.name.function.call.fors",
-          "match": "\\b[A-Za-z_][A-Za-z0-9_]*(?=\\s*\\()"
+          "match": "\\b([A-Za-z_][A-Za-z0-9_]*)(?=\\s*\\()",
+          "captures": {
+            "1": {
+              "patterns": [
+                { "include": "#types" },
+                { "include": "#builtins" },
+                { "match": ".+", "name": "entity.name.function.call.fors" }
+              ]
+            }
+          }
         },
         {
           "match": "(>>)\\s*(?!(?:for|then)\\b)([A-Za-z_][A-Za-z0-9_]*)",
