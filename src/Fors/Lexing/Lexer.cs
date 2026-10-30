@@ -36,6 +36,7 @@ internal class Lexer(string source, DiagnosticBag diagnostics)
     { "none", TokenKind.NoneKeyword },
     { "then", TokenKind.Then },
     { "use", TokenKind.Use },
+    { "native", TokenKind.Native }
   }.ToFrozenDictionary();
 
   public LexerResult Tokenize()

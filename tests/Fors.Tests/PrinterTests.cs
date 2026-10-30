@@ -281,7 +281,7 @@ public class PrinterTests
       Type("int"),
       Block(Binary(BinaryOperator.Multiply, Name("n"), Int(2))),
       P);
-    var program = new ProgramNode([], [doubleFn], [Stmt(Call("print", Call("double", Int(5))))]);
+    var program = new ProgramNode([], [doubleFn], [], [Stmt(Call("print", Call("double", Int(5))))]);
 
     Assert.Equal(
       "(fn double ((n int)) int (block (* n 2)))\n(call print (call double 5))",
@@ -321,6 +321,7 @@ public class PrinterTests
     var program = new ProgramNode(
       [new UseDeclaration([UseName("strings"), UseName("lines")], null, null, P)],
       [new FunctionDeclaration("f", [], [], null, Block(), P)],
+      [],
       [Stmt(Name("x"))]);
 
     Assert.Equal("(use strings.lines)\n(fn f () none (block))\nx", Printer.Print(program));
@@ -329,7 +330,7 @@ public class PrinterTests
   [Fact]
   public void EmptyProgram_PrintsNothing()
   {
-    Assert.Equal("", Printer.Print(new ProgramNode([], [], [])));
+    Assert.Equal("", Printer.Print(new ProgramNode([], [], [], [])));
   }
 
   [Fact]

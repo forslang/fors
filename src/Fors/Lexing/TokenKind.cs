@@ -61,4 +61,5 @@ public enum TokenKind
   EOF,
   Error,
   Comment,
+  Native
 }

@@ -111,6 +111,27 @@ public static class Printer
     );
   }
 
+  public static string Print(NativeFunctionDeclaration fn)
+  {
+    if (fn.TypeParameters.Count > 0)
+    {
+      return Node(
+        "native fn",
+        NameOrMissing(fn.Name),
+        $"[{string.Join(" ", fn.TypeParameters.Select(Print))}]",
+        $"({string.Join(" ", fn.Parameters.Select(Print))})",
+        ReturnTypeOrNone(fn.ReturnType)
+      );
+    }
+
+    return Node(
+      "native fn",
+      NameOrMissing(fn.Name),
+      $"({string.Join(" ", fn.Parameters.Select(Print))})",
+      ReturnTypeOrNone(fn.ReturnType)
+    );
+  }
+
   public static string Print(UseDeclaration use)
   {
     var path = string.Join('.', use.Path.Select(Print));
@@ -147,8 +168,9 @@ public static class Printer
   {
     var uses = programNode.Uses.Select(Print);
     var functions = programNode.Functions.Select(Print);
+    var nativeFunctions = programNode.NativeFunctions.Select(Print);
     var statements = programNode.Statements.Select(Print);
-    return string.Join("\n", [.. uses, .. functions, .. statements]);
+    return string.Join("\n", [.. uses, .. functions, .. nativeFunctions, .. statements]);
   }
 
   private static string Node(string head, params IEnumerable<string> children)

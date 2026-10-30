@@ -12,6 +12,13 @@ public sealed record FunctionDeclaration(
   BlockExpression Body,
   Span Span);
 
+public sealed record NativeFunctionDeclaration(
+  string Name,
+  IReadOnlyList<TypeParameter> TypeParameters,
+  IReadOnlyList<ParameterDeclaration> Parameters,
+  TypeNode? ReturnType,
+  Span Span);
+
 public sealed record UseName(string Text, Span Span);
 
 public sealed record UseItem(UseName Name, UseName? Alias, Span Span);
@@ -25,4 +32,5 @@ public sealed record UseDeclaration(
 public sealed record ProgramNode(
   IReadOnlyList<UseDeclaration> Uses,
   IReadOnlyList<FunctionDeclaration> Functions,
+  IReadOnlyList<NativeFunctionDeclaration> NativeFunctions,
   IReadOnlyList<Statement> Statements);

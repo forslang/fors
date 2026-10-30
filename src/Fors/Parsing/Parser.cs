@@ -1,5 +1,4 @@
 using System.Diagnostics;
-using System.Text;
 using Fors.Lexing;
 using Fors.Syntax;
 
@@ -19,12 +18,14 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
 
   private readonly List<FunctionDeclaration> _functions = [];
 
+  private readonly List<NativeFunctionDeclaration> _nativeFunctions = [];
+
   private readonly List<UseDeclaration> _uses = [];
 
   public ProgramNode Parse()
   {
     var statements = ParseStatements(TokenKind.EOF, topLevel: true);
-    return new ProgramNode([.. _uses], [.. _functions], statements);
+    return new ProgramNode([.. _uses], [.. _functions], [.. _nativeFunctions], statements);
   }
 
   private Expression ParsePrimary()
@@ -436,6 +437,17 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
       Span.Join(fnToken.Span, body.Span));
   }
 
+  private NativeFunctionDeclaration ParseNativeFunction()
+  {
+    var nativeToken = Expect(TokenKind.Native, "expected 'native'");
+    _ = Expect(TokenKind.Fn, "expected 'fn' after 'native'");
+    var name = Expect(TokenKind.Identifier, "expected a function name");
+    var typeParameters = ParseTypeParameters();
+    var (parameters, returnType) = ParseParametersAndReturnType();
+    return new NativeFunctionDeclaration(name.Text, typeParameters, parameters, returnType,
+      Span.Join(nativeToken.Span, Previous().Span));
+  }
+
   private IReadOnlyList<TypeParameter> ParseTypeParameters()
   {
     // Consume the '[' token, if found
@@ -466,8 +478,7 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
     return new ParameterDeclaration(name.Text, type, Span.Join(name.Span, type.Span));
   }
 
-  private (IReadOnlyList<ParameterDeclaration> Parameters, TypeNode? ReturnType, BlockExpression Body)
-    ParseFunctionRest()
+  private (IReadOnlyList<ParameterDeclaration> Parameters, TypeNode? ReturnType) ParseParametersAndReturnType()
   {
     var open = Expect(TokenKind.LeftParen, "expected '('");
     IReadOnlyList<ParameterDeclaration> parameters = [];
@@ -485,6 +496,13 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
       returnType = ParseType();
     }
 
+    return (parameters, returnType);
+  }
+
+  private (IReadOnlyList<ParameterDeclaration> Parameters, TypeNode? ReturnType, BlockExpression Body)
+    ParseFunctionRest()
+  {
+    var (parameters, returnType) = ParseParametersAndReturnType();
     var body = ParseBlock();
     return (parameters, returnType, body);
   }
@@ -605,6 +623,18 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
         {
           ReportError("functions can only be declared at the top level", Peek().Span);
           _ = ParseFunction();
+        }
+      }
+      else if (Check(TokenKind.Native))
+      {
+        if (topLevel)
+        {
+          _nativeFunctions.Add(ParseNativeFunction());
+        }
+        else
+        {
+          ReportError("native functions can only be declared at the top level", Peek().Span);
+          _ = ParseNativeFunction();
         }
       }
       else if (Check(TokenKind.Use))

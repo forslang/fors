@@ -112,6 +112,11 @@ internal class Compiler
       }
     }
 
+    foreach (var nativeFunction in _program.NativeFunctions)
+    {
+      _diagnostics.Report("native functions can only be declared in the standard library", nativeFunction.Span);
+    }
+
     for (var i = 0; i < _program.Statements.Count; i++)
     {
       _statementIndex = i;
