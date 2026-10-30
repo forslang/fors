@@ -3,6 +3,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization.Metadata;
 using Fors.LanguageServer.Lsp;
 using Fors.LanguageServer.Protocol;
+using Fors.Syntax;
 
 namespace Fors.LanguageServer;
 
@@ -196,7 +197,7 @@ internal class LanguageServer(MessageTransport transport, TextWriter logger)
 
   private void Initialize(JsonElement id)
   {
-    var capabilities = new ServerCapabilities(1, new CompletionOptions(["."]));
+    var capabilities = new ServerCapabilities(1, new CompletionOptions([".", " "]));
     var result = new InitializeResult(capabilities);
     var response = new Response<InitializeResult>(id, result);
     Send(response, LspJsonContext.Default.ResponseInitializeResult);
@@ -215,7 +216,7 @@ internal class LanguageServer(MessageTransport transport, TextWriter logger)
     try
     {
       if (envelope.Params?.Deserialize(LspJsonContext.Default.CompletionParams) is not
-          { TextDocument: { Uri: not null } textDocument, Position: { } position })
+          { TextDocument: { Uri: not null } textDocument, Position: { } position, Context: var context })
       {
         _logger.WriteLine("completions: missing or incomplete params");
         SendEmptyCompletions();
@@ -229,7 +230,18 @@ internal class LanguageServer(MessageTransport transport, TextWriter logger)
         return;
       }
 
-      var result = GetCompletions(TextBeforeCursor(fullText, position));
+      var before = TextBeforeCursor(fullText, position);
+
+      // A space only asks for completions right after a pipe; Ctrl+Space has
+      // no trigger character, so it always gets an answer.
+      if (context is { TriggerCharacter: " " } && !before.EndsWith(">> ", StringComparison.Ordinal))
+      {
+        SendEmptyCompletions();
+        return;
+      }
+
+      var program = Pipeline.Parse(fullText).Program;
+      var result = GetCompletions(before, program);
       Send(new Response<CompletionItem[]>(id, result), LspJsonContext.Default.ResponseCompletionItemArray);
     }
     catch (JsonException ex)
@@ -287,22 +299,39 @@ internal class LanguageServer(MessageTransport transport, TextWriter logger)
 
   private static bool IsPathChar(char c) => char.IsAsciiLetterOrDigit(c) || c is '_' or '.';
 
-  private static CompletionItem[] GetCompletions(string before)
+  private static CompletionItem[] GetCompletions(string before, ProgramNode program)
   {
+    if (TryGetUseListModule(before, out var module))
+    {
+      return
+      [
+        .. Pipeline.Builtins.Where(b => b.Module == module)
+          .Select(b => new CompletionItem(b.Name, CompletionItemKind.Function))
+      ];
+    }
+
     var path = PathBeforeCursor(before);
     var dot = path.LastIndexOf('.');
     if (dot < 0)
     {
-      return
+      // After a pipe only a call target can follow, so the other keywords
+      // would never be valid there.
+      var afterPipe = before[..^path.Length].TrimEnd().EndsWith(">>", StringComparison.Ordinal);
+      IEnumerable<string> keywords = afterPipe ? ["for", "then"] : Pipeline.Keywords;
+
+      CompletionItem[] all =
       [
+        .. FileNames(program),
         new("std", CompletionItemKind.Module),
         .. Pipeline.Builtins.Where(b => b.Module == null)
           .Select(b => new CompletionItem(b.Name, CompletionItemKind.Function)),
-        .. Pipeline.Keywords.Select(k => new CompletionItem(k, CompletionItemKind.Keyword)),
+        .. keywords.Select(k => new CompletionItem(k, CompletionItemKind.Keyword)),
       ];
+
+      return [.. all.Where(i => i.Label.Length > 0).DistinctBy(i => i.Label)];
     }
 
-    var prefix = path[..dot];
+    var prefix = ResolveAlias(path[..dot], program.Uses);
     var modulePrefix = $"{prefix}.";
     return
     [
@@ -315,6 +344,81 @@ internal class LanguageServer(MessageTransport transport, TextWriter logger)
         .Distinct()
         .Select(m => new CompletionItem(m, CompletionItemKind.Module))
     ];
+  }
+
+  private static IEnumerable<CompletionItem> FileNames(ProgramNode program)
+  {
+    foreach (var use in program.Uses)
+    {
+      if (use.Items is not null)
+      {
+        foreach (var item in use.Items)
+        {
+          yield return new CompletionItem((item.Alias ?? item.Name).Text, CompletionItemKind.Function);
+        }
+
+        continue;
+      }
+
+      var full = string.Join('.', use.Path.Select(p => p.Text));
+      var kind = Pipeline.Builtins.Any(b => b.Module == full)
+        ? CompletionItemKind.Module
+        : CompletionItemKind.Function;
+      yield return new CompletionItem((use.Alias ?? use.Path[^1]).Text, kind);
+    }
+
+    foreach (var function in program.Functions)
+    {
+      yield return new CompletionItem(function.Name, CompletionItemKind.Function);
+    }
+
+    foreach (var statement in program.Statements.OfType<BindStatement>())
+    {
+      yield return new CompletionItem(statement.Name, CompletionItemKind.Variable);
+    }
+  }
+
+  private static bool TryGetUseListModule(string before, [NotNullWhen(true)] out string? module)
+  {
+    module = null;
+    var line = before.TrimStart();
+    if (!line.StartsWith("use ", StringComparison.Ordinal))
+    {
+      return false;
+    }
+
+    var open = line.IndexOf(".{", StringComparison.Ordinal);
+    if (open < 0 || line.IndexOf('}', open) >= 0)
+    {
+      return false;
+    }
+
+    module = line["use ".Length..open].Trim();
+    return true;
+  }
+
+  private static string ResolveAlias(string prefix, IReadOnlyList<UseDeclaration> uses)
+  {
+    var parts = prefix.Split('.', 2);
+    var first = parts[0];
+
+    foreach (var use in uses)
+    {
+      if (use.Items is not null || (use.Alias ?? use.Path[^1]).Text != first)
+      {
+        continue;
+      }
+
+      var full = string.Join('.', use.Path.Select(p => p.Text));
+      if (Pipeline.Builtins.All(b => b.Module != full))
+      {
+        continue;
+      }
+
+      return parts.Length == 2 ? $"{full}.{parts[^1]}" : full;
+    }
+
+    return prefix;
   }
 
   private void MethodNotFound(JsonElement id)

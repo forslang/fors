@@ -687,11 +687,11 @@ public class LanguageServerTests
   private static readonly string[] StdModules = ["io", "lists", "maps", "math", "strings"];
 
   [Fact]
-  public void Initialize_AdvertisesCompletionAfterADot()
+  public void Initialize_AdvertisesCompletionAfterADotAndASpace()
   {
     var provider = Single(Initialize).GetProperty("result").GetProperty("capabilities").GetProperty("completionProvider");
 
-    Assert.Equal(["."], provider.GetProperty("triggerCharacters").EnumerateArray().Select(t => t.GetString()));
+    Assert.Equal([".", " "], provider.GetProperty("triggerCharacters").EnumerateArray().Select(t => t.GetString()));
   }
 
   [Fact]
@@ -888,5 +888,229 @@ public class LanguageServerTests
   public void CompletionBeforeInitialize_IsRefused()
   {
     Assert.Equal(-32002, ErrorCode(Single(CompletionRequest(0, 0))));
+  }
+
+  // Completion from the file's own use declarations, functions and binds.
+
+  private static string[] LabelsAtEnd(string text)
+  {
+    var lines = text.Split('\n');
+    return [.. Complete(text, lines.Length - 1, lines[^1].Length).Select(i => i.GetProperty("label").GetString()!)
+      .Order(StringComparer.Ordinal)];
+  }
+
+  private static JsonElement[] CompleteAtEnd(string text)
+  {
+    var lines = text.Split('\n');
+    return Complete(text, lines.Length - 1, lines[^1].Length);
+  }
+
+  private static bool Offers(string text, string label) => LabelsAtEnd(text).Contains(label);
+
+  private const int VariableKind = 6;
+
+  [Theory]
+  [InlineData("use std.math\nmath.", new[] { "abs" })]
+  [InlineData("use std.math\n-235 >> math.", new[] { "abs" })]
+  [InlineData("use std.maps -> m\nm.", new[] { "entries", "keys", "values" })]
+  [InlineData("use std.strings -> str\n\"a\" >> str.", new[] { "chars", "lines", "split", "trim", "words" })]
+  [InlineData("use std.strings -> str\n\"a\" >> str.sp", new[] { "chars", "lines", "split", "trim", "words" })]
+  [InlineData("use std.maps -> m\nfn f(): none { [:] >> m.", new[] { "entries", "keys", "values" })]
+  public void CompletionAfterAUsedModule_OffersItsMembers(string text, string[] expected)
+  {
+    Assert.Equal(expected, LabelsAtEnd(text));
+  }
+
+  // Not a module alias: a used function, a renamed module's old name, and a
+  // use list, which adds names rather than a module.
+  [Theory]
+  [InlineData("use std.strings.split\nsplit.")]
+  [InlineData("use std.strings -> str\nstrings.")]
+  [InlineData("use std.strings.{trim}\nstrings.")]
+  [InlineData("use std.strng\nstrng.")]
+  public void CompletionAfterSomethingElse_OffersNothing(string text)
+  {
+    Assert.Empty(LabelsAtEnd(text));
+  }
+
+  [Theory]
+  [InlineData("use std.strings.{", new[] { "chars", "lines", "split", "trim", "words" })]
+  [InlineData("use std.strings.{ split, tr", new[] { "chars", "lines", "split", "trim", "words" })]
+  [InlineData("  use std.maps.{", new[] { "entries", "keys", "values" })]
+  [InlineData("use std.nope.{", new string[0])]
+  public void CompletionInAUseList_OffersTheModulesMembers(string text, string[] expected)
+  {
+    Assert.Equal(expected, LabelsAtEnd(text));
+  }
+
+  // Past the list, or on a line that only looks like one, the usual rules
+  // apply.
+  [Theory]
+  [InlineData("use std.strings.{ split } ")]
+  [InlineData("user.{")]
+  public void CompletionOutsideAUseList_OffersTheGeneralList(string text)
+  {
+    Assert.True(Offers(text, "print"));
+  }
+
+  [Theory]
+  [InlineData("use std.math\n", "math", ModuleKind)]
+  [InlineData("use std.strings -> str\n", "str", ModuleKind)]
+  [InlineData("use std.strings.lines\n", "lines", FunctionKind)]
+  [InlineData("use std.strings.lines -> ls\n", "ls", FunctionKind)]
+  [InlineData("use std.strings.{split -> cut, words}\n", "cut", FunctionKind)]
+  [InlineData("use std.strings.{split -> cut, words}\n", "words", FunctionKind)]
+  [InlineData("fn double(n: int): int { n * 2 }\n", "double", FunctionKind)]
+  [InlineData("1 -> total\n", "total", VariableKind)]
+  [InlineData("2 -> mut count\n", "count", VariableKind)]
+  [InlineData("5 -> x >> string -> y\n", "x", VariableKind)]
+  [InlineData("5 -> x >> string -> y\n", "y", VariableKind)]
+  public void TheFilesOwnNames_AreOffered(string text, string label, int kind)
+  {
+    Assert.Equal(kind, KindOf(CompleteAtEnd(text), label));
+  }
+
+  [Theory]
+  [InlineData("use std.strings.lines -> ls\n", "lines")]
+  [InlineData("use std.strings.{split -> cut}\n", "split")]
+  [InlineData("use std.strings -> str\n", "strings")]
+  [InlineData("fn f(): none { 1 -> inner }\n", "inner")]
+  [InlineData("fn f(p: int): none { }\n", "p")]
+  [InlineData("[1] >> for item { item }\n", "item")]
+  public void NamesThatDontExistHere_AreNotOffered(string text, string label)
+  {
+    Assert.False(Offers(text, label));
+  }
+
+  [Fact]
+  public void EachName_IsOfferedOnce()
+  {
+    var labels = LabelsAtEnd("1 -> count\n2 -> count\nuse std.strings.lines -> print\n");
+
+    Assert.Equal(labels.Distinct(), labels);
+    Assert.Contains("count", labels);
+  }
+
+  // The file's meaning of a name wins over the built-in's.
+  [Fact]
+  public void AVariableNamedLikeABuiltin_IsOfferedAsAVariable()
+  {
+    Assert.Equal(VariableKind, KindOf(CompleteAtEnd("5 -> length\n"), "length"));
+  }
+
+  [Theory]
+  [InlineData("1 ->\n")]
+  [InlineData("fn (\n")]
+  [InlineData("use std.strings.{ -> }\n")]
+  public void HalfTypedCode_GivesNoEmptyLabels(string text)
+  {
+    Assert.DoesNotContain("", LabelsAtEnd(text));
+  }
+
+  // A typed space only asks for completions right after a pipe.
+
+  private static string CompletionWithContext(int line, int character, string context) =>
+    $$$$"""{"jsonrpc":"2.0","id":9,"method":"textDocument/completion","params":{"textDocument":{"uri":{{{{Json(Uri)}}}}},"position":{"line":{{{{line}}}},"character":{{{{character}}}}},"context":{{{{context}}}}}}""";
+
+  private const string TypedSpace = """{"triggerKind":2,"triggerCharacter":" "}""";
+
+  private const string TypedDot = """{"triggerKind":2,"triggerCharacter":"."}""";
+
+  private const string Invoked = """{"triggerKind":1}""";
+
+  private static JsonElement[] CompleteWith(string text, string context) =>
+    CompletionsIn(Run(Initialize, DidOpen(text), CompletionWithContext(0, text.Length, context)));
+
+  [Theory]
+  [InlineData("8 >> ")]
+  [InlineData("xs >> f(1) >> ")]
+  public void ASpaceAfterAPipe_OffersCompletions(string text)
+  {
+    Assert.Contains(CompleteWith(text, TypedSpace), i => i.GetProperty("label").GetString() == "print");
+  }
+
+  [Theory]
+  [InlineData("1 + ")]
+  [InlineData("a -> ")]
+  [InlineData("a > ")]
+  [InlineData("fn ")]
+  [InlineData(" ")]
+  [InlineData("8 >>  ")]
+  [InlineData("\"a >> \" ")]
+  public void AnyOtherSpace_OffersNothing(string text)
+  {
+    Assert.Empty(CompleteWith(text, TypedSpace));
+  }
+
+  // Asking by hand always gets an answer, and so does a client that sends no
+  // context at all.
+  [Theory]
+  [InlineData("1 + ")]
+  [InlineData("a -> ")]
+  public void AskingByHand_AfterASpace_OffersTheGeneralList(string text)
+  {
+    Assert.Contains(CompleteWith(text, Invoked), i => i.GetProperty("label").GetString() == "print");
+    Assert.Contains(Complete(text, 0, text.Length), i => i.GetProperty("label").GetString() == "print");
+  }
+
+  [Fact]
+  public void ATypedDot_StillOffersThePath()
+  {
+    Assert.Equal(ModuleKind, KindOf(CompleteWith("std.", TypedDot), "io"));
+  }
+
+  [Theory]
+  [InlineData("""{"triggerKind":"typed"}""")]
+  [InlineData("5")]
+  public void ABrokenContext_GetsAnEmptyList(string context)
+  {
+    Assert.Empty(CompleteWith("std.", context));
+  }
+
+  // After a pipe only a call target can follow, so of the keywords only for
+  // and then are offered.
+  [Theory]
+  [InlineData("8 >> ")]
+  [InlineData("8 >>")]
+  [InlineData("8 >> dou")]
+  [InlineData("8\n  >> ")]
+  [InlineData("8\n  >> dou")]
+  [InlineData("x >> f >> pri")]
+  public void AfterAPipe_OnlyForAndThenAreOfferedAsKeywords(string text)
+  {
+    var keywords = CompleteAtEnd(text)
+      .Where(i => i.GetProperty("kind").GetInt32() == KeywordKind)
+      .Select(i => i.GetProperty("label").GetString())
+      .Order(StringComparer.Ordinal);
+
+    Assert.Equal(["for", "then"], keywords);
+  }
+
+  [Theory]
+  [InlineData("print")]
+  [InlineData("get_or")]
+  [InlineData("std")]
+  [InlineData("double")]
+  [InlineData("math")]
+  [InlineData("f")]
+  public void AfterAPipe_CallTargetsAreOffered(string label)
+  {
+    const string program = "use std.math\nfn double(n: int): int { n * 2 }\nprint -> f\n8 >> ";
+
+    Assert.True(Offers(program, label));
+  }
+
+  [Theory]
+  [InlineData("")]
+  [InlineData("a > ")]
+  [InlineData("a >= ")]
+  [InlineData("a -> ")]
+  [InlineData("a => ")]
+  [InlineData("{ ")]
+  public void AnywhereElse_EveryKeywordIsOffered(string text)
+  {
+    Assert.True(Offers(text, "while"));
+    Assert.True(Offers(text, "fn"));
+    Assert.True(Offers(text, "for"));
   }
 }
