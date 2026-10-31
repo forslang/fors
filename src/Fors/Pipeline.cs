@@ -10,9 +10,13 @@ namespace Fors;
 
 public static class Pipeline
 {
-  private static readonly Lazy<IReadOnlyList<BuiltinInfo>> LazyBuiltins = new(LoadBuiltins);
+  private static readonly Lazy<StandardLibrary> LazyStandardLibrary = new(LoadStandardLibrary);
 
-  public static IReadOnlyList<BuiltinInfo> Builtins => LazyBuiltins.Value;
+  private static StandardLibrary StandardLibrary => LazyStandardLibrary.Value;
+
+  public static IReadOnlyList<BuiltinInfo> Builtins => StandardLibrary.Builtins;
+
+  public static IReadOnlyList<ModuleInfo> Modules => StandardLibrary.Modules;
 
   public static readonly IReadOnlyList<string> Keywords = [.. Lexer.Keywords.Keys];
 
@@ -100,8 +104,9 @@ public static class Pipeline
     return diagnostic is not null ? [diagnostic] : [];
   }
 
-  private static IReadOnlyList<BuiltinInfo> LoadBuiltins()
+  private static StandardLibrary LoadStandardLibrary()
   {
+    var moduleHeaders = new Dictionary<string, (string Documentation, string File)>();
     var declarations = new Dictionary<(string? Module, string Name), List<BuiltinDeclaration>>();
     var folder = Path.Combine(AppContext.BaseDirectory, "Std");
 
@@ -110,7 +115,7 @@ public static class Pipeline
       foreach (var path in Directory.EnumerateFiles(folder, "*.fors"))
       {
         var filename = Path.GetFileNameWithoutExtension(path);
-        var module = filename == "prelude" ? null : $"{Modules.Root}.{filename}";
+        var module = filename == "prelude" ? null : $"{Runtime.Modules.Root}.{filename}";
 
         string source;
         try
@@ -124,6 +129,11 @@ public static class Pipeline
         }
 
         var result = Parse(source);
+        if (module is not null)
+        {
+          moduleHeaders[module] = (DocumentationComments.Header(result.Comments, result.Tokens), path);
+        }
+
         foreach (var native in result.Program.NativeFunctions)
         {
           var signature = source[(native.Span.Start.Index + "native".Length)..native.Span.End.Index].TrimStart();
@@ -136,11 +146,46 @@ public static class Pipeline
       }
     }
 
-    return
+    var modulePaths = Runtime.Builtins.Functions
+      .Select(f => f.Module)
+      .OfType<string>()
+      .Distinct()
+      .ToList();
+
+    var moduleInfos = modulePaths
+      .Select(p => moduleHeaders.TryGetValue(p, out var header)
+        ? new ModuleInfo(p, IsNamespace: false, header.Documentation, header.File)
+        : new ModuleInfo(p, IsNamespace: false, "", null));
+
+    var namespacePaths = new HashSet<string>();
+    foreach (var path in modulePaths)
+    {
+      for (var dot = path.IndexOf('.'); dot >= 0; dot = path.IndexOf('.', dot + 1))
+      {
+        var prefix = path[..dot];
+        if (!modulePaths.Contains(prefix))
+        {
+          namespacePaths.Add(prefix);
+        }
+      }
+    }
+
+    var namespaces = namespacePaths.Select(n => moduleHeaders.TryGetValue(n, out var header)
+      ? new ModuleInfo(n, IsNamespace: true, header.Documentation, header.File)
+      : new ModuleInfo(n, IsNamespace: true, "", null));
+
+    IReadOnlyList<ModuleInfo> modules =
+    [
+      .. namespaces.Concat(moduleInfos).OrderBy(m => m.Path, StringComparer.Ordinal)
+    ];
+
+    IReadOnlyList<BuiltinInfo> builtins =
     [
       .. Runtime.Builtins.Functions.Select(f => new BuiltinInfo(
         f.Name, f.Module, f.Arity,
         declarations.TryGetValue((f.Module, f.Name), out var found) ? found : []))
     ];
+
+    return new StandardLibrary(builtins, modules);
   }
 }
