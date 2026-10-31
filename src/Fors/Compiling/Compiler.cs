@@ -836,15 +836,15 @@ internal class Compiler
 
   private string NotDefined(string name)
   {
-    foreach (var (path, values) in _modules.Where(x => x.Key.StartsWith($"{Modules.Root}.", StringComparison.Ordinal)))
-    {
-      if (values.ContainsKey(name))
-      {
-        return $"'{name}' is not defined (did you mean '{path}.{name}'?)";
-      }
-    }
+    var suggestions = _modules
+      .Where(x => x.Key.StartsWith($"{Modules.Root}.", StringComparison.Ordinal) && x.Value.ContainsKey(name))
+      .Select(x => $"'{x.Key}.{name}'")
+      .Order(StringComparer.Ordinal)
+      .ToList();
 
-    return $"'{name}' is not defined";
+    return suggestions.Count == 0
+      ? $"'{name}' is not defined"
+      : $"'{name}' is not defined (did you mean {string.Join(" or ", suggestions)}?)";
   }
 
   private void ReportIfModule(string name, Span span)
