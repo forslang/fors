@@ -77,6 +77,9 @@ internal class LanguageServer(MessageTransport transport, TextWriter logger)
       case "textDocument/completion":
         Completion(id, envelope);
         break;
+      case "textDocument/hover":
+        HandleHover(id, envelope);
+        break;
       default:
         MethodNotFound(id);
         break;
@@ -198,7 +201,7 @@ internal class LanguageServer(MessageTransport transport, TextWriter logger)
 
   private void Initialize(JsonElement id)
   {
-    var capabilities = new ServerCapabilities(1, new CompletionOptions([".", " "]));
+    var capabilities = new ServerCapabilities(1, new CompletionOptions([".", " "]), HoverProvider: true);
     var result = new InitializeResult(capabilities);
     var response = new Response<InitializeResult>(id, result);
     Send(response, LspJsonContext.Default.ResponseInitializeResult);
@@ -259,6 +262,39 @@ internal class LanguageServer(MessageTransport transport, TextWriter logger)
     }
   }
 
+  private void HandleHover(JsonElement id, Envelope envelope)
+  {
+    try
+    {
+      if (envelope.Params?.Deserialize(LspJsonContext.Default.TextDocumentPositionParams) is not
+          { TextDocument: { Uri: not null } textDocument, Position: { } position })
+      {
+        _logger.WriteLine("hover: missing or incomplete params");
+        SendNoHover();
+        return;
+      }
+
+      if (!_textDocuments.TryGetValue(textDocument.Uri, out var fullText))
+      {
+        _logger.WriteLine($"hover: {textDocument.Uri} not opened");
+        SendNoHover();
+        return;
+      }
+
+      var hover = GetHover(fullText, position);
+      Send(new Response<Hover?>(id, hover), LspJsonContext.Default.ResponseHover);
+    }
+    catch (JsonException ex)
+    {
+      _logger.WriteLine($"hover: parse error ({ex.Message})");
+      SendNoHover();
+    }
+
+    return;
+
+    void SendNoHover() => Send(new Response<Hover?>(id, null), LspJsonContext.Default.ResponseHover);
+  }
+
   private void Exit()
   {
     _exitCode = _shutdown ? 0 : 1;
@@ -266,8 +302,14 @@ internal class LanguageServer(MessageTransport transport, TextWriter logger)
 
   private static string TextBeforeCursor(string text, Lsp.Position position)
   {
+    var line = LineAt(text, position.Line);
+    return line[..Math.Min(position.Character, line.Length)];
+  }
+
+  private static string LineAt(string text, int line)
+  {
     var start = 0;
-    for (var i = 0; i < position.Line; i++)
+    for (var i = 0; i < line; i++)
     {
       var lineBreak = text.IndexOf('\n', start);
       if (lineBreak < 0)
@@ -284,7 +326,7 @@ internal class LanguageServer(MessageTransport transport, TextWriter logger)
       end = text.Length;
     }
 
-    return text[start..Math.Min(start + position.Character, end)];
+    return text[start..end].TrimEnd('\r');
   }
 
   private static string PathBeforeCursor(string before)
@@ -298,7 +340,37 @@ internal class LanguageServer(MessageTransport transport, TextWriter logger)
     return before[start..];
   }
 
-  private static bool IsPathChar(char c) => char.IsAsciiLetterOrDigit(c) || c is '_' or '.';
+  private static (string Path, int Start, int End)? PathAtCursor(string line, int character)
+  {
+    if (character < 0 || character >= line.Length || !IsIdentifierChar(line[character]))
+    {
+      return null;
+    }
+
+    var end = character;
+    while (end < line.Length && IsIdentifierChar(line[end]))
+    {
+      end++;
+    }
+
+    var wordStart = character;
+    while (wordStart > 0 && IsIdentifierChar(line[wordStart - 1]))
+    {
+      wordStart--;
+    }
+
+    var pathStart = wordStart;
+    while (pathStart > 0 && IsPathChar(line[pathStart - 1]))
+    {
+      pathStart--;
+    }
+
+    return (line[pathStart..end], wordStart, end);
+  }
+
+  private static bool IsIdentifierChar(char c) => char.IsAsciiLetterOrDigit(c) || c == '_';
+
+  private static bool IsPathChar(char c) => IsIdentifierChar(c) || c == '.';
 
   private static CompletionItem[] GetCompletions(string before, ProgramNode program)
   {
@@ -345,6 +417,107 @@ internal class LanguageServer(MessageTransport transport, TextWriter logger)
         .Distinct()
         .Select(m => new CompletionItem(m, CompletionItemKind.Module))
     ];
+  }
+
+  private static Hover? GetHover(string text, Lsp.Position position)
+  {
+    var line = LineAt(text, position.Line);
+    if (PathAtCursor(line, position.Character) is not { } found)
+    {
+      return null;
+    }
+
+    var program = Pipeline.Parse(text).Program;
+    var path = ResolveAlias(found.Path, program.Uses);
+
+    if (HoverMarkdown(path) is not { } markdown)
+    {
+      return null;
+    }
+
+    var range = new Lsp.Range(
+      position with { Character = found.Start },
+      position with { Character = found.End });
+    return new Hover(new MarkupContent(markdown), range);
+  }
+
+  private static string? HoverMarkdown(string path)
+  {
+    var dot = path.LastIndexOf('.');
+    var module = dot < 0 ? null : path[..dot];
+    var name = path[(dot + 1)..];
+
+    var builtin = Pipeline.Builtins.FirstOrDefault(b => b.Module == module && b.Name == name);
+    if (builtin is not null)
+    {
+      return DeclarationsMarkdown(builtin);
+    }
+
+    var info = Pipeline.Modules.FirstOrDefault(m => m.Path == path);
+    if (info is null)
+    {
+      return null;
+    }
+
+    return ModuleAndNamespaceMarkdown(info);
+  }
+
+  private static string? DeclarationsMarkdown(BuiltinInfo builtin)
+  {
+    var markupBuilder = new StringBuilder();
+    foreach (var declaration in builtin.Declarations)
+    {
+      if (markupBuilder.Length > 0)
+      {
+        markupBuilder.Append('\n');
+      }
+
+      markupBuilder.Append("```fors\n");
+      markupBuilder.Append($"{declaration.Signature}\n");
+      markupBuilder.Append("```\n");
+      markupBuilder.Append($"{declaration.Documentation}\n");
+    }
+
+    if (markupBuilder.Length == 0)
+    {
+      return null;
+    }
+
+    return markupBuilder.ToString();
+  }
+
+  private static string ModuleAndNamespaceMarkdown(ModuleInfo info)
+  {
+    var markupBuilder = new StringBuilder();
+    var keyword = info.IsNamespace ? "namespace" : "module";
+    markupBuilder.Append("```fors\n");
+    markupBuilder.Append($"{keyword} {info.Path}\n");
+    markupBuilder.Append("```\n");
+
+    if (info.IsNamespace)
+    {
+      markupBuilder.Append('\n');
+
+      var prefix = info.Path + ".";
+      foreach (var module in Pipeline.Modules)
+      {
+        if (!module.Path.StartsWith(prefix, StringComparison.Ordinal) ||
+            module.Path.IndexOf('.', prefix.Length) >= 0)
+        {
+          continue;
+        }
+
+        var docs = module.Documentation != string.Empty ? $": {module.Documentation.Split('\n')[0]}\n" : "\n";
+        markupBuilder.Append($"- `{module.Path}`{docs}");
+      }
+    }
+    else if (info.Documentation != string.Empty)
+    {
+      markupBuilder.Append('\n');
+      markupBuilder.Append(info.Documentation);
+    }
+
+    return markupBuilder.ToString();
   }
 
   private static IEnumerable<CompletionItem> FileNames(ProgramNode program)
@@ -474,31 +647,11 @@ internal class LanguageServer(MessageTransport transport, TextWriter logger)
       detail += $" (+{declarationCount - 1} {suffix})";
     }
 
-    string markup;
-    if (declarationCount == 1)
-    {
-      markup = string.Join('\n', builtin.Declarations.Select(d => d.Documentation));
-    }
-    else
-    {
-      var markupBuilder = new StringBuilder();
-      foreach (var declaration in builtin.Declarations)
-      {
-        if (markupBuilder.Length > 0)
-        {
-          markupBuilder.Append('\n');
-        }
-
-        markupBuilder.Append("```fors\n");
-        markupBuilder.Append($"{declaration.Signature}\n");
-        markupBuilder.Append("```\n");
-        markupBuilder.Append($"{declaration.Documentation}\n");
-      }
-      
-      markup = markupBuilder.ToString();
-    }
+    var markup = declarationCount == 1
+      ? string.Join('\n', builtin.Declarations.Select(d => d.Documentation))
+      : DeclarationsMarkdown(builtin);
 
     return new CompletionItem(builtin.Name, CompletionItemKind.Function, detail,
-      new MarkupContent(markup));
+      markup is null ? null : new MarkupContent(markup));
   }
 }

@@ -15,4 +15,6 @@ namespace Fors.LanguageServer;
 [JsonSerializable(typeof(DidCloseTextDocumentParams))]
 [JsonSerializable(typeof(CompletionParams))]
 [JsonSerializable(typeof(Response<CompletionItem[]>))]
+[JsonSerializable(typeof(TextDocumentPositionParams))]
+[JsonSerializable(typeof(Response<Hover?>))]
 internal partial class LspJsonContext : JsonSerializerContext;
