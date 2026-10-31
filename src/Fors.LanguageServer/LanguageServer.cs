@@ -1,4 +1,5 @@
 using System.Diagnostics.CodeAnalysis;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization.Metadata;
 using Fors.LanguageServer.Lsp;
@@ -306,7 +307,7 @@ internal class LanguageServer(MessageTransport transport, TextWriter logger)
       return
       [
         .. Pipeline.Builtins.Where(b => b.Module == module)
-          .Select(b => new CompletionItem(b.Name, CompletionItemKind.Function))
+          .Select(BuiltinItem)
       ];
     }
 
@@ -324,7 +325,7 @@ internal class LanguageServer(MessageTransport transport, TextWriter logger)
         .. FileNames(program),
         new("std", CompletionItemKind.Module),
         .. Pipeline.Builtins.Where(b => b.Module == null)
-          .Select(b => new CompletionItem(b.Name, CompletionItemKind.Function)),
+          .Select(BuiltinItem),
         .. keywords.Select(k => new CompletionItem(k, CompletionItemKind.Keyword)),
       ];
 
@@ -336,7 +337,7 @@ internal class LanguageServer(MessageTransport transport, TextWriter logger)
     return
     [
       .. Pipeline.Builtins.Where(b => b.Module == prefix)
-        .Select(b => new CompletionItem(b.Name, CompletionItemKind.Function)),
+        .Select(BuiltinItem),
       .. Pipeline.Builtins.Select(b => b.Module)
         .OfType<string>()
         .Where(m => m.StartsWith(modulePrefix, StringComparison.Ordinal))
@@ -456,5 +457,48 @@ internal class LanguageServer(MessageTransport transport, TextWriter logger)
       error = new ErrorResult(JsonRpcConstants.ErrorCodes.ParseError, $"parse error ({ex.Message})");
       return false;
     }
+  }
+
+  private static CompletionItem BuiltinItem(BuiltinInfo builtin)
+  {
+    var declarationCount = builtin.Declarations.Count;
+    if (declarationCount == 0)
+    {
+      return new CompletionItem(builtin.Name, CompletionItemKind.Function);
+    }
+
+    var detail = builtin.Declarations[0].Signature;
+    if (declarationCount > 1)
+    {
+      var suffix = (declarationCount - 1) == 1 ? "overload" : "overloads";
+      detail += $" (+{declarationCount - 1} {suffix})";
+    }
+
+    string markup;
+    if (declarationCount == 1)
+    {
+      markup = string.Join('\n', builtin.Declarations.Select(d => d.Documentation));
+    }
+    else
+    {
+      var markupBuilder = new StringBuilder();
+      foreach (var declaration in builtin.Declarations)
+      {
+        if (markupBuilder.Length > 0)
+        {
+          markupBuilder.Append('\n');
+        }
+
+        markupBuilder.Append("```fors\n");
+        markupBuilder.Append($"{declaration.Signature}\n");
+        markupBuilder.Append("```\n");
+        markupBuilder.Append($"{declaration.Documentation}\n");
+      }
+      
+      markup = markupBuilder.ToString();
+    }
+
+    return new CompletionItem(builtin.Name, CompletionItemKind.Function, detail,
+      new MarkupContent(markup));
   }
 }
