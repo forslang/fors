@@ -9,3 +9,7 @@ native fn min(a: int, b: int): int
 
 # Gives the larger of the two numbers.
 native fn max(a: int, b: int): int
+
+# Gives `value`, or `low` or `high` when it lies outside them.
+# It's an error when `low` is greater than `high`.
+native fn clamp(value: int, low: int, high: int): int

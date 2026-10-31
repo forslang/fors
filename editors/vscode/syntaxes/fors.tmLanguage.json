@@ -109,7 +109,7 @@
       "patterns": [
         {
           "name": "support.function.builtin.fors",
-          "match": "\\b(print|write|length|chars|get|get_or|read_file|lines|split|trim|words|push|has|set|remove|keys|values|entries|sort|sum|min|max|abs|dbg)\\b"
+          "match": "\\b(print|write|length|chars|get|get_or|read_file|lines|split|trim|words|push|has|set|remove|keys|values|entries|sort|sum|min|max|abs|clamp|dbg)\\b"
         }
       ]
     },
