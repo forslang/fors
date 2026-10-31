@@ -164,7 +164,7 @@ public class LanguageServerTests
   }
 
   [Theory]
-  [InlineData("textDocument/hover")]
+  [InlineData("fors/notAMethod")]
   [InlineData("exit")]
   [InlineData("Initialize")]
   [InlineData("")]
@@ -1226,5 +1226,365 @@ public class LanguageServerTests
 
     Assert.False(item.TryGetProperty("detail", out _));
     Assert.False(item.TryGetProperty("documentation", out _));
+  }
+
+  // Hover: a request, so it is always answered, with null when there is
+  // nothing to show. The word under the cursor and the path before it (with
+  // module aliases resolved) name a built-in, a module or the std
+  // namespace. The range covers only the hovered word.
+
+  private static string HoverRequest(int line, int character, string uri = Uri) =>
+    $$$$"""{"jsonrpc":"2.0","id":10,"method":"textDocument/hover","params":{"textDocument":{"uri":{{{{Json(uri)}}}}},"position":{"line":{{{{line}}}},"character":{{{{character}}}}}}}""";
+
+  private static JsonElement HoverIn(Session session) =>
+    session.Responses
+      .Single(r => r.TryGetProperty("id", out var id) && id.ValueKind == JsonValueKind.Number && id.GetInt32() == 10)
+      .GetProperty("result");
+
+  // The hover at the ^ in the text; the ^ itself is removed first.
+  private static JsonElement HoverAt(string marked)
+  {
+    var (text, line, character) = Cursor(marked);
+    return HoverIn(Run(Initialize, DidOpen(text), HoverRequest(line, character)));
+  }
+
+  private static (string Text, int Line, int Character) Cursor(string marked)
+  {
+    var index = marked.IndexOf('^');
+    Assert.True(index >= 0, "the text has no ^");
+    var before = marked[..index];
+    var line = before.Count(c => c == '\n');
+    var character = index - (before.LastIndexOf('\n') + 1);
+    return (marked.Remove(index, 1), line, character);
+  }
+
+  private static string HoverMarkdown(JsonElement hover)
+  {
+    var contents = hover.GetProperty("contents");
+    Assert.Equal("markdown", contents.GetProperty("kind").GetString());
+    return contents.GetProperty("value").GetString()!;
+  }
+
+  private static (int, int, int, int) HoverRange(JsonElement hover) => Range(hover);
+
+  private static string ModuleBlock(string path) => $"```fors\nmodule {path}\n```\n";
+
+  [Fact]
+  public void Initialize_AdvertisesHover()
+  {
+    var capabilities = Single(Initialize).GetProperty("result").GetProperty("capabilities");
+
+    Assert.True(capabilities.GetProperty("hoverProvider").GetBoolean());
+  }
+
+  // Built-ins
+
+  // Hover always shows the signature as a code block, even for one shape,
+  // since it has no separate detail line.
+  [Fact]
+  public void APreludeBuiltin_ShowsItsSignatureAndDocumentation()
+  {
+    Assert.Equal(
+      "```fors\nfn print[T](value: T): none\n```\nWrites the value followed by a line break.\n",
+      HoverMarkdown(HoverAt("1 >> pr^int")));
+  }
+
+  [Fact]
+  public void ABuiltinWithSeveralShapes_ShowsEachShape()
+  {
+    Assert.Equal(
+      "```fors\nfn int(text: string): int\n```\n"
+      + "Parses a whole number such as \"42\", \"-7\" or \"+3\".\n"
+      + "Anything else is an error, surrounding spaces included.\n"
+      + "\n"
+      + "```fors\nfn int(number: int): int\n```\n"
+      + "Gives the number back unchanged.\n",
+      HoverMarkdown(HoverAt("\"5\" >> i^nt")));
+  }
+
+  [Fact]
+  public void EveryShape_IsShownInOrder()
+  {
+    var markdown = HoverMarkdown(HoverAt("[1] >> ge^t(0)"));
+    var shapes = new[]
+    {
+      "fn get[T](items: [T], index: int): T",
+      "fn get(numbers: range, index: int): int",
+      "fn get[K, V](entries: [K: V], key: K): V",
+    };
+
+    var positions = shapes.Select(s => markdown.IndexOf(s, StringComparison.Ordinal)).ToList();
+    Assert.All(positions, p => Assert.True(p >= 0));
+    Assert.Equal(positions.Order(), positions);
+  }
+
+  // Hover and completion show the same documentation for several shapes.
+  [Fact]
+  public void SeveralShapes_ReadTheSameAsInCompletion()
+  {
+    Assert.Equal(Markdown(Item("in", "int")), HoverMarkdown(HoverAt("i^nt")));
+  }
+
+  [Theory]
+  [InlineData("x >> std.strings.sp^lit(\",\")")]
+  [InlineData("std.strings.spli^t(x, \",\")")]
+  [InlineData("use std.strings\nx >> strings.sp^lit(\",\")")]
+  [InlineData("use std.strings -> str\nx >> str.spl^it(\",\")")]
+  [InlineData("use std.strings\nfn f(x: string): [string] {\n  x >> strings.^split(\",\")\n}")]
+  public void AModuleMember_ByItsPathOrAnAlias_ShowsItsSignature(string marked)
+  {
+    Assert.StartsWith(
+      "```fors\nfn split(text: string, separator: string): [string]\n```\nSplits the text",
+      HoverMarkdown(HoverAt(marked)));
+  }
+
+  [Theory]
+  [InlineData("std.math.cl^amp(5, 0, 10)", "fn clamp(value: int, low: int, high: int): int")]
+  [InlineData("std.io.read_f^ile(\"x\")", "fn read_file(path: string): string")]
+  [InlineData("m >> std.maps.k^eys", "fn keys[K, V](entries: [K: V]): [K]")]
+  [InlineData("xs >> std.lists.su^m", "fn sum(items: [int]): int")]
+  public void EveryModule_HasHover(string marked, string signature)
+  {
+    Assert.Contains($"```fors\n{signature}\n```\n", HoverMarkdown(HoverAt(marked)));
+  }
+
+  // The same name in two modules: the path decides which one.
+  [Fact]
+  public void TheSameNameInTwoModules_FollowsThePath()
+  {
+    Assert.Contains("fn max(a: int, b: int): int", HoverMarkdown(HoverAt("std.math.ma^x(1, 2)")));
+    Assert.Contains("fn max(items: [int]): int", HoverMarkdown(HoverAt("[1] >> std.lists.ma^x")));
+  }
+
+  // Modules and the std namespace
+
+  [Fact]
+  public void AModule_ShowsItsHeader()
+  {
+    Assert.Equal(
+      ModuleBlock("std.strings")
+      + "\nTaking text apart. After `use std.strings`, write `text >> strings.lines`.",
+      HoverMarkdown(HoverAt("std.str^ings.split(x, \",\")")));
+  }
+
+  [Theory]
+  [InlineData("use std.str^ings")]
+  [InlineData("use std.strings\nstr^ings.trim(x)")]
+  [InlineData("use std.strings\nx >> st^rings.trim")]
+  [InlineData("use std.strings -> st^r")]
+  [InlineData("use std.strings -> str\nx >> st^r.trim")]
+  [InlineData("use std.st^rings.{trim}")]
+  [InlineData("use std.st^rings.split")]
+  public void AModule_ByItsPathOrAnAlias_ShowsItsHeader(string marked)
+  {
+    Assert.StartsWith(ModuleBlock("std.strings") + "\nTaking text apart.", HoverMarkdown(HoverAt(marked)));
+  }
+
+  [Theory]
+  [InlineData("std.io", "Reading files.")]
+  [InlineData("std.lists", "Sorting and summing lists.")]
+  [InlineData("std.maps", "Views of a map's keys, values and entries.")]
+  [InlineData("std.math", "Arithmetic on numbers.")]
+  public void EveryModule_ShowsItsOwnHeader(string path, string header)
+  {
+    // The cursor on the module's last character.
+    var marked = path[..^1] + "^" + path[^1];
+
+    Assert.Equal(ModuleBlock(path) + "\n" + header, HoverMarkdown(HoverAt(marked)));
+  }
+
+  [Fact]
+  public void Std_ListsItsModulesWithTheirFirstLines()
+  {
+    Assert.Equal(
+      "```fors\nnamespace std\n```\n"
+      + "\n"
+      + "- `std.io`: Reading files.\n"
+      + "- `std.lists`: Sorting and summing lists.\n"
+      + "- `std.maps`: Views of a map's keys, values and entries.\n"
+      + "- `std.math`: Arithmetic on numbers.\n"
+      + "- `std.strings`: Taking text apart. After `use std.strings`, write `text >> strings.lines`.\n",
+      HoverMarkdown(HoverAt("s^td.strings.split(x, \",\")")));
+  }
+
+  [Theory]
+  [InlineData("^std")]
+  [InlineData("st^d")]
+  [InlineData("use ^std.math")]
+  [InlineData("x >> s^td.math.abs")]
+  public void Std_HasTheSameHoverEverywhere(string marked)
+  {
+    Assert.StartsWith("```fors\nnamespace std\n```\n", HoverMarkdown(HoverAt(marked)));
+  }
+
+  // The range
+
+  // Each segment of a path is its own word: the range covers only the
+  // hovered one, so moving to the next segment asks again.
+  [Theory]
+  [InlineData("x >> ^std.strings.split", 5, 8, "namespace std")]
+  [InlineData("x >> st^d.strings.split", 5, 8, "namespace std")]
+  [InlineData("x >> std.^strings.split", 9, 16, "module std.strings")]
+  [InlineData("x >> std.strings^.split", -1, -1, null)]
+  [InlineData("x >> std.string^s.split", 9, 16, "module std.strings")]
+  [InlineData("x >> std.strings.^split", 17, 22, "fn split")]
+  [InlineData("x >> std.strings.spli^t", 17, 22, "fn split")]
+  public void TheRange_IsTheHoveredWord(string marked, int start, int end, string? shows)
+  {
+    var hover = HoverAt(marked);
+
+    if (shows is null)
+    {
+      Assert.Equal(JsonValueKind.Null, hover.ValueKind);
+      return;
+    }
+
+    Assert.Equal((0, start, 0, end), HoverRange(hover));
+    Assert.Contains(shows, HoverMarkdown(hover));
+  }
+
+  [Fact]
+  public void TheRange_IsOnTheHoveredLine()
+  {
+    Assert.Equal((2, 5, 2, 10), HoverRange(HoverAt("1 -> x\n\nx >> pr^int")));
+  }
+
+  [Fact]
+  public void WindowsLineEndings_KeepTheColumns()
+  {
+    Assert.Equal((1, 5, 1, 10), HoverRange(HoverAt("1 -> x\r\nx >> pri^nt\r\n")));
+  }
+
+  // Characters are UTF-16 units, so an emoji counts two.
+  [Fact]
+  public void Characters_AreUtf16Units()
+  {
+    Assert.Equal((0, 8, 0, 13), HoverRange(HoverAt("\"👋\" >> pr^int")));
+  }
+
+  [Fact]
+  public void AWordWithUnderscores_IsOneWord()
+  {
+    var hover = HoverAt("\"f\" >> std.io.read^_file");
+
+    Assert.Equal((0, 14, 0, 23), HoverRange(hover));
+    Assert.Contains("fn read_file", HoverMarkdown(hover));
+  }
+
+  // Nothing to show
+
+  [Theory]
+  [InlineData("1 >>^ print")]
+  [InlineData("1 ^>> print")]
+  [InlineData("x >> std^.strings")]
+  [InlineData("4^2 >> print")]
+  [InlineData("1..^n")]
+  [InlineData("fo^o(1)")]
+  [InlineData("5 -> co^unt")]
+  [InlineData("wh^ile x { }")]
+  [InlineData("x >> strings.tr^im")]
+  [InlineData("x >> std.strings.tr^imm")]
+  [InlineData("x >> std.str^ng.trim")]
+  [InlineData("x >> std.pr^int")]
+  [InlineData("print(^)")]
+  [InlineData("print^(1)")]
+  [InlineData("^")]
+  public void NothingKnown_HasNoHover(string marked)
+  {
+    Assert.Equal(JsonValueKind.Null, HoverAt(marked).ValueKind);
+  }
+
+  [Theory]
+  [InlineData(0, 11)]
+  [InlineData(0, 50)]
+  [InlineData(3, 0)]
+  [InlineData(-1, 0)]
+  [InlineData(0, -1)]
+  public void APositionOutsideTheText_HasNoHover(int line, int character)
+  {
+    var session = Run(Initialize, DidOpen("1 >> print"), HoverRequest(line, character));
+
+    Assert.Equal(JsonValueKind.Null, HoverIn(session).ValueKind);
+  }
+
+  [Fact]
+  public void AnEmptyLine_HasNoHover()
+  {
+    Assert.Equal(JsonValueKind.Null, HoverAt("1 >> print\n^\n2 >> print").ValueKind);
+  }
+
+  // Hover reads the latest text.
+  [Fact]
+  public void Hover_FollowsChanges()
+  {
+    var session = Run(Initialize, DidOpen("1 >> foo"), DidChange("1 >> print"), HoverRequest(0, 7));
+
+    Assert.Contains("fn print", HoverMarkdown(HoverIn(session)));
+  }
+
+  [Fact]
+  public void AnUnopenedDocument_HasNoHover()
+  {
+    var session = Run(Initialize, HoverRequest(0, 0, "file:///home/fors/other.fors"));
+
+    Assert.Equal(JsonValueKind.Null, HoverIn(session).ValueKind);
+    Assert.Contains("not opened", session.Log);
+  }
+
+  [Fact]
+  public void AClosedDocument_HasNoHover()
+  {
+    var session = Run(Initialize, DidOpen("print"), DidClose(), HoverRequest(0, 2));
+
+    Assert.Equal(JsonValueKind.Null, HoverIn(session).ValueKind);
+  }
+
+  [Theory]
+  [InlineData("")]
+  [InlineData(""","params":{}""")]
+  [InlineData(""","params":{"position":{"line":0,"character":0}}""")]
+  [InlineData(""","params":{"textDocument":{"uri":"file:///home/fors/test.fors"}}""")]
+  [InlineData(""","params":{"textDocument":{"uri":5},"position":{"line":0,"character":0}}""")]
+  [InlineData(""","params":[1]""")]
+  public void BrokenParams_StillGetAnAnswer(string parameters)
+  {
+    var request = $$"""{"jsonrpc":"2.0","id":10,"method":"textDocument/hover"{{parameters}}}""";
+    var session = Run(Initialize, DidOpen("print"), request, HoverRequest(0, 2));
+
+    var answers = session.Responses
+      .Where(r => r.TryGetProperty("id", out var id) && id.ValueKind == JsonValueKind.Number && id.GetInt32() == 10)
+      .ToList();
+
+    Assert.Equal(2, answers.Count);
+    Assert.Equal(JsonValueKind.Null, answers[0].GetProperty("result").ValueKind);
+    Assert.Contains("fn print", HoverMarkdown(answers[1].GetProperty("result")));
+  }
+
+  // A hover with nothing to show still sends "result": null, as every
+  // response must have a result.
+  [Fact]
+  public void NoHover_IsSentAsANullResult()
+  {
+    var response = HoverIn(Run(Initialize, DidOpen("x"), HoverRequest(0, 0)));
+
+    Assert.Equal(JsonValueKind.Null, response.ValueKind);
+  }
+
+  // Known gaps, pinned so a fix shows up here: names a use brings in bare
+  // aren't looked up yet, and a type shows the conversion function of the
+  // same name.
+  [Theory]
+  [InlineData("use std.strings.{tr^im}")]
+  [InlineData("use std.strings.{trim}\nx >> tr^im")]
+  [InlineData("use std.strings.split -> cut\nx >> cu^t(\",\")")]
+  public void UsedNamesInAUse_HaveNoHoverYet(string marked)
+  {
+    Assert.Equal(JsonValueKind.Null, HoverAt(marked).ValueKind);
+  }
+
+  [Fact]
+  public void ATypeName_ShowsTheFunctionOfTheSameNameForNow()
+  {
+    Assert.Contains("fn int(text: string): int", HoverMarkdown(HoverAt("fn f(items: [i^nt]) { }")));
   }
 }
