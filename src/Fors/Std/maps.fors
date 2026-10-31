@@ -1,4 +1,4 @@
-﻿# std.maps: views of a map's keys, values and entries.
+﻿# Views of a map's keys, values and entries.
 
 # Gives the keys in order. Maps keep their keys sorted, so the order is the same every run.
 native fn keys[K, V](entries: [K: V]): [K]

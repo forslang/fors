@@ -1,4 +1,4 @@
-﻿# std.math: arithmetic on numbers.
+﻿# Arithmetic on numbers.
 
 # Gives the distance from zero.
 # The smallest int has no positive counterpart, so its `abs` is an error.

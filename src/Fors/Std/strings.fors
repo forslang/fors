@@ -1,4 +1,4 @@
-﻿# std.strings: taking text apart. After `use std.strings`, write `text >> strings.lines`.
+﻿# Taking text apart. After `use std.strings`, write `text >> strings.lines`.
 
 # Splits the text into characters, one string each. An emoji stays whole.
 native fn chars(text: string): [string]

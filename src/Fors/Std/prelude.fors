@@ -1,4 +1,4 @@
-﻿# The prelude: functions visible everywhere, without a `use`.
+﻿# Functions visible everywhere, without a `use`.
 
 # Writes the value followed by a line break.
 native fn print[T](value: T): none

@@ -1,4 +1,4 @@
-﻿# std.lists: sorting and summing lists.
+﻿# Sorting and summing lists.
 
 # Gives a new list sorted from smallest to largest.
 native fn sort(items: [int]): [int]
