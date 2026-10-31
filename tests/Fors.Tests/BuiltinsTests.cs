@@ -27,14 +27,8 @@ public class BuiltinsTests
 
   private static string Covered(string source, Span span) => source[span.Start.Index..span.End.Index];
 
-  [Fact]
-  public void Builtins_HaveDistinctNames()
-  {
-    var names = Builtins.Functions.Select(f => f.Name).ToList();
-
-    Assert.Equal(names.Count, names.Distinct().Count());
-  }
-
+  // Two modules may have a member of the same name (std.lists.max and
+  // std.math.max), but each full path is one built-in.
   [Fact]
   public void Builtins_HaveDistinctFullPaths()
   {

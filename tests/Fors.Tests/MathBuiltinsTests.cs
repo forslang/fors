@@ -102,6 +102,99 @@ public class MathBuiltinsTests
     Assert.Equal("integer overflow", RunError("(-2147483647 - 1) >> std.math.abs").Message);
   }
 
+  // min and max of two numbers; std.lists has min and max of a list.
+
+  [Theory]
+  [InlineData("3, 5", "3", "5")]
+  [InlineData("5, 3", "3", "5")]
+  [InlineData("4, 4", "4", "4")]
+  [InlineData("-2, 1", "-2", "1")]
+  [InlineData("0, -7", "-7", "0")]
+  [InlineData("2147483647, -2147483647 - 1", "-2147483648", "2147483647")]
+  public void MinAndMax_PickOneOfTheTwo(string numbers, string min, string max)
+  {
+    Assert.Equal($"{min}\n{max}\n", Run($"std.math.min({numbers}) >> print\nstd.math.max({numbers}) >> print"));
+  }
+
+  [Fact]
+  public void MinAndMax_InAPipe()
+  {
+    Assert.Equal("0\n10\n", Run("-4 >> std.math.max(0) >> print\n25 >> std.math.min(10) >> print"));
+  }
+
+  // Clamping a page number, the case that asked for them.
+  [Fact]
+  public void MinAndMax_ClampAValue()
+  {
+    const string source = """
+      use std.math.{min, max}
+      fn clamp(n: int, low: int, high: int): int { n >> max(low) >> min(high) }
+      [-5, 3, 12] >> for n { clamp(n, 0, 10) } >> print
+      """;
+
+    Assert.Equal("[0, 3, 10]\n", Run(source));
+  }
+
+  // The same name in two modules: each full path is its own function.
+  [Fact]
+  public void MathMax_AndListsMax_AreDifferentFunctions()
+  {
+    const string source = """
+      std.math.max(3, 8) >> print
+      [3, 8, 5] >> std.lists.max >> print
+      (std.math.max == std.lists.max) >> print
+      std.math.max >> print
+      """;
+
+    Assert.Equal("8\n8\nfalse\n<native fn std.math.max>\n", Run(source));
+  }
+
+  [Fact]
+  public void BothMaxes_CanBeUsedWithRenames()
+  {
+    const string source = """
+      use std.math.max -> larger
+      use std.lists.max -> largest
+      larger(2, 9) >> print
+      [4, 1, 7] >> largest >> print
+      """;
+
+    Assert.Equal("9\n7\n", Run(source));
+  }
+
+  [Fact]
+  public void UsingBothMaxesUnderOneName_IsAlreadyDefined()
+  {
+    var error = RunError("use std.math.max\nuse std.lists.max");
+
+    Assert.Equal("'max' is already defined", error.Message);
+  }
+
+  // A bare max could mean either module, so the hint names both, in order.
+  [Theory]
+  [InlineData("max(1, 2)", "max")]
+  [InlineData("[1, 2] >> min", "min")]
+  public void ABareMinOrMax_SuggestsBothModules(string source, string name)
+  {
+    Assert.Equal(
+      $"'{name}' is not defined (did you mean 'std.lists.{name}' or 'std.math.{name}'?)",
+      RunError(source).Message);
+  }
+
+  [Theory]
+  [InlineData("std.math.max(\"5\", 2)", "expected int, found string")]
+  [InlineData("std.math.min(1, [2])", "expected int, found list")]
+  [InlineData("std.math.max(none, 1)", "expected int, found none")]
+  [InlineData("std.math.min(1)", "'std.math.min' takes 2 arguments, got 1")]
+  [InlineData("[1, 2] >> std.math.max", "'std.math.max' takes 2 arguments, got 1")]
+  public void MinAndMax_WithTheWrongArguments_AreARuntimeErrorAtTheCall(string source, string message)
+  {
+    var error = RunError(source);
+
+    Assert.Equal(message, error.Message);
+    Assert.Equal(source, source[error.Span.Start.Index..error.Span.End.Index]);
+  }
+
   [Fact]
   public void Abs_IsAValue()
   {
