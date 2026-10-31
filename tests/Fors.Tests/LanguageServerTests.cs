@@ -1113,4 +1113,118 @@ public class LanguageServerTests
     Assert.True(Offers(text, "fn"));
     Assert.True(Offers(text, "for"));
   }
+
+  // Completion details: a built-in shows its signature next to it and its
+  // documentation as Markdown. With one shape the documentation is the doc
+  // text alone, since the detail already shows the signature; with several,
+  // the detail shows the first and the documentation each shape as a fors
+  // code block followed by its doc.
+
+  private static JsonElement Item(string text, string label) =>
+    CompleteAtEnd(text).Single(i => i.GetProperty("label").GetString() == label);
+
+  private static string Detail(JsonElement item) => item.GetProperty("detail").GetString()!;
+
+  private static string Markdown(JsonElement item)
+  {
+    var documentation = item.GetProperty("documentation");
+    Assert.Equal("markdown", documentation.GetProperty("kind").GetString());
+    return documentation.GetProperty("value").GetString()!;
+  }
+
+  [Fact]
+  public void AModuleNative_ShowsItsSignatureAndDocumentation()
+  {
+    var split = Item("std.strings.", "split");
+
+    Assert.Equal("fn split(text: string, separator: string): [string]", Detail(split));
+    Assert.Equal(
+      "Splits the text at every `separator`, keeping empty items.\n"
+      + "An empty separator is an error; use `chars` to split into characters.",
+      Markdown(split));
+  }
+
+  [Fact]
+  public void APreludeNative_ShowsItsSignatureAndDocumentation()
+  {
+    var print = Item("pr", "print");
+
+    Assert.Equal("fn print[T](value: T): none", Detail(print));
+    Assert.Equal("Writes the value followed by a line break.", Markdown(print));
+  }
+
+  [Fact]
+  public void ANativeWithOneOtherShape_SaysOverload()
+  {
+    Assert.Equal("fn int(text: string): int (+1 overload)", Detail(Item("in", "int")));
+  }
+
+  [Fact]
+  public void ANativeWithSeveralShapes_ShowsTheFirstAndCountsTheOthers()
+  {
+    Assert.Equal("fn get[T](items: [T], index: int): T (+2 overloads)", Detail(Item("ge", "get")));
+  }
+
+  [Fact]
+  public void ANativeWithSeveralShapes_DocumentsEachAsACodeBlock()
+  {
+    var markdown = Markdown(Item("in", "int"));
+
+    Assert.Equal(
+      "```fors\nfn int(text: string): int\n```\n"
+      + "Parses a whole number such as \"42\", \"-7\" or \"+3\".\n"
+      + "Anything else is an error, surrounding spaces included.\n"
+      + "\n"
+      + "```fors\nfn int(number: int): int\n```\n"
+      + "Gives the number back unchanged.\n",
+      markdown);
+  }
+
+  [Fact]
+  public void EveryShape_AppearsInTheDocumentation()
+  {
+    var markdown = Markdown(Item("ge", "get"));
+
+    Assert.Contains("fn get[T](items: [T], index: int): T", markdown);
+    Assert.Contains("fn get(numbers: range, index: int): int", markdown);
+    Assert.Contains("fn get[K, V](entries: [K: V], key: K): V", markdown);
+  }
+
+  // Every built-in offered gets details, wherever it is offered.
+  [Theory]
+  [InlineData("")]
+  [InlineData("std.strings.")]
+  [InlineData("std.lists.")]
+  [InlineData("std.maps.")]
+  [InlineData("use std.math\nmath.")]
+  [InlineData("use std.io -> files\nfiles.")]
+  public void EveryBuiltinOffered_HasDetails(string text)
+  {
+    var builtins = CompleteAtEnd(text)
+      .Where(i => i.GetProperty("kind").GetInt32() == FunctionKind)
+      .ToList();
+
+    Assert.NotEmpty(builtins);
+    Assert.All(builtins, i =>
+    {
+      Assert.StartsWith("fn ", Detail(i));
+      Assert.NotEqual("", Markdown(i));
+    });
+  }
+
+  // Keywords, modules and the file's own names have no details, and the
+  // fields are left out rather than sent as null.
+  [Theory]
+  [InlineData("", "while")]
+  [InlineData("", "std")]
+  [InlineData("std.", "strings")]
+  [InlineData("5 -> count\n", "count")]
+  [InlineData("fn mine() {}\n", "mine")]
+  public void OtherItems_HaveNoDetails(string text, string label)
+  {
+    var item = Item(text, label);
+
+    Assert.False(item.TryGetProperty("detail", out _));
+    Assert.False(item.TryGetProperty("documentation", out _));
+  }
 }
