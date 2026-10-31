@@ -4,8 +4,8 @@
 # The smallest int has no positive counterpart, so its `abs` is an error.
 native fn abs(number: int): int
 
-# TODO : add math.min
 # Gives the smaller of the two numbers.
+native fn min(a: int, b: int): int
 
-# TODO : add math.max
 # Gives the larger of the two numbers.
+native fn max(a: int, b: int): int
