@@ -47,6 +47,19 @@ public class BuiltinDeclarationTests
     Assert.StartsWith("Gives a new list with `item` added at the end.", push.Documentation);
   }
 
+  // The last declaration of a file, which ends without a line break.
+  [Fact]
+  public void TheLastDeclarationInAFile_GetsItsDeclaration()
+  {
+    var clamp = Declaration("std.math", "clamp");
+
+    Assert.Equal("fn clamp(value: int, low: int, high: int): int", clamp.Signature);
+    Assert.Equal(
+      "Gives `value`, or `low` or `high` when it lies outside them.\n"
+      + "It's an error when `low` is greater than `high`.",
+      clamp.Documentation);
+  }
+
   [Fact]
   public void ANativeWithSeveralShapes_GetsOneDeclarationPerShape()
   {
@@ -73,6 +86,7 @@ public class BuiltinDeclarationTests
   [InlineData("std.lists", "sort", 2)]
   [InlineData("std.strings", "split", 1)]
   [InlineData("std.math", "abs", 1)]
+  [InlineData("std.math", "clamp", 1)]
   public void EachNative_HasItsShapes(string? module, string name, int shapes)
   {
     Assert.Equal(shapes, Builtin(module, name).Declarations.Count);

@@ -195,6 +195,127 @@ public class MathBuiltinsTests
     Assert.Equal(source, source[error.Span.Start.Index..error.Span.End.Index]);
   }
 
+  // clamp keeps a value between two bounds, the value first so a pipe fills it.
+
+  [Theory]
+  [InlineData("5, 0, 10", "5")]
+  [InlineData("-3, 0, 10", "0")]
+  [InlineData("15, 0, 10", "10")]
+  [InlineData("0, 0, 10", "0")]
+  [InlineData("10, 0, 10", "10")]
+  [InlineData("7, 7, 7", "7")]
+  [InlineData("3, 7, 7", "7")]
+  [InlineData("-5, -10, -1", "-5")]
+  [InlineData("-20, -10, -1", "-10")]
+  [InlineData("2147483647, 0, 100", "100")]
+  [InlineData("-2147483647 - 1, -2147483647 - 1, 2147483647", "-2147483648")]
+  public void Clamp_KeepsTheValueBetweenTheBounds(string arguments, string expected)
+  {
+    Assert.Equal(expected + "\n", Run($"std.math.clamp({arguments}) >> print"));
+  }
+
+  // Clamping a page number, the case that asked for it.
+  [Fact]
+  public void Clamp_InAPipe()
+  {
+    const string source = """
+      use std.math
+      4 -> last_page
+      [-2, 0, 3, 9] >> for page { page - 1 >> math.clamp(0, last_page) } >> print
+      """;
+
+    Assert.Equal("[0, 0, 2, 4]\n", Run(source));
+  }
+
+  [Fact]
+  public void Clamp_WithUseAndARename()
+  {
+    const string source = """
+      use std.math.clamp
+      use std.math.clamp -> keep_within
+      12 >> clamp(1, 9) >> print
+      -1 >> keep_within(1, 9) >> print
+      """;
+
+    Assert.Equal("9\n1\n", Run(source));
+  }
+
+  [Fact]
+  public void Clamp_InAFunction()
+  {
+    const string source = """
+      fn percent(n: int): int {
+        n >> std.math.clamp(0, 100)
+      }
+      [-1, 50, 101] >> for n { n >> percent } >> print
+      """;
+
+    Assert.Equal("[0, 50, 100]\n", Run(source));
+  }
+
+  // Bounds the wrong way round are an error whatever the value, and the
+  // message shows them, since they are often computed.
+  [Theory]
+  [InlineData("std.math.clamp(5, 10, 0)", "low (10) is greater than high (0)")]
+  [InlineData("std.math.clamp(20, 10, 0)", "low (10) is greater than high (0)")]
+  [InlineData("std.math.clamp(-5, 10, 0)", "low (10) is greater than high (0)")]
+  [InlineData("std.math.clamp(0, 1, 0)", "low (1) is greater than high (0)")]
+  [InlineData("std.math.clamp(0, -1, -2)", "low (-1) is greater than high (-2)")]
+  [InlineData("3 >> std.math.clamp(4, 2)", "low (4) is greater than high (2)")]
+  public void Clamp_WithLowAboveHigh_IsARuntimeErrorAtTheCall(string source, string message)
+  {
+    var error = RunError(source);
+
+    Assert.Equal(message, error.Message);
+    Assert.Equal(source, source[error.Span.Start.Index..error.Span.End.Index]);
+  }
+
+  [Fact]
+  public void Clamp_WithLowAboveHigh_StopsTheProgram()
+  {
+    var (output, diagnostics) = RunWithDiagnostics("1 >> print\nstd.math.clamp(0, 2, 1) >> print\n3 >> print");
+
+    Assert.Equal("1\n", output);
+    Assert.Single(diagnostics);
+  }
+
+  [Theory]
+  [InlineData("std.math.clamp(\"5\", 0, 10)", "expected int, found string")]
+  [InlineData("std.math.clamp(5, none, 10)", "expected int, found none")]
+  [InlineData("std.math.clamp(5, 0, [10])", "expected int, found list")]
+  [InlineData("(1..3) >> std.math.clamp(0, 10)", "expected int, found range")]
+  [InlineData("std.math.clamp(5, 0)", "'std.math.clamp' takes 3 arguments, got 2")]
+  [InlineData("5 >> std.math.clamp(10)", "'std.math.clamp' takes 3 arguments, got 2")]
+  [InlineData("std.math.clamp(5, 0, 10, 20)", "'std.math.clamp' takes 3 arguments, got 4")]
+  public void Clamp_WithTheWrongArguments_IsARuntimeErrorAtTheCall(string source, string message)
+  {
+    var error = RunError(source);
+
+    Assert.Equal(message, error.Message);
+    Assert.Equal(source, source[error.Span.Start.Index..error.Span.End.Index]);
+  }
+
+  // A wrong type is reported before the bounds are compared.
+  [Fact]
+  public void Clamp_ChecksTypesBeforeTheBounds()
+  {
+    Assert.Equal("expected int, found string", RunError("std.math.clamp(\"x\", 10, 0)").Message);
+  }
+
+  [Fact]
+  public void ABareClamp_SuggestsStdMath()
+  {
+    Assert.Equal(
+      "'clamp' is not defined (did you mean 'std.math.clamp'?)",
+      RunError("5 >> clamp(0, 10)").Message);
+  }
+
+  [Fact]
+  public void Clamp_IsAValue()
+  {
+    Assert.Equal("<native fn std.math.clamp>\n", Run("std.math.clamp >> print"));
+  }
+
   [Fact]
   public void Abs_IsAValue()
   {

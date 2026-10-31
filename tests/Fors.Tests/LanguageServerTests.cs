@@ -741,7 +741,7 @@ public class LanguageServerTests
   [InlineData("std.strings.", new[] { "chars", "lines", "split", "trim", "words" })]
   [InlineData("std.maps.", new[] { "entries", "keys", "values" })]
   [InlineData("std.io.", new[] { "read_file" })]
-  [InlineData("std.math.", new[] { "abs", "max", "min" })]
+  [InlineData("std.math.", new[] { "abs", "clamp", "max", "min" })]
   [InlineData("std.lists.", new[] { "max", "min", "sort", "sum" })]
   [InlineData("x >> std.strings.", new[] { "chars", "lines", "split", "trim", "words" })]
   [InlineData("use std.maps.", new[] { "entries", "keys", "values" })]
@@ -910,8 +910,8 @@ public class LanguageServerTests
   private const int VariableKind = 6;
 
   [Theory]
-  [InlineData("use std.math\nmath.", new[] { "abs", "max", "min" })]
-  [InlineData("use std.math\n-235 >> math.", new[] { "abs", "max", "min" })]
+  [InlineData("use std.math\nmath.", new[] { "abs", "clamp", "max", "min" })]
+  [InlineData("use std.math\n-235 >> math.", new[] { "abs", "clamp", "max", "min" })]
   [InlineData("use std.maps -> m\nm.", new[] { "entries", "keys", "values" })]
   [InlineData("use std.strings -> str\n\"a\" >> str.", new[] { "chars", "lines", "split", "trim", "words" })]
   [InlineData("use std.strings -> str\n\"a\" >> str.sp", new[] { "chars", "lines", "split", "trim", "words" })]
