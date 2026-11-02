@@ -80,6 +80,12 @@ internal class LanguageServer(MessageTransport transport, TextWriter logger)
       case "textDocument/hover":
         HandleHover(id, envelope);
         break;
+      case "textDocument/definition":
+        HandleDefinition(id, envelope);
+        break;
+      case "textDocument/signatureHelp":
+        HandleSignatureHelp(id, envelope);
+        break;
       default:
         MethodNotFound(id);
         break;
@@ -201,7 +207,12 @@ internal class LanguageServer(MessageTransport transport, TextWriter logger)
 
   private void Initialize(JsonElement id)
   {
-    var capabilities = new ServerCapabilities(1, new CompletionOptions([".", " "]), HoverProvider: true);
+    var capabilities = new ServerCapabilities(
+      1,
+      new CompletionOptions([".", " "]),
+      HoverProvider: true,
+      DefinitionProvider: true,
+      new SignatureHelpOptions(["(", ","]));
     var result = new InitializeResult(capabilities);
     var response = new Response<InitializeResult>(id, result);
     Send(response, LspJsonContext.Default.ResponseInitializeResult);
@@ -264,35 +275,56 @@ internal class LanguageServer(MessageTransport transport, TextWriter logger)
 
   private void HandleHover(JsonElement id, Envelope envelope)
   {
+    var hover = TryGetPositionRequest(envelope, "hover", out var text, out var position)
+      ? GetHover(text, position)
+      : null;
+    Send(new Response<Hover?>(id, hover), LspJsonContext.Default.ResponseHover);
+  }
+
+  private void HandleDefinition(JsonElement id, Envelope envelope)
+  {
+    var locations = TryGetPositionRequest(envelope, "definition", out var text, out var position)
+      ? GetDefinition(text, position)
+      : null;
+    Send(new Response<Location[]?>(id, locations), LspJsonContext.Default.ResponseLocationArray);
+  }
+
+  private void HandleSignatureHelp(JsonElement id, Envelope envelope)
+  {
+    var help = TryGetPositionRequest(envelope, "signatureHelp", out var text, out var position)
+      ? GetSignatureHelp(text, position)
+      : null;
+    Send(new Response<SignatureHelp?>(id, help), LspJsonContext.Default.ResponseSignatureHelp);
+  }
+
+  private bool TryGetPositionRequest(Envelope envelope, string name, [NotNullWhen(true)] out string? text,
+    [NotNullWhen(true)] out Lsp.Position? position)
+  {
+    text = null;
+    position = null;
     try
     {
       if (envelope.Params?.Deserialize(LspJsonContext.Default.TextDocumentPositionParams) is not
-          { TextDocument: { Uri: not null } textDocument, Position: { } position })
+          { TextDocument: { Uri: not null } textDocument, Position: { } found })
       {
-        _logger.WriteLine("hover: missing or incomplete params");
-        SendNoHover();
-        return;
+        _logger.WriteLine($"{name}: missing or incomplete params");
+        return false;
       }
 
-      if (!_textDocuments.TryGetValue(textDocument.Uri, out var fullText))
+      if (!_textDocuments.TryGetValue(textDocument.Uri, out text))
       {
-        _logger.WriteLine($"hover: {textDocument.Uri} not opened");
-        SendNoHover();
-        return;
+        _logger.WriteLine($"{name}: {textDocument.Uri} not opened");
+        return false;
       }
 
-      var hover = GetHover(fullText, position);
-      Send(new Response<Hover?>(id, hover), LspJsonContext.Default.ResponseHover);
+      position = found;
+      return true;
     }
     catch (JsonException ex)
     {
-      _logger.WriteLine($"hover: parse error ({ex.Message})");
-      SendNoHover();
+      _logger.WriteLine($"{name}: parse error ({ex.Message})");
+      return false;
     }
-
-    return;
-
-    void SendNoHover() => Send(new Response<Hover?>(id, null), LspJsonContext.Default.ResponseHover);
   }
 
   private void Exit()
@@ -404,7 +436,7 @@ internal class LanguageServer(MessageTransport transport, TextWriter logger)
       return [.. all.Where(i => i.Label.Length > 0).DistinctBy(i => i.Label)];
     }
 
-    var prefix = ResolveAlias(path[..dot], program.Uses);
+    var prefix = Resolve(path[..dot], UsedNames(program.Uses));
     var modulePrefix = $"{prefix}.";
     return
     [
@@ -421,16 +453,176 @@ internal class LanguageServer(MessageTransport transport, TextWriter logger)
 
   private static Hover? GetHover(string text, Lsp.Position position)
   {
-    var line = LineAt(text, position.Line);
-    if (PathAtCursor(line, position.Character) is not { } found)
+    var program = Pipeline.Parse(text).Program;
+    if (FindPathAt(text, position, program) is not { } found || HoverMarkdown(found.Path) is not { } markdown)
+    {
+      return null;
+    }
+
+    return new Hover(new MarkupContent(markdown), found.Range);
+  }
+
+  private static Location[]? GetDefinition(string text, Lsp.Position position)
+  {
+    var program = Pipeline.Parse(text).Program;
+    if (FindPathAt(text, position, program) is not { } found)
+    {
+      return null;
+    }
+
+    if (FindBuiltin(found.Path) is { Declarations.Count: > 0 } builtin)
+    {
+      return [.. builtin.Declarations.Select(d => new Location(FileUri(d.File), ToRange(d.Span)))];
+    }
+
+    if (Pipeline.Modules.FirstOrDefault(m => m.Path == found.Path) is { File: { } file })
+    {
+      var start = new Lsp.Position(0, 0);
+      return [new Location(FileUri(file), new Lsp.Range(start, start))];
+    }
+
+    return null;
+  }
+
+  private static SignatureHelp? GetSignatureHelp(string text, Lsp.Position position)
+  {
+    if (FindOpenCall(text, OffsetAt(text, position)) is not { } call)
+    {
+      return null;
+    }
+
+    var before = text[..call.Open];
+    var callee = PathBeforeCursor(before);
+    var rest = before[..^callee.Length].TrimEnd();
+    if (callee.Length == 0 || callee.EndsWith('.') || IsFnKeywordAtEnd(rest))
     {
       return null;
     }
 
     var program = Pipeline.Parse(text).Program;
-    var path = ResolveAlias(found.Path, program.Uses);
+    if (FindBuiltin(Resolve(callee, UsedNames(program.Uses))) is not { Declarations.Count: > 0 } builtin)
+    {
+      return null;
+    }
 
-    if (HoverMarkdown(path) is not { } markdown)
+    // In `text >> split(`, the pipe already fills the first parameter.
+    var piped = rest.EndsWith(">>", StringComparison.Ordinal);
+    var active = call.Commas + (piped ? 1 : 0);
+    return new SignatureHelp([.. builtin.Declarations.Select(SignatureFor)], 0, active);
+  }
+
+  private static SignatureInformation SignatureFor(BuiltinDeclaration declaration)
+  {
+    const string prefix = "native ";
+    var native = Pipeline.Parse(prefix + declaration.Signature).Program.NativeFunctions.FirstOrDefault();
+    ParameterInformation[] parameters =
+    [
+      .. native?.Parameters.Select(p =>
+        new ParameterInformation([p.Span.Start.Index - prefix.Length, p.Span.End.Index - prefix.Length])) ?? [],
+    ];
+
+    var documentation = declaration.Documentation.Length > 0 ? new MarkupContent(declaration.Documentation) : null;
+    return new SignatureInformation(declaration.Signature, documentation, parameters);
+  }
+
+  // The innermost `(` still open at `end`, and how many commas sit directly
+  // inside it. Lists in between are skipped, so `f([1, 2` is still inside
+  // `f`, but a block isn't: its code is no argument list.
+  private static (int Open, int Commas)? FindOpenCall(string text, int end)
+  {
+    var open = new List<(char Bracket, int Index, int Commas)>();
+    for (var i = 0; i < end; i++)
+    {
+      switch (text[i])
+      {
+        case '"':
+          for (i++; i < end && text[i] != '"' && text[i] != '\n'; i++)
+          {
+            if (text[i] == '\\' && i + 1 < end && text[i + 1] != '\n')
+            {
+              i++;
+            }
+          }
+
+          break;
+        case '#':
+          while (i < end && text[i] != '\n')
+          {
+            i++;
+          }
+
+          break;
+        case '(' or '[' or '{':
+          open.Add((text[i], i, 0));
+          break;
+        case ')' or ']' or '}':
+          if (open.Count > 0)
+          {
+            open.RemoveAt(open.Count - 1);
+          }
+
+          break;
+        case ',':
+          if (open.Count > 0)
+          {
+            open[^1] = open[^1] with { Commas = open[^1].Commas + 1 };
+          }
+
+          break;
+      }
+    }
+
+    for (var i = open.Count - 1; i >= 0; i--)
+    {
+      switch (open[i].Bracket)
+      {
+        case '(':
+          return (open[i].Index, open[i].Commas);
+        case '{':
+          return null;
+      }
+    }
+
+    return null;
+  }
+
+  private static bool IsFnKeywordAtEnd(string text) =>
+    text.EndsWith("fn", StringComparison.Ordinal) && (text.Length == 2 || !IsIdentifierChar(text[^3]));
+
+  private static int OffsetAt(string text, Lsp.Position position)
+  {
+    var start = 0;
+    for (var i = 0; i < position.Line; i++)
+    {
+      var lineBreak = text.IndexOf('\n', start);
+      if (lineBreak < 0)
+      {
+        return text.Length;
+      }
+
+      start = lineBreak + 1;
+    }
+
+    return start + Math.Clamp(position.Character, 0, LineAt(text, position.Line).Length);
+  }
+
+  // A renamed item's original name (`split` in `{split -> cut}`) is found
+  // by its span, since the text alone would read it as a bare `split`.
+  private static (string Path, Lsp.Range Range)? FindPathAt(string text, Lsp.Position position, ProgramNode program)
+  {
+    foreach (var use in program.Uses.Where(u => u.Items is not null))
+    {
+      var module = string.Join('.', use.Path.Select(p => p.Text));
+      foreach (var item in use.Items!)
+      {
+        if (Contains(item.Name.Span, position))
+        {
+          return ($"{module}.{item.Name.Text}", ToRange(item.Name.Span));
+        }
+      }
+    }
+
+    if (PathAtCursor(LineAt(text, position.Line), position.Character) is not { } found)
     {
       return null;
     }
@@ -438,17 +630,33 @@ internal class LanguageServer(MessageTransport transport, TextWriter logger)
     var range = new Lsp.Range(
       position with { Character = found.Start },
       position with { Character = found.End });
-    return new Hover(new MarkupContent(markdown), range);
+    return (Resolve(found.Path, UsedNames(program.Uses)), range);
   }
 
-  private static string? HoverMarkdown(string path)
+  private static bool Contains(Span span, Lsp.Position position) =>
+    span.Start.Line == position.Line + 1 &&
+    span.End.Line == position.Line + 1 &&
+    span.Start.Column - 1 <= position.Character &&
+    position.Character < span.End.Column - 1;
+
+  private static Lsp.Range ToRange(Span span) =>
+    new(
+      new Lsp.Position(span.Start.Line - 1, span.Start.Column - 1),
+      new Lsp.Position(span.End.Line - 1, span.End.Column - 1));
+
+  private static string FileUri(string path) => new Uri(path).AbsoluteUri;
+
+  private static BuiltinInfo? FindBuiltin(string path)
   {
     var dot = path.LastIndexOf('.');
     var module = dot < 0 ? null : path[..dot];
     var name = path[(dot + 1)..];
+    return Pipeline.Builtins.FirstOrDefault(b => b.Module == module && b.Name == name);
+  }
 
-    var builtin = Pipeline.Builtins.FirstOrDefault(b => b.Module == module && b.Name == name);
-    if (builtin is not null)
+  private static string? HoverMarkdown(string path)
+  {
+    if (FindBuiltin(path) is { } builtin)
     {
       return DeclarationsMarkdown(builtin);
     }
@@ -522,23 +730,20 @@ internal class LanguageServer(MessageTransport transport, TextWriter logger)
 
   private static IEnumerable<CompletionItem> FileNames(ProgramNode program)
   {
-    foreach (var use in program.Uses)
+    foreach (var (name, path) in UsedNames(program.Uses))
     {
-      if (use.Items is not null)
+      if (Pipeline.Modules.Any(m => m.Path == path))
       {
-        foreach (var item in use.Items)
-        {
-          yield return new CompletionItem((item.Alias ?? item.Name).Text, CompletionItemKind.Function);
-        }
-
-        continue;
+        yield return new CompletionItem(name, CompletionItemKind.Module);
       }
-
-      var full = string.Join('.', use.Path.Select(p => p.Text));
-      var kind = Pipeline.Builtins.Any(b => b.Module == full)
-        ? CompletionItemKind.Module
-        : CompletionItemKind.Function;
-      yield return new CompletionItem((use.Alias ?? use.Path[^1]).Text, kind);
+      else if (FindBuiltin(path) is { } builtin)
+      {
+        yield return BuiltinItem(builtin) with { Label = name };
+      }
+      else
+      {
+        yield return new CompletionItem(name, CompletionItemKind.Function);
+      }
     }
 
     foreach (var function in program.Functions)
@@ -571,28 +776,43 @@ internal class LanguageServer(MessageTransport transport, TextWriter logger)
     return true;
   }
 
-  private static string ResolveAlias(string prefix, IReadOnlyList<UseDeclaration> uses)
+  // Every name the file's uses bring in, with the full path it stands for:
+  // `strings` for `use std.strings`, `cut` for `use std.strings.split -> cut`.
+  private static Dictionary<string, string> UsedNames(IReadOnlyList<UseDeclaration> uses)
   {
-    var parts = prefix.Split('.', 2);
-    var first = parts[0];
-
+    var names = new Dictionary<string, string>();
     foreach (var use in uses)
     {
-      if (use.Items is not null || (use.Alias ?? use.Path[^1]).Text != first)
+      var path = string.Join('.', use.Path.Select(p => p.Text));
+      if (use.Items is null)
       {
+        Add((use.Alias ?? use.Path[^1]).Text, path);
         continue;
       }
 
-      var full = string.Join('.', use.Path.Select(p => p.Text));
-      if (Pipeline.Builtins.All(b => b.Module != full))
+      foreach (var item in use.Items)
       {
-        continue;
+        Add((item.Alias ?? item.Name).Text, $"{path}.{item.Name.Text}");
       }
-
-      return parts.Length == 2 ? $"{full}.{parts[^1]}" : full;
     }
 
-    return prefix;
+    return names;
+
+    // A name used twice is a compile error, but the file still gets here.
+    void Add(string name, string path)
+    {
+      if (name.Length > 0)
+      {
+        names.TryAdd(name, path);
+      }
+    }
+  }
+
+  private static string Resolve(string path, Dictionary<string, string> usedNames)
+  {
+    var dot = path.IndexOf('.');
+    var first = dot < 0 ? path : path[..dot];
+    return usedNames.TryGetValue(first, out var full) ? full + path[first.Length..] : path;
   }
 
   private void MethodNotFound(JsonElement id)

@@ -1,3 +1,8 @@
 namespace Fors.LanguageServer.Lsp;
 
-internal record ServerCapabilities(int TextDocumentSync, CompletionOptions CompletionProvider, bool HoverProvider);
+internal record ServerCapabilities(
+  int TextDocumentSync,
+  CompletionOptions CompletionProvider,
+  bool HoverProvider,
+  bool DefinitionProvider,
+  SignatureHelpOptions SignatureHelpProvider);
