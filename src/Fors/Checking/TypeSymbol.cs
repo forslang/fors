@@ -1,0 +1,103 @@
+﻿using System.Diagnostics;
+using Fors.Syntax;
+
+namespace Fors.Checking;
+
+internal abstract record TypeSymbol
+{
+  public static readonly TypeSymbol Int = new PrimitiveTypeSymbol("int");
+
+  public static readonly TypeSymbol String = new PrimitiveTypeSymbol("string");
+
+  public static readonly TypeSymbol Bool = new PrimitiveTypeSymbol("bool");
+
+  public static readonly TypeSymbol None = new PrimitiveTypeSymbol("none");
+
+  public static readonly TypeSymbol Range = new PrimitiveTypeSymbol("range");
+
+  // What the checker can't tell yet; it never causes an error.
+  public static readonly TypeSymbol Unknown = new PrimitiveTypeSymbol("unknown");
+
+  // The type of code that never finishes, such as break and continue.
+  public static readonly TypeSymbol Never = new PrimitiveTypeSymbol("never");
+
+  public static TypeSymbol FromNode(TypeNode node, IReadOnlySet<string> typeParameters, DiagnosticBag diagnostics)
+  {
+    return node switch
+    {
+      NamedType named => FromName(named, typeParameters, diagnostics),
+      ListType list => new ListTypeSymbol(FromNode(list.Element, typeParameters, diagnostics)),
+      MapType map => new MapTypeSymbol(FromNode(map.Key, typeParameters, diagnostics),
+        FromNode(map.Value, typeParameters, diagnostics)),
+      FunctionType func => new FunctionTypeSymbol(
+        [.. func.Parameters.Select(n => FromNode(n, typeParameters, diagnostics))],
+        func.ReturnType is null ? None : FromNode(func.ReturnType, typeParameters, diagnostics)),
+      ErrorType => Unknown,
+      _ => throw new UnreachableException("unhandled node type"),
+    };
+  }
+
+  public static bool IsAssignable(TypeSymbol expected, TypeSymbol actual)
+  {
+    if (IsUnknown(expected) || IsUnknown(actual)) return true;
+    if (IsNever(actual)) return true;
+
+    switch (expected, actual)
+    {
+      case (ListTypeSymbol e, ListTypeSymbol a):
+        return IsAssignable(e.Element, a.Element);
+      case (MapTypeSymbol e, MapTypeSymbol a):
+        return IsAssignable(e.Key, a.Key) && IsAssignable(e.Value, a.Value);
+      case (FunctionTypeSymbol e, FunctionTypeSymbol a):
+      {
+        if (e.Parameters.Count != a.Parameters.Count) return false;
+        if (a.Parameters.Where((t, i) => !IsAssignable(t, e.Parameters[i])).Any())
+        {
+          return false;
+        }
+
+        return IsAssignable(e.ReturnType, a.ReturnType);
+      }
+    }
+
+    return expected == actual;
+  }
+
+  private static TypeSymbol FromName(NamedType named, IReadOnlySet<string> typeParameters, DiagnosticBag diagnostics)
+  {
+    switch (named.Name)
+    {
+      case "int":
+        return Int;
+      case "string":
+        return String;
+      case "bool":
+        return Bool;
+      case "none":
+        return None;
+      case "range":
+        return Range;
+      case "unknown":
+        return Unknown;
+      default:
+      {
+        if (!typeParameters.Contains(named.Name))
+        {
+          diagnostics.Report($"unknown type '{named.Name}'", named.Span);
+        }
+
+        return Unknown;
+      }
+    }
+  }
+
+  private static bool IsUnknown(TypeSymbol symbol)
+  {
+    return symbol == Unknown;
+  }
+
+  private static bool IsNever(TypeSymbol symbol)
+  {
+    return symbol == Never;
+  }
+}
