@@ -1,6 +1,7 @@
 ﻿using System.Diagnostics.CodeAnalysis;
 using System.Runtime.InteropServices;
 using Fors.Bytecode;
+using Fors.Checking;
 using Fors.Compiling;
 using Fors.Lexing;
 using Fors.Parsing;
@@ -83,6 +84,7 @@ public static class Pipeline
     }
 
     var bag = new DiagnosticBag();
+    new TypeChecker(parsed.Program, bag).Check();
     var compiler = new Compiler(parsed.Program, bag);
     var compiled = compiler.Compile();
     if (bag.Any())
