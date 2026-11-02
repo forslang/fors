@@ -1570,21 +1570,378 @@ public class LanguageServerTests
     Assert.Equal(JsonValueKind.Null, response.ValueKind);
   }
 
-  // Known gaps, pinned so a fix shows up here: names a use brings in bare
-  // aren't looked up yet, and a type shows the conversion function of the
-  // same name.
+  // Names a use brings in bare: list items, single names and renames, in
+  // the use line and later in the file.
   [Theory]
   [InlineData("use std.strings.{tr^im}")]
+  [InlineData("use std.strings.{split, tr^im}")]
+  [InlineData("use std.strings.{\n  split,\n  tr^im,\n}")]
   [InlineData("use std.strings.{trim}\nx >> tr^im")]
-  [InlineData("use std.strings.split -> cut\nx >> cu^t(\",\")")]
-  public void UsedNamesInAUse_HaveNoHoverYet(string marked)
+  [InlineData("use std.strings.trim\nx >> tr^im")]
+  [InlineData("use std.strings.trim -> cl^ean")]
+  [InlineData("use std.strings.trim -> clean\nx >> cle^an")]
+  [InlineData("use std.strings.{trim -> cl^ean}")]
+  [InlineData("use std.strings.{trim -> clean}\nx >> cle^an")]
+  [InlineData("use std.strings.{tr^im -> clean}")]
+  [InlineData("use std.strings.{trim}\nfn f(x: string): string {\n  x >> tr^im\n}")]
+  public void AUsedName_ShowsItsBuiltin(string marked)
+  {
+    Assert.StartsWith("```fors\nfn trim(text: string): string\n```\n", HoverMarkdown(HoverAt(marked)));
+  }
+
+  [Theory]
+  [InlineData("use std.strings.{tr^im -> clean}", 17, 21)]
+  [InlineData("use std.strings.{trim -> cl^ean}", 25, 30)]
+  [InlineData("use std.strings.{\n  tr^im\n}", 2, 6)]
+  public void AUsedNamesRange_IsThatName(string marked, int start, int end)
+  {
+    var (_, line, _) = Cursor(marked);
+
+    Assert.Equal((line, start, line, end), HoverRange(HoverAt(marked)));
+  }
+
+  // A rename replaces the original name, and a used name may replace a
+  // prelude built-in.
+  [Fact]
+  public void ARenamedName_IsNoLongerTheBuiltin()
+  {
+    Assert.Equal(JsonValueKind.Null, HoverAt("use std.strings.{trim -> clean}\nx >> tr^im").ValueKind);
+    Assert.Contains("fn lines", HoverMarkdown(HoverAt("use std.strings.lines -> print\nx >> pr^int")));
+  }
+
+  [Theory]
+  [InlineData("use std.strings.{tri^mm}")]
+  [InlineData("use std.strng.{tr^im}")]
+  [InlineData("use std.strng.trim -> cl^ean")]
+  [InlineData("use std.strng.trim -> clean\nx >> cle^an")]
+  public void AUseOfSomethingUnknown_HasNoHover(string marked)
   {
     Assert.Equal(JsonValueKind.Null, HoverAt(marked).ValueKind);
   }
 
+  // A name used twice is a compile error, but the file is still hovered.
+  [Fact]
+  public void ANameUsedTwice_ShowsTheFirst()
+  {
+    Assert.Contains(
+      "fn max(a: int, b: int): int",
+      HoverMarkdown(HoverAt("use std.math.max\nuse std.lists.max\nma^x(1, 2)")));
+  }
+
+  // Known gap: a type shows the conversion function of the same name.
   [Fact]
   public void ATypeName_ShowsTheFunctionOfTheSameNameForNow()
   {
     Assert.Contains("fn int(text: string): int", HoverMarkdown(HoverAt("fn f(items: [i^nt]) { }")));
+  }
+
+  // Completion details for names a use brings in
+
+  [Theory]
+  [InlineData("use std.strings.{split}\n", "split")]
+  [InlineData("use std.strings.split\n", "split")]
+  [InlineData("use std.strings.split -> cut\n", "cut")]
+  [InlineData("use std.strings.{split -> cut}\n", "cut")]
+  public void AUsedName_HasTheBuiltinsDetails(string text, string label)
+  {
+    var item = Item(text, label);
+
+    Assert.Equal(FunctionKind, item.GetProperty("kind").GetInt32());
+    Assert.Equal("fn split(text: string, separator: string): [string]", Detail(item));
+    Assert.StartsWith("Splits the text", Markdown(item));
+  }
+
+  [Theory]
+  [InlineData("use std.strng.split\n", "split")]
+  [InlineData("use std.strings.splitt\n", "splitt")]
+  public void AUseOfSomethingUnknown_IsOfferedWithoutDetails(string text, string label)
+  {
+    var item = Item(text, label);
+
+    Assert.Equal(FunctionKind, item.GetProperty("kind").GetInt32());
+    Assert.False(item.TryGetProperty("detail", out _));
+  }
+
+  // Go-to-definition: a request, answered with the declarations of the
+  // built-in under the cursor (one per shape), the file of a module, or null.
+
+  private static string DefinitionRequest(int line, int character, string uri = Uri) =>
+    $$$$"""{"jsonrpc":"2.0","id":11,"method":"textDocument/definition","params":{"textDocument":{"uri":{{{{Json(uri)}}}}},"position":{"line":{{{{line}}}},"character":{{{{character}}}}}}}""";
+
+  private static JsonElement ResultOf(Session session, int id) =>
+    session.Responses
+      .Single(r => r.TryGetProperty("id", out var i) && i.ValueKind == JsonValueKind.Number && i.GetInt32() == id)
+      .GetProperty("result");
+
+  private static JsonElement DefinitionAt(string marked)
+  {
+    var (text, line, character) = Cursor(marked);
+    return ResultOf(Run(Initialize, DidOpen(text), DefinitionRequest(line, character)), 11);
+  }
+
+  private static (string Uri, (int, int, int, int) Range)[] Locations(JsonElement result) =>
+    [.. result.EnumerateArray().Select(l => (l.GetProperty("uri").GetString()!, Range(l)))];
+
+  private static (string Uri, (int, int, int, int) Range)[] ExpectedLocations(string? module, string name) =>
+  [
+    .. Pipeline.Builtins.Single(b => b.Module == module && b.Name == name).Declarations.Select(d =>
+      (new System.Uri(d.File).AbsoluteUri,
+        (d.Span.Start.Line - 1, d.Span.Start.Column - 1, d.Span.End.Line - 1, d.Span.End.Column - 1))),
+  ];
+
+  [Fact]
+  public void Initialize_AdvertisesDefinition()
+  {
+    var capabilities = Single(Initialize).GetProperty("result").GetProperty("capabilities");
+
+    Assert.True(capabilities.GetProperty("definitionProvider").GetBoolean());
+  }
+
+  [Theory]
+  [InlineData("x >> std.strings.sp^lit(\",\")")]
+  [InlineData("use std.strings\nx >> strings.sp^lit(\",\")")]
+  [InlineData("use std.strings -> str\nx >> str.sp^lit(\",\")")]
+  [InlineData("use std.strings.{sp^lit}")]
+  [InlineData("use std.strings.{split}\nx >> sp^lit(\",\")")]
+  [InlineData("use std.strings.split -> cut\nx >> cu^t(\",\")")]
+  [InlineData("use std.strings.{sp^lit -> cut}")]
+  public void ABuiltin_GoesToItsDeclaration(string marked)
+  {
+    Assert.Equal(ExpectedLocations("std.strings", "split"), Locations(DefinitionAt(marked)));
+  }
+
+  [Fact]
+  public void ABuiltinWithSeveralShapes_GoesToEachShape()
+  {
+    var locations = Locations(DefinitionAt("[1] >> ge^t(0)"));
+
+    Assert.Equal(3, locations.Length);
+    Assert.Equal(ExpectedLocations(null, "get"), locations);
+  }
+
+  [Fact]
+  public void TheLocation_IsTheDeclarationInTheStdFile()
+  {
+    var (uri, (line, start, _, _)) = Assert.Single(Locations(DefinitionAt("std.math.cl^amp(5, 0, 10)")));
+    var path = new System.Uri(uri).LocalPath;
+
+    Assert.Equal("math.fors", Path.GetFileName(path));
+    Assert.StartsWith("native fn clamp(", File.ReadAllLines(path)[line][start..]);
+  }
+
+  [Theory]
+  [InlineData("x >> std.str^ings.split", "std.strings")]
+  [InlineData("use std.strings\nstr^ings.trim(x)", "std.strings")]
+  [InlineData("use std.ma^th", "std.math")]
+  public void AModule_GoesToTheStartOfItsFile(string marked, string module)
+  {
+    var file = Pipeline.Modules.Single(m => m.Path == module).File!;
+
+    Assert.Equal([(new System.Uri(file).AbsoluteUri, (0, 0, 0, 0))], Locations(DefinitionAt(marked)));
+  }
+
+  [Theory]
+  [InlineData("x >> s^td.strings.split")]
+  [InlineData("fo^o(1)")]
+  [InlineData("5 -> co^unt")]
+  [InlineData("1 >>^ print")]
+  [InlineData("x >> std.strings.tr^imm")]
+  [InlineData("^")]
+  public void NothingKnown_HasNoDefinition(string marked)
+  {
+    Assert.Equal(JsonValueKind.Null, DefinitionAt(marked).ValueKind);
+  }
+
+  [Theory]
+  [InlineData("")]
+  [InlineData(""","params":{}""")]
+  [InlineData(""","params":[1]""")]
+  public void ABrokenDefinitionRequest_IsAnsweredWithNull(string parameters)
+  {
+    var request = $$"""{"jsonrpc":"2.0","id":11,"method":"textDocument/definition"{{parameters}}}""";
+
+    Assert.Equal(JsonValueKind.Null, ResultOf(Run(Initialize, DidOpen("print"), request), 11).ValueKind);
+  }
+
+  [Fact]
+  public void AnUnopenedDocument_HasNoDefinition()
+  {
+    var session = Run(Initialize, DefinitionRequest(0, 0, "file:///home/fors/other.fors"));
+
+    Assert.Equal(JsonValueKind.Null, ResultOf(session, 11).ValueKind);
+    Assert.Contains("definition: file:///home/fors/other.fors not opened", session.Log);
+  }
+
+  // Signature help: a request, answered with every shape of the built-in
+  // whose call the cursor is in and the parameter being typed, or null.
+
+  private static string SignatureHelpRequest(int line, int character, string uri = Uri) =>
+    $$$$"""{"jsonrpc":"2.0","id":12,"method":"textDocument/signatureHelp","params":{"textDocument":{"uri":{{{{Json(uri)}}}}},"position":{"line":{{{{line}}}},"character":{{{{character}}}}}}}""";
+
+  private static JsonElement SignatureHelpAt(string marked)
+  {
+    var (text, line, character) = Cursor(marked);
+    return ResultOf(Run(Initialize, DidOpen(text), SignatureHelpRequest(line, character)), 12);
+  }
+
+  private static string[] SignatureLabels(JsonElement help) =>
+    [.. help.GetProperty("signatures").EnumerateArray().Select(s => s.GetProperty("label").GetString()!)];
+
+  private static int ActiveParameter(JsonElement help) => help.GetProperty("activeParameter").GetInt32();
+
+  // Each parameter's text, cut out of its signature's label by its offsets.
+  private static string[] ParameterTexts(JsonElement signature)
+  {
+    var label = signature.GetProperty("label").GetString()!;
+    return
+    [
+      .. signature.GetProperty("parameters").EnumerateArray().Select(p =>
+      {
+        var offsets = p.GetProperty("label");
+        return label[offsets[0].GetInt32()..offsets[1].GetInt32()];
+      }),
+    ];
+  }
+
+  [Fact]
+  public void Initialize_AdvertisesSignatureHelp()
+  {
+    var options = Single(Initialize).GetProperty("result").GetProperty("capabilities")
+      .GetProperty("signatureHelpProvider");
+
+    Assert.Equal(["(", ","], options.GetProperty("triggerCharacters").EnumerateArray().Select(c => c.GetString()));
+  }
+
+  [Fact]
+  public void SignatureHelp_ShowsTheSignatureAndItsParameters()
+  {
+    var help = SignatureHelpAt("std.strings.split(^");
+    var signature = Assert.Single(help.GetProperty("signatures").EnumerateArray());
+
+    Assert.Equal("fn split(text: string, separator: string): [string]", signature.GetProperty("label").GetString());
+    Assert.Equal(["text: string", "separator: string"], ParameterTexts(signature));
+    Assert.StartsWith("Splits the text", signature.GetProperty("documentation").GetProperty("value").GetString());
+    Assert.Equal(0, help.GetProperty("activeSignature").GetInt32());
+    Assert.Equal(0, ActiveParameter(help));
+  }
+
+  [Theory]
+  [InlineData("std.math.clamp(^", 0)]
+  [InlineData("std.math.clamp(5^", 0)]
+  [InlineData("std.math.clamp(5,^", 1)]
+  [InlineData("std.math.clamp(5, 0, ^", 2)]
+  [InlineData("std.math.clamp(5, 0, 10^)", 2)]
+  [InlineData("std.math.clamp(f(1, 2), ^", 1)]
+  [InlineData("std.math.clamp([1, 2, 3], ^", 1)]
+  [InlineData("std.math.clamp([1, ^", 0)]
+  [InlineData("std.math.clamp(\"a, b\", ^", 1)]
+  [InlineData("std.math.clamp(\"a \\\" b\", ^", 1)]
+  [InlineData("std.math.clamp(5,\n  0,\n  ^", 2)]
+  [InlineData("std.math.clamp(5, # a, b\n  ^", 1)]
+  public void TheActiveParameter_CountsTheCommasOfThisCall(string marked, int active)
+  {
+    var help = SignatureHelpAt(marked);
+
+    Assert.Equal(["fn clamp(value: int, low: int, high: int): int"], SignatureLabels(help));
+    Assert.Equal(active, ActiveParameter(help));
+  }
+
+  // The pipe fills the first parameter.
+  [Theory]
+  [InlineData("x >> std.strings.split(^", 1)]
+  [InlineData("5 >> std.math.clamp(0, ^", 2)]
+  [InlineData("x\n  >> std.strings.split(^", 1)]
+  public void AfterAPipe_TheFirstParameterIsFilled(string marked, int active)
+  {
+    Assert.Equal(active, ActiveParameter(SignatureHelpAt(marked)));
+  }
+
+  [Theory]
+  [InlineData("use std.strings\nx >> strings.split(^")]
+  [InlineData("use std.strings -> str\nx >> str.split(^")]
+  [InlineData("use std.strings.{split}\nx >> split(^")]
+  [InlineData("use std.strings.split -> cut\nx >> cut(^")]
+  public void AUsedName_HasSignatureHelp(string marked)
+  {
+    Assert.Equal(["fn split(text: string, separator: string): [string]"], SignatureLabels(SignatureHelpAt(marked)));
+  }
+
+  [Fact]
+  public void SeveralShapes_AreEachASignature()
+  {
+    var help = SignatureHelpAt("get(^");
+    var signatures = help.GetProperty("signatures").EnumerateArray().ToList();
+
+    Assert.Equal(
+      [
+        "fn get[T](items: [T], index: int): T",
+        "fn get(numbers: range, index: int): int",
+        "fn get[K, V](entries: [K: V], key: K): V",
+      ],
+      SignatureLabels(help));
+    Assert.Equal(["entries: [K: V]", "key: K"], ParameterTexts(signatures[2]));
+  }
+
+  [Fact]
+  public void EveryBuiltin_HasItsParametersInItsLabels()
+  {
+    foreach (var builtin in Pipeline.Builtins)
+    {
+      var path = builtin.Module is null ? builtin.Name : $"{builtin.Module}.{builtin.Name}";
+      var signatures = SignatureHelpAt($"{path}(^").GetProperty("signatures").EnumerateArray().ToList();
+
+      Assert.Equal(builtin.Declarations.Count, signatures.Count);
+      Assert.All(signatures, s => Assert.Equal(builtin.Arity, ParameterTexts(s).Length));
+      Assert.All(signatures.SelectMany(ParameterTexts), p => Assert.Contains(": ", p));
+    }
+  }
+
+  [Theory]
+  [InlineData("std.math.clamp(std.strings.split(^", "fn split")]
+  [InlineData("std.math.clamp(std.strings.split(x, \",\"), ^", "fn clamp")]
+  public void TheInnermostOpenCall_Counts(string marked, string label)
+  {
+    Assert.StartsWith(label, Assert.Single(SignatureLabels(SignatureHelpAt(marked))));
+  }
+
+  [Theory]
+  [InlineData("std.math.clamp(5, 0, 10)^")]
+  [InlineData("std.math.clamp^(")]
+  [InlineData("foo(^")]
+  [InlineData("(^")]
+  [InlineData("1 + (2^")]
+  [InlineData("fn print(^")]
+  [InlineData("fn(^")]
+  [InlineData("std.strings.(^")]
+  [InlineData("print(fn(x: int) { ^")]
+  [InlineData("\"print(^")]
+  [InlineData("# print(^")]
+  [InlineData("^")]
+  public void OutsideAKnownCall_ThereIsNoSignatureHelp(string marked)
+  {
+    Assert.Equal(JsonValueKind.Null, SignatureHelpAt(marked).ValueKind);
+  }
+
+  [Theory]
+  [InlineData(0, 50, JsonValueKind.Object)]
+  [InlineData(5, 0, JsonValueKind.Object)]
+  [InlineData(-1, 0, JsonValueKind.Null)]
+  [InlineData(0, -1, JsonValueKind.Null)]
+  public void APositionOutsideTheText_IsClamped(int line, int character, JsonValueKind expected)
+  {
+    var session = Run(Initialize, DidOpen("print("), SignatureHelpRequest(line, character));
+
+    Assert.Equal(expected, ResultOf(session, 12).ValueKind);
+  }
+
+  [Theory]
+  [InlineData("")]
+  [InlineData(""","params":{}""")]
+  [InlineData(""","params":[1]""")]
+  public void ABrokenSignatureHelpRequest_IsAnsweredWithNull(string parameters)
+  {
+    var request = $$"""{"jsonrpc":"2.0","id":12,"method":"textDocument/signatureHelp"{{parameters}}}""";
+
+    Assert.Equal(JsonValueKind.Null, ResultOf(Run(Initialize, DidOpen("print("), request), 12).ValueKind);
   }
 }
