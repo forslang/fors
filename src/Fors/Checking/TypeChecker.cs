@@ -16,7 +16,8 @@ internal class TypeChecker(
     SymbolKind Kind = SymbolKind.Variable,
     Span? Definition = null,
     FunctionDeclaration? Function = null,
-    IReadOnlyList<FunctionTypeSymbol>? Shapes = null);
+    IReadOnlyList<FunctionTypeSymbol>? Shapes = null,
+    IReadOnlyList<NativeFunctionDeclaration>? Declarations = null);
 
   private static readonly IReadOnlyDictionary<string, TypeSymbol> NoBindings = new Dictionary<string, TypeSymbol>();
 
@@ -25,6 +26,11 @@ internal class TypeChecker(
   private readonly List<CheckedSymbol> _symbols = [];
 
   internal IReadOnlyList<CheckedSymbol> Symbols => _symbols;
+
+  // Every call to a native that picked a shape, for hover.
+  private readonly List<CheckedNativeCall> _nativeCalls = [];
+
+  internal IReadOnlyList<CheckedNativeCall> NativeCalls => _nativeCalls;
 
   private readonly ProgramNode _program = program;
 
@@ -52,11 +58,12 @@ internal class TypeChecker(
       if (module is not null)
       {
         var key = $"{module}.{name}";
-        _moduleNatives[key] = new Variable(NativeType(shapes), false, Shapes: NativeShapes(shapes));
+        _moduleNatives[key] = new Variable(NativeType(shapes), false, Shapes: NativeShapes(shapes),
+          Declarations: shapes);
         continue;
       }
 
-      Globals[name] = new Variable(NativeType(shapes), false, Shapes: NativeShapes(shapes));
+      Globals[name] = new Variable(NativeType(shapes), false, Shapes: NativeShapes(shapes), Declarations: shapes);
     }
 
     RegisterUses();
@@ -212,11 +219,11 @@ internal class TypeChecker(
     // With several shapes and an unknown first argument, any shape could be
     // the one, so none is picked: the erased type checks nothing it can't be
     // sure of and gives the return type the shapes agree on.
-    if (ShapesOf(e.Callee) is { Count: > 0 } shapes
+    if (NativeOf(e.Callee) is { Shapes: { Count: > 0 } shapes } native
         && shapes[0].Parameters.Count == e.Arguments.Count
         && (shapes.Count == 1 || argumentTypes.Count == 0 || argumentTypes[0] != TypeSymbol.Unknown))
     {
-      return CheckNativeCall(e, shapes, argumentTypes);
+      return CheckNativeCall(e, native, argumentTypes);
     }
 
     if (calleeType is FunctionTypeSymbol c)
@@ -248,15 +255,17 @@ internal class TypeChecker(
     return TypeSymbol.Unknown;
   }
 
-  private TypeSymbol CheckNativeCall(CallExpression e, IReadOnlyList<FunctionTypeSymbol> shapes,
-    List<TypeSymbol> argumentTypes)
+  private TypeSymbol CheckNativeCall(CallExpression e, Variable native, List<TypeSymbol> argumentTypes)
   {
-    if (PickShape(shapes, argumentTypes) is not { } shape)
+    var shapes = native.Shapes!;
+    var index = PickShape(shapes, argumentTypes);
+    if (index < 0)
     {
       _diagnostics.Report($"expected {FirstParameters(shapes)}, found {argumentTypes[0]}", e.Arguments[0].Span);
       return TypeSymbol.Unknown;
     }
 
+    var shape = shapes[index];
     var bindings = new Dictionary<string, TypeSymbol>();
     for (var i = 0; i < argumentTypes.Count; i++)
     {
@@ -268,19 +277,52 @@ internal class TypeChecker(
       Expect(TypeSymbol.Substitute(shape.Parameters[i], bindings), argumentTypes[i], e.Arguments[i].Span);
     }
 
+    if (native.Declarations is { } declarations && CalleeNameSpan(e.Callee) is { } span)
+    {
+      _nativeCalls.Add(new CheckedNativeCall(span, declarations[index], shape, bindings));
+    }
+
     return TypeSymbol.Substitute(shape.ReturnType, bindings);
   }
 
-  private static FunctionTypeSymbol? PickShape(IReadOnlyList<FunctionTypeSymbol> shapes,
-    List<TypeSymbol> argumentTypes)
+  // The span of the name a callee ends in: the whole name, or the last part
+  // of a path such as std.strings.split, so std and strings keep their own
+  // hovers. A field's span ends with its name, on one line.
+  private static Span? CalleeNameSpan(Expression callee)
+  {
+    switch (callee)
+    {
+      case NameExpression e:
+        return e.Span;
+      case FieldExpression { Name: not "" } e:
+      {
+        var end = e.Span.End;
+        var length = e.Name.Length;
+        return new Span(new Position(end.Index - length, end.Line, end.Column - length), end);
+      }
+      default:
+        return null;
+    }
+  }
+
+  // The index of the first shape whose first parameter, with its type
+  // parameters erased, fits the first argument, or -1 when none does.
+  private static int PickShape(IReadOnlyList<FunctionTypeSymbol> shapes, List<TypeSymbol> argumentTypes)
   {
     if (argumentTypes.Count == 0)
     {
-      return shapes[0];
+      return 0;
     }
 
-    return shapes.FirstOrDefault(s =>
-      TypeSymbol.IsAssignable(TypeSymbol.Substitute(s.Parameters[0], NoBindings), argumentTypes[0]));
+    for (var i = 0; i < shapes.Count; i++)
+    {
+      if (TypeSymbol.IsAssignable(TypeSymbol.Substitute(shapes[i].Parameters[0], NoBindings), argumentTypes[0]))
+      {
+        return i;
+      }
+    }
+
+    return -1;
   }
 
   private static string FirstParameters(IReadOnlyList<FunctionTypeSymbol> shapes)
@@ -300,12 +342,14 @@ internal class TypeChecker(
     };
   }
 
-  private IReadOnlyList<FunctionTypeSymbol>? ShapesOf(Expression callee)
+  // The native a callee names, through scopes (so a local or a program's
+  // function with a native's name is not one) or a module path.
+  private Variable? NativeOf(Expression callee)
   {
     switch (callee)
     {
       case NameExpression e:
-        return Lookup(e.Name)?.Shapes;
+        return Lookup(e.Name);
       case FieldExpression e:
       {
         var calleeName = CalleeName(e);
@@ -315,7 +359,7 @@ internal class TypeChecker(
         }
 
         var name = ResolveAlias(calleeName);
-        return _moduleNatives.GetValueOrDefault(name)?.Shapes;
+        return _moduleNatives.GetValueOrDefault(name);
       }
       default:
         return null;

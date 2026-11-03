@@ -60,7 +60,34 @@ public static class Pipeline
         s.Definition,
         Detail(s, source),
         s.Function is null ? "" : DocumentationComments.Above(parsed.Comments, s.Function.Span.Start.Line)))
+    ],
+    [
+      .. checker.NativeCalls.Select(c => new NativeCallInfo(
+        c.Span,
+        NativeCallDetail(c),
+        StandardLibrary.NativeDocumentation.GetValueOrDefault(c.Declaration, "")))
     ]);
+  }
+
+  // The shape a call used, with the types its arguments gave the type
+  // parameters: `fn print(value: string): none` rather than
+  // `fn print[T](value: T): none`. A type parameter nothing pinned down
+  // keeps its name and stays in the list after the function's name.
+  private static string NativeCallDetail(CheckedNativeCall call)
+  {
+    var declaration = call.Declaration;
+    var bindings = new Dictionary<string, TypeSymbol>(call.Bindings);
+    var unbound = declaration.TypeParameters.Select(t => t.Name).Where(n => !bindings.ContainsKey(n)).ToList();
+    foreach (var name in unbound)
+    {
+      bindings[name] = new TypeParameterSymbol(name);
+    }
+
+    var parameters = declaration.Parameters.Select((p, i) =>
+      $"{p.Name}: {TypeSymbol.Substitute(call.Shape.Parameters[i], bindings)}");
+    var typeParameters = unbound.Count == 0 ? "" : $"[{string.Join(", ", unbound)}]";
+    var returnType = TypeSymbol.Substitute(call.Shape.ReturnType, bindings);
+    return $"fn {declaration.Name}{typeParameters}({string.Join(", ", parameters)}): {returnType}";
   }
 
   // A function shows its declaration up to the body, as written; anything
@@ -152,6 +179,8 @@ public static class Pipeline
     var moduleHeaders = new Dictionary<string, (string Documentation, string File)>();
     var declarations = new Dictionary<(string? Module, string Name), List<BuiltinDeclaration>>();
     var nativeDeclarations = new Dictionary<(string? Module, string Name), List<NativeFunctionDeclaration>>();
+    // By reference: two shapes can be equal records in different files.
+    var nativeDocumentation = new Dictionary<NativeFunctionDeclaration, string>(ReferenceEqualityComparer.Instance);
     var folder = Path.Combine(AppContext.BaseDirectory, "Std");
 
     if (Directory.Exists(folder))
@@ -190,6 +219,7 @@ public static class Pipeline
           ref var shapes = ref CollectionsMarshal.GetValueRefOrAddDefault(nativeDeclarations, key, out _);
           shapes ??= [];
           shapes.Add(native);
+          nativeDocumentation[native] = documentation;
         }
       }
     }
@@ -235,6 +265,7 @@ public static class Pipeline
     ];
 
     return new StandardLibrary(builtins, modules,
-      nativeDeclarations.ToDictionary(e => e.Key, IReadOnlyList<NativeFunctionDeclaration> (e) => e.Value));
+      nativeDeclarations.ToDictionary(e => e.Key, IReadOnlyList<NativeFunctionDeclaration> (e) => e.Value),
+      nativeDocumentation);
   }
 }

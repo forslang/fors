@@ -1280,13 +1280,75 @@ public class LanguageServerTests
   // Built-ins
 
   // Hover always shows the signature as a code block, even for one shape,
-  // since it has no separate detail line.
+  // since it has no separate detail line. Outside a call it is the
+  // declaration as written.
   [Fact]
   public void APreludeBuiltin_ShowsItsSignatureAndDocumentation()
   {
     Assert.Equal(
       "```fors\nfn print[T](value: T): none\n```\nWrites the value followed by a line break.\n",
-      HoverMarkdown(HoverAt("1 >> pr^int")));
+      HoverMarkdown(HoverAt("pr^int -> p")));
+  }
+
+  // At a call, hover shows the shape the call used, with the types its
+  // arguments gave the type parameters, and that shape's documentation.
+  [Theory]
+  [InlineData("1 >> pr^int", "fn print(value: int): none")]
+  [InlineData("[\"a\": [1]] -> roles\nroles >> get(\"a\") >> pr^int", "fn print(value: [int]): none")]
+  [InlineData("[\"a\": [1]] -> roles\nroles >> g^et(\"a\")", "fn get(entries: [string: [int]], key: string): [int]")]
+  [InlineData("[1, 2] >> g^et(0)", "fn get(items: [int], index: int): int")]
+  [InlineData("(1..3) >> g^et(0)", "fn get(numbers: range, index: int): int")]
+  [InlineData("[] >> pu^sh(\"a\")", "fn push(items: [string], item: string): [string]")]
+  [InlineData("5 >> d^bg", "fn dbg(value: int): int")]
+  [InlineData("\"5\" >> i^nt", "fn int(text: string): int")]
+  [InlineData("5 >> i^nt", "fn int(number: int): int")]
+  [InlineData("[\"b\"] >> std.lists.so^rt", "fn sort(items: [string]): [string]")]
+  [InlineData("[\"a\": 1] >> std.maps.ke^ys", "fn keys(entries: [string: int]): [string]")]
+  [InlineData("use std.maps.keys\n[\"a\": 1] >> ke^ys", "fn keys(entries: [string: int]): [string]")]
+  public void ANativeCall_ShowsTheShapeItUsedWithItsTypes(string marked, string detail)
+  {
+    Assert.StartsWith($"```fors\n{detail}\n```\n", HoverMarkdown(HoverAt(marked)));
+  }
+
+  // A type parameter nothing pinned down keeps its name, listed after the
+  // function's name as in the declaration.
+  [Theory]
+  [InlineData("[] >> pu^sh(unknown_name)", "fn push[T](items: [T], item: T): [T]")]
+  [InlineData("unknown_name >> pr^int", "fn print[T](value: T): none")]
+  [InlineData("[:] >> std.maps.ke^ys", "fn keys[K, V](entries: [K: V]): [K]")]
+  public void ATypeParameterNothingPinnedDown_KeepsItsName(string marked, string detail)
+  {
+    Assert.StartsWith($"```fors\n{detail}\n```\n", HoverMarkdown(HoverAt(marked)));
+  }
+
+  [Fact]
+  public void ANativeCall_ShowsTheDocumentationOfTheShapeItUsed()
+  {
+    Assert.Equal(
+      "```fors\nfn int(number: int): int\n```\nGives the number back unchanged.\n",
+      HoverMarkdown(HoverAt("5 >> i^nt")));
+  }
+
+  // Only the name the native was called by is the call: the module path
+  // before it keeps its own hover.
+  [Fact]
+  public void ACallsRange_IsTheNativesName()
+  {
+    var (_, line, _) = Cursor("[\"b\"] >> std.lists.so^rt");
+
+    Assert.Equal((line, 19, line, 23), HoverRange(HoverAt("[\"b\"] >> std.lists.so^rt")));
+    Assert.StartsWith("```fors\nmodule std.lists", HoverMarkdown(HoverAt("[\"b\"] >> std.li^sts.sort")));
+  }
+
+  // With several shapes and an unknown first argument no shape was picked,
+  // so hover lists every shape, as outside a call.
+  [Fact]
+  public void ACallThatPickedNoShape_ShowsEveryShape()
+  {
+    var markdown = HoverMarkdown(HoverAt("unknown_name >> g^et(0)"));
+
+    Assert.Contains("fn get[T](items: [T], index: int): T", markdown);
+    Assert.Contains("fn get[K, V](entries: [K: V], key: K): V", markdown);
   }
 
   [Fact]
@@ -1299,13 +1361,13 @@ public class LanguageServerTests
       + "\n"
       + "```fors\nfn int(number: int): int\n```\n"
       + "Gives the number back unchanged.\n",
-      HoverMarkdown(HoverAt("\"5\" >> i^nt")));
+      HoverMarkdown(HoverAt("i^nt -> to_number")));
   }
 
   [Fact]
   public void EveryShape_IsShownInOrder()
   {
-    var markdown = HoverMarkdown(HoverAt("[1] >> ge^t(0)"));
+    var markdown = HoverMarkdown(HoverAt("ge^t -> g"));
     var shapes = new[]
     {
       "fn get[T](items: [T], index: int): T",

@@ -455,9 +455,19 @@ internal class LanguageServer(MessageTransport transport, TextWriter logger)
   {
     // The program's own names first: the type checker resolved them with
     // their scopes, so a local named like a built-in shows the local.
-    if (Pipeline.Analyze(text).Symbols.LastOrDefault(s => Contains(s.Span, position)) is { } symbol)
+    var analysis = Pipeline.Analyze(text);
+    if (analysis.Symbols.LastOrDefault(s => Contains(s.Span, position)) is { } symbol)
     {
       return new Hover(new MarkupContent(SymbolMarkdown(symbol)), ToRange(symbol.Span));
+    }
+
+    // A call to a native shows the shape it used, with the types the
+    // arguments gave its type parameters.
+    if (analysis.NativeCalls.LastOrDefault(c => Contains(c.Span, position)) is { } call)
+    {
+      // The same layout as a built-in's declarations.
+      var callMarkdown = $"```fors\n{call.Detail}\n```\n{call.Documentation}\n";
+      return new Hover(new MarkupContent(callMarkdown), ToRange(call.Span));
     }
 
     var program = Pipeline.Parse(text).Program;
