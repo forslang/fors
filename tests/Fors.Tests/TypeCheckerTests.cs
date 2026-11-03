@@ -340,17 +340,125 @@ public class TypeCheckerTests
     AssertClean(source);
   }
 
-  // Branches of different types are allowed while the checker can't tell
-  // whether the value is used; the if is then unknown.
+  // An if with an else has one type: both branches must agree (decided
+  // 2026-11-03, as in Rust, Gleam and Elm), even when its value is thrown
+  // away. The error points at the value the else branch produces.
   [Theory]
-  [InlineData("if true { 1 } else { \"a\" }")]
-  [InlineData("if true { 1 } else { \"a\" } -> v\nv + 1")]
-  [InlineData("if true { 1 } else { \"a\" } -> v\nv ++ \"b\"")]
-  [InlineData("if true { [1] } else { [] } -> v\nv + 1")]
-  [InlineData("if true { 1 } else false { \"a\" } else { 2 } -> v\nv + 1")]
-  public void AnIfWithBranchesOfDifferentTypes_IsUnknown(string source)
+  [InlineData("if true { 1 } else { \"a\" }", "string", "int", "\"a\"")]
+  [InlineData("if true { \"a\" } else { 1 }", "int", "string", "1")]
+  [InlineData("if true { 1 } else { \"a\" } -> v", "string", "int", "\"a\"")]
+  [InlineData("if true { 1 } else { true }", "bool", "int", "true")]
+  [InlineData("if true { 1 } else { }", "none", "int", "{ }")]
+  [InlineData("if true { 1 } else { 1 -> x }", "none", "int", "{ 1 -> x }")]
+  [InlineData("fn f(xs: [int], ys: [string]): none { if true { xs } else { ys } }", "[string]", "[int]", "ys")]
+  public void AnIfWithBranchesOfDifferentTypes_IsAnError(string source, string elseType, string thenType, string covered)
+  {
+    AssertError(source, $"'if' and 'else' have different types: {thenType} and {elseType}", covered);
+  }
+
+  // The error underlines the value a block produces, not the whole block,
+  // inside nested blocks too.
+  [Theory]
+  [InlineData("5 -> n\nif n > 10 {\n  \"10\"\n} else {\n  n\n}", "n")]
+  [InlineData("if true { 1 } else { 2 -> x\n\"a\" }", "\"a\"")]
+  [InlineData("if true { 1 } else { { { \"a\" } } }", "\"a\"")]
+  [InlineData("if true { 1 } else { (\"a\") }", "(\"a\")")]
+  public void TheError_UnderlinesTheElseBranchsValue(string source, string covered)
+  {
+    var error = Assert.Single(Check(source));
+
+    Assert.Equal(covered, source[error.Span.Start.Index..error.Span.End.Index]);
+  }
+
+  // An else chain is a nested if in the else branch, so a mismatch anywhere
+  // in it is found, and the error underlines the rest of the chain.
+  [Theory]
+  [InlineData("if true { 1 } else false { 2 } else { \"a\" }", "\"a\"")]
+  [InlineData("if true { 1 } else false { \"a\" } else { \"b\" }", "false { \"a\" } else { \"b\" }")]
+  public void AnElseChain_IsCheckedThroughout(string source, string covered)
+  {
+    var error = Assert.Single(Check(source));
+
+    Assert.StartsWith("'if' and 'else' have different types", error.Message);
+    Assert.Equal(covered, source[error.Span.Start.Index..error.Span.End.Index]);
+  }
+
+  // One mistake gives one error: after it the if is unknown, so whatever
+  // uses its value doesn't report again.
+  [Fact]
+  public void AMismatch_DoesntCascade()
+  {
+    var errors = Check("if true { 1 } else { \"a\" } -> v\nv + 1\nv ++ \"x\"");
+
+    Assert.Single(errors);
+  }
+
+  // Unknown on one side, or a list against [], still fits, and the known
+  // side gives the type.
+  [Theory]
+  [InlineData("if true { 1 } else { unknown_name } -> v\nv ++ \"x\"", "expected string or list, found int")]
+  [InlineData("if true { unknown_name } else { 1 } -> v\nv ++ \"x\"", "expected string or list, found int")]
+  public void UnknownInABranch_TakesTheOthersType(string source, string message)
+  {
+    Assert.Equal(message, Assert.Single(Check(source)).Message);
+  }
+
+  [Theory]
+  [InlineData("if true { [1] } else { [] }")]
+  [InlineData("fn f(xs: [int]): none { if true { xs } else { [] } -> v }")]
+  [InlineData("if true { unknown_name } else { \"a\" }")]
+  public void BranchesThatFitEachOther_AreClean(string source)
   {
     AssertClean(source);
+  }
+
+  // A branch ending in break or continue never finishes, so it has the never
+  // type and the if takes the other branch's type: the usual filter in a
+  // for keeps working.
+  [Theory]
+  [InlineData("[1, -2] >> for x { if x < 0 { continue } else { x * 2 } }")]
+  [InlineData("[1, -2] >> for x { if x < 0 { break } else { x * 2 } }")]
+  [InlineData("[1, -2] >> for x { if x > 0 { x * 2 } else { continue } }")]
+  [InlineData("[1, -2] >> for x { if x < 0 { \"skip\" >> print\ncontinue } else { x } }")]
+  [InlineData("0 -> mut i\nwhile true { if i > 3 { break } else { i + 1 => i } }")]
+  public void ABranchThatNeverFinishes_Fits(string source)
+  {
+    AssertClean(source);
+  }
+
+  [Fact]
+  public void ANeverBranch_GivesTheOthersType()
+  {
+    var error = Assert.Single(Check("[1] >> for x { if x < 0 { continue } else { x * 2 } -> y\ny ++ \"z\" }"));
+
+    Assert.Equal("expected string or list, found int", error.Message);
+  }
+
+  // Only the last statement decides: a break followed by more code is just
+  // dead code before the block's real value.
+  [Fact]
+  public void ABreakFollowedByCode_IsNotNever()
+  {
+    var error = Assert.Single(Check("[1] >> for x { if x < 0 { break\n\"a\" } else { 1 } }"));
+
+    Assert.Equal("'if' and 'else' have different types: string and int", error.Message);
+  }
+
+  // The first program that ran in Fors mixed a string and an int in its
+  // else chain; the checker found it, and every branch now gives a string.
+  [Fact]
+  public void FizzBuzzWithAnIntBranch_IsCaught()
+  {
+    const string source = """
+      1 -> i
+      if i % 3 == 0 { "Fizz" }
+      else i % 5 == 0 { "Buzz" }
+      else { i } >> print
+      """;
+
+    var error = Assert.Single(Check(source));
+
+    Assert.Equal("'if' and 'else' have different types: string and int", error.Message);
   }
 
   // Binds keep the type of their value, so a mistake two lines later is

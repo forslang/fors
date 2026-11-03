@@ -49,7 +49,7 @@ internal class TypeChecker(ProgramNode program, DiagnosticBag diagnostics)
       case BindStatement s:
       {
         var valueType = CheckExpression(s.Value);
-        
+
         // A mut variable that starts as none is meant to be filled in later, so
         // it is unknown until optional types can say "int or none".
         var declared = s.Mutable && valueType == TypeSymbol.None ? TypeSymbol.Unknown : valueType;
@@ -173,7 +173,13 @@ internal class TypeChecker(ProgramNode program, DiagnosticBag diagnostics)
       return thenType;
     }
 
-    return thenType == elseType ? thenType : TypeSymbol.Unknown;
+    if (TypeSymbol.IsAssignable(thenType, elseType) && TypeSymbol.IsAssignable(elseType, thenType))
+    {
+      return thenType == TypeSymbol.Unknown ? elseType : thenType;
+    }
+
+    _diagnostics.Report($"'if' and 'else' have different types: {thenType} and {elseType}", ValueSpan(e.Else));
+    return TypeSymbol.Unknown;
   }
 
   private TypeSymbol CheckUnary(UnaryExpression e)
@@ -269,7 +275,7 @@ internal class TypeChecker(ProgramNode program, DiagnosticBag diagnostics)
       else
       {
         CheckStatement(statement);
-        type = TypeSymbol.None;
+        type = statement is BreakStatement or ContinueStatement ? TypeSymbol.Never : TypeSymbol.None;
       }
     }
 
@@ -310,6 +316,16 @@ internal class TypeChecker(ProgramNode program, DiagnosticBag diagnostics)
   private static HashSet<string> TypeParameterNames(IReadOnlyList<TypeParameter> typeParameters)
   {
     return [.. typeParameters.Select(p => p.Name)];
+  }
+
+  private static Span ValueSpan(Expression expression)
+  {
+    if (expression is BlockExpression { Statements: [.., ExpressionStatement last] })
+    {
+      return ValueSpan(last.Expression);
+    }
+
+    return expression.Span;
   }
 
   private void Declare(string name, TypeSymbol type, bool mutable)
