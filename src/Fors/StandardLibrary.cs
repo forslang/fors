@@ -1,3 +1,8 @@
-﻿namespace Fors;
+﻿using Fors.Syntax;
 
-internal record StandardLibrary(IReadOnlyList<BuiltinInfo> Builtins, IReadOnlyList<ModuleInfo> Modules);
+namespace Fors;
+
+internal record StandardLibrary(
+  IReadOnlyList<BuiltinInfo> Builtins,
+  IReadOnlyList<ModuleInfo> Modules,
+  IReadOnlyDictionary<(string? Module, string Name), IReadOnlyList<NativeFunctionDeclaration>> NativeDeclarations);

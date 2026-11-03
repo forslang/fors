@@ -143,10 +143,6 @@ public class ListBuiltinsTests
   }
 
   [Theory]
-  [InlineData("(1..3) >> push(4)", "expected list, found range")]
-  [InlineData("\"ab\" >> push(\"c\")", "expected list, found string")]
-  [InlineData("none >> push(1)", "expected list, found none")]
-  [InlineData("5 >> push(1)", "expected list, found int")]
   [InlineData("[1] >> push", "'push' takes 2 arguments, got 1")]
   [InlineData("[1] >> push(2, 3)", "'push' takes 2 arguments, got 3")]
   public void TheWrongArguments_AreARuntimeError(string source, string message)
@@ -155,6 +151,23 @@ public class ListBuiltinsTests
 
     Assert.Equal(message, error.Message);
     Assert.Equal(source, source[error.Span.Start.Index..error.Span.End.Index]);
+  }
+
+  // push has one shape, so the type checker knows it takes a list and
+  // reports anything else at the argument before the program runs.
+  [Theory]
+  [InlineData("(1..3) >> push(4)", "expected [unknown], found range", "(1..3)")]
+  [InlineData("\"ab\" >> push(\"c\")", "expected [unknown], found string", "\"ab\"")]
+  [InlineData("none >> push(1)", "expected [unknown], found none", "none")]
+  [InlineData("5 >> push(1)", "expected [unknown], found int", "5")]
+  public void PushOnANonList_IsACompileError(string source, string message, string covered)
+  {
+    var (output, diagnostics) = RunWithDiagnostics(source);
+    var error = Assert.Single(diagnostics);
+
+    Assert.Equal(message, error.Message);
+    Assert.Equal(covered, source[error.Span.Start.Index..error.Span.End.Index]);
+    Assert.Equal("", output);
   }
 
   [Fact]

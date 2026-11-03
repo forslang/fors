@@ -109,7 +109,7 @@ public class MapBuiltinsTests
   [Theory]
   [InlineData("[\"a\": 1] >> get_or(print, 0) >> print")]
   [InlineData("[\"a\": 1] >> get_or([print], 0) >> print")]
-  [InlineData("[[1]: 1] >> get_or([1, print], 0) >> print")]
+  [InlineData("[[1]: 1] >> get_or([print], 0) >> print")]
   [InlineData("[:] >> get_or([\"k\": print], 0) >> print")]
   public void GetOrWithAFunctionAsKey_GivesTheFallback(string source)
   {
@@ -231,7 +231,7 @@ public class MapBuiltinsTests
   [Theory]
   [InlineData("[\"a\": 1] >> has(print) >> print")]
   [InlineData("[\"a\": 1] >> has([print]) >> print")]
-  [InlineData("[[1]: 1] >> has([1, print]) >> print")]
+  [InlineData("[[1]: 1] >> has([print]) >> print")]
   public void HasWithAFunction_IsFalse(string source)
   {
     Assert.Equal("false\n", Run(source));
@@ -325,7 +325,7 @@ public class MapBuiltinsTests
 
   [Theory]
   [InlineData("[:] >> set(print, 1)", "can't use <native fn print> as a map key")]
-  [InlineData("[:] >> set([1, print], 1)", "can't use [1, <native fn print>] as a map key")]
+  [InlineData("[:] >> set([print], 1)", "can't use [<native fn print>] as a map key")]
   [InlineData("[:] >> set([\"a\": print], 1)", "can't use [\"a\": <native fn print>] as a map key")]
   public void SetWithAFunctionAsKey_IsARuntimeError(string source, string message)
   {
@@ -535,7 +535,6 @@ public class MapBuiltinsTests
   }
 
   [Theory]
-  [InlineData("[1] >> remove(0)", "expected map, found list")]
   [InlineData("[1] >> std.maps.keys", "expected map, found list")]
   [InlineData("\"a\" >> std.maps.values", "expected map, found string")]
   [InlineData("none >> std.maps.entries", "expected map, found none")]
@@ -547,6 +546,21 @@ public class MapBuiltinsTests
   public void TheWrongArguments_AreARuntimeError(string source, string message)
   {
     AssertErrorAtTheCall(source, message);
+  }
+
+  // remove has one shape, so the type checker knows it takes a map and
+  // reports anything else at the argument before the program runs.
+  [Theory]
+  [InlineData("[1] >> remove(0)", "expected [unknown: unknown], found [int]", "[1]")]
+  [InlineData("\"a\" >> remove(0)", "expected [unknown: unknown], found string", "\"a\"")]
+  public void RemoveOnANonMap_IsACompileError(string source, string message, string covered)
+  {
+    var (output, diagnostics) = RunWithDiagnostics(source);
+    var error = Assert.Single(diagnostics);
+
+    Assert.Equal(message, error.Message);
+    Assert.Equal(covered, source[error.Span.Start.Index..error.Span.End.Index]);
+    Assert.Equal("", output);
   }
 
   [Theory]

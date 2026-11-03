@@ -6,6 +6,7 @@ using Fors.Compiling;
 using Fors.Lexing;
 using Fors.Parsing;
 using Fors.Runtime;
+using Fors.Syntax;
 
 namespace Fors;
 
@@ -20,6 +21,9 @@ public static class Pipeline
   public static IReadOnlyList<ModuleInfo> Modules => StandardLibrary.Modules;
 
   public static readonly IReadOnlyList<string> Keywords = [.. Lexer.Keywords.Keys];
+
+  internal static IReadOnlyDictionary<(string? Module, string Name), IReadOnlyList<NativeFunctionDeclaration>>
+    NativeDeclarations => StandardLibrary.NativeDeclarations;
 
   public static ParseResult Parse(string source)
   {
@@ -84,7 +88,7 @@ public static class Pipeline
     }
 
     var bag = new DiagnosticBag();
-    new TypeChecker(parsed.Program, bag).Check();
+    new TypeChecker(parsed.Program, NativeDeclarations, bag).Check();
     var compiler = new Compiler(parsed.Program, bag);
     var compiled = compiler.Compile();
     if (bag.Any())
@@ -110,6 +114,7 @@ public static class Pipeline
   {
     var moduleHeaders = new Dictionary<string, (string Documentation, string File)>();
     var declarations = new Dictionary<(string? Module, string Name), List<BuiltinDeclaration>>();
+    var nativeDeclarations = new Dictionary<(string? Module, string Name), List<NativeFunctionDeclaration>>();
     var folder = Path.Combine(AppContext.BaseDirectory, "Std");
 
     if (Directory.Exists(folder))
@@ -144,6 +149,10 @@ public static class Pipeline
           ref var inner = ref CollectionsMarshal.GetValueRefOrAddDefault(declarations, key, out _);
           inner ??= [];
           inner.Add(new BuiltinDeclaration(signature, documentation, path, native.Span));
+
+          ref var shapes = ref CollectionsMarshal.GetValueRefOrAddDefault(nativeDeclarations, key, out _);
+          shapes ??= [];
+          shapes.Add(native);
         }
       }
     }
@@ -188,6 +197,7 @@ public static class Pipeline
         declarations.TryGetValue((f.Module, f.Name), out var found) ? found : []))
     ];
 
-    return new StandardLibrary(builtins, modules);
+    return new StandardLibrary(builtins, modules,
+      nativeDeclarations.ToDictionary(e => e.Key, IReadOnlyList<NativeFunctionDeclaration> (e) => e.Value));
   }
 }

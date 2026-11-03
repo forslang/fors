@@ -15,7 +15,7 @@ public class TypeCheckerTests
     Assert.Empty(parsed.Diagnostics);
 
     var diagnostics = new DiagnosticBag();
-    new TypeChecker(parsed.Program, diagnostics).Check();
+    new TypeChecker(parsed.Program, Pipeline.NativeDeclarations, diagnostics).Check();
     return [.. diagnostics];
   }
 
@@ -167,7 +167,6 @@ public class TypeCheckerTests
   [InlineData("1 == unknown_name")]
   [InlineData("unknown_name && true")]
   [InlineData("x -> y\ny + y")]
-  [InlineData("print(1) + 1")]
   [InlineData("([1] >> std.lists.sum) + 1")]
   [InlineData("unknown_name >> for n { n ++ n }")]
   public void WhatIsUnknown_NeverReports(string source)
@@ -870,6 +869,72 @@ public class TypeCheckerTests
   public void ALambdaCalledOnTheSpot_IsChecked(string source, string message, string covered)
   {
     AssertError(source, message, covered);
+  }
+
+  // Prelude natives: their types come from the declarations in
+  // Std/prelude.fors. A type parameter is unknown, and a native with several
+  // shapes takes unknown arguments and gives the return type its shapes
+  // agree on (unknown when they don't).
+
+  [Theory]
+  [InlineData(Double + "[1, 2, 3] -> mut list\nlist >> for n { n >> double >> string } => list", "expected [int], found [string]", "list >> for n { n >> double >> string }")]
+  [InlineData(Double + "[1, 2, 3] -> mut list\nlist >> for n { n >> string >> double } => list", "expected int, found string", "n >> string")]
+  [InlineData("\"a\" -> name\nname == \"a\" >> print", "expected string, found none", "\"a\" >> print")]
+  [InlineData("(1 >> print) + 1", "expected int, found none", "(1 >> print)")]
+  [InlineData("(\"x\" >> write >> string) ++ 1", "expected string, found int", "1")]
+  [InlineData("([1, 2] >> length) ++ \"a\"", "expected string or list, found int", "([1, 2] >> length)")]
+  [InlineData("(\"5\" >> int) ++ \"a\"", "expected string or list, found int", "(\"5\" >> int)")]
+  [InlineData("([1] >> has(1)) + 1", "expected int, found bool", "([1] >> has(1))")]
+  [InlineData("([1] >> push(2)) + 1", "expected int, found [unknown]", "([1] >> push(2))")]
+  public void PreludeNatives_HaveTypes(string source, string message, string covered)
+  {
+    AssertError(source, message, covered);
+  }
+
+  [Theory]
+  [InlineData("print(1, 2)", "'print' takes 1 argument, got 2", "print(1, 2)")]
+  [InlineData("[1] >> length(2)", "'length' takes 1 argument, got 2", "[1] >> length(2)")]
+  [InlineData("[1] >> get", "'get' takes 2 arguments, got 1", "[1] >> get")]
+  [InlineData("5 >> print(\"a\")", "'print' takes 1 argument, got 2", "5 >> print(\"a\")")]
+  public void PreludeNatives_CheckTheirArity(string source, string message, string covered)
+  {
+    AssertError(source, message, covered);
+  }
+
+  [Theory]
+  [InlineData("([1, 2] >> get(0)) ++ \"a\"")]
+  [InlineData("([\"a\": 1] >> get(\"a\")) + 1")]
+  [InlineData("([1] >> get_or(5, 0)) ++ \"a\"")]
+  [InlineData("(5 >> dbg) ++ \"a\"")]
+  [InlineData("\"5\" >> int >> string >> print")]
+  [InlineData("[1, 2] >> length >> print")]
+  [InlineData("print -> p\n\"a\" >> p")]
+  public void WhatTheNativesDontPinDown_StaysUnknown(string source)
+  {
+    AssertClean(source);
+  }
+
+  // A program's own function, or a top-level variable, with a native's name
+  // replaces the native, as in the compiler.
+  [Theory]
+  [InlineData("fn print(n: int): int { n }\n(5 >> print) + 1")]
+  [InlineData("fn length(s: string): string { s }\n(\"a\" >> length) ++ \"b\"")]
+  [InlineData("fn print(n: int): int { n }\nprint(1) + 1")]
+  public void AFunctionWithANativesName_ReplacesIt(string source)
+  {
+    AssertClean(source);
+  }
+
+  [Fact]
+  public void AFunctionWithANativesName_IsCheckedByItsOwnType()
+  {
+    AssertError("fn print(n: int): int { n }\n\"a\" >> print", "expected int, found string", "\"a\"");
+  }
+
+  [Fact]
+  public void AVariableWithANativesName_ReplacesIt()
+  {
+    AssertError("5 -> length\nlength ++ \"a\"", "expected string or list, found int", "length");
   }
 
   // Through the pipeline

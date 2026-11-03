@@ -3,7 +3,10 @@ using Fors.Syntax;
 
 namespace Fors.Checking;
 
-internal class TypeChecker(ProgramNode program, DiagnosticBag diagnostics)
+internal class TypeChecker(
+  ProgramNode program,
+  IReadOnlyDictionary<(string? Module, string Name), IReadOnlyList<NativeFunctionDeclaration>> natives,
+  DiagnosticBag diagnostics)
 {
   private sealed record Variable(TypeSymbol Type, bool Mutable);
 
@@ -11,16 +14,32 @@ internal class TypeChecker(ProgramNode program, DiagnosticBag diagnostics)
 
   private readonly DiagnosticBag _diagnostics = diagnostics;
 
+  private readonly IReadOnlyDictionary<(string? Module, string Name), IReadOnlyList<NativeFunctionDeclaration>>
+    _natives = natives;
+
   // The first scope holds the globals; each block, function body and loop
   // variable pushes one more.
   private readonly List<Dictionary<string, Variable>> _scopes = [[]];
 
+  private Dictionary<string, Variable> Globals => _scopes[0];
+
   public void Check()
   {
+    foreach (var ((module, name), shapes) in _natives)
+    {
+      if (module is not null)
+      {
+        continue;
+      }
+
+      Globals[name] = new Variable(NativeType(shapes), false);
+    }
+
     var functionTypes = new List<FunctionTypeSymbol>();
     foreach (var function in _program.Functions)
     {
-      var type = FunctionType(function.Parameters, function.ReturnType, TypeParameterNames(function.TypeParameters));
+      var type = FunctionType(function.Parameters, function.ReturnType, TypeParameterNames(function.TypeParameters),
+        _diagnostics);
       functionTypes.Add(type);
       Globals[function.Name] = new Variable(type, false);
     }
@@ -36,8 +55,6 @@ internal class TypeChecker(ProgramNode program, DiagnosticBag diagnostics)
       CheckFunctionBody(function.Parameters, functionTypes[i], function.Body);
     }
   }
-
-  private Dictionary<string, Variable> Globals => _scopes[0];
 
   private void CheckStatement(Statement statement)
   {
@@ -134,7 +151,7 @@ internal class TypeChecker(ProgramNode program, DiagnosticBag diagnostics)
       case ThenExpression e:
         return CheckInScope(e.Variable, CheckExpression(e.Value), e.Body);
       case LambdaExpression e:
-        var type = FunctionType(e.Parameters, e.ReturnType, new HashSet<string>());
+        var type = FunctionType(e.Parameters, e.ReturnType, new HashSet<string>(), _diagnostics);
         CheckFunctionBody(e.Parameters, type, e.Body);
         return type;
       default:
@@ -406,12 +423,12 @@ internal class TypeChecker(ProgramNode program, DiagnosticBag diagnostics)
     _scopes.RemoveAt(_scopes.Count - 1);
   }
 
-  private FunctionTypeSymbol FunctionType(IReadOnlyList<ParameterDeclaration> parameters, TypeNode? returnType,
-    IReadOnlySet<string> typeParameters)
+  private static FunctionTypeSymbol FunctionType(IReadOnlyList<ParameterDeclaration> parameters, TypeNode? returnType,
+    IReadOnlySet<string> typeParameters, DiagnosticBag diagnostics)
   {
     return new FunctionTypeSymbol(
-      [.. parameters.Select(p => TypeSymbol.FromNode(p.Type, typeParameters, _diagnostics))],
-      returnType is null ? TypeSymbol.None : TypeSymbol.FromNode(returnType, typeParameters, _diagnostics));
+      [.. parameters.Select(p => TypeSymbol.FromNode(p.Type, typeParameters, diagnostics))],
+      returnType is null ? TypeSymbol.None : TypeSymbol.FromNode(returnType, typeParameters, diagnostics));
   }
 
   private static HashSet<string> TypeParameterNames(IReadOnlyList<TypeParameter> typeParameters)
@@ -430,6 +447,28 @@ internal class TypeChecker(ProgramNode program, DiagnosticBag diagnostics)
       default:
         return null;
     }
+  }
+
+  private static FunctionTypeSymbol NativeType(IReadOnlyList<NativeFunctionDeclaration> shapes)
+  {
+    var ignored = new DiagnosticBag();
+    if (shapes.Count == 1)
+    {
+      var shape = shapes[0];
+      return FunctionType(shape.Parameters, shape.ReturnType, TypeParameterNames(shape.TypeParameters), ignored);
+    }
+
+    var returnTypes = shapes.Select(s =>
+        s.ReturnType is null
+          ? TypeSymbol.None
+          : TypeSymbol.FromNode(s.ReturnType, TypeParameterNames(s.TypeParameters), ignored))
+      .ToList();
+
+    var returnType = returnTypes.All(t => t == returnTypes[0]) ? returnTypes[0] : TypeSymbol.Unknown;
+
+    return new FunctionTypeSymbol(
+      [.. Enumerable.Repeat(TypeSymbol.Unknown, shapes[0].Parameters.Count)],
+      returnType);
   }
 
   private static Span ValueSpan(Expression expression)

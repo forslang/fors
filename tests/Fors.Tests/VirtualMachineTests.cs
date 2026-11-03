@@ -788,16 +788,22 @@ public class VirtualMachineTests
     Assert.Equal("division by zero", RunError($"({expression}) >> print").Message);
   }
 
-  // Without parentheses, the print is part of the right operand, so it
-  // only runs when the right operand does.
+  // Without parentheses, the print is part of the right operand (>> binds
+  // tighter), so the operand is print's none, which the type checker
+  // reports before anything runs. Short-circuiting is tested above.
   [Theory]
-  [InlineData("false && true >> print", "")]
-  [InlineData("true && true >> print", "true\n")]
-  [InlineData("true || false >> print", "")]
-  [InlineData("false || false >> print", "false\n")]
-  public void PrintInTheRightOperand_RunsOnlyWhenTheOperandDoes(string source, string expected)
+  [InlineData("false && true >> print", "true >> print")]
+  [InlineData("true && true >> print", "true >> print")]
+  [InlineData("true || false >> print", "false >> print")]
+  [InlineData("false || false >> print", "false >> print")]
+  public void PrintInTheRightOperand_IsATypeError(string source, string covered)
   {
-    Assert.Equal(expected, Run(source));
+    var (output, diagnostics) = RunWithDiagnostics(source);
+    var error = Assert.Single(diagnostics);
+
+    Assert.Equal("expected bool, found none", error.Message);
+    Assert.Equal(covered, Covered(source, error.Span));
+    Assert.Equal("", output);
   }
 
   [Theory]

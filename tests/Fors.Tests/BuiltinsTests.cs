@@ -158,9 +158,9 @@ public class BuiltinsTests
   // bound to a variable, passed to a function and called from it.
   [Theory]
   [InlineData("print >> print", "<native fn print>")]
-  [InlineData("[print, length] >> print", "[<native fn print>, <native fn length>]")]
+  [InlineData("[print, write] >> print", "[<native fn print>, <native fn write>]")]
   [InlineData("(print == print) >> print", "true")]
-  [InlineData("(print == length) >> print", "false")]
+  [InlineData("(print == write) >> print", "false")]
   [InlineData("print -> p\n(p == print) >> print", "true")]
   [InlineData("print -> p\n\"via a variable\" >> p", "via a variable")]
   [InlineData("fn apply(s: string, f: fn(string)) { s >> f }\n\"passed along\" >> apply(print)", "passed along")]

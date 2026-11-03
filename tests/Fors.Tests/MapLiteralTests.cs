@@ -265,11 +265,13 @@ public class MapLiteralTests
   }
 
   // The key check must come before the duplicate check, which compares keys
-  // and would otherwise meet a function in the comparer.
+  // and would otherwise meet a function in the comparer. The function key
+  // comes through a variable the checker can't type, since keys of one
+  // literal are of one type.
   [Fact]
   public void AFunctionKeyNextToOtherKeys_IsReportedNotCrashed()
   {
-    var error = Error("[[print]: 1, [1]: 2, [2]: 3] >> print");
+    var error = Error("none -> mut k\n[print] => k\n[k: 1, [1]: 2, [2]: 3] >> print");
 
     Assert.StartsWith("can't use [<native fn print>] as a map key", error.Message);
   }
