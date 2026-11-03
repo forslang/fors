@@ -1,0 +1,112 @@
+namespace Fors.Tests;
+
+// Pipeline.Analyze: what the type checker learned about a file's names,
+// at each declaration and use, for the editor.
+public class AnalyzeTests
+{
+  private static string Covered(string source, Span span) => source[span.Start.Index..span.End.Index];
+
+  private static SymbolInfo[] SymbolsNamed(string source, string name) =>
+    [.. Pipeline.Analyze(source).Symbols.Where(s => s.Name == name)];
+
+  [Fact]
+  public void ADeclarationAndItsUses_AreAllFound()
+  {
+    const string source = "0 -> mut count\ncount + 1 => count\ncount >> print";
+
+    var symbols = SymbolsNamed(source, "count");
+
+    Assert.Equal(4, symbols.Length);
+    Assert.All(symbols, s => Assert.Equal("count", Covered(source, s.Span)));
+    Assert.All(symbols, s => Assert.Equal(symbols[0].Span, s.Definition));
+    Assert.All(symbols, s => Assert.Equal("int", s.Type));
+    Assert.All(symbols, s => Assert.True(s.Mutable));
+    Assert.All(symbols, s => Assert.Equal(SymbolKind.Variable, s.Kind));
+  }
+
+  [Theory]
+  [InlineData("fn double(n: int): int { n * 2 }\n5 >> double", "double", SymbolKind.Function, "fn(int): int")]
+  [InlineData("fn double(n: int): int { n * 2 }", "n", SymbolKind.Parameter, "int")]
+  [InlineData("[\"a\"] >> for w { w }", "w", SymbolKind.Variable, "string")]
+  [InlineData("5 >> then n { n }", "n", SymbolKind.Variable, "int")]
+  [InlineData("fn(s: string) { s >> print } -> f", "s", SymbolKind.Parameter, "string")]
+  public void EachKindOfName_IsFound(string source, string name, SymbolKind kind, string type)
+  {
+    var symbols = SymbolsNamed(source, name);
+
+    Assert.NotEmpty(symbols);
+    Assert.All(symbols, s => Assert.Equal(kind, s.Kind));
+    Assert.All(symbols, s => Assert.Equal(type, s.Type));
+    Assert.All(symbols, s => Assert.Equal(name, Covered(source, s.Span)));
+  }
+
+  // Each use points at the declaration it resolved to, so shadowing is
+  // followed: the inner x is a different name from the outer one.
+  [Fact]
+  public void AShadowingName_PointsAtItsOwnDeclaration()
+  {
+    const string source = "1 -> x\n{\n  \"a\" -> x\n  x >> print\n}\nx >> print";
+
+    var symbols = SymbolsNamed(source, "x");
+
+    Assert.Equal(4, symbols.Length);
+    Assert.Equal((1, "int"), (symbols[0].Definition.Start.Line, symbols[0].Type));
+    Assert.Equal((3, "string"), (symbols[1].Definition.Start.Line, symbols[1].Type));
+    Assert.Equal((3, "string"), (symbols[2].Definition.Start.Line, symbols[2].Type));
+    Assert.Equal((1, "int"), (symbols[3].Definition.Start.Line, symbols[3].Type));
+  }
+
+  // Natives are described from the standard library's files instead, and
+  // names the checker can't resolve are left out.
+  [Fact]
+  public void NativesAndUnknownNames_AreNotSymbols()
+  {
+    Assert.Empty(Pipeline.Analyze("1 >> print\nunknown_name >> std.strings.trim").Symbols);
+  }
+
+  [Fact]
+  public void AFunctionsDetail_IsItsDeclarationAsWritten()
+  {
+    const string source = "# Adds.\nfn add(a: int,  b: int): int {\n  a + b\n}";
+
+    var symbol = Assert.Single(SymbolsNamed(source, "add"));
+
+    Assert.Equal("fn add(a: int,  b: int): int", symbol.Detail);
+    Assert.Equal("Adds.", symbol.Documentation);
+  }
+
+  [Theory]
+  [InlineData("5 -> count", "count", "count: int")]
+  [InlineData("[] -> mut words", "words", "mut words: [unknown]")]
+  [InlineData("fn f(xs: [string]): none { xs >> print }", "xs", "xs: [string]")]
+  public void AVariablesDetail_IsItsNameAndType(string source, string name, string detail)
+  {
+    var symbols = SymbolsNamed(source, name);
+
+    Assert.NotEmpty(symbols);
+    Assert.All(symbols, s => Assert.Equal(detail, s.Detail));
+  }
+
+  // A file being edited usually has errors; what can be resolved still is.
+  [Theory]
+  [InlineData("5 -> count\ncount +")]
+  [InlineData("5 -> count\nif count {")]
+  [InlineData("5 -> count\ncount >> for")]
+  [InlineData("5 -> count\nfn f(\ncount")]
+  [InlineData("5 -> count\n[count, ")]
+  public void AFileWithErrors_IsStillAnalyzed(string source)
+  {
+    Assert.Contains(Pipeline.Analyze(source).Symbols, s => s.Name == "count" && s.Type == "int");
+  }
+
+  // Half-typed declarations have no name yet and give no symbol.
+  [Theory]
+  [InlineData("5 ->")]
+  [InlineData("fn (")]
+  [InlineData("[1] >> for {")]
+  [InlineData("")]
+  public void AMissingName_GivesNoSymbol(string source)
+  {
+    Assert.DoesNotContain(Pipeline.Analyze(source).Symbols, s => s.Name == "");
+  }
+}

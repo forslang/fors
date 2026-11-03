@@ -1480,7 +1480,6 @@ public class LanguageServerTests
   [InlineData("4^2 >> print")]
   [InlineData("1..^n")]
   [InlineData("fo^o(1)")]
-  [InlineData("5 -> co^unt")]
   [InlineData("wh^ile x { }")]
   [InlineData("x >> strings.tr^im")]
   [InlineData("x >> std.strings.tr^imm")]
@@ -1626,6 +1625,58 @@ public class LanguageServerTests
     Assert.Contains(
       "fn max(a: int, b: int): int",
       HoverMarkdown(HoverAt("use std.math.max\nuse std.lists.max\nma^x(1, 2)")));
+  }
+
+  // Hover on the program's own names: the type checker's view of each name,
+  // at its declaration and its uses, with its scope.
+
+  [Theory]
+  [InlineData("5 -> co^unt", "count: int")]
+  [InlineData("0 -> mut count\ncou^nt + 1", "mut count: int")]
+  [InlineData("[1, 2] -> xs\nx^s >> print", "xs: [int]")]
+  [InlineData("[\"a\": 1] -> ages\nag^es >> print", "ages: [string: int]")]
+  [InlineData("\"a\" -> mut s\n\"b\" => ^s", "mut s: string")]
+  [InlineData("none -> mut best\nbe^st >> print", "mut best: unknown")]
+  [InlineData("fn(x: int): int { x } -> ^f", "f: fn(int): int")]
+  [InlineData("fn dou^ble(n: int): int { n * 2 }", "fn double(n: int): int")]
+  [InlineData("fn double(n: int): int { n * 2 }\n5 >> dou^ble", "fn double(n: int): int")]
+  [InlineData("fn double(^n: int): int { n * 2 }", "n: int")]
+  [InlineData("fn double(n: int): int { ^n * 2 }", "n: int")]
+  [InlineData("[1, 2] >> for ^x { x }", "x: int")]
+  [InlineData("[1, 2] >> for x { ^x }", "x: int")]
+  [InlineData("\"a\" >> then ^w { w }", "w: string")]
+  [InlineData("1..3 >> for i { i } -> squ^ares", "squares: [int]")]
+  [InlineData("\"a\" -> print\npr^int", "print: string")]
+  [InlineData("1 -> x\n{ \"a\" -> x\n  ^x }", "x: string")]
+  [InlineData("1 -> x\n{ \"a\" -> x }\n^x", "x: int")]
+  [InlineData("5 -> count\ncou^nt +", "count: int")]
+  public void AProgramsOwnName_ShowsItsType(string marked, string detail)
+  {
+    Assert.Equal($"```fors\n{detail}\n```", HoverMarkdown(HoverAt(marked)));
+  }
+
+  // A function shows the comments directly above it, as built-ins do.
+  [Fact]
+  public void AFunction_ShowsItsDocumentation()
+  {
+    const string text = "# Doubles a number.\n# Twice as much.\nfn double(n: int): int { n * 2 }\n5 >> dou^ble";
+
+    Assert.Equal(
+      "```fors\nfn double(n: int): int\n```\n\nDoubles a number.\nTwice as much.",
+      HoverMarkdown(HoverAt(text)));
+  }
+
+  [Theory]
+  [InlineData("5 -> co^unt", 5, 10)]
+  [InlineData("0 -> mut count\ncou^nt + 1", 0, 5)]
+  [InlineData("fn dou^ble(n: int): int { n * 2 }", 3, 9)]
+  [InlineData("fn double(^n: int): int { n * 2 }", 10, 11)]
+  [InlineData("[1, 2] >> for ^x { x }", 14, 15)]
+  public void AProgramsOwnNamesRange_IsTheName(string marked, int start, int end)
+  {
+    var (_, line, _) = Cursor(marked);
+
+    Assert.Equal((line, start, line, end), HoverRange(HoverAt(marked)));
   }
 
   // Known gap: a type shows the conversion function of the same name.

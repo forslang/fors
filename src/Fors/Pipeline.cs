@@ -40,6 +40,43 @@ public static class Pipeline
       ]);
   }
 
+  // Runs the type checker for what it learns about the file's names, even
+  // when the file has parse errors, since a file being edited usually has
+  // some. Its diagnostics are dropped: Compile and Run report them.
+  public static AnalysisResult Analyze(string source)
+  {
+    var parsed = Parse(source);
+    var checker = new TypeChecker(parsed.Program, NativeDeclarations, new DiagnosticBag());
+    checker.Check();
+
+    return new AnalysisResult(
+    [
+      .. checker.Symbols.Select(s => new SymbolInfo(
+        s.Span,
+        s.Name,
+        s.Kind,
+        s.Mutable,
+        s.Type.ToString(),
+        s.Definition,
+        Detail(s, source),
+        s.Function is null ? "" : DocumentationComments.Above(parsed.Comments, s.Function.Span.Start.Line)))
+    ]);
+  }
+
+  // A function shows its declaration up to the body, as written; anything
+  // else its name and type, with mut for a variable that can change.
+  private static string Detail(CheckedSymbol symbol, string source)
+  {
+    if (symbol.Function is { } function)
+    {
+      var start = function.Span.Start.Index;
+      var end = function.Body.Span.Start.Index;
+      return end > start ? source[start..end].TrimEnd() : $"fn {symbol.Name}: {symbol.Type}";
+    }
+
+    return $"{(symbol.Mutable ? "mut " : "")}{symbol.Name}: {symbol.Type}";
+  }
+
   public static IReadOnlyList<Diagnostic> Run(string source, TextWriter output, TextWriter? debug = null)
   {
     return TryCompile(source, out var chunk, out var diagnostics)

@@ -8,7 +8,20 @@ internal class TypeChecker(
   IReadOnlyDictionary<(string? Module, string Name), IReadOnlyList<NativeFunctionDeclaration>> natives,
   DiagnosticBag diagnostics)
 {
-  private sealed record Variable(TypeSymbol Type, bool Mutable);
+  // Definition is where the name was declared, null for natives, which
+  // the editor describes from the standard library's files instead.
+  private sealed record Variable(
+    TypeSymbol Type,
+    bool Mutable,
+    SymbolKind Kind = SymbolKind.Variable,
+    Span? Definition = null,
+    FunctionDeclaration? Function = null);
+
+  // Every declaration of a program's own name and every use the checker
+  // resolved, for hover (and later go-to-definition).
+  private readonly List<CheckedSymbol> _symbols = [];
+
+  internal IReadOnlyList<CheckedSymbol> Symbols => _symbols;
 
   private readonly ProgramNode _program = program;
 
@@ -51,7 +64,9 @@ internal class TypeChecker(
       var type = FunctionType(function.Parameters, function.ReturnType, TypeParameterNames(function.TypeParameters),
         _diagnostics);
       functionTypes.Add(type);
-      Globals[function.Name] = new Variable(type, false);
+      var variable = new Variable(type, false, SymbolKind.Function, function.NameSpan, function);
+      Globals[function.Name] = variable;
+      Record(function.NameSpan, function.Name, variable);
     }
 
     foreach (var statement in _program.Statements)
@@ -80,7 +95,7 @@ internal class TypeChecker(
         // A mut variable that starts as none is meant to be filled in later, so
         // it is unknown until optional types can say "int or none".
         var declared = s.Mutable && valueType == TypeSymbol.None ? TypeSymbol.Unknown : valueType;
-        Declare(s.Name, declared, s.Mutable);
+        Declare(s.Name, s.NameSpan, declared, s.Mutable);
         break;
       }
       case AssignStatement s:
@@ -88,6 +103,7 @@ internal class TypeChecker(
         var valueType = CheckExpression(s.Value);
         if (Lookup(s.Name) is { } variable)
         {
+          Record(s.NameSpan, s.Name, variable);
           Expect(variable.Type, valueType, s.Value.Span);
         }
 
@@ -122,7 +138,15 @@ internal class TypeChecker(
       case NoneLiteralExpression:
         return TypeSymbol.None;
       case NameExpression e:
-        return Lookup(e.Name)?.Type ?? TypeSymbol.Unknown;
+      {
+        if (Lookup(e.Name) is not { } variable)
+        {
+          return TypeSymbol.Unknown;
+        }
+
+        Record(e.Span, e.Name, variable);
+        return variable.Type;
+      }
       case ParenthesizedExpression e:
         return CheckExpression(e.Inner);
       case BinaryExpression e:
@@ -157,7 +181,7 @@ internal class TypeChecker(
       {
         var iterableType = CheckExpression(e.Iterable);
         var itemType = ItemType(iterableType, e.Iterable.Span);
-        var bodyType = CheckInScope(e.Variable, itemType, e.Body);
+        var bodyType = CheckInScope(e.Variable, e.VariableSpan, itemType, e.Body);
         if (bodyType == TypeSymbol.None || bodyType == TypeSymbol.Never || bodyType == TypeSymbol.Unknown)
         {
           return new ListTypeSymbol(TypeSymbol.Unknown);
@@ -166,7 +190,7 @@ internal class TypeChecker(
         return new ListTypeSymbol(bodyType);
       }
       case ThenExpression e:
-        return CheckInScope(e.Variable, CheckExpression(e.Value), e.Body);
+        return CheckInScope(e.Variable, e.VariableSpan, CheckExpression(e.Value), e.Body);
       case LambdaExpression e:
         var type = FunctionType(e.Parameters, e.ReturnType, new HashSet<string>(), _diagnostics);
         CheckFunctionBody(e.Parameters, type, e.Body);
@@ -418,9 +442,10 @@ internal class TypeChecker(
   }
 
   // Checks the body with one variable around it, as for and then have.
-  private TypeSymbol CheckInScope(string name, TypeSymbol type, BlockExpression body)
+  private TypeSymbol CheckInScope(string name, Span nameSpan, TypeSymbol type, BlockExpression body)
   {
-    _scopes.Add(new Dictionary<string, Variable> { [name] = new Variable(type, false) });
+    _scopes.Add([]);
+    Declare(name, nameSpan, type, false);
     var bodyType = CheckExpression(body);
     _scopes.RemoveAt(_scopes.Count - 1);
     return bodyType;
@@ -432,7 +457,11 @@ internal class TypeChecker(
     var scope = new Dictionary<string, Variable>();
     for (var i = 0; i < parameters.Count; i++)
     {
-      scope[parameters[i].Name] = new Variable(type.Parameters[i], false);
+      var parameter = parameters[i];
+      var nameSpan = ParameterNameSpan(parameter);
+      var variable = new Variable(type.Parameters[i], false, SymbolKind.Parameter, nameSpan);
+      scope[parameter.Name] = variable;
+      Record(nameSpan, parameter.Name, variable);
     }
 
     _scopes.Add(scope);
@@ -556,9 +585,31 @@ internal class TypeChecker(
     return expression.Span;
   }
 
-  private void Declare(string name, TypeSymbol type, bool mutable)
+  private void Declare(string name, Span nameSpan, TypeSymbol type, bool mutable)
   {
-    _scopes[^1][name] = new Variable(type, mutable);
+    var variable = new Variable(type, mutable, SymbolKind.Variable, nameSpan);
+    _scopes[^1][name] = variable;
+    Record(nameSpan, name, variable);
+  }
+
+  private void Record(Span span, string name, Variable variable)
+  {
+    if (name == "" || variable.Definition is null)
+    {
+      return;
+    }
+
+    _symbols.Add(new CheckedSymbol(span, name, variable.Type, variable.Mutable, variable.Kind, variable.Definition,
+      variable.Function));
+  }
+
+  // A parameter's span covers `name: type`; the name is its start, on one
+  // line, since identifiers are ASCII.
+  private static Span ParameterNameSpan(ParameterDeclaration parameter)
+  {
+    var start = parameter.Span.Start;
+    var length = parameter.Name.Length;
+    return new Span(start, new Position(start.Index + length, start.Line, start.Column + length));
   }
 
   private void Expect(TypeSymbol expected, TypeSymbol actual, Span span)

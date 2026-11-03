@@ -453,6 +453,13 @@ internal class LanguageServer(MessageTransport transport, TextWriter logger)
 
   private static Hover? GetHover(string text, Lsp.Position position)
   {
+    // The program's own names first: the type checker resolved them with
+    // their scopes, so a local named like a built-in shows the local.
+    if (Pipeline.Analyze(text).Symbols.LastOrDefault(s => Contains(s.Span, position)) is { } symbol)
+    {
+      return new Hover(new MarkupContent(SymbolMarkdown(symbol)), ToRange(symbol.Span));
+    }
+
     var program = Pipeline.Parse(text).Program;
     if (FindPathAt(text, position, program) is not { } found || HoverMarkdown(found.Path) is not { } markdown)
     {
@@ -460,6 +467,12 @@ internal class LanguageServer(MessageTransport transport, TextWriter logger)
     }
 
     return new Hover(new MarkupContent(markdown), found.Range);
+  }
+
+  private static string SymbolMarkdown(SymbolInfo symbol)
+  {
+    var code = $"```fors\n{symbol.Detail}\n```";
+    return symbol.Documentation == "" ? code : $"{code}\n\n{symbol.Documentation}";
   }
 
   private static Location[]? GetDefinition(string text, Lsp.Position position)

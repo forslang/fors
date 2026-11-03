@@ -31,7 +31,12 @@ public sealed record MapLiteralExpression(IReadOnlyList<MapEntry> Entries, Span 
 public sealed record IfExpression(Expression Condition, BlockExpression Then, Expression? Else, Span Span)
   : Expression(Span);
 
-public sealed record ForExpression(Expression Iterable, string Variable, BlockExpression Body, Span Span)
+public sealed record ForExpression(
+  Expression Iterable,
+  string Variable,
+  Span VariableSpan,
+  BlockExpression Body,
+  Span Span)
   : Expression(Span);
 
 public sealed record BlockExpression(IReadOnlyList<Statement> Statements, Span Span) : Expression(Span);
@@ -44,7 +49,8 @@ public sealed record LambdaExpression(
   BlockExpression Body,
   Span Span) : Expression(Span);
 
-public sealed record ThenExpression(Expression Value, string Variable, BlockExpression Body, Span Span) : Expression(Span);
+public sealed record ThenExpression(Expression Value, string Variable, Span VariableSpan, BlockExpression Body, Span Span)
+  : Expression(Span);
 
 public sealed record FieldExpression(Expression Target, string Name, Span Span) : Expression(Span);
 

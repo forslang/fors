@@ -6,6 +6,7 @@ public sealed record TypeParameter(string Name, Span Span);
 
 public sealed record FunctionDeclaration(
   string Name,
+  Span NameSpan,
   IReadOnlyList<TypeParameter> TypeParameters,
   IReadOnlyList<ParameterDeclaration> Parameters,
   TypeNode? ReturnType,

@@ -285,13 +285,13 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
       {
         var name = Expect(TokenKind.Identifier, "expected an identifier after 'for'");
         var body = ParseBlock();
-        left = new ForExpression(left, name.Text, body, Span.Join(left.Span, body.Span));
+        left = new ForExpression(left, name.Text, name.Span, body, Span.Join(left.Span, body.Span));
       }
       else if (Match(TokenKind.Then))
       {
         var name = Expect(TokenKind.Identifier, "expected an identifier after 'then'");
         var body = ParseBlock();
-        left = new ThenExpression(left, name.Text, body, Span.Join(left.Span, body.Span));
+        left = new ThenExpression(left, name.Text, name.Span, body, Span.Join(left.Span, body.Span));
       }
       else
       {
@@ -433,7 +433,7 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
     var name = Expect(TokenKind.Identifier, "expected a function name");
     var typeParameters = ParseTypeParameters();
     var (parameters, returnType, body) = ParseFunctionRest();
-    return new FunctionDeclaration(name.Text, typeParameters, parameters, returnType, body,
+    return new FunctionDeclaration(name.Text, name.Span, typeParameters, parameters, returnType, body,
       Span.Join(fnToken.Span, body.Span));
   }
 
@@ -535,12 +535,12 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
       {
         var mutable = Match(TokenKind.Mut);
         name = Expect(TokenKind.Identifier, "expected identifier after '->'");
-        statements.Add(new BindStatement(exp, name.Text, mutable, Span.Join(exp.Span, name.Span)));
+        statements.Add(new BindStatement(exp, name.Text, name.Span, mutable, Span.Join(exp.Span, name.Span)));
       }
       else if (Match(TokenKind.FatArrow))
       {
         name = Expect(TokenKind.Identifier, "expected identifier after '=>'");
-        statements.Add(new AssignStatement(exp, name.Text, Span.Join(exp.Span, name.Span)));
+        statements.Add(new AssignStatement(exp, name.Text, name.Span, Span.Join(exp.Span, name.Span)));
       }
       else
       {

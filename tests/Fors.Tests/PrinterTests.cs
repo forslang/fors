@@ -162,7 +162,7 @@ public class PrinterTests
   [Fact]
   public void For_PrintsVariableIterableAndBody()
   {
-    var loop = new ForExpression(Name("xs"), "x", Block(Call("print", Name("x"))), P);
+    var loop = new ForExpression(Name("xs"), "x", P, Block(Call("print", Name("x"))), P);
 
     Assert.Equal("(for x xs (block (call print x)))", Printer.Print(loop));
   }
@@ -170,9 +170,9 @@ public class PrinterTests
   [Fact]
   public void Statements_PrintWithTheirOperatorOrKeyword()
   {
-    Assert.Equal("(-> 0 count)", Printer.Print(new BindStatement(Int(0), "count", false, P)));
-    Assert.Equal("(-> 0 mut count)", Printer.Print(new BindStatement(Int(0), "count", true, P)));
-    Assert.Equal("(=> 1 count)", Printer.Print(new AssignStatement(Int(1), "count", P)));
+    Assert.Equal("(-> 0 count)", Printer.Print(new BindStatement(Int(0), "count", P, false, P)));
+    Assert.Equal("(-> 0 mut count)", Printer.Print(new BindStatement(Int(0), "count", P, true, P)));
+    Assert.Equal("(=> 1 count)", Printer.Print(new AssignStatement(Int(1), "count", P, P)));
     Assert.Equal("(while c (block (continue)))",
       Printer.Print(new WhileStatement(Name("c"), Block(new ContinueStatement(P)), P)));
     Assert.Equal("(break)", Printer.Print(new BreakStatement(null, P)));
@@ -185,13 +185,13 @@ public class PrinterTests
   [Fact]
   public void MissingName_PrintsAsAPlaceholder()
   {
-    Assert.Equal("(-> 0 <missing>)", Printer.Print(new BindStatement(Int(0), "", false, P)));
-    Assert.Equal("(-> 0 mut <missing>)", Printer.Print(new BindStatement(Int(0), "", true, P)));
-    Assert.Equal("(=> 1 <missing>)", Printer.Print(new AssignStatement(Int(1), "", P)));
-    Assert.Equal("(for <missing> xs (block))", Printer.Print(new ForExpression(Name("xs"), "", Block(), P)));
+    Assert.Equal("(-> 0 <missing>)", Printer.Print(new BindStatement(Int(0), "", P, false, P)));
+    Assert.Equal("(-> 0 mut <missing>)", Printer.Print(new BindStatement(Int(0), "", P, true, P)));
+    Assert.Equal("(=> 1 <missing>)", Printer.Print(new AssignStatement(Int(1), "", P, P)));
+    Assert.Equal("(for <missing> xs (block))", Printer.Print(new ForExpression(Name("xs"), "", P, Block(), P)));
     Assert.Equal(
       "(fn <missing> ((<missing> int)) none (block))",
-      Printer.Print(new FunctionDeclaration("", [], [new ParameterDeclaration("", Type("int"), P)], null, Block(), P)));
+      Printer.Print(new FunctionDeclaration("", P, [], [new ParameterDeclaration("", Type("int"), P)], null, Block(), P)));
   }
 
   [Fact]
@@ -216,7 +216,7 @@ public class PrinterTests
   [Fact]
   public void Function_WithoutParametersOrReturnType_PrintsEmptyListAndNone()
   {
-    var main = new FunctionDeclaration("main", [], [], null, Block(), P);
+    var main = new FunctionDeclaration("main", P, [], [], null, Block(), P);
 
     Assert.Equal("(fn main () none (block))", Printer.Print(main));
   }
@@ -236,6 +236,7 @@ public class PrinterTests
   {
     var map = new FunctionDeclaration(
       "map",
+      P,
       [new TypeParameter("T", P), new TypeParameter("U", P)],
       [new ParameterDeclaration("items", new ListType(Type("T"), P), P)],
       new ListType(Type("U"), P),
@@ -248,7 +249,7 @@ public class PrinterTests
   [Fact]
   public void Function_WithAMissingTypeParameterName_PrintsMissing()
   {
-    var function = new FunctionDeclaration("f", [new TypeParameter("", P)], [], null, Block(), P);
+    var function = new FunctionDeclaration("f", P, [new TypeParameter("", P)], [], null, Block(), P);
 
     Assert.Equal("(fn f [<missing>] () none (block))", Printer.Print(function));
   }
@@ -258,6 +259,7 @@ public class PrinterTests
   {
     var join = new FunctionDeclaration(
       "join",
+      P,
       [],
       [
         new ParameterDeclaration("a", Type("int"), P), new ParameterDeclaration("b", new ListType(Type("string"), P), P)
@@ -276,6 +278,7 @@ public class PrinterTests
     // 5 >> double >> print
     var doubleFn = new FunctionDeclaration(
       "double",
+      P,
       [],
       [new ParameterDeclaration("n", Type("int"), P)],
       Type("int"),
@@ -320,7 +323,7 @@ public class PrinterTests
   {
     var program = new ProgramNode(
       [new UseDeclaration([UseName("strings"), UseName("lines")], null, null, P)],
-      [new FunctionDeclaration("f", [], [], null, Block(), P)],
+      [new FunctionDeclaration("f", P, [], [], null, Block(), P)],
       [],
       [Stmt(Name("x"))]);
 
@@ -358,10 +361,11 @@ public class PrinterTests
       P);
     var fizzBuzz = new FunctionDeclaration(
       "fizz_buzz",
+      P,
       [],
       [new ParameterDeclaration("n", Type("int"), P)],
       new ListType(Type("string"), P),
-      Block(new ForExpression(new RangeExpression(Int(1), Name("n"), true, P), "i", Block(body), P)),
+      Block(new ForExpression(new RangeExpression(Int(1), Name("n"), true, P), "i", P, Block(body), P)),
       P);
 
     Assert.Equal(
