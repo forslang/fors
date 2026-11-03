@@ -15,7 +15,8 @@ internal class TypeChecker(
     bool Mutable,
     SymbolKind Kind = SymbolKind.Variable,
     Span? Definition = null,
-    FunctionDeclaration? Function = null);
+    FunctionDeclaration? Function = null,
+    IReadOnlyList<FunctionTypeSymbol>? Shapes = null);
 
   private static readonly IReadOnlyDictionary<string, TypeSymbol> NoBindings = new Dictionary<string, TypeSymbol>();
 
@@ -32,7 +33,7 @@ internal class TypeChecker(
   private readonly IReadOnlyDictionary<(string? Module, string Name), IReadOnlyList<NativeFunctionDeclaration>>
     _natives = natives;
 
-  private readonly Dictionary<string, TypeSymbol> _moduleNatives = [];
+  private readonly Dictionary<string, Variable> _moduleNatives = [];
 
   // The name a `use` gives a module in code (`strings`, or the alias after
   // `->`), mapped to the module's full path (`std.strings`).
@@ -51,11 +52,11 @@ internal class TypeChecker(
       if (module is not null)
       {
         var key = $"{module}.{name}";
-        _moduleNatives[key] = NativeType(shapes);
+        _moduleNatives[key] = new Variable(NativeType(shapes), false, Shapes: NativeShapes(shapes));
         continue;
       }
 
-      Globals[name] = new Variable(NativeType(shapes), false);
+      Globals[name] = new Variable(NativeType(shapes), false, Shapes: NativeShapes(shapes));
     }
 
     RegisterUses();
@@ -170,7 +171,7 @@ internal class TypeChecker(
       {
         if (CalleeName(e) is { } name && _moduleNatives.TryGetValue(ResolveAlias(name), out var found))
         {
-          return found;
+          return found.Type;
         }
 
         CheckExpression(e.Target);
@@ -535,9 +536,9 @@ internal class TypeChecker(
 
   private void AddUsedNative(string fullPath, string name)
   {
-    if (name != "" && _moduleNatives.TryGetValue(fullPath, out var type))
+    if (name != "" && _moduleNatives.TryGetValue(fullPath, out var found))
     {
-      Globals[name] = new Variable(type, false);
+      Globals[name] = found;
     }
   }
 
@@ -578,6 +579,15 @@ internal class TypeChecker(
     return (FunctionTypeSymbol)TypeSymbol.Substitute(
       new FunctionTypeSymbol([.. Enumerable.Repeat(TypeSymbol.Unknown, shapes[0].Parameters.Count)], returnType),
       NoBindings);
+  }
+
+  private static IReadOnlyList<FunctionTypeSymbol> NativeShapes(IReadOnlyList<NativeFunctionDeclaration> shapes)
+  {
+    var ignored = new DiagnosticBag();
+    return
+    [
+      .. shapes.Select(s => FunctionType(s.Parameters, s.ReturnType, TypeParameterNames(s.TypeParameters), ignored))
+    ];
   }
 
   private static Span ValueSpan(Expression expression)
