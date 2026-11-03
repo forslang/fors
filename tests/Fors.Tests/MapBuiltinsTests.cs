@@ -499,18 +499,18 @@ public class MapBuiltinsTests
     Assert.Equal(expected, Run(source));
   }
 
-  // Keys of different kinds come in one fixed order: ints, strings, bools,
-  // none, ranges, lists, maps.
-  [Fact]
-  public void KeysOfDifferentKinds_ComeInAFixedOrder()
+  // Keys come in their kind's order, and values follow their keys. A map's
+  // keys are of one kind (a mixed map is a compile error); the order across
+  // kinds is tested on the comparer, in MapKeyComparerTests.
+  [Theory]
+  [InlineData("[3: \"c\", 1: \"a\", 2: \"b\"]", "[1, 2, 3]", "[\"a\", \"b\", \"c\"]")]
+  [InlineData("[[2]: 1, [1, 5]: 2, [1]: 3]", "[[1], [1, 5], [2]]", "[3, 2, 1]")]
+  [InlineData("[(2..3): 1, (1..2): 2]", "[1..2, 2..3]", "[2, 1]")]
+  public void Keys_ComeInTheirKindsOrder(string literal, string keys, string values)
   {
-    const string source = """
-      [[1]: 1, none: 2, "a": 3, true: 4, 7: 5, (1..2): 6, ["k": 0]: 7] -> m
-      m >> std.maps.keys >> print
-      m >> std.maps.values >> print
-      """;
+    var source = $"{literal} -> m\nm >> std.maps.keys >> print\nm >> std.maps.values >> print";
 
-    Assert.Equal("[7, \"a\", true, none, 1..2, [1], [\"k\": 0]]\n[5, 3, 4, 2, 6, 1, 7]\n", Run(source));
+    Assert.Equal($"{keys}\n{values}\n", Run(source));
   }
 
   [Fact]

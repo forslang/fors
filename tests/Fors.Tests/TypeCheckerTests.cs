@@ -721,6 +721,51 @@ public class TypeCheckerTests
     AssertError("[\"1\", \"2\", \"3\"] -> list\nlist >> for x { x * 2 }", "expected int, found string", "x");
   }
 
+  // Map literals: keys of one type and values of one type, each mismatch
+  // reported at its own key or value.
+
+  [Theory]
+  [InlineData("[1: \"a\", \"b\": \"c\"]", "expected int, found string", "\"b\"")]
+  [InlineData("[1: \"a\", 2: 3]", "expected string, found int", "3")]
+  [InlineData("[\"x\": [1, 2], \"y\": [:]]", "expected [int], found [unknown: unknown]", "[:]")]
+  [InlineData("[unknown_name: 1, \"a\": 2, 3: 4]", "expected string, found int", "3")]
+  [InlineData("[1: unknown_name, 2: \"a\", 3: true]", "expected string, found bool", "true")]
+  public void AMixedMap_IsAnError(string source, string message, string covered)
+  {
+    AssertError(source, message, covered);
+  }
+
+  [Fact]
+  public void AMismatchedKeyAndValue_AreBothReported()
+  {
+    var errors = Check("[1: \"a\", \"b\": 2]");
+
+    Assert.Equal(["expected int, found string", "expected string, found int"], errors.Select(e => e.Message));
+  }
+
+  [Theory]
+  [InlineData("[1: \"a\"] + 1", "expected int, found [int: string]")]
+  [InlineData("[:] + 1", "expected int, found [unknown: unknown]")]
+  [InlineData("[[1]: [\"k\": true]] + 1", "expected int, found [[int]: [string: bool]]")]
+  [InlineData("[\"a\": 1] == [1: \"a\"]", "expected [string: int], found [int: string]")]
+  [InlineData("[\"a\": 1] >> for e { e }", "expected list or range, found [string: int]")]
+  public void AMapLiteral_HasItsKeyAndValueTypes(string source, string message)
+  {
+    Assert.Equal(message, Assert.Single(Check(source)).Message);
+  }
+
+  [Theory]
+  [InlineData("[1: \"a\", 2: \"b\"]")]
+  [InlineData("[:]")]
+  [InlineData("[\"a\": [1], \"b\": []]")]
+  [InlineData("[1: unknown_name, unknown_name: \"a\"]")]
+  [InlineData("[\"a\": 1] == [\"b\": 2]")]
+  [InlineData("[:] -> mut m\n[\"a\": 1] => m")]
+  public void MapsOfOneKind_AreClean(string source)
+  {
+    AssertClean(source);
+  }
+
   // Through the pipeline
 
   // A type error is a compile error: nothing runs, as with any other.

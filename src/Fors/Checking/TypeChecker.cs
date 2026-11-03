@@ -107,38 +107,9 @@ internal class TypeChecker(ProgramNode program, DiagnosticBag diagnostics)
         Expect(TypeSymbol.Int, CheckExpression(e.End), e.End.Span);
         return TypeSymbol.Range;
       case ListLiteralExpression e:
-      {
-        if (e.Elements.Count == 0)
-        {
-          return new ListTypeSymbol(TypeSymbol.Unknown);
-        }
-
-        var elementType = TypeSymbol.Unknown;
-        foreach (var element in e.Elements)
-        {
-          var nextType = CheckExpression(element);
-          if (nextType == TypeSymbol.Unknown)
-          {
-            continue;
-          }
-
-          Expect(elementType, nextType, element.Span);
-          if (elementType == TypeSymbol.Unknown)
-          {
-            elementType = nextType;
-          }
-        }
-
-        return new ListTypeSymbol(elementType);
-      }
+        return CheckList(e);
       case MapLiteralExpression e:
-        foreach (var entry in e.Entries)
-        {
-          CheckExpression(entry.Key);
-          CheckExpression(entry.Value);
-        }
-
-        return TypeSymbol.Unknown;
+        return CheckMap(e);
       case CallExpression e:
         CheckExpression(e.Callee);
         foreach (var argument in e.Arguments)
@@ -175,6 +146,66 @@ internal class TypeChecker(ProgramNode program, DiagnosticBag diagnostics)
       default:
         return TypeSymbol.Unknown;
     }
+  }
+
+  private TypeSymbol CheckMap(MapLiteralExpression e)
+  {
+    if (e.Entries.Count == 0)
+    {
+      return new MapTypeSymbol(TypeSymbol.Unknown, TypeSymbol.Unknown);
+    }
+
+    var keyType = TypeSymbol.Unknown;
+    var valueType = TypeSymbol.Unknown;
+    foreach (var entry in e.Entries)
+    {
+      var k = CheckExpression(entry.Key);
+      var v = CheckExpression(entry.Value);
+
+      if (keyType == TypeSymbol.Unknown && k != TypeSymbol.Unknown)
+      {
+        keyType = k;
+      }
+      else
+      {
+        Expect(keyType, k, entry.Key.Span);
+      }
+
+      if (valueType == TypeSymbol.Unknown && v != TypeSymbol.Unknown)
+      {
+        valueType = v;
+      }
+      else
+      {
+        Expect(valueType, v, entry.Value.Span);
+      }
+    }
+
+    return new MapTypeSymbol(keyType, valueType);
+  }
+
+  private TypeSymbol CheckList(ListLiteralExpression e)
+  {
+    if (e.Elements.Count == 0)
+    {
+      return new ListTypeSymbol(TypeSymbol.Unknown);
+    }
+
+    var elementType = TypeSymbol.Unknown;
+    foreach (var element in e.Elements)
+    {
+      var t = CheckExpression(element);
+      if (elementType == TypeSymbol.Unknown && t != TypeSymbol.Unknown)
+      {
+        elementType = t;
+      }
+      else
+      {
+        Expect(elementType, t, element.Span);
+      }
+    }
+
+    return new ListTypeSymbol(elementType);
   }
 
   private TypeSymbol ItemType(TypeSymbol iterable, Span span)

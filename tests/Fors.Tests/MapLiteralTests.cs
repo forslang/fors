@@ -43,26 +43,28 @@ public class MapLiteralTests
   [InlineData("[\"a\": 1] >> print", "[\"a\": 1]")]
   [InlineData("[\"b\": 2, \"a\": 1] >> print", "[\"a\": 1, \"b\": 2]")]
   [InlineData("[3: \"c\", 1: \"a\", 2: \"b\"] >> print", "[1: \"a\", 2: \"b\", 3: \"c\"]")]
-  [InlineData("[\"x\": [1, 2], \"y\": [:]] >> print", "[\"x\": [1, 2], \"y\": [:]]")]
+  [InlineData("[\"x\": [1, 2], \"y\": []] >> print", "[\"x\": [1, 2], \"y\": []]")]
   [InlineData("[\"outer\": [\"inner\": true]] >> print", "[\"outer\": [\"inner\": true]]")]
   public void MapLiteral_PrintsItsEntriesInKeyOrder(string source, string expected)
   {
     Assert.Equal(expected + "\n", Run(source));
   }
 
-  // Every kind of key that compares by value works, and the kinds sort in
-  // their fixed order.
-  [Fact]
-  public void EveryKindOfKey_Works()
+  // Every kind of key that compares by value works, each sorted in its own
+  // order. A map's keys are of one kind (a mixed map is a compile error), so
+  // the order across kinds is only tested on the comparer, in
+  // MapKeyComparerTests.
+  [Theory]
+  [InlineData("[3: 0, -1: 0, 2: 0]", "[-1: 0, 2: 0, 3: 0]")]
+  [InlineData("[\"b\": 0, \"B\": 0, \"a\": 0]", "[\"B\": 0, \"a\": 0, \"b\": 0]")]
+  [InlineData("[true: 0, false: 0]", "[false: 0, true: 0]")]
+  [InlineData("[none: 0]", "[none: 0]")]
+  [InlineData("[(2..3): 0, (1..5): 0, (1..2): 0]", "[1..2: 0, 1..5: 0, 2..3: 0]")]
+  [InlineData("[[2]: 0, [1, 5]: 0, [1]: 0]", "[[1]: 0, [1, 5]: 0, [2]: 0]")]
+  [InlineData("[[\"k\": 2]: 0, [\"k\": 1]: 0]", "[[\"k\": 1]: 0, [\"k\": 2]: 0]")]
+  public void EveryKindOfKey_Works(string literal, string printed)
   {
-    const string source =
-      "[[\"k\": 1]: \"map\", [3, 4]: \"list\", (1..3): \"range\", none: \"none\", "
-      + "false: \"bool\", \"s\": \"string\", 1: \"int\"] >> print";
-
-    Assert.Equal(
-      "[1: \"int\", \"s\": \"string\", false: \"bool\", none: \"none\", "
-      + "1..3: \"range\", [3, 4]: \"list\", [\"k\": 1]: \"map\"]\n",
-      Run(source));
+    Assert.Equal(printed + "\n", Run($"{literal} >> print"));
   }
 
   [Fact]
@@ -71,11 +73,11 @@ public class MapLiteralTests
     var output = Run("""
       3 -> x
       fn twice(n: int): int { n * 2 }
-      [x: x * 10, twice(x): "six", "a" ++ "b": [x, x], { 1 -> y
+      [x: "x", twice(x): "six", x * 10: "a" ++ "b", { 1 -> y
       y + 100 }: if x > 2 { "big" } else { "small" }] >> print
       """);
 
-    Assert.Equal("[3: 30, 6: \"six\", 101: \"big\", \"ab\": [3, 3]]\n", output);
+    Assert.Equal("[3: \"x\", 6: \"six\", 30: \"ab\", 101: \"big\"]\n", output);
   }
 
   [Fact]
@@ -275,7 +277,7 @@ public class MapLiteralTests
   [Fact]
   public void MapLiteral_RunsTheSameFromABuiltFile()
   {
-    const string source = "[\"b\": [1, 2], \"a\": [\"x\": none]] >> print\n1 -> k\n[k: 1, 2: 2] >> print";
+    const string source = "[\"b\": [\"y\": [2]], \"a\": [\"x\": []]] >> print\n1 -> k\n[k: 1, 2: 2] >> print";
     var fromSource = new StringWriter { NewLine = "\n" };
     var fromFile = new StringWriter { NewLine = "\n" };
 
