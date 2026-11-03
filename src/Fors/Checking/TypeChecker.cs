@@ -19,6 +19,10 @@ internal class TypeChecker(
 
   private readonly Dictionary<string, TypeSymbol> _moduleNatives = [];
 
+  // The name a `use` gives a module in code (`strings`, or the alias after
+  // `->`), mapped to the module's full path (`std.strings`).
+  private readonly Dictionary<string, string> _moduleAliases = [];
+
   // The first scope holds the globals; each block, function body and loop
   // variable pushes one more.
   private readonly List<Dictionary<string, Variable>> _scopes = [[]];
@@ -38,6 +42,8 @@ internal class TypeChecker(
 
       Globals[name] = new Variable(NativeType(shapes), false);
     }
+
+    RegisterUses();
 
     var functionTypes = new List<FunctionTypeSymbol>();
     foreach (var function in _program.Functions)
@@ -135,7 +141,7 @@ internal class TypeChecker(
         return CheckCall(e);
       case FieldExpression e:
       {
-        if (CalleeName(e) is { } name && _moduleNatives.TryGetValue(name, out var found))
+        if (CalleeName(e) is { } name && _moduleNatives.TryGetValue(ResolveAlias(name), out var found))
         {
           return found;
         }
@@ -458,6 +464,64 @@ internal class TypeChecker(
       default:
         return null;
     }
+  }
+
+  // Makes the names a file's `use` declarations bring in known, after the
+  // prelude natives (which a used name may replace) and before the
+  // program's functions (which replace a used name, as in the compiler).
+  // Unknown modules and members are skipped; the compiler reports them.
+  private void RegisterUses()
+  {
+    foreach (var use in _program.Uses)
+    {
+      var path = string.Join(".", use.Path.Select(n => n.Text));
+
+      if (use.Items is not null)
+      {
+        // use std.strings.{split -> cut, chars}
+        foreach (var item in use.Items)
+        {
+          AddUsedNative($"{path}.{item.Name.Text}", item.Alias?.Text ?? item.Name.Text);
+        }
+      }
+      else if (_moduleNatives.ContainsKey(path))
+      {
+        // use std.strings.split -> cut
+        AddUsedNative(path, use.Alias?.Text ?? use.Path[^1].Text);
+      }
+      else if (IsModule(path))
+      {
+        // use std.strings -> s
+        var name = use.Alias?.Text ?? use.Path[^1].Text;
+        if (name != "")
+        {
+          _moduleAliases[name] = path;
+        }
+      }
+    }
+  }
+
+  private void AddUsedNative(string fullPath, string name)
+  {
+    if (name != "" && _moduleNatives.TryGetValue(fullPath, out var type))
+    {
+      Globals[name] = new Variable(type, false);
+    }
+  }
+
+  private bool IsModule(string path)
+  {
+    var prefix = path + ".";
+    return _moduleNatives.Keys.Any(k => k.StartsWith(prefix, StringComparison.Ordinal));
+  }
+
+  // Turns a path that starts with a used module's name into the full path:
+  // `strings.split` after `use std.strings` is `std.strings.split`.
+  private string ResolveAlias(string path)
+  {
+    var dot = path.IndexOf('.');
+    var first = dot < 0 ? path : path[..dot];
+    return _moduleAliases.TryGetValue(first, out var full) ? full + path[first.Length..] : path;
   }
 
   private static FunctionTypeSymbol NativeType(IReadOnlyList<NativeFunctionDeclaration> shapes)

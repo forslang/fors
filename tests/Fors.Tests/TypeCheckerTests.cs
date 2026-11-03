@@ -964,6 +964,43 @@ public class TypeCheckerTests
     AssertClean(source);
   }
 
+  // Names from use: a used module stands for its path, and a used member is
+  // a name with the native's type, renamed or not.
+
+  [Theory]
+  [InlineData("use std.strings\n5 >> strings.trim", "expected string, found int", "5")]
+  [InlineData("use std.strings -> s\n5 >> s.trim", "expected string, found int", "5")]
+  [InlineData("use std.strings.split\n\"a\" >> split(1)", "expected string, found int", "1")]
+  [InlineData("use std.strings.split -> cut\n\"a\" >> cut(1)", "expected string, found int", "1")]
+  [InlineData("use std.strings.{split, trim}\n5 >> trim", "expected string, found int", "5")]
+  [InlineData("use std.strings.{split -> cut, trim}\n(\"a\" >> cut(\",\")) + 1", "expected int, found [string]", "(\"a\" >> cut(\",\"))")]
+  [InlineData("use std.math\n(-1 >> math.abs) ++ \"a\"", "expected string or list, found int", "(-1 >> math.abs)")]
+  [InlineData("use std.strings.lines -> print\n5 >> print", "expected string, found int", "5")]
+  public void UsedNames_HaveTheNativesTypes(string source, string message, string covered)
+  {
+    AssertError(source, message, covered);
+  }
+
+  [Theory]
+  [InlineData("use std.strings\n\"a\" >> strings.split", "'strings.split' takes 2 arguments, got 1")]
+  [InlineData("use std.strings.split -> cut\n\"a\" >> cut", "'cut' takes 2 arguments, got 1")]
+  public void UsedNames_CheckTheirArity(string source, string message)
+  {
+    Assert.Equal(message, Assert.Single(Check(source)).Message);
+  }
+
+  [Theory]
+  [InlineData("use std.strings\n\"a\" >> strings.splitt(\",\")")]
+  [InlineData("use std.strng\n5 >> strng.trim")]
+  [InlineData("use std.strings.{splitt}\n5 >> splitt")]
+  [InlineData("use std.strings.split -> cut\n5 >> split")]
+  [InlineData("use std.strings.split\nfn f(split: int): int { split + 1 }")]
+  [InlineData("use std.strings.trim\n[1] >> for trim { trim + 1 }")]
+  public void WhatUseDoesntBringIn_StaysQuiet(string source)
+  {
+    AssertClean(source);
+  }
+
   // Through the pipeline
 
   // A type error is a compile error: nothing runs, as with any other.
