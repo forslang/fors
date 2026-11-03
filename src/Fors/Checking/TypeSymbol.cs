@@ -63,6 +63,19 @@ internal abstract record TypeSymbol
     return expected == actual;
   }
 
+  public static TypeSymbol Substitute(TypeSymbol type, IReadOnlyDictionary<string, TypeSymbol> bindings)
+  {
+    return type switch
+    {
+      TypeParameterSymbol t => bindings.GetValueOrDefault(t.Name, Unknown),
+      ListTypeSymbol t => new ListTypeSymbol(Substitute(t.Element, bindings)),
+      MapTypeSymbol t => new MapTypeSymbol(Substitute(t.Key, bindings), Substitute(t.Value, bindings)),
+      FunctionTypeSymbol t => new FunctionTypeSymbol([.. t.Parameters.Select(p => Substitute(p, bindings))],
+        Substitute(t.ReturnType, bindings)),
+      _ => type
+    };
+  }
+
   private static TypeSymbol FromName(NamedType named, IReadOnlySet<string> typeParameters, DiagnosticBag diagnostics)
   {
     switch (named.Name)
@@ -81,11 +94,12 @@ internal abstract record TypeSymbol
         return Unknown;
       default:
       {
-        if (!typeParameters.Contains(named.Name))
+        if (typeParameters.Contains(named.Name))
         {
-          diagnostics.Report($"unknown type '{named.Name}'", named.Span);
+          return new TypeParameterSymbol(named.Name);
         }
 
+        diagnostics.Report($"unknown type '{named.Name}'", named.Span);
         return Unknown;
       }
     }

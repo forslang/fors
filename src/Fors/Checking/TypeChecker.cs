@@ -17,6 +17,8 @@ internal class TypeChecker(
     Span? Definition = null,
     FunctionDeclaration? Function = null);
 
+  private static readonly IReadOnlyDictionary<string, TypeSymbol> NoBindings = new Dictionary<string, TypeSymbol>();
+
   // Every declaration of a program's own name and every use the checker
   // resolved, for hover (and later go-to-definition).
   private readonly List<CheckedSymbol> _symbols = [];
@@ -61,8 +63,9 @@ internal class TypeChecker(
     var functionTypes = new List<FunctionTypeSymbol>();
     foreach (var function in _program.Functions)
     {
-      var type = FunctionType(function.Parameters, function.ReturnType, TypeParameterNames(function.TypeParameters),
-        _diagnostics);
+      var type = (FunctionTypeSymbol)TypeSymbol.Substitute(
+        FunctionType(function.Parameters, function.ReturnType, TypeParameterNames(function.TypeParameters),
+          _diagnostics), NoBindings);
       functionTypes.Add(type);
       var variable = new Variable(type, false, SymbolKind.Function, function.NameSpan, function);
       Globals[function.Name] = variable;
@@ -559,7 +562,9 @@ internal class TypeChecker(
     if (shapes.Count == 1)
     {
       var shape = shapes[0];
-      return FunctionType(shape.Parameters, shape.ReturnType, TypeParameterNames(shape.TypeParameters), ignored);
+      return (FunctionTypeSymbol)TypeSymbol.Substitute(
+        FunctionType(shape.Parameters, shape.ReturnType, TypeParameterNames(shape.TypeParameters), ignored),
+        NoBindings);
     }
 
     var returnTypes = shapes.Select(s =>
@@ -570,9 +575,9 @@ internal class TypeChecker(
 
     var returnType = returnTypes.All(t => t == returnTypes[0]) ? returnTypes[0] : TypeSymbol.Unknown;
 
-    return new FunctionTypeSymbol(
-      [.. Enumerable.Repeat(TypeSymbol.Unknown, shapes[0].Parameters.Count)],
-      returnType);
+    return (FunctionTypeSymbol)TypeSymbol.Substitute(
+      new FunctionTypeSymbol([.. Enumerable.Repeat(TypeSymbol.Unknown, shapes[0].Parameters.Count)], returnType),
+      NoBindings);
   }
 
   private static Span ValueSpan(Expression expression)

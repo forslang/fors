@@ -380,12 +380,14 @@ public class TypeSymbolTests
     Assert.Equal($"unknown type '{name}'", Assert.Single(diagnostics).Message);
   }
 
+  // A type parameter becomes a type of its own, without an error, so a call
+  // can work out what it stands for; Substitute erases it where it can't.
   [Fact]
-  public void ATypeParameter_BecomesUnknownWithoutAnError()
+  public void ATypeParameter_BecomesATypeParameterSymbol()
   {
-    Assert.Same(TypeSymbol.Unknown, Convert("T", "T"));
-    Assert.Equal("[unknown: [unknown]]", Convert("[K: [V]]", "K", "V").ToString());
-    Assert.Equal("fn(unknown): unknown", Convert("fn(T): U", "T", "U").ToString());
+    Assert.Equal(new TypeParameterSymbol("T"), Convert("T", "T"));
+    Assert.Equal("[K: [V]]", Convert("[K: [V]]", "K", "V").ToString());
+    Assert.Equal("fn(T): U", Convert("fn(T): U", "T", "U").ToString());
   }
 
   [Fact]
@@ -393,9 +395,37 @@ public class TypeSymbolTests
   {
     var (symbol, diagnostics, source) = ConvertWithDiagnostics("[fn(T): strng]", "T");
 
-    Assert.Equal("[fn(unknown): unknown]", symbol.ToString());
+    Assert.Equal("[fn(T): unknown]", symbol.ToString());
     var diagnostic = Assert.Single(diagnostics);
     Assert.Equal("strng", Covered(source, diagnostic.Span));
+  }
+
+  // Substitute replaces each type parameter by what it is bound to, at any
+  // depth, and one that isn't bound by unknown.
+  [Theory]
+  [InlineData("T", "int")]
+  [InlineData("[T]", "[int]")]
+  [InlineData("[K: [V]]", "[string: [unknown]]")]
+  [InlineData("fn(T, U): [T]", "fn(int, unknown): [int]")]
+  [InlineData("[fn(K): T]", "[fn(string): int]")]
+  [InlineData("int", "int")]
+  [InlineData("[[unknown]]", "[[unknown]]")]
+  [InlineData("V", "unknown")]
+  public void Substitute_ReplacesTypeParameters(string type, string expected)
+  {
+    var bindings = new Dictionary<string, TypeSymbol> { ["T"] = TypeSymbol.Int, ["K"] = TypeSymbol.String };
+
+    var substituted = TypeSymbol.Substitute(Convert(type, "T", "U", "K", "V"), bindings);
+
+    Assert.Equal(expected, substituted.ToString());
+  }
+
+  [Fact]
+  public void Substitute_WithNoBindings_ErasesEveryTypeParameter()
+  {
+    var erased = TypeSymbol.Substitute(Convert("fn([T], [K: V]): T", "T", "K", "V"), new Dictionary<string, TypeSymbol>());
+
+    Assert.Equal(Convert("fn([unknown], [unknown: unknown]): unknown"), erased);
   }
 
   [Theory]
