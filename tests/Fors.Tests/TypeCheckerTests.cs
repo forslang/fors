@@ -252,6 +252,119 @@ public class TypeCheckerTests
     AssertError("\"a\" >> then s { s + 1 }", "expected int, found string", "s");
   }
 
+  // Unary operators
+
+  [Theory]
+  [InlineData("-5")]
+  [InlineData("--5")]
+  [InlineData("-(1 + 2)")]
+  [InlineData("!true")]
+  [InlineData("!!false")]
+  [InlineData("!(1 < 2)")]
+  [InlineData("-unknown_name")]
+  [InlineData("!unknown_name")]
+  public void WellTypedUnaryOperators_AreClean(string source)
+  {
+    AssertClean(source);
+  }
+
+  [Theory]
+  [InlineData("-\"a\"", "expected int, found string", "\"a\"")]
+  [InlineData("-true", "expected int, found bool", "true")]
+  [InlineData("-none", "expected int, found none", "none")]
+  [InlineData("!1", "expected bool, found int", "1")]
+  [InlineData("!\"x\"", "expected bool, found string", "\"x\"")]
+  [InlineData("!none", "expected bool, found none", "none")]
+  [InlineData("!(1 + 2)", "expected bool, found int", "(1 + 2)")]
+  [InlineData("-(1 < 2)", "expected int, found bool", "(1 < 2)")]
+  public void UnaryOperators_NeedTheirOperandsType(string source, string message, string covered)
+  {
+    AssertError(source, message, covered);
+  }
+
+  [Theory]
+  [InlineData("(-5) ++ \"a\"", "expected string or list, found int", "(-5)")]
+  [InlineData("(!true) + 1", "expected int, found bool", "(!true)")]
+  public void UnaryOperators_GiveTheirResultType(string source, string message, string covered)
+  {
+    AssertError(source, message, covered);
+  }
+
+  // Conditions
+
+  [Theory]
+  [InlineData("if 1 { 2 }", "expected bool, found int", "1")]
+  [InlineData("if \"yes\" { 2 } else { 3 }", "expected bool, found string", "\"yes\"")]
+  [InlineData("if none { 2 }", "expected bool, found none", "none")]
+  [InlineData("if true { 1 } else 5 { 2 }", "expected bool, found int", "5")]
+  [InlineData("if true { 1 } else false { 2 } else 1 + 1 { 3 }", "expected bool, found int", "1 + 1")]
+  [InlineData("while 1 { }", "expected bool, found int", "1")]
+  [InlineData("while \"go\" { }", "expected bool, found string", "\"go\"")]
+  public void Conditions_MustBeBools(string source, string message, string covered)
+  {
+    AssertError(source, message, covered);
+  }
+
+  [Theory]
+  [InlineData("if 1 < 2 { 3 }")]
+  [InlineData("if true && false { 3 } else !true { 4 } else { 5 }")]
+  [InlineData("while 1 > 2 { }")]
+  [InlineData("if unknown_name { 1 }")]
+  [InlineData("while unknown_name { }")]
+  public void BoolAndUnknownConditions_AreClean(string source)
+  {
+    AssertClean(source);
+  }
+
+  // The type an if gives, seen through what it is bound to.
+
+  [Theory]
+  [InlineData("if true { 1 } else { 2 } -> n\nn ++ \"x\"", "expected string or list, found int", "n")]
+  [InlineData("if true { \"a\" } else { \"b\" } -> s\ns + 1", "expected int, found string", "s")]
+  [InlineData("if true { 1 } else false { 2 } else { 3 } -> n\nn ++ \"x\"", "expected string or list, found int", "n")]
+  [InlineData("if true { { } } -> n\nn + 1", "expected int, found none", "n")]
+  public void AnIfWithBranchesOfOneType_HasThatType(string source, string message, string covered)
+  {
+    AssertError(source, message, covered);
+  }
+
+  // Without an else, a false condition gives none, so a then-branch with a
+  // value makes the type unknown (an optional, later), never that value's
+  // type: if false { 1 } is none when it runs.
+  [Theory]
+  [InlineData("if false { 1 } -> n\nn + 1")]
+  [InlineData("if false { 1 } -> n\nn ++ \"x\"")]
+  [InlineData("(if false { \"a\" }) ++ \"b\"")]
+  public void AnIfWithoutAnElse_IsUnknownUnlessItsBranchIsNone(string source)
+  {
+    AssertClean(source);
+  }
+
+  // Branches of different types are allowed while the checker can't tell
+  // whether the value is used; the if is then unknown.
+  [Theory]
+  [InlineData("if true { 1 } else { \"a\" }")]
+  [InlineData("if true { 1 } else { \"a\" } -> v\nv + 1")]
+  [InlineData("if true { 1 } else { \"a\" } -> v\nv ++ \"b\"")]
+  [InlineData("if true { [1] } else { [] } -> v\nv + 1")]
+  [InlineData("if true { 1 } else false { \"a\" } else { 2 } -> v\nv + 1")]
+  public void AnIfWithBranchesOfDifferentTypes_IsUnknown(string source)
+  {
+    AssertClean(source);
+  }
+
+  // Binds keep the type of their value, so a mistake two lines later is
+  // still found.
+  [Theory]
+  [InlineData("5 -> x\nx + \"a\"", "expected int, found string", "\"a\"")]
+  [InlineData("\"a\" -> s\ns * 2", "expected int, found string", "s")]
+  [InlineData("1 < 2 -> b\nb + 1", "expected int, found bool", "b")]
+  [InlineData("5 -> mut x\n-x ++ \"a\"", "expected string or list, found int", "-x")]
+  public void Binds_KeepTheirValuesType(string source, string message, string covered)
+  {
+    AssertError(source, message, covered);
+  }
+
   // Through the pipeline
 
   // A type error is a compile error: nothing runs, as with any other.

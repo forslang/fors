@@ -53,7 +53,7 @@ internal class TypeChecker(ProgramNode program, DiagnosticBag diagnostics)
         CheckExpression(s.Value);
         break;
       case WhileStatement s:
-        CheckExpression(s.Condition);
+        Expect(TypeSymbol.Bool, CheckExpression(s.Condition), s.Condition.Span);
         CheckExpression(s.Body);
         break;
       case BreakStatement s:
@@ -84,11 +84,10 @@ internal class TypeChecker(ProgramNode program, DiagnosticBag diagnostics)
         return Lookup(e.Name)?.Type ?? TypeSymbol.Unknown;
       case ParenthesizedExpression e:
         return CheckExpression(e.Inner);
-      case UnaryExpression e:
-        CheckExpression(e.Operand);
-        return TypeSymbol.Unknown;
       case BinaryExpression e:
         return CheckBinary(e);
+      case UnaryExpression e:
+        return CheckUnary(e);
       case RangeExpression e:
         CheckExpression(e.Start);
         CheckExpression(e.End);
@@ -120,14 +119,7 @@ internal class TypeChecker(ProgramNode program, DiagnosticBag diagnostics)
         CheckExpression(e.Target);
         return TypeSymbol.Unknown;
       case IfExpression e:
-        CheckExpression(e.Condition);
-        CheckExpression(e.Then);
-        if (e.Else is not null)
-        {
-          CheckExpression(e.Else);
-        }
-
-        return TypeSymbol.Unknown;
+        return CheckIf(e);
       case BlockExpression e:
         return CheckBlock(e);
       case ForExpression e:
@@ -143,6 +135,49 @@ internal class TypeChecker(ProgramNode program, DiagnosticBag diagnostics)
         return type;
       default:
         return TypeSymbol.Unknown;
+    }
+  }
+
+  private TypeSymbol CheckIf(IfExpression e)
+  {
+    Expect(TypeSymbol.Bool, CheckExpression(e.Condition), e.Condition.Span);
+    var thenType = CheckExpression(e.Then);
+    if (e.Else is null)
+    {
+      return thenType == TypeSymbol.None ? TypeSymbol.None : TypeSymbol.Unknown;
+    }
+
+    var elseType = CheckExpression(e.Else);
+
+    if (thenType == TypeSymbol.Never)
+    {
+      return elseType;
+    }
+
+    if (elseType == TypeSymbol.Never)
+    {
+      return thenType;
+    }
+
+    return thenType == elseType ? thenType : TypeSymbol.Unknown;
+  }
+
+  private TypeSymbol CheckUnary(UnaryExpression e)
+  {
+    switch (e.Operator)
+    {
+      case UnaryOperator.Negate:
+      {
+        Expect(TypeSymbol.Int, CheckExpression(e.Operand), e.Operand.Span);
+        return TypeSymbol.Int;
+      }
+      case UnaryOperator.Not:
+      {
+        Expect(TypeSymbol.Bool, CheckExpression(e.Operand), e.Operand.Span);
+        return TypeSymbol.Bool;
+      }
+      default:
+        throw new UnreachableException($"unhandled unary operator: {e.Operator}");
     }
   }
 
