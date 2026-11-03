@@ -80,11 +80,6 @@ public class MathBuiltinsTests
   // abs of it overflows, like negating it with unary minus.
   [Theory]
   [InlineData("(-2147483647 - 1) >> std.math.abs", "integer overflow")]
-  [InlineData("\"5\" >> std.math.abs", "expected int, found string")]
-  [InlineData("[3, -4] >> std.math.abs", "expected int, found list")]
-  [InlineData("(1..3) >> std.math.abs", "expected int, found range")]
-  [InlineData("none >> std.math.abs", "expected int, found none")]
-  [InlineData("true >> std.math.abs", "expected int, found bool")]
   [InlineData("1 >> std.math.abs(2)", "'std.math.abs' takes 1 argument, got 2")]
   [InlineData("std.math.abs()", "'std.math.abs' takes 1 argument, got 0")]
   public void Abs_WithTheWrongArguments_IsARuntimeErrorAtTheCall(string source, string message)
@@ -142,11 +137,11 @@ public class MathBuiltinsTests
     const string source = """
       std.math.max(3, 8) >> print
       [3, 8, 5] >> std.lists.max >> print
-      (std.math.max == std.lists.max) >> print
       std.math.max >> print
+      std.lists.max >> print
       """;
 
-    Assert.Equal("8\n8\nfalse\n<native fn std.math.max>\n", Run(source));
+    Assert.Equal("8\n8\n<native fn std.math.max>\n<native fn std.lists.max>\n", Run(source));
   }
 
   [Fact]
@@ -182,9 +177,6 @@ public class MathBuiltinsTests
   }
 
   [Theory]
-  [InlineData("std.math.max(\"5\", 2)", "expected int, found string")]
-  [InlineData("std.math.min(1, [2])", "expected int, found list")]
-  [InlineData("std.math.max(none, 1)", "expected int, found none")]
   [InlineData("std.math.min(1)", "'std.math.min' takes 2 arguments, got 1")]
   [InlineData("[1, 2] >> std.math.max", "'std.math.max' takes 2 arguments, got 1")]
   public void MinAndMax_WithTheWrongArguments_AreARuntimeErrorAtTheCall(string source, string message)
@@ -280,10 +272,6 @@ public class MathBuiltinsTests
   }
 
   [Theory]
-  [InlineData("std.math.clamp(\"5\", 0, 10)", "expected int, found string")]
-  [InlineData("std.math.clamp(5, none, 10)", "expected int, found none")]
-  [InlineData("std.math.clamp(5, 0, [10])", "expected int, found list")]
-  [InlineData("(1..3) >> std.math.clamp(0, 10)", "expected int, found range")]
   [InlineData("std.math.clamp(5, 0)", "'std.math.clamp' takes 3 arguments, got 2")]
   [InlineData("5 >> std.math.clamp(10)", "'std.math.clamp' takes 3 arguments, got 2")]
   [InlineData("std.math.clamp(5, 0, 10, 20)", "'std.math.clamp' takes 3 arguments, got 4")]
@@ -321,5 +309,30 @@ public class MathBuiltinsTests
   {
     Assert.Equal("<native fn std.math.abs>\n", Run("std.math.abs >> print"));
     Assert.Equal("3\n", Run("std.math.abs -> size\n-3 >> size >> print"));
+  }
+
+  // These natives have one shape, so the type checker knows what they take
+  // and reports anything else at the argument before the program runs.
+  [Theory]
+  [InlineData("std.math.max(none, 1)", "expected int, found none", "none")]
+  [InlineData("std.math.max(\"5\", 2)", "expected int, found string", "\"5\"")]
+  [InlineData("std.math.min(1, [2])", "expected int, found [int]", "[2]")]
+  [InlineData("std.math.clamp(5, 0, [10])", "expected int, found [int]", "[10]")]
+  [InlineData("std.math.clamp(\"5\", 0, 10)", "expected int, found string", "\"5\"")]
+  [InlineData("(1..3) >> std.math.clamp(0, 10)", "expected int, found range", "(1..3)")]
+  [InlineData("std.math.clamp(5, none, 10)", "expected int, found none", "none")]
+  [InlineData("\"5\" >> std.math.abs", "expected int, found string", "\"5\"")]
+  [InlineData("[3, -4] >> std.math.abs", "expected int, found [int]", "[3, -4]")]
+  [InlineData("true >> std.math.abs", "expected int, found bool", "true")]
+  [InlineData("none >> std.math.abs", "expected int, found none", "none")]
+  [InlineData("(1..3) >> std.math.abs", "expected int, found range", "(1..3)")]
+  public void MathNatives_WithTheWrongArgumentTypes_AreACompileError(string source, string message, string covered)
+  {
+    var output = new StringWriter { NewLine = "\n" };
+    var error = Assert.Single(Pipeline.Run(source, output));
+
+    Assert.Equal(message, error.Message);
+    Assert.Equal(covered, source[error.Span.Start.Index..error.Span.End.Index]);
+    Assert.Equal("", output.ToString());
   }
 }

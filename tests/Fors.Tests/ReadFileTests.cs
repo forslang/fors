@@ -255,7 +255,6 @@ public sealed class ReadFileTests : IDisposable
   [Theory]
   [InlineData("5 >> std.io.read_file", "expected string, found int")]
   [InlineData("none >> std.io.read_file", "expected string, found none")]
-  [InlineData("[\"input.txt\"] >> std.io.read_file", "expected string, found list")]
   [InlineData("std.io.read_file()", "'std.io.read_file' takes 1 argument, got 0")]
   [InlineData("\"a\" >> std.io.read_file(\"b\")", "'std.io.read_file' takes 1 argument, got 2")]
   public void TheWrongArguments_AreARuntimeError(string source, string message)
@@ -270,5 +269,19 @@ public sealed class ReadFileTests : IDisposable
 
     Assert.Equal("<native fn std.io.read_file>\n", Run("std.io.read_file >> print"));
     Assert.Equal("via a variable", Run($"std.io.read_file -> load\n\"{path}\" >> load >> write"));
+  }
+
+  // These natives have one shape, so the type checker knows what they take
+  // and reports anything else at the argument before the program runs.
+  [Theory]
+  [InlineData("[\"input.txt\"] >> std.io.read_file", "expected string, found [string]", "[\"input.txt\"]")]
+  public void ReadFile_WithTheWrongArgumentType_IsACompileError(string source, string message, string covered)
+  {
+    var output = new StringWriter { NewLine = "\n" };
+    var error = Assert.Single(Pipeline.Run(source, output));
+
+    Assert.Equal(message, error.Message);
+    Assert.Equal(covered, source[error.Span.Start.Index..error.Span.End.Index]);
+    Assert.Equal("", output.ToString());
   }
 }

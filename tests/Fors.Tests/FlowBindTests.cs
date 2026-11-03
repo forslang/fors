@@ -285,7 +285,9 @@ public class FlowBindTests
   [Fact]
   public void ARuntimeErrorInALaterStage_PointsAtIt()
   {
-    const string source = "5 -> x >> std.strings.chars";
+    // The checker can't type a mut variable that starts as none, so the
+    // wrong kind is only found when the stage runs.
+    const string source = "none -> mut v\n5 => v\nv -> x >> std.strings.chars";
 
     var error = Assert.Single(RunWithDiagnostics(source).Diagnostics);
 

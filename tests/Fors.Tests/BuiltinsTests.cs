@@ -606,18 +606,6 @@ public class BuiltinsTests
   }
 
   [Theory]
-  [InlineData("5 >> std.strings.chars", "expected string, found int")]
-  [InlineData("[\"a\"] >> std.strings.chars", "expected string, found list")]
-  [InlineData("none >> std.strings.chars", "expected string, found none")]
-  public void CharsOfSomethingElse_IsARuntimeErrorAtTheCall(string source, string message)
-  {
-    var error = RunError(source);
-
-    Assert.Equal(message, error.Message);
-    Assert.Equal(source, Covered(source, error.Span));
-  }
-
-  [Theory]
   [InlineData("std.strings.chars()", "'std.strings.chars' takes 1 argument, got 0")]
   [InlineData("std.strings.chars(\"a\", \"b\")", "'std.strings.chars' takes 1 argument, got 2")]
   public void CharsWithTheWrongNumberOfArguments_IsARuntimeError(string source, string message)
@@ -720,5 +708,21 @@ public class BuiltinsTests
   public void GetWithTheWrongNumberOfArguments_IsARuntimeError(string source, string message)
   {
     Assert.Equal(message, RunError(source).Message);
+  }
+
+  // These natives have one shape, so the type checker knows what they take
+  // and reports anything else at the argument before the program runs.
+  [Theory]
+  [InlineData("5 >> std.strings.chars", "expected string, found int", "5")]
+  [InlineData("none >> std.strings.chars", "expected string, found none", "none")]
+  [InlineData("[\"a\"] >> std.strings.chars", "expected string, found [string]", "[\"a\"]")]
+  public void Chars_WithTheWrongArgumentType_IsACompileError(string source, string message, string covered)
+  {
+    var output = new StringWriter { NewLine = "\n" };
+    var error = Assert.Single(Pipeline.Run(source, output));
+
+    Assert.Equal(message, error.Message);
+    Assert.Equal(covered, source[error.Span.Start.Index..error.Span.End.Index]);
+    Assert.Equal("", output.ToString());
   }
 }

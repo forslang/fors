@@ -800,7 +800,7 @@ public class TypeCheckerTests
   [Theory]
   [InlineData(Double + "double(1 + \"a\", 2)", 2)]
   [InlineData("print(1 + \"a\")", 1)]
-  [InlineData("(1 + \"a\") >> std.strings.trim", 1)]
+  [InlineData("(1 + \"a\") >> std.strings.trim", 2)]
   [InlineData("unknown_name(1 + \"a\", true && 1)", 2)]
   [InlineData("1 -> f\nf(1 + \"a\")", 2)]
   public void ErrorsInsideArguments_AreAlwaysFound(string source, int errors)
@@ -935,6 +935,33 @@ public class TypeCheckerTests
   public void AVariableWithANativesName_ReplacesIt()
   {
     AssertError("5 -> length\nlength ++ \"a\"", "expected string or list, found int", "length");
+  }
+
+  // Module natives are found by their full path.
+
+  [Theory]
+  [InlineData("(\"a,b\" >> std.strings.split(\",\")) + 1", "expected int, found [string]", "(\"a,b\" >> std.strings.split(\",\"))")]
+  [InlineData("(-5 >> std.math.abs) ++ \"a\"", "expected string or list, found int", "(-5 >> std.math.abs)")]
+  [InlineData("5 >> std.strings.trim", "expected string, found int", "5")]
+  [InlineData("\"a\" >> std.strings.split(1)", "expected string, found int", "1")]
+  [InlineData("\"a\" >> std.strings.split", "'std.strings.split' takes 2 arguments, got 1", "\"a\" >> std.strings.split")]
+  [InlineData("std.math.clamp(1, 2)", "'std.math.clamp' takes 3 arguments, got 2", "std.math.clamp(1, 2)")]
+  [InlineData("[1, 2, 3] -> mut xs\n\"1 2\" >> std.strings.words => xs", "expected [int], found [string]", "\"1 2\" >> std.strings.words")]
+  public void ModuleNatives_HaveTypes(string source, string message, string covered)
+  {
+    AssertError(source, message, covered);
+  }
+
+  // A path that isn't a native is the compiler's to report; a native with
+  // several shapes gives what they agree on, unknown for lists.max.
+  [Theory]
+  [InlineData("\"a\" >> std.strings.splitt(\",\")")]
+  [InlineData("([1, 2] >> std.lists.max) ++ \"a\"")]
+  [InlineData("(std.lists.sum(1..4)) + 1")]
+  [InlineData("\"a b\" >> std.strings.words >> for w { w ++ \"!\" }")]
+  public void ModulePathsThatDontReport_AreClean(string source)
+  {
+    AssertClean(source);
   }
 
   // Through the pipeline

@@ -535,9 +535,6 @@ public class MapBuiltinsTests
   }
 
   [Theory]
-  [InlineData("[1] >> std.maps.keys", "expected map, found list")]
-  [InlineData("\"a\" >> std.maps.values", "expected map, found string")]
-  [InlineData("none >> std.maps.entries", "expected map, found none")]
   [InlineData("5 >> has(1)", "expected list, map or range, found int")]
   [InlineData("\"abc\" >> has(\"a\")", "expected list, map or range, found string")]
   [InlineData("none >> has(none)", "expected list, map or range, found none")]
@@ -574,5 +571,21 @@ public class MapBuiltinsTests
   public void EachBuiltin_IsAValue(string fullPath)
   {
     Assert.Equal($"<native fn {fullPath}>\n", Run($"{fullPath} >> print"));
+  }
+
+  // These natives have one shape, so the type checker knows what they take
+  // and reports anything else at the argument before the program runs.
+  [Theory]
+  [InlineData("[1] >> std.maps.keys", "expected [unknown: unknown], found [int]", "[1]")]
+  [InlineData("\"a\" >> std.maps.values", "expected [unknown: unknown], found string", "\"a\"")]
+  [InlineData("none >> std.maps.entries", "expected [unknown: unknown], found none", "none")]
+  public void MapViews_WithTheWrongArgumentTypes_AreACompileError(string source, string message, string covered)
+  {
+    var output = new StringWriter { NewLine = "\n" };
+    var error = Assert.Single(Pipeline.Run(source, output));
+
+    Assert.Equal(message, error.Message);
+    Assert.Equal(covered, source[error.Span.Start.Index..error.Span.End.Index]);
+    Assert.Equal("", output.ToString());
   }
 }

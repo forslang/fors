@@ -211,7 +211,6 @@ public class StringBuiltinsTests
   [Theory]
   [InlineData("5 >> std.strings.lines", "expected string, found int")]
   [InlineData("none >> std.strings.trim", "expected string, found none")]
-  [InlineData("[\"a\"] >> std.strings.words", "expected string, found list")]
   [InlineData("5 >> std.strings.split(\",\")", "expected string, found int")]
   [InlineData("\"a,b\" >> std.strings.split(5)", "expected string, found int")]
   [InlineData("\"a\" >> std.strings.split", "'std.strings.split' takes 2 arguments, got 1")]
@@ -237,5 +236,19 @@ public class StringBuiltinsTests
   public void SplitOfAnEmptyText_StillNeedsASeparator()
   {
     Assert.Contains("can't be empty", CallError("split", "", ""));
+  }
+
+  // These natives have one shape, so the type checker knows what they take
+  // and reports anything else at the argument before the program runs.
+  [Theory]
+  [InlineData("[\"a\"] >> std.strings.words", "expected string, found [string]", "[\"a\"]")]
+  public void StringNatives_WithTheWrongArgumentTypes_AreACompileError(string source, string message, string covered)
+  {
+    var output = new StringWriter { NewLine = "\n" };
+    var error = Assert.Single(Pipeline.Run(source, output));
+
+    Assert.Equal(message, error.Message);
+    Assert.Equal(covered, source[error.Span.Start.Index..error.Span.End.Index]);
+    Assert.Equal("", output.ToString());
   }
 }

@@ -17,6 +17,8 @@ internal class TypeChecker(
   private readonly IReadOnlyDictionary<(string? Module, string Name), IReadOnlyList<NativeFunctionDeclaration>>
     _natives = natives;
 
+  private readonly Dictionary<string, TypeSymbol> _moduleNatives = [];
+
   // The first scope holds the globals; each block, function body and loop
   // variable pushes one more.
   private readonly List<Dictionary<string, Variable>> _scopes = [[]];
@@ -29,6 +31,8 @@ internal class TypeChecker(
     {
       if (module is not null)
       {
+        var key = $"{module}.{name}";
+        _moduleNatives[key] = NativeType(shapes);
         continue;
       }
 
@@ -130,8 +134,15 @@ internal class TypeChecker(
       case CallExpression e:
         return CheckCall(e);
       case FieldExpression e:
+      {
+        if (CalleeName(e) is { } name && _moduleNatives.TryGetValue(name, out var found))
+        {
+          return found;
+        }
+
         CheckExpression(e.Target);
         return TypeSymbol.Unknown;
+      }
       case IfExpression e:
         return CheckIf(e);
       case BlockExpression e:
