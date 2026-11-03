@@ -179,7 +179,7 @@ public class PipelineTests
   // the same place as when the source is run directly.
   [Theory]
   [InlineData("\"before\" >> print\n1 / 0 >> print")]
-  [InlineData("fn f(n: int): int { n + \"a\" }\n1 >> f")]
+  [InlineData("fn f(n: int): int { 10 / n }\n0 >> f")]
   [InlineData("[1, 2] >> get(5)")]
   [InlineData("fn down(n: int): int { down(n + 1) }\n0 >> down")]
   public void RunBytecode_GivesTheRuntimeErrorRunGives(string program)

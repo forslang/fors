@@ -105,12 +105,30 @@ public class VirtualMachineTests
   [InlineData("\"a\" ++ \"b\" == \"ab\"", "true")]
   [InlineData("true == true", "true")]
   [InlineData("true != false", "true")]
-  [InlineData("1 == \"1\"", "false")]
-  [InlineData("1 != \"1\"", "true")]
-  [InlineData("0 == false", "false")]
-  public void Equality_ComparesValuesOfAnyKind(string expression, string expected)
+  [InlineData("[1, 2] == [1, 2]", "true")]
+  [InlineData("none == none", "true")]
+  public void Equality_ComparesValuesOfOneKind(string expression, string expected)
   {
     Assert.Equal(expected + "\n", Run($"({expression}) >> print"));
+  }
+
+  // Comparing values of different kinds is a compile error (decided
+  // 2026-11-03), as in Rust, Go and Kotlin: the right side must fit the
+  // left. Once natives have types, it also catches name == "x" >> print,
+  // which compares with print's none.
+  [Theory]
+  [InlineData("1 == \"1\"", "\"1\"", "expected int, found string")]
+  [InlineData("1 != \"1\"", "\"1\"", "expected int, found string")]
+  [InlineData("0 == false", "false", "expected int, found bool")]
+  [InlineData("1 == none", "none", "expected int, found none")]
+  [InlineData("\"none\" == none", "none", "expected string, found none")]
+  public void EqualityAcrossKinds_IsACompileError(string expression, string covered, string message)
+  {
+    var source = $"({expression}) >> print";
+    var error = Assert.Single(RunWithDiagnostics(source).Diagnostics);
+
+    Assert.Equal(message, error.Message);
+    Assert.Equal(covered, Covered(source, error.Span));
   }
 
   [Theory]
@@ -183,10 +201,12 @@ public class VirtualMachineTests
   }
 
   // The error points at the operation that failed, not just at an operand.
+  // The failures are ones the type checker can't see, which only happen
+  // while the program runs.
   [Theory]
-  [InlineData("1 + \"a\"", "1 + \"a\"")]
-  [InlineData("2 * (1 + \"a\")", "1 + \"a\"")]
-  [InlineData("-\"a\" ++ \"b\"", "-\"a\"")]
+  [InlineData("2147483647 + 1", "2147483647 + 1")]
+  [InlineData("2 * (2147483647 + 1)", "2147483647 + 1")]
+  [InlineData("-(-2147483647 - 1) * 2", "-(-2147483647 - 1)")]
   [InlineData("10 / (5 - 5)", "10 / (5 - 5)")]
   public void RuntimeError_SpansTheFailingOperation(string source, string covered)
   {
@@ -196,7 +216,7 @@ public class VirtualMachineTests
   [Fact]
   public void RuntimeError_PointsAtItsLine()
   {
-    var error = RunError("1 >> print\n2 >> print\n3 + \"x\"");
+    var error = RunError("1 >> print\n2 >> print\n3 / 0");
 
     Assert.Equal((3, 1), (error.Span.Start.Line, error.Span.Start.Column));
   }
@@ -502,20 +522,20 @@ public class VirtualMachineTests
   [Fact]
   public void ErrorWithALocal_PointsAtTheExpression()
   {
-    const string source = "{ \"a\" -> s\ns + 1 }";
+    const string source = "{ 0 -> s\n1 / s }";
 
-    Assert.Equal("s + 1", Covered(source, RunError(source).Span));
+    Assert.Equal("1 / s", Covered(source, RunError(source).Span));
   }
 
   // A runtime error inside a block points at the failing expression.
   [Fact]
   public void ErrorInsideABlock_PointsAtTheExpression()
   {
-    const string source = "{\n  1 + \"a\"\n}";
+    const string source = "{\n  1 / 0\n}";
 
     var error = RunError(source);
 
-    Assert.Equal("1 + \"a\"", Covered(source, error.Span));
+    Assert.Equal("1 / 0", Covered(source, error.Span));
   }
 
   [Theory]
@@ -553,11 +573,12 @@ public class VirtualMachineTests
     Assert.Equal("else\n", Run("if false { \"then\" >> print } else { \"else\" >> print }"));
   }
 
-  // The untaken branch never runs, so an error in it never happens.
+  // The untaken branch never runs, so a runtime error in it never happens.
+  // A type error is still reported, since the checker looks at every branch.
   [Fact]
   public void ErrorInTheBranchNotTaken_DoesNotHappen()
   {
-    Assert.Equal("2\n", Run("if false { 1 + \"a\" } else { 2 } >> print"));
+    Assert.Equal("2\n", Run("if false { 1 / 0 } else { 2 } >> print"));
   }
 
   [Fact]
@@ -751,7 +772,6 @@ public class VirtualMachineTests
   [Theory]
   [InlineData("false && (1 / 0 == 0)", "false")]
   [InlineData("true || (1 / 0 == 0)", "true")]
-  [InlineData("false && (1 + \"a\" == 0)", "false")]
   public void AndOr_ShortCircuit(string expression, string expected)
   {
     Assert.Equal(expected + "\n", Run($"({expression}) >> print"));
@@ -790,14 +810,20 @@ public class VirtualMachineTests
     Assert.Equal(operand, Covered(source, error.Span));
   }
 
-  // Known gap until the type checker: the right operand is not checked to
-  // be a bool, so its value is the result as it is.
+  // The type checker checks the right operand too, so a non-bool there no
+  // longer slips through as the result.
   [Theory]
-  [InlineData("true && 5", "5")]
-  [InlineData("false || \"x\"", "x")]
-  public void NonBoolRightOperand_IsNotCheckedYet(string expression, string expected)
+  [InlineData("true && 5", "5", "expected bool, found int")]
+  [InlineData("false || \"x\"", "\"x\"", "expected bool, found string")]
+  public void NonBoolRightOperand_IsACompileError(string expression, string operand, string message)
   {
-    Assert.Equal(expected + "\n", Run($"({expression}) >> print"));
+    var source = $"({expression}) >> print";
+    var (output, diagnostics) = RunWithDiagnostics(source);
+    var error = Assert.Single(diagnostics);
+
+    Assert.Equal(message, error.Message);
+    Assert.Equal(operand, Covered(source, error.Span));
+    Assert.Equal("", output);
   }
 
   [Fact]
@@ -1061,8 +1087,6 @@ public class VirtualMachineTests
   [InlineData("none >> print", "none")]
   [InlineData("(none == none) >> print", "true")]
   [InlineData("(none != none) >> print", "false")]
-  [InlineData("(1 == none) >> print", "false")]
-  [InlineData("(\"none\" == none) >> print", "false")]
   [InlineData("((1 >> print) == none) >> print", "1\ntrue")]
   [InlineData("(if false { 1 } == none) >> print", "true")]
   [InlineData("({} == none) >> print", "true")]
@@ -1662,7 +1686,7 @@ public class VirtualMachineTests
   [Fact]
   public void ErrorAfterACall_PointsIntoTheCaller()
   {
-    const string source = Double + "double(1) + \"a\"";
+    const string source = Double + "double(1) / 0";
 
     Assert.Equal(Double.Length, RunError(source).Span.Start.Index);
   }

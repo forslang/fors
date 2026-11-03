@@ -401,11 +401,11 @@ public class ThenTests
   [Fact]
   public void ErrorInTheBody_PointsAtTheBody()
   {
-    const string source = "\"a\" >> then s { s + 1 }";
+    const string source = "0 >> then n { 1 / n }";
     var error = Assert.Single(RunWithDiagnostics(source).Diagnostics);
 
-    Assert.Equal("expected int, found string", error.Message);
-    Assert.Equal("s + 1", Covered(source, error.Span));
+    Assert.Equal("division by zero", error.Message);
+    Assert.Equal("1 / n", Covered(source, error.Span));
   }
 
   [Fact]

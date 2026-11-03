@@ -1,4 +1,4 @@
-﻿namespace Fors.Checking;
+namespace Fors.Checking;
 
 internal sealed record ListTypeSymbol(TypeSymbol Element) : TypeSymbol
 {

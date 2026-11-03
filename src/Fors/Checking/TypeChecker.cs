@@ -1,4 +1,5 @@
-﻿using Fors.Syntax;
+﻿using System.Diagnostics;
+using Fors.Syntax;
 
 namespace Fors.Checking;
 
@@ -71,6 +72,14 @@ internal class TypeChecker(ProgramNode program, DiagnosticBag diagnostics)
   {
     switch (expression)
     {
+      case IntLiteralExpression:
+        return TypeSymbol.Int;
+      case StringLiteralExpression:
+        return TypeSymbol.String;
+      case BoolLiteralExpression:
+        return TypeSymbol.Bool;
+      case NoneLiteralExpression:
+        return TypeSymbol.None;
       case NameExpression e:
         return Lookup(e.Name)?.Type ?? TypeSymbol.Unknown;
       case ParenthesizedExpression e:
@@ -79,9 +88,7 @@ internal class TypeChecker(ProgramNode program, DiagnosticBag diagnostics)
         CheckExpression(e.Operand);
         return TypeSymbol.Unknown;
       case BinaryExpression e:
-        CheckExpression(e.Left);
-        CheckExpression(e.Right);
-        return TypeSymbol.Unknown;
+        return CheckBinary(e);
       case RangeExpression e:
         CheckExpression(e.Start);
         CheckExpression(e.End);
@@ -137,6 +144,67 @@ internal class TypeChecker(ProgramNode program, DiagnosticBag diagnostics)
       default:
         return TypeSymbol.Unknown;
     }
+  }
+
+  private TypeSymbol CheckBinary(BinaryExpression e)
+  {
+    var left = CheckExpression(e.Left);
+    var right = CheckExpression(e.Right);
+
+    switch (e.Operator)
+    {
+      case BinaryOperator.Add:
+      case BinaryOperator.Subtract:
+      case BinaryOperator.Multiply:
+      case BinaryOperator.Divide:
+      case BinaryOperator.Remainder:
+        Expect(TypeSymbol.Int, left, e.Left.Span);
+        Expect(TypeSymbol.Int, right, e.Right.Span);
+        return TypeSymbol.Int;
+      case BinaryOperator.Less:
+      case BinaryOperator.Greater:
+      case BinaryOperator.LessEqual:
+      case BinaryOperator.GreaterEqual:
+        Expect(TypeSymbol.Int, left, e.Left.Span);
+        Expect(TypeSymbol.Int, right, e.Right.Span);
+        return TypeSymbol.Bool;
+      case BinaryOperator.And:
+      case BinaryOperator.Or:
+        Expect(TypeSymbol.Bool, left, e.Left.Span);
+        Expect(TypeSymbol.Bool, right, e.Right.Span);
+        return TypeSymbol.Bool;
+      case BinaryOperator.Equal:
+      case BinaryOperator.NotEqual:
+        Expect(left, right, e.Right.Span);
+        return TypeSymbol.Bool;
+      case BinaryOperator.Concat:
+        return CheckConcat(e, left, right);
+      default:
+        throw new UnreachableException($"unhandled binary operator: {e.Operator}");
+    }
+  }
+
+  private TypeSymbol CheckConcat(BinaryExpression e, TypeSymbol left, TypeSymbol right)
+  {
+    if (left == TypeSymbol.String)
+    {
+      Expect(TypeSymbol.String, right, e.Right.Span);
+      return TypeSymbol.String;
+    }
+
+    if (left is ListTypeSymbol)
+    {
+      Expect(left, right, e.Right.Span);
+      return left;
+    }
+
+    if (left == TypeSymbol.Unknown)
+    {
+      return right is ListTypeSymbol || right == TypeSymbol.String ? right : TypeSymbol.Unknown;
+    }
+
+    _diagnostics.Report($"expected string or list, found {left}", e.Left.Span);
+    return TypeSymbol.Unknown;
   }
 
   private TypeSymbol CheckBlock(BlockExpression block)
@@ -198,6 +266,16 @@ internal class TypeChecker(ProgramNode program, DiagnosticBag diagnostics)
   private void Declare(string name, TypeSymbol type, bool mutable)
   {
     _scopes[^1][name] = new Variable(type, mutable);
+  }
+
+  private void Expect(TypeSymbol expected, TypeSymbol actual, Span span)
+  {
+    if (TypeSymbol.IsAssignable(expected, actual))
+    {
+      return;
+    }
+
+    _diagnostics.Report($"expected {expected}, found {actual}", span);
   }
 
   private Variable? Lookup(string name)
