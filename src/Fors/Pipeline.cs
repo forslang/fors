@@ -66,28 +66,75 @@ public static class Pipeline
         c.Span,
         NativeCallDetail(c),
         StandardLibrary.NativeDocumentation.GetValueOrDefault(c.Declaration, "")))
+    ],
+    [
+      .. checker.NativeCallSites.Select(CallSite)
     ]);
+  }
+
+  // Each shape with what the arguments so far give its type parameters; the
+  // active one is the shape the first argument picks, as the checker does.
+  private static NativeCallSite CallSite(CheckedNativeCallSite site)
+  {
+    var signatures = site.Shapes.Select((shape, i) =>
+    {
+      var bindings = new Dictionary<string, TypeSymbol>();
+      for (var a = 0; a < site.ArgumentTypes.Count && a < shape.Parameters.Count; a++)
+      {
+        TypeChecker.Unify(shape.Parameters[a], site.ArgumentTypes[a], bindings);
+      }
+
+      var declaration = site.Declarations[i];
+      var (label, parameters) = InstantiatedSignature(declaration, shape, bindings);
+      return new NativeSignature(label, parameters,
+        StandardLibrary.NativeDocumentation.GetValueOrDefault(declaration, ""));
+    });
+
+    return new NativeCallSite(site.Span, [.. signatures], Math.Max(0, TypeChecker.PickShape(site.Shapes, site.ArgumentTypes)));
   }
 
   // The shape a call used, with the types its arguments gave the type
   // parameters: `fn print(value: string): none` rather than
   // `fn print[T](value: T): none`. A type parameter nothing pinned down
   // keeps its name and stays in the list after the function's name.
-  private static string NativeCallDetail(CheckedNativeCall call)
+  private static string NativeCallDetail(CheckedNativeCall call) =>
+    InstantiatedSignature(call.Declaration, call.Shape, call.Bindings).Label;
+
+  // A shape written out with the types its type parameters are bound to,
+  // and where each parameter sits in the text. A type parameter with no
+  // binding keeps its name and is listed after the function's name.
+  private static (string Label, IReadOnlyList<(int Start, int End)> Parameters) InstantiatedSignature(
+    NativeFunctionDeclaration declaration, FunctionTypeSymbol shape, IReadOnlyDictionary<string, TypeSymbol> found)
   {
-    var declaration = call.Declaration;
-    var bindings = new Dictionary<string, TypeSymbol>(call.Bindings);
+    var bindings = new Dictionary<string, TypeSymbol>(found);
     var unbound = declaration.TypeParameters.Select(t => t.Name).Where(n => !bindings.ContainsKey(n)).ToList();
     foreach (var name in unbound)
     {
       bindings[name] = new TypeParameterSymbol(name);
     }
 
-    var parameters = declaration.Parameters.Select((p, i) =>
-      $"{p.Name}: {TypeSymbol.Substitute(call.Shape.Parameters[i], bindings)}");
-    var typeParameters = unbound.Count == 0 ? "" : $"[{string.Join(", ", unbound)}]";
-    var returnType = TypeSymbol.Substitute(call.Shape.ReturnType, bindings);
-    return $"fn {declaration.Name}{typeParameters}({string.Join(", ", parameters)}): {returnType}";
+    var label = new System.Text.StringBuilder($"fn {declaration.Name}");
+    if (unbound.Count > 0)
+    {
+      label.Append($"[{string.Join(", ", unbound)}]");
+    }
+
+    label.Append('(');
+    var parameters = new List<(int Start, int End)>();
+    for (var i = 0; i < declaration.Parameters.Count; i++)
+    {
+      if (i > 0)
+      {
+        label.Append(", ");
+      }
+
+      var start = label.Length;
+      label.Append($"{declaration.Parameters[i].Name}: {TypeSymbol.Substitute(shape.Parameters[i], bindings)}");
+      parameters.Add((start, label.Length));
+    }
+
+    label.Append($"): {TypeSymbol.Substitute(shape.ReturnType, bindings)}");
+    return (label.ToString(), parameters);
   }
 
   // A function shows its declaration up to the body, as written; anything

@@ -1995,6 +1995,50 @@ public class LanguageServerTests
     Assert.Equal(["entries: [K: V]", "key: K"], ParameterTexts(signatures[2]));
   }
 
+  // With types: each shape shows what the arguments typed so far give its
+  // type parameters, and the popup opens at the shape the first argument
+  // picks, even before the call is finished.
+  [Fact]
+  public void APipedMap_OpensAtTheMapShapeWithItsTypes()
+  {
+    var help = SignatureHelpAt("[\"a\": \"A\"] -> roles\nroles >> get(^)");
+    var signatures = help.GetProperty("signatures").EnumerateArray().ToList();
+
+    Assert.Equal(2, help.GetProperty("activeSignature").GetInt32());
+    Assert.Equal(1, ActiveParameter(help));
+    Assert.Equal("fn get(entries: [string: string], key: string): string", SignatureLabels(help)[2]);
+    Assert.Equal(["entries: [string: string]", "key: string"], ParameterTexts(signatures[2]));
+    Assert.StartsWith("Gives the value stored under", signatures[2].GetProperty("documentation").GetProperty("value").GetString());
+  }
+
+  [Theory]
+  [InlineData("[1, 2] >> get(^", 0, "fn get(items: [int], index: int): int")]
+  [InlineData("(1..3) >> get(^", 1, "fn get(numbers: range, index: int): int")]
+  [InlineData("[\"a\"] >> push(^", 0, "fn push(items: [string], item: string): [string]")]
+  [InlineData("push([\"a\"], ^", 0, "fn push(items: [string], item: string): [string]")]
+  [InlineData("[] >> push(^", 0, "fn push[T](items: [T], item: T): [T]")]
+  [InlineData("[\"a\": 1] -> m\nm >> std.maps.keys(^", 0, "fn keys(entries: [string: int]): [string]")]
+  [InlineData("[1] >> get_or(0, ^", 0, "fn get_or(items: [int], index: int, fallback: int): int")]
+  [InlineData("5 >> int(^", 1, "fn int(number: int): int")]
+  [InlineData("\"5\" >> int(^", 0, "fn int(text: string): int")]
+  public void TheActiveShape_IsThePickedOneWithItsTypes(string marked, int active, string label)
+  {
+    var help = SignatureHelpAt(marked);
+
+    Assert.Equal(active, help.GetProperty("activeSignature").GetInt32());
+    Assert.Equal(label, SignatureLabels(help)[active]);
+  }
+
+  // A first argument that picks no shape, or none at all, opens at the first.
+  [Theory]
+  [InlineData("unknown_name >> get(^")]
+  [InlineData("get(^")]
+  [InlineData("5 >> get(^")]
+  public void NoPickedShape_OpensAtTheFirst(string marked)
+  {
+    Assert.Equal(0, SignatureHelpAt(marked).GetProperty("activeSignature").GetInt32());
+  }
+
   [Fact]
   public void EveryBuiltin_HasItsParametersInItsLabels()
   {

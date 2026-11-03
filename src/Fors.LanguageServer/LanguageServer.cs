@@ -522,16 +522,35 @@ internal class LanguageServer(MessageTransport transport, TextWriter logger)
       return null;
     }
 
+    // In `text >> split(`, the pipe already fills the first parameter.
+    var piped = rest.EndsWith(">>", StringComparison.Ordinal);
+    var active = call.Commas + (piped ? 1 : 0);
+
+    // The type checker's view of the call, when it resolved the name to a
+    // native: each shape with the types the arguments so far give it, opened
+    // at the shape the first argument picks. The callee's name ends right
+    // before the `(`.
+    if (Pipeline.Analyze(text).NativeCallSites.LastOrDefault(s => s.Span.End.Index == call.Open) is { } site)
+    {
+      return new SignatureHelp([.. site.Signatures.Select(SignatureFor)], site.ActiveSignature, active);
+    }
+
     var program = Pipeline.Parse(text).Program;
     if (FindBuiltin(Resolve(callee, UsedNames(program.Uses))) is not { Declarations.Count: > 0 } builtin)
     {
       return null;
     }
 
-    // In `text >> split(`, the pipe already fills the first parameter.
-    var piped = rest.EndsWith(">>", StringComparison.Ordinal);
-    var active = call.Commas + (piped ? 1 : 0);
     return new SignatureHelp([.. builtin.Declarations.Select(SignatureFor)], 0, active);
+  }
+
+  private static SignatureInformation SignatureFor(NativeSignature signature)
+  {
+    var documentation = signature.Documentation.Length > 0 ? new MarkupContent(signature.Documentation) : null;
+    return new SignatureInformation(
+      signature.Label,
+      documentation,
+      [.. signature.Parameters.Select(p => new ParameterInformation([p.Start, p.End]))]);
   }
 
   private static SignatureInformation SignatureFor(BuiltinDeclaration declaration)

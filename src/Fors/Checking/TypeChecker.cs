@@ -32,6 +32,11 @@ internal class TypeChecker(
 
   internal IReadOnlyList<CheckedNativeCall> NativeCalls => _nativeCalls;
 
+  // Every call to a native, whatever its arguments, for signature help.
+  private readonly List<CheckedNativeCallSite> _nativeCallSites = [];
+
+  internal IReadOnlyList<CheckedNativeCallSite> NativeCallSites => _nativeCallSites;
+
   private readonly ProgramNode _program = program;
 
   private readonly DiagnosticBag _diagnostics = diagnostics;
@@ -215,11 +220,17 @@ internal class TypeChecker(
   {
     var calleeType = CheckExpression(e.Callee);
     var argumentTypes = e.Arguments.Select(CheckExpression).ToList();
+    var callee = NativeOf(e.Callee);
+    if (callee is { Shapes: { Count: > 0 } siteShapes, Declarations: { } siteDeclarations }
+        && CalleeNameSpan(e.Callee) is { } siteSpan)
+    {
+      _nativeCallSites.Add(new CheckedNativeCallSite(siteSpan, siteDeclarations, siteShapes, argumentTypes));
+    }
 
     // With several shapes and an unknown first argument, any shape could be
     // the one, so none is picked: the erased type checks nothing it can't be
     // sure of and gives the return type the shapes agree on.
-    if (NativeOf(e.Callee) is { Shapes: { Count: > 0 } shapes } native
+    if (callee is { Shapes: { Count: > 0 } shapes } native
         && shapes[0].Parameters.Count == e.Arguments.Count
         && (shapes.Count == 1 || argumentTypes.Count == 0 || argumentTypes[0] != TypeSymbol.Unknown))
     {
@@ -307,7 +318,7 @@ internal class TypeChecker(
 
   // The index of the first shape whose first parameter, with its type
   // parameters erased, fits the first argument, or -1 when none does.
-  private static int PickShape(IReadOnlyList<FunctionTypeSymbol> shapes, List<TypeSymbol> argumentTypes)
+  internal static int PickShape(IReadOnlyList<FunctionTypeSymbol> shapes, IReadOnlyList<TypeSymbol> argumentTypes)
   {
     if (argumentTypes.Count == 0)
     {
@@ -718,7 +729,7 @@ internal class TypeChecker(
     ];
   }
 
-  private static void Unify(TypeSymbol parameter, TypeSymbol argument, Dictionary<string, TypeSymbol> bindings)
+  internal static void Unify(TypeSymbol parameter, TypeSymbol argument, Dictionary<string, TypeSymbol> bindings)
   {
     if (argument == TypeSymbol.Unknown || argument == TypeSymbol.Never)
     {
