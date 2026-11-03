@@ -1212,20 +1212,53 @@ public class LanguageServerTests
     });
   }
 
-  // Keywords, modules and the file's own names have no details, and the
-  // fields are left out rather than sent as null.
+  // Keywords and modules have no details, and the fields are left out
+  // rather than sent as null.
   [Theory]
   [InlineData("", "while")]
   [InlineData("", "std")]
   [InlineData("std.", "strings")]
-  [InlineData("5 -> count\n", "count")]
-  [InlineData("fn mine() {}\n", "mine")]
   public void OtherItems_HaveNoDetails(string text, string label)
   {
     var item = Item(text, label);
 
     Assert.False(item.TryGetProperty("detail", out _));
     Assert.False(item.TryGetProperty("documentation", out _));
+  }
+
+  // The file's own names have what hover shows: the type checker's line as
+  // the detail, and a function's comments as its documentation.
+  [Theory]
+  [InlineData("5 -> count\n", "count", "count: int")]
+  [InlineData("[\"a\"] -> mut names\n", "names", "mut names: [string]")]
+  [InlineData("fn mine() {}\n", "mine", "fn mine()")]
+  [InlineData("fn double(n: int): int { n * 2 }\n", "double", "fn double(n: int): int")]
+  [InlineData("fn(x: int): int { x } -> f\n", "f", "f: fn(int): int")]
+  public void TheFilesOwnNames_HaveTheirTypes(string text, string label, string detail)
+  {
+    Assert.Equal(detail, Detail(Item(text, label)));
+  }
+
+  [Fact]
+  public void AFunctionOfTheFile_HasItsComments()
+  {
+    var item = Item("# Doubles a number.\nfn double(n: int): int { n * 2 }\n", "double");
+
+    Assert.Equal("Doubles a number.", Markdown(item));
+  }
+
+  [Fact]
+  public void AVariableOfTheFile_HasNoDocumentation()
+  {
+    Assert.False(Item("5 -> count\n", "count").TryGetProperty("documentation", out _));
+  }
+
+  // A name bound twice at the top level shows its last binding, the one the
+  // rest of the file sees.
+  [Fact]
+  public void ANameBoundTwice_ShowsItsLastBinding()
+  {
+    Assert.Equal("count: string", Detail(Item("5 -> count\n\"five\" -> count\n", "count")));
   }
 
   // Hover: a request, so it is always answered, with null when there is

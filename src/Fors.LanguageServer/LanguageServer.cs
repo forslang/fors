@@ -256,7 +256,7 @@ internal class LanguageServer(MessageTransport transport, TextWriter logger)
       }
 
       var program = Pipeline.Parse(fullText).Program;
-      var result = GetCompletions(before, program);
+      var result = GetCompletions(before, program, fullText);
       Send(new Response<CompletionItem[]>(id, result), LspJsonContext.Default.ResponseCompletionItemArray);
     }
     catch (JsonException ex)
@@ -404,7 +404,7 @@ internal class LanguageServer(MessageTransport transport, TextWriter logger)
 
   private static bool IsPathChar(char c) => IsIdentifierChar(c) || c == '.';
 
-  private static CompletionItem[] GetCompletions(string before, ProgramNode program)
+  private static CompletionItem[] GetCompletions(string before, ProgramNode program, string text)
   {
     if (TryGetUseListModule(before, out var module))
     {
@@ -426,7 +426,7 @@ internal class LanguageServer(MessageTransport transport, TextWriter logger)
 
       CompletionItem[] all =
       [
-        .. FileNames(program),
+        .. FileNames(program, text),
         new("std", CompletionItemKind.Module),
         .. Pipeline.Builtins.Where(b => b.Module == null)
           .Select(BuiltinItem),
@@ -771,8 +771,26 @@ internal class LanguageServer(MessageTransport transport, TextWriter logger)
     return markupBuilder.ToString();
   }
 
-  private static IEnumerable<CompletionItem> FileNames(ProgramNode program)
+  private static IEnumerable<CompletionItem> FileNames(ProgramNode program, string text)
   {
+    // The type checker's view of each declaration, by where its name is:
+    // what hover shows, as the item's detail and documentation.
+    var declarations = Pipeline.Analyze(text).Symbols
+      .Where(s => s.Span == s.Definition)
+      .GroupBy(s => s.Span.Start.Index)
+      .ToDictionary(g => g.Key, g => g.First());
+
+    CompletionItem Item(string name, Span nameSpan, CompletionItemKind kind)
+    {
+      if (!declarations.TryGetValue(nameSpan.Start.Index, out var symbol))
+      {
+        return new CompletionItem(name, kind);
+      }
+
+      var documentation = symbol.Documentation == "" ? null : new MarkupContent(symbol.Documentation);
+      return new CompletionItem(name, kind, symbol.Detail, documentation);
+    }
+
     foreach (var (name, path) in UsedNames(program.Uses))
     {
       if (Pipeline.Modules.Any(m => m.Path == path))
@@ -791,12 +809,14 @@ internal class LanguageServer(MessageTransport transport, TextWriter logger)
 
     foreach (var function in program.Functions)
     {
-      yield return new CompletionItem(function.Name, CompletionItemKind.Function);
+      yield return Item(function.Name, function.NameSpan, CompletionItemKind.Function);
     }
 
-    foreach (var statement in program.Statements.OfType<BindStatement>())
+    // The last binding of a name first, so it is the one kept: it is what
+    // the rest of the file sees.
+    foreach (var statement in program.Statements.OfType<BindStatement>().Reverse())
     {
-      yield return new CompletionItem(statement.Name, CompletionItemKind.Variable);
+      yield return Item(statement.Name, statement.NameSpan, CompletionItemKind.Variable);
     }
   }
 
