@@ -62,21 +62,27 @@ public class MapBuiltinsTests
   [Theory]
   [InlineData("[\"a\": 1] >> get(\"z\")", "key \"z\" not found")]
   [InlineData("[:] >> get(1)", "key 1 not found")]
-  [InlineData("[1: \"a\"] >> get(\"1\")", "key \"1\" not found")]
   [InlineData("[[1, 2]: true] >> get([2, 1])", "key [2, 1] not found")]
-  [InlineData("[\"a\": 1] >> get(none)", "key none not found")]
   [InlineData("[\"a\": 1] >> get(\"a\\n\")", "key \"a\\n\" not found")]
   public void GetOfAMissingKey_IsARuntimeError(string source, string message)
   {
     AssertErrorAtTheCall(source, message);
   }
 
+  // Through a map the checker can't type; in typed code a key of another
+  // type is a compile error.
   [Theory]
-  [InlineData("[\"a\": 1] >> get(print)", "can't use <native fn print> as a map key")]
-  [InlineData("[\"a\": 1] >> get([print])", "can't use [<native fn print>] as a map key")]
-  public void GetWithAFunctionAsKey_IsARuntimeError(string source, string message)
+  [InlineData("[\"a\": 1]", "get(none)", "key none not found")]
+  [InlineData("[1: \"a\"]", "get(\"1\")", "key \"1\" not found")]
+  [InlineData("[\"a\": 1]", "get(print)", "can't use <native fn print> as a map key")]
+  [InlineData("[\"a\": 1]", "get([print])", "can't use [<native fn print>] as a map key")]
+  public void GetWithAKeyOfAnotherKind_IsARuntimeError(string value, string call, string message)
   {
-    AssertErrorAtTheCall(source, message);
+    var source = $"none -> mut v\n{value} => v\nv >> {call}";
+    var error = RunError(source);
+
+    Assert.Equal(message, error.Message);
+    Assert.Equal($"v >> {call}", source[error.Span.Start.Index..error.Span.End.Index]);
   }
 
   // get_or: get without the error. A missing key, or an index outside a
@@ -86,7 +92,7 @@ public class MapBuiltinsTests
   [InlineData("[\"a\": 1] >> get_or(\"a\", 0) >> print", "1\n")]
   [InlineData("[\"a\": 1] >> get_or(\"z\", 0) >> print", "0\n")]
   [InlineData("[:] >> get_or(1, \"nothing\") >> print", "nothing\n")]
-  [InlineData("[1: \"a\"] >> get_or(\"1\", \"?\") >> print", "?\n")]
+  [InlineData("none -> mut v\n[1: \"a\"] => v\nv >> get_or(\"1\", \"?\") >> print", "?\n")]
   [InlineData("[[3, 4]: \"#\"] >> get_or([3, 4], \".\") >> print", "#\n")]
   [InlineData("[[3, 4]: \"#\"] >> get_or([4, 3], \".\") >> print", ".\n")]
   [InlineData("[none: 1] >> get_or(none, 0) >> print", "1\n")]
@@ -102,14 +108,14 @@ public class MapBuiltinsTests
   [Fact]
   public void GetOrOfAStoredNone_GivesNoneNotTheFallback()
   {
-    Assert.Equal("none\n", Run("[\"a\": none] >> get_or(\"a\", 0) >> print"));
+    Assert.Equal("none\n", Run("none -> mut v\n[\"a\": none] => v\nv >> get_or(\"a\", 0) >> print"));
   }
 
   // A function can never be in a map, so asking for one finds nothing.
   [Theory]
-  [InlineData("[\"a\": 1] >> get_or(print, 0) >> print")]
-  [InlineData("[\"a\": 1] >> get_or([print], 0) >> print")]
-  [InlineData("[[1]: 1] >> get_or([print], 0) >> print")]
+  [InlineData("none -> mut v\n[\"a\": 1] => v\nv >> get_or(print, 0) >> print")]
+  [InlineData("none -> mut v\n[\"a\": 1] => v\nv >> get_or([print], 0) >> print")]
+  [InlineData("none -> mut v\n[[1]: 1] => v\nv >> get_or([print], 0) >> print")]
   [InlineData("[:] >> get_or([\"k\": print], 0) >> print")]
   public void GetOrWithAFunctionAsKey_GivesTheFallback(string source)
   {
@@ -122,15 +128,15 @@ public class MapBuiltinsTests
   [InlineData("[5, 6] >> get_or(2, -1) >> print", "-1\n")]
   [InlineData("[5, 6] >> get_or(-1, 0) >> print", "0\n")]
   [InlineData("[] >> get_or(0, \"empty\") >> print", "empty\n")]
-  [InlineData("[none] >> get_or(0, 1) >> print", "none\n")]
+  [InlineData("none -> mut v\n[none] => v\nv >> get_or(0, 1) >> print", "none\n")]
   [InlineData("(10..13) >> get_or(0, 0) >> print", "10\n")]
   [InlineData("(10..13) >> get_or(2, 0) >> print", "12\n")]
   [InlineData("(10..13) >> get_or(3, 0) >> print", "0\n")]
   [InlineData("(10..13) >> get_or(-1, 0) >> print", "0\n")]
   [InlineData("(1..=3) >> get_or(2, 0) >> print", "3\n")]
   [InlineData("(-5..0) >> get_or(0, 0) >> print", "-5\n")]
-  [InlineData("(3..3) >> get_or(0, \"x\") >> print", "x\n")]
-  [InlineData("(5..1) >> get_or(0, \"x\") >> print", "x\n")]
+  [InlineData("none -> mut v\n(3..3) => v\nv >> get_or(0, \"x\") >> print", "x\n")]
+  [InlineData("none -> mut v\n(5..1) => v\nv >> get_or(0, \"x\") >> print", "x\n")]
   public void GetOrOnAListOrRange_GivesTheItemOrTheFallback(string source, string expected)
   {
     Assert.Equal(expected, Run(source));
@@ -171,7 +177,7 @@ public class MapBuiltinsTests
   [Fact]
   public void GetOr_EvaluatesTheFallbackEvenWhenTheKeyIsFound()
   {
-    Assert.Equal("fallback\n1\n", Run("[\"a\": 1] >> get_or(\"a\", \"fallback\" >> print) >> print"));
+    Assert.Equal("fallback\n1\n", Run("none -> mut v\n[\"a\": 1] => v\nv >> get_or(\"a\", \"fallback\" >> print) >> print"));
   }
 
   [Fact]
@@ -189,11 +195,6 @@ public class MapBuiltinsTests
   // Only "not there" falls back; the wrong kind of collection or index is
   // still a mistake in the program.
   [Theory]
-  [InlineData("\"abc\" >> get_or(0, \"\")", "expected list, map or range, found string (use 'std.strings.chars' first)")]
-  [InlineData("5 >> get_or(0, 0)", "expected list, map or range, found int")]
-  [InlineData("none >> get_or(0, 0)", "expected list, map or range, found none")]
-  [InlineData("[1, 2] >> get_or(\"a\", 0)", "expected int, found string")]
-  [InlineData("(1..3) >> get_or(none, 0)", "expected int, found none")]
   [InlineData("[:] >> get_or(1)", "'get_or' takes 3 arguments, got 2")]
   public void GetOrWithTheWrongArguments_IsARuntimeError(string source, string message)
   {
@@ -220,7 +221,7 @@ public class MapBuiltinsTests
   [InlineData("[:] >> has(none) >> print", "false\n")]
   [InlineData("[none: 1] >> has(none) >> print", "true\n")]
   [InlineData("[[3, 4]: true] >> has([3, 4]) >> print", "true\n")]
-  [InlineData("[1: true] >> has(\"1\") >> print", "false\n")]
+  [InlineData("none -> mut v\n[1: true] => v\nv >> has(\"1\") >> print", "false\n")]
   public void HasOnAMap_AsksAboutKeys(string source, string expected)
   {
     Assert.Equal(expected, Run(source));
@@ -229,9 +230,9 @@ public class MapBuiltinsTests
   // A function can never be a key, so it is never in a map: has says false
   // instead of reporting an error.
   [Theory]
-  [InlineData("[\"a\": 1] >> has(print) >> print")]
-  [InlineData("[\"a\": 1] >> has([print]) >> print")]
-  [InlineData("[[1]: 1] >> has([print]) >> print")]
+  [InlineData("none -> mut v\n[\"a\": 1] => v\nv >> has(print) >> print")]
+  [InlineData("none -> mut v\n[\"a\": 1] => v\nv >> has([print]) >> print")]
+  [InlineData("none -> mut v\n[[1]: 1] => v\nv >> has([print]) >> print")]
   public void HasWithAFunction_IsFalse(string source)
   {
     Assert.Equal("false\n", Run(source));
@@ -243,7 +244,7 @@ public class MapBuiltinsTests
   [InlineData("[5, 6] >> has(1) >> print", "false\n")]
   [InlineData("[] >> has(none) >> print", "false\n")]
   [InlineData("[none] >> has(none) >> print", "true\n")]
-  [InlineData("[1] >> has(\"1\") >> print", "false\n")]
+  [InlineData("none -> mut v\n[1] => v\nv >> has(\"1\") >> print", "false\n")]
   [InlineData("[[1, 2]] >> has([1, 2]) >> print", "true\n")]
   [InlineData("[[\"a\": 1]] >> has([\"a\": 1]) >> print", "true\n")]
   [InlineData("[print] >> has(print) >> print", "true\n")]
@@ -272,12 +273,12 @@ public class MapBuiltinsTests
   [InlineData("(5..1) >> has(1) >> print", "false\n")]
   [InlineData("(0..2147483647) >> has(2147483646) >> print", "true\n")]
   [InlineData("(0..2147483647) >> has(2147483647) >> print", "false\n")]
-  [InlineData("(1..5) >> has(\"3\") >> print", "false\n")]
-  [InlineData("(1..5) >> has(none) >> print", "false\n")]
-  [InlineData("(1..5) >> has(true) >> print", "false\n")]
-  [InlineData("(1..5) >> has([3]) >> print", "false\n")]
-  [InlineData("(1..5) >> has(2..3) >> print", "false\n")]
-  [InlineData("(1..5) >> has(print) >> print", "false\n")]
+  [InlineData("none -> mut v\n(1..5) => v\nv >> has(\"3\") >> print", "false\n")]
+  [InlineData("none -> mut v\n(1..5) => v\nv >> has(none) >> print", "false\n")]
+  [InlineData("none -> mut v\n(1..5) => v\nv >> has(true) >> print", "false\n")]
+  [InlineData("none -> mut v\n(1..5) => v\nv >> has([3]) >> print", "false\n")]
+  [InlineData("none -> mut v\n(1..5) => v\nv >> has(2..3) >> print", "false\n")]
+  [InlineData("none -> mut v\n(1..5) => v\nv >> has(print) >> print", "false\n")]
   [InlineData("has(0..10, 7) >> print", "true\n")]
   public void HasOnARange_AsksAboutItsNumbers(string source, string expected)
   {
@@ -401,8 +402,8 @@ public class MapBuiltinsTests
   [InlineData("[1, 2, 3] >> set(1, 9) >> print", "[1, 9, 3]\n")]
   [InlineData("[1, 2, 3] >> set(0, 9) >> print", "[9, 2, 3]\n")]
   [InlineData("[1, 2, 3] >> set(2, 9) >> print", "[1, 2, 9]\n")]
-  [InlineData("[1] >> set(0, \"x\") >> print", "[\"x\"]\n")]
-  [InlineData("[1, 2] >> set(0, none) >> print", "[none, 2]\n")]
+  [InlineData("none -> mut v\n[1] => v\nv >> set(0, \"x\") >> print", "[\"x\"]\n")]
+  [InlineData("none -> mut v\n[1, 2] => v\nv >> set(0, none) >> print", "[none, 2]\n")]
   public void SetOnAList_ReplacesAnItem(string source, string expected)
   {
     Assert.Equal(expected, Run(source));
@@ -440,10 +441,6 @@ public class MapBuiltinsTests
   [InlineData("[1] >> set(1, 0)", "index 1 is out of range for a list of 1 item")]
   [InlineData("[] >> set(0, 1)", "index 0 is out of range for a list of 0 items")]
   [InlineData("[1, 2] >> set(-1, 0)", "index -1 is out of range for a list of 2 items")]
-  [InlineData("[1] >> set(\"0\", 2)", "expected int, found string")]
-  [InlineData("\"abc\" >> set(0, \"x\")", "expected list or map, found string")]
-  [InlineData("(1..3) >> set(0, 1)", "expected list or map, found range")]
-  [InlineData("none >> set(0, 1)", "expected list or map, found none")]
   [InlineData("[1] >> set(0)", "'set' takes 3 arguments, got 2")]
   public void SetWithTheWrongArguments_IsARuntimeError(string source, string message)
   {
@@ -465,8 +462,8 @@ public class MapBuiltinsTests
   // since it can never be a key.
   [Theory]
   [InlineData("[\"a\": 1] >> remove(\"z\") >> print")]
-  [InlineData("[\"a\": 1] >> remove(print) >> print")]
-  [InlineData("[\"a\": 1] >> remove([print]) >> print")]
+  [InlineData("none -> mut v\n[\"a\": 1] => v\nv >> remove(print) >> print")]
+  [InlineData("none -> mut v\n[\"a\": 1] => v\nv >> remove([print]) >> print")]
   public void RemoveOfAMissingKey_GivesTheSameMap(string source)
   {
     Assert.Equal("[\"a\": 1]\n", Run(source));
@@ -535,9 +532,6 @@ public class MapBuiltinsTests
   }
 
   [Theory]
-  [InlineData("5 >> has(1)", "expected list, map or range, found int")]
-  [InlineData("\"abc\" >> has(\"a\")", "expected list, map or range, found string")]
-  [InlineData("none >> has(none)", "expected list, map or range, found none")]
   [InlineData("[:] >> std.maps.keys(1)", "'std.maps.keys' takes 1 argument, got 2")]
   [InlineData("[:] >> remove", "'remove' takes 2 arguments, got 1")]
   public void TheWrongArguments_AreARuntimeError(string source, string message)
@@ -548,8 +542,8 @@ public class MapBuiltinsTests
   // remove has one shape, so the type checker knows it takes a map and
   // reports anything else at the argument before the program runs.
   [Theory]
-  [InlineData("[1] >> remove(0)", "expected [unknown: unknown], found [int]", "[1]")]
-  [InlineData("\"a\" >> remove(0)", "expected [unknown: unknown], found string", "\"a\"")]
+  [InlineData("[1] >> remove(0)", "expected map, found [int]", "[1]")]
+  [InlineData("\"a\" >> remove(0)", "expected map, found string", "\"a\"")]
   public void RemoveOnANonMap_IsACompileError(string source, string message, string covered)
   {
     var (output, diagnostics) = RunWithDiagnostics(source);
@@ -576,9 +570,9 @@ public class MapBuiltinsTests
   // These natives have one shape, so the type checker knows what they take
   // and reports anything else at the argument before the program runs.
   [Theory]
-  [InlineData("[1] >> std.maps.keys", "expected [unknown: unknown], found [int]", "[1]")]
-  [InlineData("\"a\" >> std.maps.values", "expected [unknown: unknown], found string", "\"a\"")]
-  [InlineData("none >> std.maps.entries", "expected [unknown: unknown], found none", "none")]
+  [InlineData("[1] >> std.maps.keys", "expected map, found [int]", "[1]")]
+  [InlineData("\"a\" >> std.maps.values", "expected map, found string", "\"a\"")]
+  [InlineData("none >> std.maps.entries", "expected map, found none", "none")]
   public void MapViews_WithTheWrongArgumentTypes_AreACompileError(string source, string message, string covered)
   {
     var output = new StringWriter { NewLine = "\n" };
@@ -587,5 +581,73 @@ public class MapBuiltinsTests
     Assert.Equal(message, error.Message);
     Assert.Equal(covered, source[error.Span.Start.Index..error.Span.End.Index]);
     Assert.Equal("", output.ToString());
+  }
+
+  // get_or, set, has and remove take a list, range or map whose items fit the
+  // other arguments, so the type checker reports anything else before the
+  // program runs.
+  [Theory]
+  [InlineData("none >> get_or(0, 0)", "expected list, range or map, found none", "none")]
+  [InlineData("\"abc\" >> get_or(0, \"\")", "expected list, range or map, found string", "\"abc\"")]
+  [InlineData("(1..3) >> get_or(none, 0)", "expected int, found none", "none")]
+  [InlineData("5 >> get_or(0, 0)", "expected list, range or map, found int", "5")]
+  [InlineData("[1, 2] >> get_or(\"a\", 0)", "expected int, found string", "\"a\"")]
+  [InlineData("\"abc\" >> set(0, \"x\")", "expected list or map, found string", "\"abc\"")]
+  [InlineData("none >> set(0, 1)", "expected list or map, found none", "none")]
+  [InlineData("(1..3) >> set(0, 1)", "expected list or map, found range", "(1..3)")]
+  [InlineData("[1] >> set(\"0\", 2)", "expected int, found string", "\"0\"")]
+  [InlineData("5 >> has(1)", "expected list, map or range, found int", "5")]
+  [InlineData("\"abc\" >> has(\"a\")", "expected list, map or range, found string", "\"abc\"")]
+  [InlineData("none >> has(none)", "expected list, map or range, found none", "none")]
+  [InlineData("(1..5) >> has(\"3\") >> print", "expected int, found string", "\"3\"")]
+  [InlineData("[1] >> has(\"1\") >> print", "expected int, found string", "\"1\"")]
+  [InlineData("[1] >> set(0, \"x\") >> print", "expected int, found string", "\"x\"")]
+  [InlineData("[\"a\": 1] >> remove(print) >> print", "expected string, found fn(unknown): none", "print")]
+  [InlineData("(5..1) >> get_or(0, \"x\") >> print", "expected int, found string", "\"x\"")]
+  [InlineData("[none] >> get_or(0, 1) >> print", "expected none, found int", "1")]
+  public void MapNatives_OfTheWrongTypes_AreACompileError(string source, string message, string covered)
+  {
+    var output = new StringWriter { NewLine = "\n" };
+    var error = Assert.Single(Pipeline.Run(source, output));
+
+    Assert.Equal(message, error.Message);
+    Assert.Equal(covered, source[error.Span.Start.Index..error.Span.End.Index]);
+    Assert.Equal("", output.ToString());
+  }
+
+  // The natives' own checks, reached through a variable the checker can't type.
+  [Theory]
+  [InlineData("5", "has(1)", "expected list, map or range, found int")]
+  [InlineData("\"abc\"", "set(0, \"x\")", "expected list or map, found string")]
+  [InlineData("none", "get_or(0, 0)", "expected list, map or range, found none")]
+  public void MapNatives_OnTheWrongKinds_AreARuntimeError(string value, string call, string message)
+  {
+    var source = $"none -> mut v\n{value} => v\nv >> {call}";
+    var output = new StringWriter { NewLine = "\n" };
+    var error = Assert.Single(Pipeline.Run(source, output));
+
+    Assert.Equal(message, error.Message);
+    Assert.Equal($"v >> {call}", source[error.Span.Start.Index..error.Span.End.Index]);
+  }
+
+  // A key, fallback or item of another type than the map's or list's is a
+  // compile error once the checker knows the types.
+  [Theory]
+  [InlineData("[\"a\": 1] >> get(none)", "expected string, found none", "none")]
+  [InlineData("[1: \"a\"] >> get(\"1\")", "expected int, found string", "\"1\"")]
+  [InlineData("[\"a\": 1] >> get(print)", "expected string, found fn(unknown): none", "print")]
+  [InlineData("[\"a\": 1] >> has([print])", "expected string, found [fn(unknown): none]", "[print]")]
+  [InlineData("[[1]: 1] >> has([print])", "expected [int], found [fn(unknown): none]", "[print]")]
+  [InlineData("[1: \"a\"] >> get_or(\"1\", \"?\")", "expected int, found string", "\"1\"")]
+  [InlineData("[\"a\": none] >> get_or(\"a\", 0)", "expected none, found int", "0")]
+  [InlineData("[\"a\": 1] >> get_or(\"a\", \"fallback\")", "expected int, found string", "\"fallback\"")]
+  [InlineData("[1: true] >> has(\"1\")", "expected int, found string", "\"1\"")]
+  public void MapKeysAndValuesOfAnotherType_AreACompileError(string source, string message, string covered)
+  {
+    var output = new StringWriter { NewLine = "\n" };
+    var error = Assert.Single(Pipeline.Run(source, output));
+
+    Assert.Equal(message, error.Message);
+    Assert.Equal(covered, source[error.Span.Start.Index..error.Span.End.Index]);
   }
 }

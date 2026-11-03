@@ -28,8 +28,8 @@ public class ListBuiltinsTests
   [InlineData("push([1], 2) >> print", "[1, 2]\n")]
   [InlineData("[1] >> push(2) >> push(3) >> print", "[1, 2, 3]\n")]
   [InlineData("[\"a\"] >> push(\"b\") >> print", "[\"a\", \"b\"]\n")]
-  [InlineData("[1] >> push(none) >> print", "[1, none]\n")]
-  [InlineData("[1] >> push(\"two\") >> print", "[1, \"two\"]\n")]
+  [InlineData("none -> mut v\n[1] => v\nv >> push(none) >> print", "[1, none]\n")]
+  [InlineData("none -> mut v\n[1] => v\nv >> push(\"two\") >> print", "[1, \"two\"]\n")]
   [InlineData("[] >> push([]) >> print", "[[]]\n")]
   [InlineData("[[1]] >> push([2, 3]) >> print", "[[1], [2, 3]]\n")]
   [InlineData("[] >> push(1..3) >> print", "[1..3]\n")]
@@ -156,10 +156,10 @@ public class ListBuiltinsTests
   // push has one shape, so the type checker knows it takes a list and
   // reports anything else at the argument before the program runs.
   [Theory]
-  [InlineData("(1..3) >> push(4)", "expected [unknown], found range", "(1..3)")]
-  [InlineData("\"ab\" >> push(\"c\")", "expected [unknown], found string", "\"ab\"")]
-  [InlineData("none >> push(1)", "expected [unknown], found none", "none")]
-  [InlineData("5 >> push(1)", "expected [unknown], found int", "5")]
+  [InlineData("(1..3) >> push(4)", "expected list, found range", "(1..3)")]
+  [InlineData("\"ab\" >> push(\"c\")", "expected list, found string", "\"ab\"")]
+  [InlineData("none >> push(1)", "expected list, found none", "none")]
+  [InlineData("5 >> push(1)", "expected list, found int", "5")]
   public void PushOnANonList_IsACompileError(string source, string message, string covered)
   {
     var (output, diagnostics) = RunWithDiagnostics(source);
@@ -211,7 +211,9 @@ public class ListBuiltinsTests
   [InlineData("[print]", "[<native fn print>]")]
   public void Sort_GivesShortListsBackAsTheyAre(string list, string expected)
   {
-    Assert.Equal(expected + "\n", Run($"{list} >> std.lists.sort >> print"));
+    // Through a variable the checker can't type, since sort only takes
+    // [int] or [string] in typed code.
+    Assert.Equal(expected + "\n", Run($"none -> mut v\n{list} => v\nv >> std.lists.sort >> print"));
   }
 
   [Fact]
@@ -304,17 +306,6 @@ public class ListBuiltinsTests
   [InlineData("[1: none] >> std.maps.entries >> get(0) >> std.lists.sort", "can't compare int with none")]
   [InlineData("[true: 1] >> std.maps.entries >> get(0) >> std.lists.sort", "can't compare bool with int")]
   [InlineData("[1: [1]] >> std.maps.entries >> get(0) >> std.lists.sort", "can't compare int with list")]
-  [InlineData("[true, false] >> std.lists.sort", "can't order bool values")]
-  [InlineData("[none, none] >> std.lists.sort", "can't order none values")]
-  [InlineData("[[2], [1]] >> std.lists.sort", "can't order list values")]
-  [InlineData("[1..2, 0..1] >> std.lists.sort", "can't order range values")]
-  [InlineData("[[\"a\": 1], [:]] >> std.lists.sort", "can't order map values")]
-  [InlineData("[print, write] >> std.lists.sort", "can't order function values")]
-  [InlineData("(1..3) >> std.lists.sort", "expected list, found range")]
-  [InlineData("\"cba\" >> std.lists.sort", "expected list, found string")]
-  [InlineData("[\"b\": 1] >> std.lists.sort", "expected list, found map")]
-  [InlineData("5 >> std.lists.sort", "expected list, found int")]
-  [InlineData("none >> std.lists.sort", "expected list, found none")]
   [InlineData("[1] >> std.lists.sort(2)", "'std.lists.sort' takes 1 argument, got 2")]
   [InlineData("std.lists.sort()", "'std.lists.sort' takes 1 argument, got 0")]
   public void Sort_WithTheWrongArguments_IsARuntimeErrorAtTheCall(string source, string message)
@@ -380,8 +371,10 @@ public class ListBuiltinsTests
   [InlineData("[[2, 1]]", "[2, 1]")]
   public void MinAndMax_OfOneItem_IsThatItem(string list, string expected)
   {
-    Assert.Equal(expected + "\n", Run($"{list} >> std.lists.min >> print"));
-    Assert.Equal(expected + "\n", Run($"{list} >> std.lists.max >> print"));
+    // Through a variable the checker can't type, since min and max only
+    // take [int] or [string] in typed code.
+    Assert.Equal(expected + "\n", Run($"none -> mut v\n{list} => v\nv >> std.lists.min >> print"));
+    Assert.Equal(expected + "\n", Run($"none -> mut v\n{list} => v\nv >> std.lists.max >> print"));
   }
 
   // min and max agree with the ends of the sorted list.
@@ -447,15 +440,6 @@ public class ListBuiltinsTests
   [InlineData("[\"a\": 1] >> std.maps.entries >> get(0) >> std.lists.min", "can't compare string with int")]
   [InlineData("[3, 2] ++ ([1: none] >> std.maps.entries >> get(0)) >> std.lists.min", "can't compare int with none")]
   [InlineData("[1, 2] ++ ([3: none] >> std.maps.entries >> get(0)) >> std.lists.max", "can't compare int with none")]
-  [InlineData("[true, false] >> std.lists.min", "can't order bool values")]
-  [InlineData("[none, none] >> std.lists.max", "can't order none values")]
-  [InlineData("[[1], [2]] >> std.lists.max", "can't order list values")]
-  [InlineData("[print, write] >> std.lists.min", "can't order function values")]
-  [InlineData("(1..3) >> std.lists.min", "expected list, found range")]
-  [InlineData("(1..3) >> std.lists.max", "expected list, found range")]
-  [InlineData("\"abc\" >> std.lists.max", "expected list, found string")]
-  [InlineData("[\"a\": 1] >> std.lists.min", "expected list, found map")]
-  [InlineData("5 >> std.lists.max", "expected list, found int")]
   [InlineData("[1, 2] >> std.lists.min(3)", "'std.lists.min' takes 1 argument, got 2")]
   [InlineData("std.lists.max()", "'std.lists.max' takes 1 argument, got 0")]
   public void MinAndMax_WithTheWrongArguments_AreARuntimeErrorAtTheCall(string source, string message)
@@ -567,12 +551,6 @@ public class ListBuiltinsTests
   [InlineData("(2147483645..2147483647) >> std.lists.sum", "integer overflow")]
   [InlineData("[1: \"a\"] >> std.maps.entries >> get(0) >> std.lists.sum", "expected int, found string")]
   [InlineData("[1] ++ ([2: none] >> std.maps.entries >> get(0)) >> std.lists.sum", "expected int, found none")]
-  [InlineData("[[1], [2]] >> std.lists.sum", "expected int, found list")]
-  [InlineData("[\"a\", \"b\"] >> std.lists.sum", "expected int, found string")]
-  [InlineData("\"abc\" >> std.lists.sum", "expected list or range, found string")]
-  [InlineData("[\"a\": 1] >> std.lists.sum", "expected list or range, found map")]
-  [InlineData("5 >> std.lists.sum", "expected list or range, found int")]
-  [InlineData("none >> std.lists.sum", "expected list or range, found none")]
   [InlineData("[1] >> std.lists.sum(2)", "'std.lists.sum' takes 1 argument, got 2")]
   [InlineData("std.lists.sum()", "'std.lists.sum' takes 1 argument, got 0")]
   public void Sum_WithTheWrongArguments_IsARuntimeErrorAtTheCall(string source, string message)
@@ -588,5 +566,85 @@ public class ListBuiltinsTests
   {
     Assert.Equal("<native fn std.lists.sum>\n", Run("std.lists.sum >> print"));
     Assert.Equal("3\n", Run("std.lists.sum -> total\n[1, 2] >> total >> print"));
+  }
+
+  // sort, min, max and sum take [int] or [string] (sum: [int] or range), so the
+  // type checker reports any other argument before the program runs.
+  [Theory]
+  [InlineData("\"cba\" >> std.lists.sort", "expected [int] or [string], found string", "\"cba\"")]
+  [InlineData("[1..2, 0..1] >> std.lists.sort", "expected [int] or [string], found [range]", "[1..2, 0..1]")]
+  [InlineData("[print, write] >> std.lists.sort", "expected [int] or [string], found [fn(unknown): none]", "[print, write]")]
+  [InlineData("[none, none] >> std.lists.sort", "expected [int] or [string], found [none]", "[none, none]")]
+  [InlineData("[[\"a\": 1], [:]] >> std.lists.sort", "expected [int] or [string], found [[string: int]]", "[[\"a\": 1], [:]]")]
+  [InlineData("[\"b\": 1] >> std.lists.sort", "expected [int] or [string], found [string: int]", "[\"b\": 1]")]
+  [InlineData("5 >> std.lists.sort", "expected [int] or [string], found int", "5")]
+  [InlineData("(1..3) >> std.lists.sort", "expected [int] or [string], found range", "(1..3)")]
+  [InlineData("[[2], [1]] >> std.lists.sort", "expected [int] or [string], found [[int]]", "[[2], [1]]")]
+  [InlineData("none >> std.lists.sort", "expected [int] or [string], found none", "none")]
+  [InlineData("[true, false] >> std.lists.sort", "expected [int] or [string], found [bool]", "[true, false]")]
+  [InlineData("5 >> std.lists.max", "expected [int] or [string], found int", "5")]
+  [InlineData("[print, write] >> std.lists.min", "expected [int] or [string], found [fn(unknown): none]", "[print, write]")]
+  [InlineData("[none, none] >> std.lists.max", "expected [int] or [string], found [none]", "[none, none]")]
+  [InlineData("(1..3) >> std.lists.max", "expected [int] or [string], found range", "(1..3)")]
+  [InlineData("\"abc\" >> std.lists.max", "expected [int] or [string], found string", "\"abc\"")]
+  [InlineData("[[1], [2]] >> std.lists.max", "expected [int] or [string], found [[int]]", "[[1], [2]]")]
+  [InlineData("(1..3) >> std.lists.min", "expected [int] or [string], found range", "(1..3)")]
+  [InlineData("[true, false] >> std.lists.min", "expected [int] or [string], found [bool]", "[true, false]")]
+  [InlineData("[\"a\": 1] >> std.lists.min", "expected [int] or [string], found [string: int]", "[\"a\": 1]")]
+  [InlineData("5 >> std.lists.sum", "expected [int] or range, found int", "5")]
+  [InlineData("[\"a\": 1] >> std.lists.sum", "expected [int] or range, found [string: int]", "[\"a\": 1]")]
+  [InlineData("none >> std.lists.sum", "expected [int] or range, found none", "none")]
+  [InlineData("[\"a\", \"b\"] >> std.lists.sum", "expected [int] or range, found [string]", "[\"a\", \"b\"]")]
+  [InlineData("\"abc\" >> std.lists.sum", "expected [int] or range, found string", "\"abc\"")]
+  [InlineData("[[1], [2]] >> std.lists.sum", "expected [int] or range, found [[int]]", "[[1], [2]]")]
+  public void ListNatives_OfTheWrongTypes_AreACompileError(string source, string message, string covered)
+  {
+    var output = new StringWriter { NewLine = "\n" };
+    var error = Assert.Single(Pipeline.Run(source, output));
+
+    Assert.Equal(message, error.Message);
+    Assert.Equal(covered, source[error.Span.Start.Index..error.Span.End.Index]);
+    Assert.Equal("", output.ToString());
+  }
+
+  // push keeps a list of one kind: the list decides what T is.
+  [Theory]
+  [InlineData("[1] >> push(\"two\") >> print", "expected int, found string", "\"two\"")]
+  [InlineData("[1] >> push(none) >> print", "expected int, found none", "none")]
+  public void PushOfAnotherKind_IsACompileError(string source, string message, string covered)
+  {
+    var output = new StringWriter { NewLine = "\n" };
+    var error = Assert.Single(Pipeline.Run(source, output));
+
+    Assert.Equal(message, error.Message);
+    Assert.Equal(covered, source[error.Span.Start.Index..error.Span.End.Index]);
+    Assert.Equal("", output.ToString());
+  }
+
+  // The natives' own checks, reached through a variable the checker can't
+  // type: kinds that can't be ordered or summed are runtime errors there.
+  [Theory]
+  [InlineData("[1..2, 0..1]", "std.lists.sort", "can't order range values")]
+  [InlineData("[print, write]", "std.lists.sort", "can't order function values")]
+  [InlineData("[none, none]", "std.lists.sort", "can't order none values")]
+  [InlineData("[[\"a\": 1], [:]]", "std.lists.sort", "can't order map values")]
+  [InlineData("[[2], [1]]", "std.lists.sort", "can't order list values")]
+  [InlineData("[true, false]", "std.lists.sort", "can't order bool values")]
+  [InlineData("\"cba\"", "std.lists.sort", "expected list, found string")]
+  [InlineData("[print, write]", "std.lists.min", "can't order function values")]
+  [InlineData("[none, none]", "std.lists.max", "can't order none values")]
+  [InlineData("[true, false]", "std.lists.min", "can't order bool values")]
+  [InlineData("(1..3)", "std.lists.max", "expected list, found range")]
+  [InlineData("[\"a\", \"b\"]", "std.lists.sum", "expected int, found string")]
+  [InlineData("[[1], [2]]", "std.lists.sum", "expected int, found list")]
+  [InlineData("5", "std.lists.sum", "expected list or range, found int")]
+  public void ListNatives_OnKindsTheyCantHandle_AreARuntimeError(string value, string call, string message)
+  {
+    var source = $"none -> mut v\n{value} => v\nv >> {call}";
+    var output = new StringWriter { NewLine = "\n" };
+    var error = Assert.Single(Pipeline.Run(source, output));
+
+    Assert.Equal(message, error.Message);
+    Assert.Equal($"v >> {call}", source[error.Span.Start.Index..error.Span.End.Index]);
   }
 }

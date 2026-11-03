@@ -885,7 +885,7 @@ public class TypeCheckerTests
   [InlineData("([1, 2] >> length) ++ \"a\"", "expected string or list, found int", "([1, 2] >> length)")]
   [InlineData("(\"5\" >> int) ++ \"a\"", "expected string or list, found int", "(\"5\" >> int)")]
   [InlineData("([1] >> has(1)) + 1", "expected int, found bool", "([1] >> has(1))")]
-  [InlineData("([1] >> push(2)) + 1", "expected int, found [unknown]", "([1] >> push(2))")]
+  [InlineData("([1] >> push(2)) + 1", "expected int, found [int]", "([1] >> push(2))")]
   public void PreludeNatives_HaveTypes(string source, string message, string covered)
   {
     AssertError(source, message, covered);
@@ -902,10 +902,7 @@ public class TypeCheckerTests
   }
 
   [Theory]
-  [InlineData("([1, 2] >> get(0)) ++ \"a\"")]
   [InlineData("([\"a\": 1] >> get(\"a\")) + 1")]
-  [InlineData("([1] >> get_or(5, 0)) ++ \"a\"")]
-  [InlineData("(5 >> dbg) ++ \"a\"")]
   [InlineData("\"5\" >> int >> string >> print")]
   [InlineData("[1, 2] >> length >> print")]
   [InlineData("print -> p\n\"a\" >> p")]
@@ -956,7 +953,6 @@ public class TypeCheckerTests
   // several shapes gives what they agree on, unknown for lists.max.
   [Theory]
   [InlineData("\"a\" >> std.strings.splitt(\",\")")]
-  [InlineData("([1, 2] >> std.lists.max) ++ \"a\"")]
   [InlineData("(std.lists.sum(1..4)) + 1")]
   [InlineData("\"a b\" >> std.strings.words >> for w { w ++ \"!\" }")]
   public void ModulePathsThatDontReport_AreClean(string source)
@@ -999,6 +995,101 @@ public class TypeCheckerTests
   public void WhatUseDoesntBringIn_StaysQuiet(string source)
   {
     AssertClean(source);
+  }
+
+  // Generic natives: a call picks the shape whose first parameter fits the
+  // first argument, works out each type parameter from the arguments (the
+  // first argument that pins one down wins), checks the arguments against
+  // what that gives and has the return type it gives.
+
+  [Theory]
+  [InlineData("([1, 2] >> get(0)) ++ \"a\"", "expected string or list, found int", "([1, 2] >> get(0))")]
+  [InlineData("([\"a\"] >> get(0)) + 1", "expected int, found string", "([\"a\"] >> get(0))")]
+  [InlineData("([\"a\": [1]] >> get(\"a\")) + 1", "expected int, found [int]", "([\"a\": [1]] >> get(\"a\"))")]
+  [InlineData("((1..3) >> get(0)) ++ \"a\"", "expected string or list, found int", "((1..3) >> get(0))")]
+  [InlineData("([1] >> get_or(5, 0)) ++ \"a\"", "expected string or list, found int", "([1] >> get_or(5, 0))")]
+  [InlineData("(5 >> dbg) ++ \"a\"", "expected string or list, found int", "(5 >> dbg)")]
+  [InlineData("([1, 2] >> std.lists.max) ++ \"a\"", "expected string or list, found int", "([1, 2] >> std.lists.max)")]
+  [InlineData("([\"b\", \"a\"] >> std.lists.sort) + 1", "expected int, found [string]", "([\"b\", \"a\"] >> std.lists.sort)")]
+  [InlineData("([] >> push(1)) + 1", "expected int, found [int]", "([] >> push(1))")]
+  [InlineData("([\"a\": 1] >> set(\"b\", 2)) + 1", "expected int, found [string: int]", "([\"a\": 1] >> set(\"b\", 2))")]
+  [InlineData("([\"a\": 1] >> std.maps.keys) + 1", "expected int, found [string]", "([\"a\": 1] >> std.maps.keys)")]
+  [InlineData("([\"a\": 1] >> std.maps.values) + 1", "expected int, found [int]", "([\"a\": 1] >> std.maps.values)")]
+  public void GenericNatives_GiveTheTypeTheirArgumentsPinDown(string source, string message, string covered)
+  {
+    AssertError(source, message, covered);
+  }
+
+  [Theory]
+  [InlineData("[1] >> push(\"a\")", "expected int, found string", "\"a\"")]
+  [InlineData("[\"a\": 1] >> get(1)", "expected string, found int", "1")]
+  [InlineData("[\"a\": 1] >> set(\"b\", \"c\")", "expected int, found string", "\"c\"")]
+  [InlineData("[1] >> has(\"a\")", "expected int, found string", "\"a\"")]
+  [InlineData("[1] >> get_or(0, \"a\")", "expected int, found string", "\"a\"")]
+  [InlineData("[1, 2] -> mut xs\nxs >> push(\"a\") => xs", "expected int, found string", "\"a\"")]
+  [InlineData("[1, 2] -> mut xs\n[\"a\"] >> push(\"b\") => xs", "expected [int], found [string]", "[\"a\"] >> push(\"b\")")]
+  public void AnArgumentThatDoesntFitWhatTIs_IsReported(string source, string message, string covered)
+  {
+    AssertError(source, message, covered);
+  }
+
+  // When no shape takes the first argument, the error lists what would fit,
+  // by kind for shapes that take any list or map.
+  [Theory]
+  [InlineData("5 >> get(0)", "expected list, range or map, found int", "5")]
+  [InlineData("5 >> push(1)", "expected list, found int", "5")]
+  [InlineData("[1] >> remove(0)", "expected map, found [int]", "[1]")]
+  [InlineData("true >> length", "expected string, list, range or map, found bool", "true")]
+  [InlineData("[true] >> std.lists.sort", "expected [int] or [string], found [bool]", "[true]")]
+  [InlineData("[\"a\"] >> std.lists.sum", "expected [int] or range, found [string]", "[\"a\"]")]
+  [InlineData("true >> int", "expected string or int, found bool", "true")]
+  public void NoShapeThatFits_IsReportedAtTheFirstArgument(string source, string message, string covered)
+  {
+    AssertError(source, message, covered);
+  }
+
+  // What the arguments don't pin down stays unknown and never reports.
+  [Theory]
+  [InlineData("unknown_name >> get(0) >> print")]
+  [InlineData("(unknown_name >> get(0)) + 1")]
+  [InlineData("(unknown_name >> get(0)) ++ \"a\"")]
+  [InlineData("[] >> push(unknown_name) >> print")]
+  [InlineData("([] >> get(0)) + 1")]
+  [InlineData("([] >> get(0)) ++ \"a\"")]
+  [InlineData("[[1], []] >> get(1) >> push(2) >> print")]
+  [InlineData("[1] >> push(unknown_name) >> print")]
+  [InlineData("print -> p\n5 >> p")]
+  [InlineData("push -> add\n[1] >> add(\"a\")")]
+  [InlineData("unknown_name >> get(\"1\") >> print")]
+  [InlineData("unknown_name >> get_or(\"a\", 0) >> print")]
+  [InlineData("unknown_name >> set(\"k\", true) >> print")]
+  public void WhatTheArgumentsDontPinDown_StaysUnknown(string source)
+  {
+    AssertClean(source);
+  }
+
+  // With several shapes and an unknown first argument, no shape is picked,
+  // but the return type the shapes agree on still holds.
+  [Fact]
+  public void AnUnknownFirstArgument_StillGivesTheSharedReturnType()
+  {
+    AssertError("(unknown_name >> has(\"x\")) + 1", "expected int, found bool", "(unknown_name >> has(\"x\"))");
+  }
+
+  // A native used through use keeps its shapes; a function of the program's
+  // own with a native's name has none.
+  [Theory]
+  [InlineData("use std.maps.keys\n([\"a\": 1] >> keys) + 1", "expected int, found [string]")]
+  [InlineData("use std.lists\n([\"a\"] >> lists.sort) + 1", "expected int, found [string]")]
+  public void UsedGenericNatives_KeepTheirShapes(string source, string message)
+  {
+    Assert.Equal(message, Assert.Single(Check(source)).Message);
+  }
+
+  [Fact]
+  public void AFunctionWithAGenericNativesName_IsCheckedByItsOwnType()
+  {
+    AssertClean("fn get(s: string, n: int): string { s }\n(\"a\" >> get(1)) ++ \"b\"");
   }
 
   // Through the pipeline

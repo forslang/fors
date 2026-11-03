@@ -281,19 +281,6 @@ public class BuiltinsTests
     Assert.Equal("empty\n", Run("\"\" -> out\nif out >> length == 0 { \"empty\" >> print }"));
   }
 
-  [Theory]
-  [InlineData("5 >> length", "expected string, list, map or range, found int")]
-  [InlineData("true >> length", "expected string, list, map or range, found bool")]
-  [InlineData("none >> length", "expected string, list, map or range, found none")]
-  [InlineData("print >> length", "expected string, list, map or range, found function")]
-  public void LengthOfSomethingElse_IsARuntimeErrorAtTheCall(string source, string message)
-  {
-    var error = RunError(source);
-
-    Assert.Equal(message, error.Message);
-    Assert.Equal(source, Covered(source, error.Span));
-  }
-
   [Fact]
   public void LengthOfAHugeRange_IsAnOverflow()
   {
@@ -312,10 +299,12 @@ public class BuiltinsTests
   [Fact]
   public void ErrorInANativeCalledFromAFunction_PointsAtTheCallInTheFunction()
   {
-    const string source = "fn f(x: int): int { x >> length }\n5 >> f";
+    // g is a variable the checker can't type, so the error is found when
+    // the native runs.
+    const string source = "none -> mut g\n5 => g\nfn f(): int { g >> length }\nf()";
     var error = RunError(source);
 
-    Assert.Equal("x >> length", Covered(source, error.Span));
+    Assert.Equal("g >> length", Covered(source, error.Span));
   }
 
   // write prints like print, without the newline.
@@ -506,20 +495,6 @@ public class BuiltinsTests
   }
 
   [Theory]
-  [InlineData("true >> int", "expected string or int, found bool")]
-  [InlineData("none >> int", "expected string or int, found none")]
-  [InlineData("[1] >> int", "expected string or int, found list")]
-  [InlineData("(1..3) >> int", "expected string or int, found range")]
-  [InlineData("print >> int", "expected string or int, found function")]
-  public void IntOfSomethingElse_IsARuntimeErrorAtTheCall(string source, string message)
-  {
-    var error = RunError(source);
-
-    Assert.Equal(message, error.Message);
-    Assert.Equal(source, Covered(source, error.Span));
-  }
-
-  [Theory]
   [InlineData("int()", "'int' takes 1 argument, got 0")]
   [InlineData("int(\"1\", \"2\")", "'int' takes 1 argument, got 2")]
   public void IntWithTheWrongNumberOfArguments_IsARuntimeError(string source, string message)
@@ -688,12 +663,10 @@ public class BuiltinsTests
   {
     Assert.Equal(
       "expected list, map or range, found string (use 'std.strings.chars' first)",
-      RunError("\"abc\" >> get(0)").Message);
+      RunError("none -> mut v\n\"abc\" => v\nv >> get(0)").Message);
   }
 
   [Theory]
-  [InlineData("5 >> get(0)", "expected list, map or range, found int")]
-  [InlineData("none >> get(0)", "expected list, map or range, found none")]
   [InlineData("[1] >> get(\"0\")", "expected int, found string")]
   [InlineData("[1] >> get(true)", "expected int, found bool")]
   public void GetOfTheWrongKinds_IsARuntimeError(string source, string message)
@@ -724,5 +697,48 @@ public class BuiltinsTests
     Assert.Equal(message, error.Message);
     Assert.Equal(covered, source[error.Span.Start.Index..error.Span.End.Index]);
     Assert.Equal("", output.ToString());
+  }
+
+  // int, length and get take only some kinds, so the type checker reports any
+  // other argument before the program runs, listing what fits.
+  [Theory]
+  [InlineData("true >> int", "expected string or int, found bool", "true")]
+  [InlineData("print >> int", "expected string or int, found fn(unknown): none", "print")]
+  [InlineData("none >> int", "expected string or int, found none", "none")]
+  [InlineData("(1..3) >> int", "expected string or int, found range", "(1..3)")]
+  [InlineData("[1] >> int", "expected string or int, found [int]", "[1]")]
+  [InlineData("true >> length", "expected string, list, range or map, found bool", "true")]
+  [InlineData("print >> length", "expected string, list, range or map, found fn(unknown): none", "print")]
+  [InlineData("5 >> length", "expected string, list, range or map, found int", "5")]
+  [InlineData("none >> length", "expected string, list, range or map, found none", "none")]
+  [InlineData("none >> get(0)", "expected list, range or map, found none", "none")]
+  [InlineData("5 >> get(0)", "expected list, range or map, found int", "5")]
+  [InlineData("\"abc\" >> get(0)", "expected list, range or map, found string", "\"abc\"")]
+  [InlineData("fn f(x: int): int { x >> length }\n5 >> f", "expected string, list, range or map, found int", "x")]
+  public void Natives_OfTheWrongKinds_AreACompileError(string source, string message, string covered)
+  {
+    var output = new StringWriter { NewLine = "\n" };
+    var error = Assert.Single(Pipeline.Run(source, output));
+
+    Assert.Equal(message, error.Message);
+    Assert.Equal(covered, source[error.Span.Start.Index..error.Span.End.Index]);
+    Assert.Equal("", output.ToString());
+  }
+
+  // The natives' own checks, reached through a variable the checker can't type.
+  [Theory]
+  [InlineData("true", "int", "expected string or int, found bool")]
+  [InlineData("[1]", "int", "expected string or int, found list")]
+  [InlineData("5", "length", "expected string, list, map or range, found int")]
+  [InlineData("none", "length", "expected string, list, map or range, found none")]
+  [InlineData("5", "get(0)", "expected list, map or range, found int")]
+  public void Natives_OnTheWrongKinds_AreARuntimeError(string value, string call, string message)
+  {
+    var source = $"none -> mut v\n{value} => v\nv >> {call}";
+    var output = new StringWriter { NewLine = "\n" };
+    var error = Assert.Single(Pipeline.Run(source, output));
+
+    Assert.Equal(message, error.Message);
+    Assert.Equal($"v >> {call}", source[error.Span.Start.Index..error.Span.End.Index]);
   }
 }

@@ -209,6 +209,16 @@ internal class TypeChecker(
     var calleeType = CheckExpression(e.Callee);
     var argumentTypes = e.Arguments.Select(CheckExpression).ToList();
 
+    // With several shapes and an unknown first argument, any shape could be
+    // the one, so none is picked: the erased type checks nothing it can't be
+    // sure of and gives the return type the shapes agree on.
+    if (ShapesOf(e.Callee) is { Count: > 0 } shapes
+        && shapes[0].Parameters.Count == e.Arguments.Count
+        && (shapes.Count == 1 || argumentTypes.Count == 0 || argumentTypes[0] != TypeSymbol.Unknown))
+    {
+      return CheckNativeCall(e, shapes, argumentTypes);
+    }
+
     if (calleeType is FunctionTypeSymbol c)
     {
       var calleeName = CalleeName(e.Callee);
@@ -236,6 +246,80 @@ internal class TypeChecker(
 
     _diagnostics.Report($"expected function, found {calleeType}", e.Callee.Span);
     return TypeSymbol.Unknown;
+  }
+
+  private TypeSymbol CheckNativeCall(CallExpression e, IReadOnlyList<FunctionTypeSymbol> shapes,
+    List<TypeSymbol> argumentTypes)
+  {
+    if (PickShape(shapes, argumentTypes) is not { } shape)
+    {
+      _diagnostics.Report($"expected {FirstParameters(shapes)}, found {argumentTypes[0]}", e.Arguments[0].Span);
+      return TypeSymbol.Unknown;
+    }
+
+    var bindings = new Dictionary<string, TypeSymbol>();
+    for (var i = 0; i < argumentTypes.Count; i++)
+    {
+      Unify(shape.Parameters[i], argumentTypes[i], bindings);
+    }
+
+    for (var i = 0; i < argumentTypes.Count; i++)
+    {
+      Expect(TypeSymbol.Substitute(shape.Parameters[i], bindings), argumentTypes[i], e.Arguments[i].Span);
+    }
+
+    return TypeSymbol.Substitute(shape.ReturnType, bindings);
+  }
+
+  private static FunctionTypeSymbol? PickShape(IReadOnlyList<FunctionTypeSymbol> shapes,
+    List<TypeSymbol> argumentTypes)
+  {
+    if (argumentTypes.Count == 0)
+    {
+      return shapes[0];
+    }
+
+    return shapes.FirstOrDefault(s =>
+      TypeSymbol.IsAssignable(TypeSymbol.Substitute(s.Parameters[0], NoBindings), argumentTypes[0]));
+  }
+
+  private static string FirstParameters(IReadOnlyList<FunctionTypeSymbol> shapes)
+  {
+    var names = shapes.Select(s => KindName(s.Parameters[0])).Distinct().ToList();
+    return names.Count == 1 ? names[0] : $"{string.Join(", ", names[..^1])} or {names[^1]}";
+  }
+
+  private static string KindName(TypeSymbol type)
+  {
+    return type switch
+    {
+      ListTypeSymbol { Element: TypeParameterSymbol } => "list",
+      MapTypeSymbol { Key: TypeParameterSymbol, Value: TypeParameterSymbol } => "map",
+      FunctionTypeSymbol => "function",
+      _ => type.ToString(),
+    };
+  }
+
+  private IReadOnlyList<FunctionTypeSymbol>? ShapesOf(Expression callee)
+  {
+    switch (callee)
+    {
+      case NameExpression e:
+        return Lookup(e.Name)?.Shapes;
+      case FieldExpression e:
+      {
+        var calleeName = CalleeName(e);
+        if (calleeName is null)
+        {
+          return null;
+        }
+
+        var name = ResolveAlias(calleeName);
+        return _moduleNatives.GetValueOrDefault(name)?.Shapes;
+      }
+      default:
+        return null;
+    }
   }
 
   private TypeSymbol CheckMap(MapLiteralExpression e)
@@ -588,6 +672,38 @@ internal class TypeChecker(
     [
       .. shapes.Select(s => FunctionType(s.Parameters, s.ReturnType, TypeParameterNames(s.TypeParameters), ignored))
     ];
+  }
+
+  private static void Unify(TypeSymbol parameter, TypeSymbol argument, Dictionary<string, TypeSymbol> bindings)
+  {
+    if (argument == TypeSymbol.Unknown || argument == TypeSymbol.Never)
+    {
+      return;
+    }
+
+    switch (parameter, argument)
+    {
+      case (TypeParameterSymbol t, _):
+        bindings.TryAdd(t.Name, argument);
+        break;
+      case (ListTypeSymbol p, ListTypeSymbol a):
+        Unify(p.Element, a.Element, bindings);
+        break;
+      case (MapTypeSymbol p, MapTypeSymbol a):
+        Unify(p.Key, a.Key, bindings);
+        Unify(p.Value, a.Value, bindings);
+        break;
+      case (FunctionTypeSymbol p, FunctionTypeSymbol a) when p.Parameters.Count == a.Parameters.Count:
+      {
+        for (var i = 0; i < p.Parameters.Count; i++)
+        {
+          Unify(p.Parameters[i], a.Parameters[i], bindings);
+        }
+
+        Unify(p.ReturnType, a.ReturnType, bindings);
+        break;
+      }
+    }
   }
 
   private static Span ValueSpan(Expression expression)
