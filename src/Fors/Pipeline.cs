@@ -68,13 +68,14 @@ public static class Pipeline
         StandardLibrary.NativeDocumentation.GetValueOrDefault(c.Declaration, "")))
     ],
     [
-      .. checker.NativeCallSites.Select(CallSite)
+      .. checker.NativeCallSites.Select(CallSite),
+      .. checker.FunctionCallSites.Select(s => FunctionCallSite(s.Span, s.Function, source, parsed.Comments))
     ]);
   }
 
   // Each shape with what the arguments so far give its type parameters; the
   // active one is the shape the first argument picks, as the checker does.
-  private static NativeCallSite CallSite(CheckedNativeCallSite site)
+  private static CallSite CallSite(CheckedNativeCallSite site)
   {
     var signatures = site.Shapes.Select((shape, i) =>
     {
@@ -86,11 +87,28 @@ public static class Pipeline
 
       var declaration = site.Declarations[i];
       var (label, parameters) = InstantiatedSignature(declaration, shape, bindings);
-      return new NativeSignature(label, parameters,
+      return new CallSignature(label, parameters,
         StandardLibrary.NativeDocumentation.GetValueOrDefault(declaration, ""));
     });
 
-    return new NativeCallSite(site.Span, [.. signatures], Math.Max(0, TypeChecker.PickShape(site.Shapes, site.ArgumentTypes)));
+    return new CallSite(site.Span, [.. signatures], Math.Max(0, TypeChecker.PickShape(site.Shapes, site.ArgumentTypes)));
+  }
+
+  // A program's own function has one shape, its declaration as written up
+  // to the body, with each parameter where its `name: type` sits and the
+  // comments above it as documentation.
+  private static CallSite FunctionCallSite(Span span, FunctionDeclaration function, string source,
+    IReadOnlyList<Token> comments)
+  {
+    var start = function.Span.Start.Index;
+    var end = Math.Max(start, function.Body.Span.Start.Index);
+    var label = source[start..end].TrimEnd();
+    var parameters = function.Parameters
+      .Select(p => (p.Span.Start.Index - start, p.Span.End.Index - start))
+      .Where(p => p.Item2 <= label.Length)
+      .ToList();
+    var documentation = DocumentationComments.Above(comments, function.Span.Start.Line);
+    return new CallSite(span, [new CallSignature(label, parameters, documentation)], 0);
   }
 
   // The shape a call used, with the types its arguments gave the type

@@ -527,10 +527,11 @@ internal class LanguageServer(MessageTransport transport, TextWriter logger)
     var active = call.Commas + (piped ? 1 : 0);
 
     // The type checker's view of the call, when it resolved the name to a
-    // native: each shape with the types the arguments so far give it, opened
-    // at the shape the first argument picks. The callee's name ends right
+    // native or one of the program's own functions: each shape with the types
+    // the arguments so far give it, opened at the shape the first argument
+    // picks. The callee's name ends right
     // before the `(`.
-    if (Pipeline.Analyze(text).NativeCallSites.LastOrDefault(s => s.Span.End.Index == call.Open) is { } site)
+    if (Pipeline.Analyze(text).CallSites.LastOrDefault(s => s.Span.End.Index == call.Open) is { } site)
     {
       return new SignatureHelp([.. site.Signatures.Select(SignatureFor)], site.ActiveSignature, active);
     }
@@ -544,7 +545,7 @@ internal class LanguageServer(MessageTransport transport, TextWriter logger)
     return new SignatureHelp([.. builtin.Declarations.Select(SignatureFor)], 0, active);
   }
 
-  private static SignatureInformation SignatureFor(NativeSignature signature)
+  private static SignatureInformation SignatureFor(CallSignature signature)
   {
     var documentation = signature.Documentation.Length > 0 ? new MarkupContent(signature.Documentation) : null;
     return new SignatureInformation(

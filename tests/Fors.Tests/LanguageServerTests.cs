@@ -2039,6 +2039,48 @@ public class LanguageServerTests
     Assert.Equal(0, SignatureHelpAt(marked).GetProperty("activeSignature").GetInt32());
   }
 
+  // The program's own functions: one signature, the declaration as written,
+  // with the comments above it.
+  [Fact]
+  public void AProgramsOwnFunction_HasSignatureHelp()
+  {
+    var help = SignatureHelpAt("# Doubles a number.\nfn double(n: int): int { n * 2 }\ndouble(^)");
+    var signature = Assert.Single(help.GetProperty("signatures").EnumerateArray());
+
+    Assert.Equal("fn double(n: int): int", signature.GetProperty("label").GetString());
+    Assert.Equal(["n: int"], ParameterTexts(signature));
+    Assert.Equal("Doubles a number.", signature.GetProperty("documentation").GetProperty("value").GetString());
+    Assert.Equal(0, ActiveParameter(help));
+  }
+
+  [Theory]
+  [InlineData("fn add(a: int, b: string): int { a }\n1 >> add(^", 1)]
+  [InlineData("fn add(a: int, b: string): int { a }\nadd(1, ^", 1)]
+  [InlineData("fn add(a: int, b: string): int { a }\nadd(^", 0)]
+  public void AProgramsOwnFunction_HighlightsTheParameterBeingTyped(string marked, int active)
+  {
+    var help = SignatureHelpAt(marked);
+
+    Assert.Equal(["a: int", "b: string"], ParameterTexts(help.GetProperty("signatures")[0]));
+    Assert.Equal(active, ActiveParameter(help));
+  }
+
+  [Theory]
+  [InlineData("fn first[T](xs: [T]): T { xs >> get(0) }\nfirst(^", "fn first[T](xs: [T]): T")]
+  [InlineData("fn print(n: int): int { n }\nprint(^", "fn print(n: int): int")]
+  [InlineData("fn show(\n  name: string,\n  age: int,\n): none { }\nshow(^", "fn show(\n  name: string,\n  age: int,\n): none")]
+  public void AProgramsOwnFunction_ShowsItsDeclarationAsWritten(string marked, string label)
+  {
+    Assert.Equal([label], SignatureLabels(SignatureHelpAt(marked)));
+  }
+
+  // A lambda bound to a name has no declaration to show yet.
+  [Fact]
+  public void ALambdaInAVariable_HasNoSignatureHelp()
+  {
+    Assert.Equal(JsonValueKind.Null, SignatureHelpAt("fn(x: int): int { x } -> f\nf(^").ValueKind);
+  }
+
   [Fact]
   public void EveryBuiltin_HasItsParametersInItsLabels()
   {

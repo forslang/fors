@@ -37,6 +37,11 @@ internal class TypeChecker(
 
   internal IReadOnlyList<CheckedNativeCallSite> NativeCallSites => _nativeCallSites;
 
+  // Every call to one of the program's own functions, for signature help.
+  private readonly List<(Span Span, FunctionDeclaration Function)> _functionCallSites = [];
+
+  internal IReadOnlyList<(Span Span, FunctionDeclaration Function)> FunctionCallSites => _functionCallSites;
+
   private readonly ProgramNode _program = program;
 
   private readonly DiagnosticBag _diagnostics = diagnostics;
@@ -225,6 +230,10 @@ internal class TypeChecker(
         && CalleeNameSpan(e.Callee) is { } siteSpan)
     {
       _nativeCallSites.Add(new CheckedNativeCallSite(siteSpan, siteDeclarations, siteShapes, argumentTypes));
+    }
+    else if (callee is { Function: { } function } && CalleeNameSpan(e.Callee) is { } functionSpan)
+    {
+      _functionCallSites.Add((functionSpan, function));
     }
 
     // With several shapes and an unknown first argument, any shape could be
