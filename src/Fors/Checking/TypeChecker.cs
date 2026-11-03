@@ -103,16 +103,34 @@ internal class TypeChecker(ProgramNode program, DiagnosticBag diagnostics)
       case UnaryExpression e:
         return CheckUnary(e);
       case RangeExpression e:
-        CheckExpression(e.Start);
-        CheckExpression(e.End);
-        return TypeSymbol.Unknown;
+        Expect(TypeSymbol.Int, CheckExpression(e.Start), e.Start.Span);
+        Expect(TypeSymbol.Int, CheckExpression(e.End), e.End.Span);
+        return TypeSymbol.Range;
       case ListLiteralExpression e:
-        foreach (var element in e.Elements)
+      {
+        if (e.Elements.Count == 0)
         {
-          CheckExpression(element);
+          return new ListTypeSymbol(TypeSymbol.Unknown);
         }
 
-        return TypeSymbol.Unknown;
+        var elementType = TypeSymbol.Unknown;
+        foreach (var element in e.Elements)
+        {
+          var nextType = CheckExpression(element);
+          if (nextType == TypeSymbol.Unknown)
+          {
+            continue;
+          }
+
+          Expect(elementType, nextType, element.Span);
+          if (elementType == TypeSymbol.Unknown)
+          {
+            elementType = nextType;
+          }
+        }
+
+        return new ListTypeSymbol(elementType);
+      }
       case MapLiteralExpression e:
         foreach (var entry in e.Entries)
         {
@@ -137,17 +155,40 @@ internal class TypeChecker(ProgramNode program, DiagnosticBag diagnostics)
       case BlockExpression e:
         return CheckBlock(e);
       case ForExpression e:
-        CheckExpression(e.Iterable);
-        CheckInScope(e.Variable, TypeSymbol.Unknown, e.Body);
-        return TypeSymbol.Unknown;
+      {
+        var iterableType = CheckExpression(e.Iterable);
+        var itemType = ItemType(iterableType, e.Iterable.Span);
+        var bodyType = CheckInScope(e.Variable, itemType, e.Body);
+        if (bodyType == TypeSymbol.None || bodyType == TypeSymbol.Never || bodyType == TypeSymbol.Unknown)
+        {
+          return new ListTypeSymbol(TypeSymbol.Unknown);
+        }
+
+        return new ListTypeSymbol(bodyType);
+      }
       case ThenExpression e:
-        CheckInScope(e.Variable, CheckExpression(e.Value), e.Body);
-        return TypeSymbol.Unknown;
+        return CheckInScope(e.Variable, CheckExpression(e.Value), e.Body);
       case LambdaExpression e:
         var type = FunctionType(e.Parameters, e.ReturnType, new HashSet<string>());
         CheckFunctionBody(e.Parameters, type, e.Body);
         return type;
       default:
+        return TypeSymbol.Unknown;
+    }
+  }
+
+  private TypeSymbol ItemType(TypeSymbol iterable, Span span)
+  {
+    switch (iterable)
+    {
+      case ListTypeSymbol list:
+        return list.Element;
+      case PrimitiveTypeSymbol t when t == TypeSymbol.Range:
+        return TypeSymbol.Int;
+      case PrimitiveTypeSymbol t when t == TypeSymbol.Unknown || t == TypeSymbol.Never:
+        return TypeSymbol.Unknown;
+      default:
+        _diagnostics.Report($"expected list or range, found {iterable}", span);
         return TypeSymbol.Unknown;
     }
   }
@@ -284,11 +325,12 @@ internal class TypeChecker(ProgramNode program, DiagnosticBag diagnostics)
   }
 
   // Checks the body with one variable around it, as for and then have.
-  private void CheckInScope(string name, TypeSymbol type, BlockExpression body)
+  private TypeSymbol CheckInScope(string name, TypeSymbol type, BlockExpression body)
   {
     _scopes.Add(new Dictionary<string, Variable> { [name] = new Variable(type, false) });
-    CheckExpression(body);
+    var bodyType = CheckExpression(body);
     _scopes.RemoveAt(_scopes.Count - 1);
+    return bodyType;
   }
 
   private void CheckFunctionBody(IReadOnlyList<ParameterDeclaration> parameters, FunctionTypeSymbol type,

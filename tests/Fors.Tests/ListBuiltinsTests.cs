@@ -280,14 +280,17 @@ public class ListBuiltinsTests
 
   // Items are checked against the first one before sorting, so the error
   // names the first item that doesn't fit, wherever it is in the list.
+  // A list of mixed kinds is a compile error, so the runtime checks are
+  // reached through a list the type checker can't type: the [key, value]
+  // pairs of std.maps.entries are unknown to it until tuples exist.
   [Theory]
-  [InlineData("[1, \"a\"] >> std.lists.sort", "can't compare int with string")]
-  [InlineData("[\"a\", 1] >> std.lists.sort", "can't compare string with int")]
-  [InlineData("[1, 2, 3, 4, \"a\"] >> std.lists.sort", "can't compare int with string")]
-  [InlineData("[3, 2, \"a\", none] >> std.lists.sort", "can't compare int with string")]
-  [InlineData("[1, none] >> std.lists.sort", "can't compare int with none")]
-  [InlineData("[true, 1] >> std.lists.sort", "can't compare bool with int")]
-  [InlineData("[1, [1]] >> std.lists.sort", "can't compare int with list")]
+  [InlineData("[1: \"a\"] >> std.maps.entries >> get(0) >> std.lists.sort", "can't compare int with string")]
+  [InlineData("[\"a\": 1] >> std.maps.entries >> get(0) >> std.lists.sort", "can't compare string with int")]
+  [InlineData("[1, 2, 3] ++ ([4: \"a\"] >> std.maps.entries >> get(0)) >> std.lists.sort", "can't compare int with string")]
+  [InlineData("[3, 2] ++ ([\"a\": none] >> std.maps.entries >> get(0)) >> std.lists.sort", "can't compare int with string")]
+  [InlineData("[1: none] >> std.maps.entries >> get(0) >> std.lists.sort", "can't compare int with none")]
+  [InlineData("[true: 1] >> std.maps.entries >> get(0) >> std.lists.sort", "can't compare bool with int")]
+  [InlineData("[1: [1]] >> std.maps.entries >> get(0) >> std.lists.sort", "can't compare int with list")]
   [InlineData("[true, false] >> std.lists.sort", "can't order bool values")]
   [InlineData("[none, none] >> std.lists.sort", "can't order none values")]
   [InlineData("[[2], [1]] >> std.lists.sort", "can't order list values")]
@@ -315,7 +318,7 @@ public class ListBuiltinsTests
   {
     const string source = """
       "before" >> print
-      [1, "a"] >> std.lists.sort >> print
+      [1: "a"] >> std.maps.entries >> get(0) >> std.lists.sort >> print
       "after" >> print
       """;
 
@@ -426,11 +429,11 @@ public class ListBuiltinsTests
   [Theory]
   [InlineData("[] >> std.lists.min", "min of an empty list")]
   [InlineData("[] >> std.lists.max", "max of an empty list")]
-  [InlineData("[1, \"a\"] >> std.lists.min", "can't compare int with string")]
-  [InlineData("[1, \"a\"] >> std.lists.max", "can't compare int with string")]
-  [InlineData("[\"a\", 1] >> std.lists.min", "can't compare string with int")]
-  [InlineData("[3, 2, 1, none] >> std.lists.min", "can't compare int with none")]
-  [InlineData("[1, 2, 3, none] >> std.lists.max", "can't compare int with none")]
+  [InlineData("[1: \"a\"] >> std.maps.entries >> get(0) >> std.lists.min", "can't compare int with string")]
+  [InlineData("[1: \"a\"] >> std.maps.entries >> get(0) >> std.lists.max", "can't compare int with string")]
+  [InlineData("[\"a\": 1] >> std.maps.entries >> get(0) >> std.lists.min", "can't compare string with int")]
+  [InlineData("[3, 2] ++ ([1: none] >> std.maps.entries >> get(0)) >> std.lists.min", "can't compare int with none")]
+  [InlineData("[1, 2] ++ ([3: none] >> std.maps.entries >> get(0)) >> std.lists.max", "can't compare int with none")]
   [InlineData("[true, false] >> std.lists.min", "can't order bool values")]
   [InlineData("[none, none] >> std.lists.max", "can't order none values")]
   [InlineData("[[1], [2]] >> std.lists.max", "can't order list values")]
@@ -549,8 +552,8 @@ public class ListBuiltinsTests
   [InlineData("(-2147483647 - 1..2147483647) >> std.lists.sum", "integer overflow")]
   [InlineData("(-65536..0) >> std.lists.sum", "integer overflow")]
   [InlineData("(2147483645..2147483647) >> std.lists.sum", "integer overflow")]
-  [InlineData("[1, \"a\"] >> std.lists.sum", "expected int, found string")]
-  [InlineData("[1, 2, none] >> std.lists.sum", "expected int, found none")]
+  [InlineData("[1: \"a\"] >> std.maps.entries >> get(0) >> std.lists.sum", "expected int, found string")]
+  [InlineData("[1] ++ ([2: none] >> std.maps.entries >> get(0)) >> std.lists.sum", "expected int, found none")]
   [InlineData("[[1], [2]] >> std.lists.sum", "expected int, found list")]
   [InlineData("[\"a\", \"b\"] >> std.lists.sum", "expected int, found string")]
   [InlineData("\"abc\" >> std.lists.sum", "expected list or range, found string")]

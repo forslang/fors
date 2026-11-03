@@ -188,9 +188,9 @@ public class VirtualMachineTests
   [InlineData("\"a\" ++ 1", "expected string, found int")]
   [InlineData("1 ++ 2", "expected string or list, found int")]
   [InlineData("true ++ [1]", "expected string or list, found bool")]
-  [InlineData("\"a\" ++ [1]", "expected string, found list")]
-  [InlineData("[1] ++ \"a\"", "expected list, found string")]
-  [InlineData("[1] + [2]", "expected int, found list")]
+  [InlineData("\"a\" ++ [1]", "expected string, found [int]")]
+  [InlineData("[1] ++ \"a\"", "expected [int], found string")]
+  [InlineData("[1] + 2", "expected int, found [int]")]
   [InlineData("-\"a\"", "expected int, found string")]
   [InlineData("!1", "expected bool, found int")]
   [InlineData("1 < \"a\"", "expected int, found string")]
@@ -991,10 +991,10 @@ public class VirtualMachineTests
   [InlineData("[1, 2, 3] >> print", "[1, 2, 3]")]
   [InlineData("[] >> print", "[]")]
   [InlineData("[\"a\", \"b, c\"] >> print", "[\"a\", \"b, c\"]")]
-  [InlineData("[true, 1 < 2, none] >> print", "[true, true, none]")]
-  [InlineData("[[1], [], [2, [3]]] >> print", "[[1], [], [2, [3]]]")]
+  [InlineData("[true, 1 < 2, false] >> print", "[true, true, false]")]
+  [InlineData("[[[1]], [], [[2], [3]]] >> print", "[[[1]], [], [[2], [3]]]")]
   [InlineData("[1 + 2, 3 * 4] >> print", "[3, 12]")]
-  [InlineData("[1, \"a\"] >> print", "[1, \"a\"]")]
+  [InlineData("[\"a\", \"b\"] >> print", "[\"a\", \"b\"]")]
   [InlineData("[1, 2] -> xs\nxs >> print", "[1, 2]")]
   [InlineData("{ 1 -> a\n[a, a + 1, a * 10] } >> print", "[1, 2, 10]")]
   [InlineData("10 + 1 -> x\n[x, { 2 -> y\ny }, x] >> print", "[11, 2, 11]")]
@@ -1009,7 +1009,6 @@ public class VirtualMachineTests
   [InlineData("[1, 2] == [1, 2, 3]", "false")]
   [InlineData("[] == []", "true")]
   [InlineData("[[1]] == [[1]]", "true")]
-  [InlineData("[1] == 1", "false")]
   [InlineData("[\"a\"] != [\"b\"]", "true")]
   public void Lists_AreComparedByTheirItems(string expression, string expected)
   {
@@ -1021,7 +1020,7 @@ public class VirtualMachineTests
   [InlineData("[] ++ [1]", "[1]")]
   [InlineData("[1] ++ []", "[1]")]
   [InlineData("[] ++ []", "[]")]
-  [InlineData("[\"a\"] ++ [1] ++ [[2]]", "[\"a\", 1, [2]]")]
+  [InlineData("[[1]] ++ [[2, 3]] ++ [[]]", "[[1], [2, 3], []]")]
   public void Concat_JoinsLists(string expression, string expected)
   {
     Assert.Equal(expected + "\n", Run($"{expression} >> print"));
@@ -1059,7 +1058,7 @@ public class VirtualMachineTests
     const string source = """
       0 -> mut i
       while i < 100000 {
-        [i, [i, i], []] -> xs
+        [[i], [i, i], []] -> xs
         i + 1 => i
       }
       i >> print
@@ -1338,7 +1337,6 @@ public class VirtualMachineTests
   [InlineData("((1..=3) == (1..4)) >> print", "true")]
   [InlineData("((1..3) == (1..3)) >> print", "true")]
   [InlineData("((1..3) != (1..4)) >> print", "true")]
-  [InlineData("((1..3) == [1, 2]) >> print", "false")]
   [InlineData("((5..1) == (3..0)) >> print", "false")]
   public void Ranges_AreComparedByTheirBounds(string source, string expected)
   {
@@ -1418,9 +1416,9 @@ public class VirtualMachineTests
   public void FizzBuzzOverARange_Runs()
   {
     Assert.Equal(
-      "[1, 2, \"Fizz\", 4, \"Buzz\", \"Fizz\", 7, 8, \"Fizz\", \"Buzz\", 11, \"Fizz\", 13, 14, \"FizzBuzz\"]\n",
+      "[\"1\", \"2\", \"Fizz\", \"4\", \"Buzz\", \"Fizz\", \"7\", \"8\", \"Fizz\", \"Buzz\", \"11\", \"Fizz\", \"13\", \"14\", \"FizzBuzz\"]\n",
       Run(
-        "1..=15 >> for i {\n  if i % 3 == 0 && i % 5 == 0 { \"FizzBuzz\" }\n  else i % 3 == 0 { \"Fizz\" }\n  else i % 5 == 0 { \"Buzz\" }\n  else { i }\n} >> print"));
+        "1..=15 >> for i {\n  if i % 3 == 0 && i % 5 == 0 { \"FizzBuzz\" }\n  else i % 3 == 0 { \"Fizz\" }\n  else i % 5 == 0 { \"Buzz\" }\n  else { i >> string }\n} >> print"));
   }
 
   [Theory]
@@ -1428,13 +1426,14 @@ public class VirtualMachineTests
   [InlineData("(1..\"3\") >> print", "expected int, found string")]
   [InlineData("(1..=true) >> print", "expected int, found bool")]
   [InlineData("(none..3) >> print", "expected int, found none")]
-  public void RangeOfNonInts_IsARuntimeErrorAtTheRange(string source, string message)
+  public void RangeOfNonInts_IsACompileErrorAtTheOperand(string source, string message)
   {
-    var error = RunError(source);
+    var (output, diagnostics) = RunWithDiagnostics(source);
+    var error = Assert.Single(diagnostics);
 
     Assert.Equal(message, error.Message);
-    Assert.StartsWith("(", source);
-    Assert.Equal(source[1..source.IndexOf(')')], Covered(source, error.Span));
+    Assert.Contains(Covered(source, error.Span), new[] { "\"a\"", "\"3\"", "true", "none" });
+    Assert.Equal("", output);
   }
 
   [Fact]

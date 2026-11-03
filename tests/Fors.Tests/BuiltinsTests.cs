@@ -118,7 +118,7 @@ public class BuiltinsTests
   [InlineData("\"hi\" >> print", "hi")]
   [InlineData("true >> print", "true")]
   [InlineData("none >> print", "none")]
-  [InlineData("[1, \"a\"] >> print", "[1, \"a\"]")]
+  [InlineData("[\"a\", \"b\"] >> print", "[\"a\", \"b\"]")]
   [InlineData("(1..3) >> print", "1..3")]
   [InlineData("print(7)", "7")]
   public void Print_WritesTheValueAndANewline(string source, string expected)
@@ -323,7 +323,7 @@ public class BuiltinsTests
   [InlineData("\"a\" >> write\n\"b\" >> write", "ab")]
   [InlineData("\"Name: \" >> write\n\"Sebastian\" >> print", "Name: Sebastian\n")]
   [InlineData("1 >> write\n2 >> write\n\"\" >> print", "12\n")]
-  [InlineData("[1, \"a\"] >> write", "[1, \"a\"]")]
+  [InlineData("[\"a\", \"b\"] >> write", "[\"a\", \"b\"]")]
   [InlineData("\"\" >> write", "")]
   public void Write_PrintsWithoutANewline(string source, string expected)
   {
@@ -363,7 +363,7 @@ public class BuiltinsTests
   [InlineData("none", "none")]
   [InlineData("\"hi\"", "hi")]
   [InlineData("\"\"", "")]
-  [InlineData("[1, \"a\"]", "[1, \"a\"]")]
+  [InlineData("[\"a\", \"b\"]", "[\"a\", \"b\"]")]
   [InlineData("[]", "[]")]
   [InlineData("(1..=3)", "1..4")]
   [InlineData("print", "<native fn print>")]

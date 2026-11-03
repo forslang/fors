@@ -244,7 +244,7 @@ public class MapLiteralTests
   [InlineData("[print: 1] >> print", "<native fn print>")]
   [InlineData("fn f() {}\n[f: 1] >> print", "<fn f>")]
   [InlineData("[[print]: 1] >> print", "[<native fn print>]")]
-  [InlineData("[[1, [print]]: 1] >> print", "[1, [<native fn print>]]")]
+  [InlineData("[[[print]]: 1] >> print", "[[<native fn print>]]")]
   [InlineData("[[\"f\": print]: 1] >> print", "[\"f\": <native fn print>]")]
   [InlineData("[[\"m\": [\"f\": print]]: 1] >> print", "[\"m\": [\"f\": <native fn print>]]")]
   public void AKeyContainingAFunction_IsARuntimeError(string source, string shownKey)

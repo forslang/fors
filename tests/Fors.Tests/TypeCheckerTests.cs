@@ -130,7 +130,6 @@ public class TypeCheckerTests
   [InlineData("fn f(xs: [string]): none { xs ++ xs ++ xs }")]
   [InlineData("fn f(xs: [[int]], ys: [[int]]): none { xs ++ ys }")]
   [InlineData("fn f(xs: [int]): none { xs ++ [] }")]
-  [InlineData("fn f(xs: [int]): none { xs ++ [\"a\"] }")]
   public void ConcatOfLists_FitsWhenTheItemsDo(string source)
   {
     AssertClean(source);
@@ -167,12 +166,10 @@ public class TypeCheckerTests
   [InlineData("unknown_name == 1")]
   [InlineData("1 == unknown_name")]
   [InlineData("unknown_name && true")]
-  [InlineData("[1] + 1")]
-  [InlineData("[1] ++ [\"a\"]")]
   [InlineData("x -> y\ny + y")]
   [InlineData("print(1) + 1")]
   [InlineData("([1] >> std.lists.sum) + 1")]
-  [InlineData("[1, 2] >> for n { n ++ n }")]
+  [InlineData("unknown_name >> for n { n ++ n }")]
   public void WhatIsUnknown_NeverReports(string source)
   {
     AssertClean(source);
@@ -548,6 +545,180 @@ public class TypeCheckerTests
   public void ARebind_TakesTheNewType()
   {
     AssertClean("5 -> mut x\n\"a\" -> mut x\n\"b\" => x");
+  }
+
+  // for: the variable has the item type, and the for is a list of the
+  // body's values.
+
+  [Theory]
+  [InlineData("1..=3 >> for i { i ++ \"x\" }", "expected string or list, found int", "i")]
+  [InlineData("0..5 >> for i { !i }", "expected bool, found int", "i")]
+  [InlineData("fn f(xs: [string]): none { xs >> for s { s + 1 } }", "expected int, found string", "s")]
+  [InlineData("fn f(flags: [bool]): none { flags >> for b { b * 2 } }", "expected int, found bool", "b")]
+  [InlineData("fn f(grid: [[int]]): none { grid >> for row { row >> for cell { cell ++ \"x\" } } }",
+    "expected string or list, found int", "cell")]
+  [InlineData("fn f(grid: [[int]]): none { grid >> for row { row + 1 } }", "expected int, found [int]", "row")]
+  public void ForVariable_HasTheItemType(string source, string message, string covered)
+  {
+    AssertError(source, message, covered);
+  }
+
+  [Theory]
+  [InlineData("0..5 >> for i { i + 1 }")]
+  [InlineData("fn f(xs: [string]): none { xs >> for s { s ++ \"!\" } }")]
+  [InlineData("unknown_name >> for x { x + 1 }")]
+  public void ForOverItsOwnItems_IsClean(string source)
+  {
+    AssertClean(source);
+  }
+
+  // Only lists and ranges can be looped over, as at runtime.
+  [Theory]
+  [InlineData("\"abc\" >> for c { c }", "expected list or range, found string", "\"abc\"")]
+  [InlineData("5 >> for n { n }", "expected list or range, found int", "5")]
+  [InlineData("true >> for b { b }", "expected list or range, found bool", "true")]
+  [InlineData("none >> for x { x }", "expected list or range, found none", "none")]
+  [InlineData("fn f(m: [string: int]): none { m >> for e { e } }", "expected list or range, found [string: int]", "m")]
+  [InlineData("fn g(): none { }\ng >> for x { x }", "expected list or range, found fn(): none", "g")]
+  public void ForOverSomethingElse_IsAnError(string source, string message, string covered)
+  {
+    AssertError(source, message, covered);
+  }
+
+  // After that error the variable is unknown, so the body doesn't report
+  // again.
+  [Fact]
+  public void ForOverSomethingElse_GivesOneError()
+  {
+    Assert.Single(Check("\"abc\" >> for c { c + 1 }"));
+  }
+
+  // A for is always a list of its body's values (decided 2026-11-03: a body
+  // giving none skips the round, so the list may be empty, but it is a list).
+  [Theory]
+  [InlineData("(1..=3 >> for i { i * i }) + 1", "expected int, found [int]")]
+  [InlineData("(1..=3 >> for i { unknown_name }) + 1", "expected int, found [unknown]")]
+  [InlineData("(1..3 >> for i { }) + 1", "expected int, found [unknown]")]
+  [InlineData("(1..3 >> for i { continue }) + 1", "expected int, found [unknown]")]
+  [InlineData("(unknown_name >> for i { i }) + 1", "expected int, found [unknown]")]
+  public void ForGivesAList(string source, string message)
+  {
+    Assert.Equal(message, Assert.Single(Check(source)).Message);
+  }
+
+  [Theory]
+  [InlineData("1..=3 >> for i { i * 2 } -> squares\nsquares ++ \"a\"", "expected [int], found string", "\"a\"")]
+  [InlineData("1..=5 >> for i { if i % 2 == 0 { continue } else { i } } -> odds\nodds ++ \"x\"",
+    "expected [int], found string", "\"x\"")]
+  [InlineData("1..3 >> for i { i } >> for j { j ++ \"x\" }", "expected string or list, found int", "j")]
+  [InlineData("fn f(xs: [string]): none { xs >> for s { s ++ \"!\" } -> loud\nloud >> for t { t + 1 } }",
+    "expected int, found string", "t")]
+  public void ForsListType_FlowsOn(string source, string message, string covered)
+  {
+    AssertError(source, message, covered);
+  }
+
+  // then: the variable has the value's type, and the then has the body's.
+  [Theory]
+  [InlineData("(5 >> then n { n * 2 }) ++ \"x\"", "expected string or list, found int", "(5 >> then n { n * 2 })")]
+  [InlineData("\"a\" >> then s { s ++ \"!\" } -> t\nt + 1", "expected int, found string", "t")]
+  [InlineData("(5 >> then n { }) + 1", "expected int, found none", "(5 >> then n { })")]
+  [InlineData("5 >> then n { n * 2 } >> then m { m ++ \"x\" }", "expected string or list, found int", "m")]
+  public void ThenHasItsBodysType(string source, string message, string covered)
+  {
+    AssertError(source, message, covered);
+  }
+
+  // Ranges: both bounds are ints, and the range has its own type.
+
+  [Theory]
+  [InlineData("\"a\"..3", "expected int, found string", "\"a\"")]
+  [InlineData("1..\"3\"", "expected int, found string", "\"3\"")]
+  [InlineData("1..=true", "expected int, found bool", "true")]
+  [InlineData("none..3", "expected int, found none", "none")]
+  [InlineData("[1]..3", "expected int, found [int]", "[1]")]
+  public void RangeBounds_MustBeInts(string source, string message, string covered)
+  {
+    AssertError(source, message, covered);
+  }
+
+  [Theory]
+  [InlineData("(1..3) + 1", "expected int, found range")]
+  [InlineData("(1..3) ++ \"a\"", "expected string or list, found range")]
+  [InlineData("(1..3) == [1, 2]", "expected range, found [int]")]
+  [InlineData("1..3 -> r\nr == 1", "expected range, found int")]
+  public void ARange_HasTheRangeType(string source, string message)
+  {
+    Assert.Equal(message, Assert.Single(Check(source)).Message);
+  }
+
+  [Theory]
+  [InlineData("0..unknown_name")]
+  [InlineData("(1..3) == (1..=2)")]
+  [InlineData("1..=3 -> r\nr >> for i { i + 1 }")]
+  public void RangesThatFit_AreClean(string source)
+  {
+    AssertClean(source);
+  }
+
+  // List literals: the items must fit the first known item's type (a mixed
+  // list is an error, decided 2026-11-02), and the list has that item type.
+
+  [Theory]
+  [InlineData("[1, \"a\"]", "expected int, found string", "\"a\"")]
+  [InlineData("[\"a\", 1]", "expected string, found int", "1")]
+  [InlineData("[true, none]", "expected bool, found none", "none")]
+  [InlineData("[1, [1]]", "expected int, found [int]", "[1]")]
+  [InlineData("[[1], [\"a\"]]", "expected [int], found [string]", "[\"a\"]")]
+  [InlineData("[unknown_name, 1, \"a\"]", "expected int, found string", "\"a\"")]
+  [InlineData("[1, 2, 3, 4, \"a\"]", "expected int, found string", "\"a\"")]
+  public void AMixedList_IsAnError(string source, string message, string covered)
+  {
+    AssertError(source, message, covered);
+  }
+
+  [Fact]
+  public void EveryItemThatDoesntFit_IsReported()
+  {
+    var errors = Check("[1, \"a\", 2, \"b\"]");
+
+    Assert.Equal(["\"a\"", "\"b\""], errors.Select(e => "[1, \"a\", 2, \"b\"]"[e.Span.Start.Index..e.Span.End.Index]));
+  }
+
+  [Theory]
+  [InlineData("[1, 2] + 1", "expected int, found [int]")]
+  [InlineData("[\"a\"] + 1", "expected int, found [string]")]
+  [InlineData("[[1], [2]] + 1", "expected int, found [[int]]")]
+  [InlineData("[] + 1", "expected int, found [unknown]")]
+  [InlineData("[unknown_name] + 1", "expected int, found [unknown]")]
+  [InlineData("[[1], []] + 1", "expected int, found [[int]]")]
+  [InlineData("[1] == 1", "expected [int], found int")]
+  [InlineData("[1] ++ [\"a\"]", "expected [int], found [string]")]
+  [InlineData("fn f(xs: [int]): none { xs ++ [\"a\"] }", "expected [int], found [string]")]
+  public void AListLiteral_HasItsItemsType(string source, string message)
+  {
+    Assert.Equal(message, Assert.Single(Check(source)).Message);
+  }
+
+  [Theory]
+  [InlineData("[1, 2, 3]")]
+  [InlineData("[]")]
+  [InlineData("[[1], [], [2, 3]]")]
+  [InlineData("[1, unknown_name, 2]")]
+  [InlineData("[1, 2] ++ [3]")]
+  [InlineData("[1, 2] ++ []")]
+  [InlineData("[1, 2] == [1, 2]")]
+  [InlineData("[1 + 2, -3, 4 * 5]")]
+  public void ListsOfOneKind_AreClean(string source)
+  {
+    AssertClean(source);
+  }
+
+  // The item type reaches a for over the list, two steps away.
+  [Fact]
+  public void AListsItemType_ReachesAForOverIt()
+  {
+    AssertError("[\"1\", \"2\", \"3\"] -> list\nlist >> for x { x * 2 }", "expected int, found string", "x");
   }
 
   // Through the pipeline

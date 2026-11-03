@@ -199,7 +199,7 @@ public class StringBuiltinsTests
   // literal prints the same list again.
   [Theory]
   [InlineData("[\"a\\nb\", \"\\t\", \"\\\\\", \"say \\\"hi\\\"\", \"\\r\"]")]
-  [InlineData("[[\"\\n\"], \"x\"]")]
+  [InlineData("[[\"\\n\"], [\"x\"]]")]
   public void PrintedList_ReadsBackAsTheSameList(string literal)
   {
     var printed = Run($"{literal} >> print").TrimEnd('\n');

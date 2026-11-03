@@ -69,7 +69,7 @@ public class DbgTests
   [InlineData("\"say \\\"hi\\\"\"", "\"say \\\"hi\\\"\"")]
   [InlineData("true", "true")]
   [InlineData("none", "none")]
-  [InlineData("[1, \"a\"]", "[1, \"a\"]")]
+  [InlineData("[\"a\", \"b\"]", "[\"a\", \"b\"]")]
   [InlineData("[]", "[]")]
   [InlineData("[\"k\": [1]]", "[\"k\": [1]]")]
   [InlineData("[:]", "[:]")]
@@ -180,10 +180,10 @@ public class DbgTests
   [Fact]
   public void Dbg_BeforeARuntimeError_IsKept()
   {
-    var (output, debug, diagnostics) = RunWithDiagnostics("[1, \"a\"] >> dbg >> std.lists.sum >> print");
+    var (output, debug, diagnostics) = RunWithDiagnostics("[1: \"a\"] >> std.maps.entries >> get(0) >> dbg >> std.lists.sum >> print");
 
     Assert.Equal("", output);
-    Assert.Equal("1:16: [1, \"a\"]\n", debug);
+    Assert.Equal("1:46: [1, \"a\"]\n", debug);
     Assert.Equal("expected int, found string", Assert.Single(diagnostics).Message);
   }
 
