@@ -47,11 +47,25 @@ internal class TypeChecker(ProgramNode program, DiagnosticBag diagnostics)
         CheckExpression(s.Expression);
         break;
       case BindStatement s:
-        Declare(s.Name, CheckExpression(s.Value), s.Mutable);
+      {
+        var valueType = CheckExpression(s.Value);
+        
+        // A mut variable that starts as none is meant to be filled in later, so
+        // it is unknown until optional types can say "int or none".
+        var declared = s.Mutable && valueType == TypeSymbol.None ? TypeSymbol.Unknown : valueType;
+        Declare(s.Name, declared, s.Mutable);
         break;
+      }
       case AssignStatement s:
-        CheckExpression(s.Value);
+      {
+        var valueType = CheckExpression(s.Value);
+        if (Lookup(s.Name) is { } variable)
+        {
+          Expect(variable.Type, valueType, s.Value.Span);
+        }
+
         break;
+      }
       case WhileStatement s:
         Expect(TypeSymbol.Bool, CheckExpression(s.Condition), s.Condition.Span);
         CheckExpression(s.Body);

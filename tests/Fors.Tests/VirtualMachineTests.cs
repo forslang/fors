@@ -706,13 +706,16 @@ public class VirtualMachineTests
     Assert.Equal(condition, Covered(source, error.Span));
   }
 
-  // Without a type checker, a condition can stop being a bool in a later
-  // round. What was printed before the error stays.
+  // Where the type checker can't see the type (a mut variable that starts
+  // as none is unknown), a condition can still stop being a bool in a later
+  // round, and the VM's own check catches it. What was printed before the
+  // error stays.
   [Fact]
   public void ConditionThatStopsBeingABool_FailsInThatRound()
   {
     const string source = """
-      true -> mut go
+      none -> mut go
+      true => go
       0 -> mut i
       while go {
         i + 1 => i
@@ -1091,7 +1094,7 @@ public class VirtualMachineTests
   [InlineData("(if false { 1 } == none) >> print", "true")]
   [InlineData("({} == none) >> print", "true")]
   [InlineData("none -> x\nx >> print", "none")]
-  [InlineData("1 -> mut x\nnone => x\nx >> print", "none")]
+  [InlineData("none -> mut x\n1 => x\nnone => x\nx >> print", "none")]
   public void None_IsAValueOfItsOwn(string source, string expected)
   {
     Assert.Equal(expected + "\n", Run(source));

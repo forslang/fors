@@ -365,6 +365,83 @@ public class TypeCheckerTests
     AssertError(source, message, covered);
   }
 
+  // Assigns: the value must fit the variable's type, reported at the value.
+
+  [Theory]
+  [InlineData("5 -> mut n\n6 => n")]
+  [InlineData("\"a\" -> mut s\ns ++ \"b\" => s")]
+  [InlineData("true -> mut b\n1 < 2 => b")]
+  [InlineData("5 -> mut n\n-n => n")]
+  [InlineData("5 -> mut n\nif n > 3 { 1 } else { 2 } => n")]
+  [InlineData("5 -> mut n\nunknown_name => n")]
+  [InlineData("[] -> mut words\n[\"a\"] => words")]
+  [InlineData("5 -> mut n\nwhile n > 0 { n - 1 => n }")]
+  [InlineData("5 -> mut n\nfn f(): none { 6 => n }")]
+  public void AssignsThatFit_AreClean(string source)
+  {
+    AssertClean(source);
+  }
+
+  [Theory]
+  [InlineData("5 -> mut n\n\"10\" => n", "expected int, found string", "\"10\"")]
+  [InlineData("\"a\" -> mut s\n1 => s", "expected string, found int", "1")]
+  [InlineData("true -> mut b\n0 => b", "expected bool, found int", "0")]
+  [InlineData("1 -> mut x\nnone => x", "expected int, found none", "none")]
+  [InlineData("5 -> mut n\n1 < 2 => n", "expected int, found bool", "1 < 2")]
+  [InlineData("5 -> mut n\n{ \"a\" } => n", "expected int, found string", "{ \"a\" }")]
+  [InlineData("5 -> mut n\nwhile n > 0 { \"x\" => n }", "expected int, found string", "\"x\"")]
+  [InlineData("5 -> mut n\nfn f(): none { \"x\" => n }", "expected int, found string", "\"x\"")]
+  [InlineData("fn f(p: int): none { { 1 -> mut q\n\"x\" => q } }", "expected int, found string", "\"x\"")]
+  public void AssignsThatDontFit_AreReportedAtTheValue(string source, string message, string covered)
+  {
+    AssertError(source, message, covered);
+  }
+
+  // A variable that doesn't exist is the compiler's to report; the checker
+  // stays quiet about it.
+  [Fact]
+  public void AssignToAnUndefinedName_IsLeftToTheCompiler()
+  {
+    AssertClean("\"x\" => undefined_name");
+  }
+
+  // The checker doesn't look at mut, which the compiler reports, but the
+  // value still has to fit, so this line gets both errors.
+  [Fact]
+  public void AssignToAnImmutableName_IsStillTypeChecked()
+  {
+    var diagnostics = Pipeline.Run("5 -> n\n\"x\" => n", new StringWriter());
+
+    Assert.Equal(
+      ["'n' is not mutable", "expected int, found string"],
+      diagnostics.Select(d => d.Message).Order(StringComparer.Ordinal));
+  }
+
+  // A mut variable that starts as none is meant to be filled in later, so
+  // it is unknown and anything may be assigned; an immutable none stays none.
+  [Theory]
+  [InlineData("none -> mut best\n5 => best")]
+  [InlineData("none -> mut best\n5 => best\n\"a\" => best")]
+  [InlineData("none -> mut best\nbest + 1")]
+  [InlineData("none -> mut f\nprint => f")]
+  public void AMutNone_IsUnknown(string source)
+  {
+    AssertClean(source);
+  }
+
+  [Fact]
+  public void AnImmutableNone_StaysNone()
+  {
+    AssertError("none -> nothing\nnothing + 1", "expected int, found none", "nothing");
+  }
+
+  // A rebind starts a new variable with the new value's type.
+  [Fact]
+  public void ARebind_TakesTheNewType()
+  {
+    AssertClean("5 -> mut x\n\"a\" -> mut x\n\"b\" => x");
+  }
+
   // Through the pipeline
 
   // A type error is a compile error: nothing runs, as with any other.
