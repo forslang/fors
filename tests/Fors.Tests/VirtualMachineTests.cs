@@ -1665,8 +1665,10 @@ public class VirtualMachineTests
   [Theory]
   [InlineData("1 -> f\nf(2)", "expected function, found int")]
   [InlineData("\"f\" -> f\nf()", "expected function, found string")]
-  [InlineData("[1] -> f\nf(0)", "expected function, found list")]
-  public void CallingANonFunction_IsARuntimeError(string source, string message)
+  [InlineData("[1] -> f\nf(0)", "expected function, found [int]")]
+  // The type checker reports these before the program runs, with the
+  // VM's wording.
+  public void CallingANonFunction_IsAnError(string source, string message)
   {
     Assert.Equal(message, RunError(source).Message);
   }

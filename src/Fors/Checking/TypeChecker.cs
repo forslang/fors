@@ -111,13 +111,7 @@ internal class TypeChecker(ProgramNode program, DiagnosticBag diagnostics)
       case MapLiteralExpression e:
         return CheckMap(e);
       case CallExpression e:
-        CheckExpression(e.Callee);
-        foreach (var argument in e.Arguments)
-        {
-          CheckExpression(argument);
-        }
-
-        return TypeSymbol.Unknown;
+        return CheckCall(e);
       case FieldExpression e:
         CheckExpression(e.Target);
         return TypeSymbol.Unknown;
@@ -146,6 +140,40 @@ internal class TypeChecker(ProgramNode program, DiagnosticBag diagnostics)
       default:
         return TypeSymbol.Unknown;
     }
+  }
+
+  private TypeSymbol CheckCall(CallExpression e)
+  {
+    var calleeType = CheckExpression(e.Callee);
+    var argumentTypes = e.Arguments.Select(CheckExpression).ToList();
+
+    if (calleeType is FunctionTypeSymbol c)
+    {
+      var calleeName = CalleeName(e.Callee);
+      if (e.Arguments.Count != c.Parameters.Count)
+      {
+        var argText = c.Parameters.Count == 1 ? "argument" : "arguments";
+        var name = calleeName is null ? "this function" : $"'{calleeName}'";
+        _diagnostics.Report($"{name} takes {c.Parameters.Count} {argText}, got {e.Arguments.Count}", e.Span);
+      }
+      else
+      {
+        for (var i = 0; i < e.Arguments.Count; i++)
+        {
+          Expect(c.Parameters[i], argumentTypes[i], e.Arguments[i].Span);
+        }
+      }
+
+      return c.ReturnType;
+    }
+
+    if (calleeType == TypeSymbol.Unknown || calleeType == TypeSymbol.Never)
+    {
+      return TypeSymbol.Unknown;
+    }
+
+    _diagnostics.Report($"expected function, found {calleeType}", e.Callee.Span);
+    return TypeSymbol.Unknown;
   }
 
   private TypeSymbol CheckMap(MapLiteralExpression e)
@@ -389,6 +417,19 @@ internal class TypeChecker(ProgramNode program, DiagnosticBag diagnostics)
   private static HashSet<string> TypeParameterNames(IReadOnlyList<TypeParameter> typeParameters)
   {
     return [.. typeParameters.Select(p => p.Name)];
+  }
+
+  private static string? CalleeName(Expression callee)
+  {
+    switch (callee)
+    {
+      case NameExpression e:
+        return e.Name;
+      case FieldExpression e:
+        return CalleeName(e.Target) is { } target ? $"{target}.{e.Name}" : null;
+      default:
+        return null;
+    }
   }
 
   private static Span ValueSpan(Expression expression)

@@ -766,6 +766,112 @@ public class TypeCheckerTests
     AssertClean(source);
   }
 
+  // Calls: each argument must fit its parameter, the count must match, and
+  // the call has the function's return type.
+
+  private const string Double = "fn double(n: int): int { n * 2 }\n";
+
+  [Theory]
+  [InlineData(Double + "double(\"a\")", "expected int, found string", "\"a\"")]
+  [InlineData(Double + "\"a\" >> double", "expected int, found string", "\"a\"")]
+  [InlineData(Double + "true >> double >> double", "expected int, found bool", "true")]
+  [InlineData("fn add(a: int, b: string): none { }\nadd(1, 2)", "expected string, found int", "2")]
+  [InlineData("fn add(a: int, b: string): none { }\n1 >> add(true)", "expected string, found bool", "true")]
+  [InlineData("fn first(xs: [int]): none { }\n[\"a\"] >> first", "expected [int], found [string]", "[\"a\"]")]
+  [InlineData(Double + "double(unknown_name ++ \"x\")", "expected int, found string", "unknown_name ++ \"x\"")]
+  public void AnArgumentThatDoesntFit_IsReportedAtTheArgument(string source, string message, string covered)
+  {
+    AssertError(source, message, covered);
+  }
+
+  [Theory]
+  [InlineData(Double + "double(1, 2)", "'double' takes 1 argument, got 2", "double(1, 2)")]
+  [InlineData(Double + "double()", "'double' takes 1 argument, got 0", "double()")]
+  [InlineData(Double + "1 >> double(2)", "'double' takes 1 argument, got 2", "1 >> double(2)")]
+  [InlineData("fn add(a: int, b: int): int { a + b }\nadd(1)", "'add' takes 2 arguments, got 1", "add(1)")]
+  [InlineData("fn one(): int { 1 }\none(1)", "'one' takes 0 arguments, got 1", "one(1)")]
+  [InlineData("(fn(x: int): int { x })(1, 2)", "this function takes 1 argument, got 2", "(fn(x: int): int { x })(1, 2)")]
+  public void TheWrongNumberOfArguments_IsAnError(string source, string message, string covered)
+  {
+    AssertError(source, message, covered);
+  }
+
+  // Arguments are checked whatever the callee is, so errors inside them are
+  // found when the count is wrong, the callee is unknown or not a function.
+  [Theory]
+  [InlineData(Double + "double(1 + \"a\", 2)", 2)]
+  [InlineData("print(1 + \"a\")", 1)]
+  [InlineData("(1 + \"a\") >> std.strings.trim", 1)]
+  [InlineData("unknown_name(1 + \"a\", true && 1)", 2)]
+  [InlineData("1 -> f\nf(1 + \"a\")", 2)]
+  public void ErrorsInsideArguments_AreAlwaysFound(string source, int errors)
+  {
+    Assert.Equal(errors, Check(source).Length);
+  }
+
+  [Theory]
+  [InlineData("1 -> f\nf(2)", "expected function, found int", "f")]
+  [InlineData("\"f\" -> s\ns()", "expected function, found string", "s")]
+  [InlineData("[1] -> xs\nxs(0)", "expected function, found [int]", "xs")]
+  [InlineData("5(1)", "expected function, found int", "5")]
+  public void CallingSomethingElse_IsAnError(string source, string message, string covered)
+  {
+    AssertError(source, message, covered);
+  }
+
+  [Theory]
+  [InlineData(Double + "(5 >> double) ++ \"x\"", "expected string or list, found int")]
+  [InlineData("fn greet(): string { \"hi\" }\ngreet() + 1", "expected int, found string")]
+  [InlineData("fn nothing() { }\nnothing() + 1", "expected int, found none")]
+  [InlineData("fn pair(): [int] { [] }\npair() + 1", "expected int, found [int]")]
+  [InlineData(Double + "fn show(s: string): none { }\n5 >> double >> show", "expected string, found int")]
+  [InlineData(Double + "[1, 2] >> for n { n >> double } -> xs\nxs ++ \"a\"", "expected [int], found string")]
+  [InlineData(Double + "5 >> double -> d\nd ++ \"x\"", "expected string or list, found int")]
+  public void ACall_HasTheReturnType(string source, string message)
+  {
+    Assert.Equal(message, Assert.Single(Check(source)).Message);
+  }
+
+  [Theory]
+  [InlineData(Double + "5 >> double >> double")]
+  [InlineData(Double + "double(unknown_name)")]
+  [InlineData("fn fib(n: int): int { if n < 2 { n } else { fib(n - 1) + fib(n - 2) } }\n10 >> fib")]
+  [InlineData("fn even(n: int): bool { if n == 0 { true } else { odd(n - 1) } }\nfn odd(n: int): bool { if n == 0 { false } else { even(n - 1) } }")]
+  [InlineData(Double + "unknown_name >> double")]
+  public void CallsThatFit_AreClean(string source)
+  {
+    AssertClean(source);
+  }
+
+  // Functions are registered before anything is checked, so a call above
+  // the declaration is checked too.
+  [Fact]
+  public void ACallAboveTheFunction_IsChecked()
+  {
+    AssertError("double(\"a\")\n" + Double, "expected int, found string", "\"a\"");
+  }
+
+  // A function used as a value keeps its type.
+  [Theory]
+  [InlineData(Double + "double -> f\nf(\"a\")", "expected int, found string", "\"a\"")]
+  [InlineData(Double + "fn apply(f: fn(int): int, x: int): int { f(x) }\napply(double, \"a\")", "expected int, found string", "\"a\"")]
+  [InlineData("fn apply(f: fn(int): int, x: int): int { f(x) }\napply(5, 1)", "expected fn(int): int, found int", "5")]
+  [InlineData("fn g(s: string): int { 1 }\nfn apply(f: fn(int): int): int { 1 }\napply(g)", "expected fn(int): int, found fn(string): int", "g")]
+  [InlineData("fn apply(f: fn(int): string): string { f(1) }\nfn h(): none { (apply(fn(x: int): string { \"a\" })) + 1 }", "expected int, found string", "(apply(fn(x: int): string { \"a\" }))")]
+  public void FunctionValues_KeepTheirTypes(string source, string message, string covered)
+  {
+    AssertError(source, message, covered);
+  }
+
+  // A lambda called on the spot is checked like any call.
+  [Theory]
+  [InlineData("(fn(x: int): int { x * 2 })(\"a\")", "expected int, found string", "\"a\"")]
+  [InlineData("(fn(x: int): string { \"a\" })(1) + 1", "expected int, found string", "(fn(x: int): string { \"a\" })(1)")]
+  public void ALambdaCalledOnTheSpot_IsChecked(string source, string message, string covered)
+  {
+    AssertError(source, message, covered);
+  }
+
   // Through the pipeline
 
   // A type error is a compile error: nothing runs, as with any other.
