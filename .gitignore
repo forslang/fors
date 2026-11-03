@@ -486,3 +486,8 @@ $RECYCLE.BIN/
 
 # compiled vscode LSP client
 editors/vscode/out/
+
+# Local scratch files
+examples/scratch.fors
+/out.txt
+/tokens.txt
