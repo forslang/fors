@@ -78,6 +78,14 @@ internal class TypeChecker(
 
     RegisterUses();
 
+    // The file's own native declarations only have their signatures checked
+    // (an unknown type name): what they mean comes from the loaded standard
+    // library, and a program can't declare them anyway (the compiler says so).
+    foreach (var native in _program.NativeFunctions)
+    {
+      FunctionType(native.Parameters, native.ReturnType, TypeParameterNames(native.TypeParameters), _diagnostics);
+    }
+
     var functionTypes = new List<FunctionTypeSymbol>();
     foreach (var function in _program.Functions)
     {

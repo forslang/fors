@@ -47,6 +47,8 @@ internal class Compiler
 
   private int _statementIndex;
 
+  private readonly SourceKind _kind;
+
   private Compiler(Dictionary<string, Global> globals, Dictionary<string, Dictionary<string, Global>> modules,
     DiagnosticBag diagnostics, Chunk chunk)
   {
@@ -56,9 +58,10 @@ internal class Compiler
     _modules = modules;
   }
 
-  public Compiler(ProgramNode program, DiagnosticBag diagnostics)
+  public Compiler(ProgramNode program, DiagnosticBag diagnostics, SourceKind kind = SourceKind.Program)
   {
     _program = program;
+    _kind = kind;
     _diagnostics = diagnostics;
     _chunk = new Chunk();
     _globals = new Dictionary<string, Global>();
@@ -112,9 +115,14 @@ internal class Compiler
       }
     }
 
-    foreach (var nativeFunction in _program.NativeFunctions)
+    // A standard library file declares natives for the editor and the type
+    // checker; the runtime registers them itself, so nothing is compiled.
+    if (_kind != SourceKind.StandardLibrary)
     {
-      _diagnostics.Report("native functions can only be declared in the standard library", nativeFunction.Span);
+      foreach (var nativeFunction in _program.NativeFunctions)
+      {
+        _diagnostics.Report("native functions can only be declared in the standard library", nativeFunction.Span);
+      }
     }
 
     for (var i = 0; i < _program.Statements.Count; i++)

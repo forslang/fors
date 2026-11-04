@@ -22,6 +22,35 @@ public static class Pipeline
 
   public static readonly IReadOnlyList<string> Keywords = [.. Lexer.Keywords.Keys];
 
+  // Where the standard library's declaration files are, next to the binary
+  // that uses them, wherever it is installed: the one place that decides it,
+  // as GOROOT does for Go.
+  public static string StandardLibraryFolder { get; } = Path.Combine(AppContext.BaseDirectory, "Std");
+
+  // Whether a file belongs to the standard library, so it can be checked as
+  // one (SourceKind.StandardLibrary).
+  public static bool IsStandardLibraryFile(string path)
+  {
+    string full;
+    try
+    {
+      full = Path.GetFullPath(path);
+    }
+    catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+    {
+      return false;
+    }
+
+    var folder = Path.TrimEndingDirectorySeparator(Path.GetFullPath(StandardLibraryFolder)) +
+                 Path.DirectorySeparatorChar;
+    // Windows and macOS file systems ignore case by default.
+    var comparison = OperatingSystem.IsWindows() || OperatingSystem.IsMacOS()
+      ? StringComparison.OrdinalIgnoreCase
+      : StringComparison.Ordinal;
+    return full.StartsWith(folder, comparison) &&
+           string.Equals(Path.GetExtension(full), ".fors", comparison);
+  }
+
   internal static IReadOnlyDictionary<(string? Module, string Name), IReadOnlyList<NativeFunctionDeclaration>>
     NativeDeclarations => StandardLibrary.NativeDeclarations;
 
@@ -171,7 +200,7 @@ public static class Pipeline
 
   public static IReadOnlyList<Diagnostic> Run(string source, TextWriter output, TextWriter? debug = null)
   {
-    return TryCompile(source, out var chunk, out var diagnostics)
+    return TryCompile(source, SourceKind.Program, out var chunk, out var diagnostics)
       ? RunChunk(chunk, output, debug)
       : diagnostics;
   }
@@ -187,16 +216,16 @@ public static class Pipeline
     return new BytecodeRunResult(null, sourceName, diagnostics);
   }
 
-  public static CompileResult Compile(string source)
+  public static CompileResult Compile(string source, SourceKind kind = SourceKind.Program)
   {
-    return TryCompile(source, out var chunk, out var diagnostics)
+    return TryCompile(source, kind, out var chunk, out var diagnostics)
       ? new CompileResult(Disassembler.Disassemble(chunk), [])
       : new CompileResult("", diagnostics);
   }
 
   public static BuildResult Build(string source, string sourceName)
   {
-    if (!TryCompile(source, out var chunk, out var diagnostics))
+    if (!TryCompile(source, SourceKind.Program, out var chunk, out var diagnostics))
     {
       return new BuildResult([], diagnostics);
     }
@@ -205,7 +234,7 @@ public static class Pipeline
     return new BuildResult(bytes, []);
   }
 
-  private static bool TryCompile(string source, [NotNullWhen(true)] out Chunk? chunk,
+  private static bool TryCompile(string source, SourceKind kind, [NotNullWhen(true)] out Chunk? chunk,
     [NotNullWhen(false)] out IReadOnlyList<Diagnostic>? diagnostics)
   {
     var parsed = Parse(source);
@@ -218,7 +247,7 @@ public static class Pipeline
 
     var bag = new DiagnosticBag();
     new TypeChecker(parsed.Program, NativeDeclarations, bag).Check();
-    var compiler = new Compiler(parsed.Program, bag);
+    var compiler = new Compiler(parsed.Program, bag, kind);
     var compiled = compiler.Compile();
     if (bag.Any())
     {
@@ -246,7 +275,7 @@ public static class Pipeline
     var nativeDeclarations = new Dictionary<(string? Module, string Name), List<NativeFunctionDeclaration>>();
     // By reference: two shapes can be equal records in different files.
     var nativeDocumentation = new Dictionary<NativeFunctionDeclaration, string>(ReferenceEqualityComparer.Instance);
-    var folder = Path.Combine(AppContext.BaseDirectory, "Std");
+    var folder = StandardLibraryFolder;
 
     if (Directory.Exists(folder))
     {

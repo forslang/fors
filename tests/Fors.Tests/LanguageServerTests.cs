@@ -333,6 +333,48 @@ public class LanguageServerTests
     Assert.NotEmpty(session.Log);
   }
 
+  // A standard library file, opened through go-to-definition or edited, is
+  // checked as one: its natives are no errors, its parse errors still are.
+
+  private static string StdUri(string file) =>
+    new System.Uri(Path.Combine(Pipeline.StandardLibraryFolder, file)).AbsoluteUri;
+
+  [Fact]
+  public void AStdFile_HasNoErrorsForItsNatives()
+  {
+    var text = File.ReadAllText(Path.Combine(Pipeline.StandardLibraryFolder, "prelude.fors"));
+
+    var published = Assert.Single(Published(Run(Initialize, DidOpen(text, StdUri("prelude.fors")))));
+
+    Assert.Empty(Diagnostics(published));
+  }
+
+  [Fact]
+  public void AStdFile_StillGetsItsOtherErrors()
+  {
+    var diagnostic = SingleDiagnostic(Initialize, DidOpen("native fn f(a: strng): int", StdUri("prelude.fors")));
+
+    Assert.Equal("unknown type 'strng'", Message(diagnostic));
+  }
+
+  [Fact]
+  public void TheSameNativesInAnotherFile_AreErrors()
+  {
+    var diagnostic = SingleDiagnostic(Initialize, DidOpen("native fn f(a: int): int"));
+
+    Assert.Equal("native functions can only be declared in the standard library", Message(diagnostic));
+  }
+
+  [Theory]
+  [InlineData("untitled:Untitled-1")]
+  [InlineData("not a uri")]
+  public void ADocumentThatIsNoFile_IsAProgram(string uri)
+  {
+    var diagnostic = SingleDiagnostic(Initialize, DidOpen("native fn f(a: int): int", uri));
+
+    Assert.Equal("native functions can only be declared in the standard library", Message(diagnostic));
+  }
+
   // The document store: didOpen, didChange and didClose keep the text of
   // each open file, and every open or change publishes that file's
   // diagnostics as a notification. Closing a file publishes an empty list.

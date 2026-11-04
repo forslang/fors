@@ -193,10 +193,18 @@ internal class LanguageServer(MessageTransport transport, TextWriter logger)
 
   private void Publish(string uri, string text)
   {
-    var compileResult = Pipeline.Compile(text);
+    var compileResult = Pipeline.Compile(text, SourceKindOf(uri));
     var diagnostics = compileResult.Diagnostics.Select(DiagnosticsMapper.Map).ToArray();
     PublishDiagnostics(uri, diagnostics);
   }
+
+  // A standard library file, opened through go-to-definition or edited,
+  // may declare natives; the library decides which files those are.
+  private static SourceKind SourceKindOf(string uri) =>
+    System.Uri.TryCreate(uri, UriKind.Absolute, out var parsed) && parsed.IsFile &&
+    Pipeline.IsStandardLibraryFile(parsed.LocalPath)
+      ? SourceKind.StandardLibrary
+      : SourceKind.Program;
 
   private void PublishDiagnostics(string uri, Fors.LanguageServer.Lsp.Diagnostic[] diagnostics)
   {

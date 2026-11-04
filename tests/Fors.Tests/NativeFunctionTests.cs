@@ -262,8 +262,8 @@ public class NativeFunctionTests
     Assert.Empty(result.Program.NativeFunctions);
   }
 
-  // Compiling: natives only belong in the standard library's files, which
-  // are never compiled, so in a program they are an error.
+  // Compiling: natives only belong in the standard library's files, so in
+  // a program they are an error.
 
   [Fact]
   public void ANativeInAProgram_IsACompileError()
@@ -285,5 +285,90 @@ public class NativeFunctionTests
     Assert.All(
       diagnostics,
       d => Assert.Equal("native functions can only be declared in the standard library", d.Message));
+  }
+
+  // Checking a standard library file (SourceKind.StandardLibrary), as the
+  // language server does when one is opened: natives are allowed, and only
+  // their signatures are checked.
+
+  public static TheoryData<string> StdFiles() =>
+    new(Directory.EnumerateFiles(Pipeline.StandardLibraryFolder, "*.fors").Select(Path.GetFileName).Order()!);
+
+  [Theory]
+  [MemberData(nameof(StdFiles))]
+  public void EveryStdFile_ChecksCleanlyAsTheStandardLibrary(string file)
+  {
+    var source = File.ReadAllText(Path.Combine(Pipeline.StandardLibraryFolder, file));
+
+    Assert.Empty(Pipeline.Compile(source, SourceKind.StandardLibrary).Diagnostics);
+  }
+
+  [Fact]
+  public void NativesWithSeveralShapes_AreFineInTheStandardLibrary()
+  {
+    const string source = "native fn size(text: string): int\nnative fn size[T](items: [T]): int";
+
+    Assert.Empty(Pipeline.Compile(source, SourceKind.StandardLibrary).Diagnostics);
+  }
+
+  [Fact]
+  public void AnUnknownTypeInANativeSignature_IsReportedInTheStandardLibrary()
+  {
+    const string source = "native fn f[T](a: strng, b: T): [nmbr]";
+
+    var diagnostics = Pipeline.Compile(source, SourceKind.StandardLibrary).Diagnostics;
+
+    Assert.Equal(["unknown type 'strng'", "unknown type 'nmbr'"], diagnostics.Select(d => d.Message));
+    Assert.Equal(["strng", "nmbr"], diagnostics.Select(d => Covered(source, d.Span)));
+  }
+
+  [Fact]
+  public void AParseErrorInAStdFile_IsReported()
+  {
+    var diagnostics = Pipeline.Compile("native fn f(a: int", SourceKind.StandardLibrary).Diagnostics;
+
+    Assert.Equal("expected ')'", Assert.Single(diagnostics).Message);
+  }
+
+  [Fact]
+  public void AnUnknownTypeInANativeInAProgram_IsReportedToo()
+  {
+    var messages = Pipeline.Compile("native fn f(a: strng)").Diagnostics.Select(d => d.Message);
+
+    Assert.Equal(["native functions can only be declared in the standard library", "unknown type 'strng'"],
+      messages.Order(StringComparer.Ordinal));
+  }
+
+  [Fact]
+  public void TheStdFolder_IsWhereTheDeclarationsAreLoadedFrom()
+  {
+    Assert.All(Pipeline.Modules.Where(m => m.File is not null),
+      m => Assert.True(Pipeline.IsStandardLibraryFile(m.File!), m.File));
+    Assert.All(Pipeline.Builtins.SelectMany(b => b.Declarations),
+      d => Assert.True(Pipeline.IsStandardLibraryFile(d.File), d.File));
+  }
+
+  [Fact]
+  public void AFileInTheStdFolder_BelongsToTheStandardLibrary()
+  {
+    var folder = Pipeline.StandardLibraryFolder;
+
+    Assert.True(Pipeline.IsStandardLibraryFile(Path.Combine(folder, "prelude.fors")));
+    Assert.True(Pipeline.IsStandardLibraryFile(Path.Combine(folder, "not_there_yet.fors")));
+    Assert.True(Pipeline.IsStandardLibraryFile(Path.Combine(folder, "http", "requests.fors")));
+    Assert.True(Pipeline.IsStandardLibraryFile(Path.Combine(folder, "..", "Std", "math.fors")));
+  }
+
+  [Fact]
+  public void AFileOutsideTheStdFolder_IsAProgram()
+  {
+    var folder = Pipeline.StandardLibraryFolder;
+
+    Assert.False(Pipeline.IsStandardLibraryFile(Path.Combine(folder + "Extra", "prelude.fors")));
+    Assert.False(Pipeline.IsStandardLibraryFile(Path.Combine(folder, "..", "prelude.fors")));
+    Assert.False(Pipeline.IsStandardLibraryFile(Path.Combine(folder, "notes.txt")));
+    Assert.False(Pipeline.IsStandardLibraryFile(folder));
+    Assert.False(Pipeline.IsStandardLibraryFile(Path.Combine(Path.GetTempPath(), "Std", "prelude.fors")));
+    Assert.False(Pipeline.IsStandardLibraryFile(""));
   }
 }
