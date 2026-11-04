@@ -11,6 +11,7 @@ namespace Fors.LanguageServer;
 [JsonSerializable(typeof(ResponseError))]
 [JsonSerializable(typeof(DidOpenTextDocumentParams))]
 [JsonSerializable(typeof(Notification<PublishDiagnosticsParams>))]
+[JsonSerializable(typeof(Notification<LogMessageParams>))]
 [JsonSerializable(typeof(DidChangeTextDocumentParams))]
 [JsonSerializable(typeof(DidCloseTextDocumentParams))]
 [JsonSerializable(typeof(CompletionParams))]

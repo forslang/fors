@@ -16,7 +16,14 @@ public class LanguageServerTests
 
   private const string Exit = """{"jsonrpc":"2.0","method":"exit"}""";
 
-  private sealed record Session(int ExitCode, JsonElement[] Responses, string Log);
+  // Responses holds everything the server wrote except its log lines
+  // (window/logMessage), which go into LogMessages; Log is all of the log,
+  // stderr and those lines alike.
+  private sealed record Session(
+    int ExitCode,
+    JsonElement[] Responses,
+    string Log,
+    (int Type, string Message)[] LogMessages);
 
   private static string Frame(string json) => $"Content-Length: {Encoding.UTF8.GetByteCount(json)}\r\n\r\n{json}";
 
@@ -36,8 +43,17 @@ public class LanguageServerTests
       responses.Add(JsonDocument.Parse(response).RootElement.Clone());
     }
 
-    return new Session(exitCode, [.. responses], log.ToString());
+    var logMessages = responses
+      .Where(IsLogMessage)
+      .Select(r => r.GetProperty("params"))
+      .Select(p => (p.GetProperty("type").GetInt32(), p.GetProperty("message").GetString()!))
+      .ToArray();
+    var fullLog = string.Concat(log.ToString(), string.Join("", logMessages.Select(m => m.Item2 + "\n")));
+    return new Session(exitCode, [.. responses.Where(r => !IsLogMessage(r))], fullLog, logMessages);
   }
+
+  private static bool IsLogMessage(JsonElement message) =>
+    message.TryGetProperty("method", out var method) && method.GetString() == "window/logMessage";
 
   private static JsonElement Single(params string[] messages) => Assert.Single(Run(messages).Responses);
 
@@ -313,13 +329,72 @@ public class LanguageServerTests
   }
 
   [Fact]
-  public void EveryMessage_IsLogged()
+  public void EveryMessage_IsLoggedByItsMethod()
   {
     var log = Run(Initialize, "not json", Exit).Log;
 
-    Assert.Contains(Initialize, log);
+    Assert.Contains("received initialize (id 1,", log);
     Assert.Contains("not json", log);
-    Assert.Contains(Exit, log);
+    Assert.Contains("received exit (", log);
+  }
+
+  // With full sync, a didChange holds the whole file, so logging it on
+  // every keystroke would flood the output.
+  [Fact]
+  public void ADocumentsText_IsNotLogged()
+  {
+    var log = Run(Initialize, DidOpen("\"some_marker_text\" >> print")).Log;
+
+    Assert.DoesNotContain("some_marker_text", log);
+    Assert.Contains("received textDocument/didOpen (", log);
+  }
+
+  // After initialize, the log goes to the client as window/logMessage, with
+  // a level for each line.
+  [Fact]
+  public void AfterInitialize_TheLogIsSentWithLevels()
+  {
+    var session = Run(Initialize, DidOpen("1"), DidChange("2", uri: "file:///home/fors/other.fors"));
+
+    Assert.Contains((4, $"didOpen: opened {Uri} (1 chars)"), session.LogMessages);
+    Assert.Contains((2, "didChange: ignored file:///home/fors/other.fors: not opened"), session.LogMessages);
+    Assert.All(session.LogMessages.Where(m => m.Message.StartsWith("received")), m => Assert.Equal(4, m.Type));
+  }
+
+  [Fact]
+  public void BrokenParams_AreLoggedAsErrors()
+  {
+    var request = """{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":5}}""";
+
+    var message = Assert.Single(Run(Initialize, request).LogMessages, m => m.Message.StartsWith("didOpen"));
+
+    Assert.Equal(1, message.Type);
+    Assert.StartsWith("didOpen: parse error", message.Message);
+  }
+
+  // Before initialize is answered the protocol allows no notifications, so
+  // the log goes to stderr, with its level in front.
+  [Fact]
+  public void BeforeInitialize_TheLogGoesToStderr()
+  {
+    var session = Run(DidOpen("1"), Initialize);
+
+    Assert.Contains("[log] received textDocument/didOpen (", session.Log);
+    Assert.Contains("[warning] dropped textDocument/didOpen: not initialized", session.Log);
+    Assert.Contains("[log] received initialize (id 1,", session.Log);
+    Assert.DoesNotContain(session.LogMessages, m => m.Message.Contains("initialize"));
+  }
+
+  [Fact]
+  public void AnInvalidMessage_IsLoggedAsAnErrorAndCutShort()
+  {
+    var text = new string('x', 1000);
+
+    var message = Assert.Single(Run(Initialize, text).LogMessages, m => m.Type == 1);
+
+    Assert.StartsWith("parse error", message.Message);
+    Assert.EndsWith("… (1000 chars)", message.Message);
+    Assert.True(message.Message.Length < 400);
   }
 
   // The protocol owns the output stream, so nothing else may be written to

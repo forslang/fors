@@ -26,16 +26,20 @@ internal class LanguageServer(MessageTransport transport, TextWriter logger)
   {
     while (_exitCode is null && _transport.Read() is { } message)
     {
-      _logger.WriteLine(message);
-
       if (!TryParseEnvelope(message, out var envelope, out var error))
       {
+        Log(MessageType.Error, $"{error.Message}: {Shorten(message)}");
         var response = new ResponseError(envelope?.Id, error);
         Send(response, LspJsonContext.Default.ResponseError);
         continue;
       }
 
-      _logger.WriteLine($"envelope: id={envelope.Id} method={envelope.Method}");
+      // The method and size only: with full sync, a didChange holds the whole
+      // file on every keystroke. VS Code's fors.trace.server shows the text.
+      var size = Encoding.UTF8.GetByteCount(message);
+      Log(MessageType.Log, envelope.Id is { } requestId
+        ? $"received {envelope.Method} (id {requestId}, {size} bytes)"
+        : $"received {envelope.Method} ({size} bytes)");
       if (envelope.Id is not { } id)
       {
         HandleNotification(envelope);
@@ -96,7 +100,7 @@ internal class LanguageServer(MessageTransport transport, TextWriter logger)
   {
     if (!_initialized && envelope.Method != "exit")
     {
-      _logger.WriteLine($"dropped {envelope.Method}: not initialized");
+      Log(MessageType.Warning, $"dropped {envelope.Method}: not initialized");
       return;
     }
 
@@ -124,17 +128,17 @@ internal class LanguageServer(MessageTransport transport, TextWriter logger)
       if (envelope.Params?.Deserialize(LspJsonContext.Default.DidOpenTextDocumentParams)?.TextDocument is not
           { Uri: not null, Text: not null } textDocument)
       {
-        _logger.WriteLine("didOpen: missing or incomplete params");
+        Log(MessageType.Warning, "didOpen: missing or incomplete params");
         return;
       }
 
       _textDocuments[textDocument.Uri] = textDocument.Text;
-      _logger.WriteLine($"didOpen: opened {textDocument.Uri} ({textDocument.Text.Length} chars)");
+      Log(MessageType.Log, $"didOpen: opened {textDocument.Uri} ({textDocument.Text.Length} chars)");
       Publish(textDocument.Uri, textDocument.Text);
     }
     catch (JsonException ex)
     {
-      _logger.WriteLine($"didOpen: parse error ({ex.Message})");
+      Log(MessageType.Error, $"didOpen: parse error ({ex.Message})");
     }
   }
 
@@ -145,23 +149,23 @@ internal class LanguageServer(MessageTransport transport, TextWriter logger)
       if (envelope.Params?.Deserialize(LspJsonContext.Default.DidChangeTextDocumentParams) is not
           { TextDocument: { Uri: not null } textDocument, ContentChanges: [.., { Text: not null } lastContentChange] })
       {
-        _logger.WriteLine("didChange: missing or incomplete params");
+        Log(MessageType.Warning, "didChange: missing or incomplete params");
         return;
       }
 
       if (!_textDocuments.ContainsKey(textDocument.Uri))
       {
-        _logger.WriteLine($"didChange: ignored {textDocument.Uri}: not opened");
+        Log(MessageType.Warning, $"didChange: ignored {textDocument.Uri}: not opened");
         return;
       }
 
       _textDocuments[textDocument.Uri] = lastContentChange.Text;
-      _logger.WriteLine($"didChange: changed {textDocument.Uri} ({lastContentChange.Text.Length} chars)");
+      Log(MessageType.Log, $"didChange: changed {textDocument.Uri} ({lastContentChange.Text.Length} chars)");
       Publish(textDocument.Uri, lastContentChange.Text);
     }
     catch (JsonException ex)
     {
-      _logger.WriteLine($"didChange: parse error ({ex.Message})");
+      Log(MessageType.Error, $"didChange: parse error ({ex.Message})");
     }
   }
 
@@ -172,22 +176,22 @@ internal class LanguageServer(MessageTransport transport, TextWriter logger)
       if (envelope.Params?.Deserialize(LspJsonContext.Default.DidCloseTextDocumentParams)?.TextDocument is not
           { Uri: not null } textDocument)
       {
-        _logger.WriteLine("didClose: missing or incomplete params");
+        Log(MessageType.Warning, "didClose: missing or incomplete params");
         return;
       }
 
       if (!_textDocuments.Remove(textDocument.Uri))
       {
-        _logger.WriteLine($"didClose: ignored {textDocument.Uri}: not opened");
+        Log(MessageType.Warning, $"didClose: ignored {textDocument.Uri}: not opened");
         return;
       }
 
-      _logger.WriteLine($"didClose: closed {textDocument.Uri}");
+      Log(MessageType.Log, $"didClose: closed {textDocument.Uri}");
       PublishDiagnostics(textDocument.Uri, []);
     }
     catch (JsonException ex)
     {
-      _logger.WriteLine($"didClose: parse error ({ex.Message})");
+      Log(MessageType.Error, $"didClose: parse error ({ex.Message})");
     }
   }
 
@@ -205,6 +209,27 @@ internal class LanguageServer(MessageTransport transport, TextWriter logger)
     Pipeline.IsStandardLibraryFile(parsed.LocalPath)
       ? SourceKind.StandardLibrary
       : SourceKind.Program;
+
+  // Once initialize is answered, log lines go to the client as
+  // window/logMessage, so the editor shows each with its level. Before
+  // that, the protocol allows the server no notifications, so they go to
+  // stderr, which VS Code shows as errors whatever they say.
+  private void Log(MessageType type, string message)
+  {
+    if (!_initialized)
+    {
+      _logger.WriteLine($"[{type.ToString().ToLowerInvariant()}] {message}");
+      return;
+    }
+
+    var notification = new Notification<LogMessageParams>("window/logMessage", new LogMessageParams(type, message));
+    Send(notification, LspJsonContext.Default.NotificationLogMessageParams);
+  }
+
+  // A message that isn't JSON is logged as it came, cut short in case it is
+  // a whole file.
+  private static string Shorten(string message) =>
+    message.Length <= 200 ? message : $"{message[..200]}… ({message.Length} chars)";
 
   private void PublishDiagnostics(string uri, Fors.LanguageServer.Lsp.Diagnostic[] diagnostics)
   {
@@ -241,14 +266,14 @@ internal class LanguageServer(MessageTransport transport, TextWriter logger)
       if (envelope.Params?.Deserialize(LspJsonContext.Default.CompletionParams) is not
           { TextDocument: { Uri: not null } textDocument, Position: { } position, Context: var context })
       {
-        _logger.WriteLine("completions: missing or incomplete params");
+        Log(MessageType.Warning, "completions: missing or incomplete params");
         SendEmptyCompletions();
         return;
       }
 
       if (!_textDocuments.TryGetValue(textDocument.Uri, out var fullText))
       {
-        _logger.WriteLine($"completions: {textDocument.Uri} not opened");
+        Log(MessageType.Warning, $"completions: {textDocument.Uri} not opened");
         SendEmptyCompletions();
         return;
       }
@@ -269,7 +294,7 @@ internal class LanguageServer(MessageTransport transport, TextWriter logger)
     }
     catch (JsonException ex)
     {
-      _logger.WriteLine($"completions: parse error ({ex.Message})");
+      Log(MessageType.Error, $"completions: parse error ({ex.Message})");
       SendEmptyCompletions();
     }
 
@@ -316,13 +341,13 @@ internal class LanguageServer(MessageTransport transport, TextWriter logger)
       if (envelope.Params?.Deserialize(LspJsonContext.Default.TextDocumentPositionParams) is not
           { TextDocument: { Uri: not null } textDocument, Position: { } found })
       {
-        _logger.WriteLine($"{name}: missing or incomplete params");
+        Log(MessageType.Warning, $"{name}: missing or incomplete params");
         return false;
       }
 
       if (!_textDocuments.TryGetValue(textDocument.Uri, out text))
       {
-        _logger.WriteLine($"{name}: {textDocument.Uri} not opened");
+        Log(MessageType.Warning, $"{name}: {textDocument.Uri} not opened");
         return false;
       }
 
@@ -332,7 +357,7 @@ internal class LanguageServer(MessageTransport transport, TextWriter logger)
     }
     catch (JsonException ex)
     {
-      _logger.WriteLine($"{name}: parse error ({ex.Message})");
+      Log(MessageType.Error, $"{name}: parse error ({ex.Message})");
       return false;
     }
   }
