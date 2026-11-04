@@ -1889,13 +1889,50 @@ public class LanguageServerTests
   [Theory]
   [InlineData("x >> s^td.strings.split")]
   [InlineData("fo^o(1)")]
-  [InlineData("5 -> co^unt")]
   [InlineData("1 >>^ print")]
   [InlineData("x >> std.strings.tr^imm")]
   [InlineData("^")]
   public void NothingKnown_HasNoDefinition(string marked)
   {
     Assert.Equal(JsonValueKind.Null, DefinitionAt(marked).ValueKind);
+  }
+
+  [Theory]
+  [InlineData("5 -> count\ncou^nt + 1", 0, 5, 10)]
+  [InlineData("5 -> co^unt", 0, 5, 10)]
+  [InlineData("0 -> mut n\n1 => ^n", 0, 9, 10)]
+  [InlineData("1 -> x\n2 -> x\n^x + 1", 1, 5, 6)]
+  [InlineData("fn double(n: int): int { ^n * 2 }", 0, 10, 11)]
+  [InlineData("dou^ble(2)\nfn double(n: int): int { n * 2 }", 1, 3, 9)]
+  [InlineData("double -> f\nfn double(n: int): int { n * 2 }\n^f(2)", 0, 10, 11)]
+  [InlineData("[1, 2] >> for x { ^x }", 0, 14, 15)]
+  [InlineData("5 >> then n { ^n * n }", 0, 10, 11)]
+  [InlineData("fn f(print: int): int { pri^nt }", 0, 5, 10)]
+  [InlineData("1 -> x\nfn f(): int { 2 -> x\n  ^x }", 1, 19, 20)]
+  public void AnOwnName_GoesToItsDeclarationInTheSameDocument(string marked, int line, int start, int end)
+  {
+    Assert.Equal([(Uri, (line, start, line, end))], Locations(DefinitionAt(marked)));
+  }
+
+  [Fact]
+  public void AnOwnName_AnswersWithTheDocumentsUriAsSent()
+  {
+    const string uri = "file:///home/fors/my%20day%201.fors";
+    var session = Run(Initialize, DidOpen("5 -> count\ncount", uri), DefinitionRequest(1, 2, uri));
+
+    Assert.Equal([(uri, (0, 5, 0, 10))], Locations(ResultOf(session, 11)));
+  }
+
+  [Fact]
+  public void ANativeCall_StillGoesToTheStdFile()
+  {
+    Assert.Equal(ExpectedLocations(null, "print"), Locations(DefinitionAt("1 -> x\nx >> pri^nt")));
+  }
+
+  [Fact]
+  public void AnOwnName_IsFoundInABrokenFile()
+  {
+    Assert.Equal([(Uri, (0, 5, 0, 10))], Locations(DefinitionAt("5 -> count\n1 + )\ncou^nt")));
   }
 
   [Theory]

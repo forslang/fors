@@ -275,7 +275,7 @@ internal class LanguageServer(MessageTransport transport, TextWriter logger)
 
   private void HandleHover(JsonElement id, Envelope envelope)
   {
-    var hover = TryGetPositionRequest(envelope, "hover", out var text, out var position)
+    var hover = TryGetPositionRequest(envelope, "hover", out _, out var text, out var position)
       ? GetHover(text, position)
       : null;
     Send(new Response<Hover?>(id, hover), LspJsonContext.Default.ResponseHover);
@@ -283,23 +283,24 @@ internal class LanguageServer(MessageTransport transport, TextWriter logger)
 
   private void HandleDefinition(JsonElement id, Envelope envelope)
   {
-    var locations = TryGetPositionRequest(envelope, "definition", out var text, out var position)
-      ? GetDefinition(text, position)
+    var locations = TryGetPositionRequest(envelope, "definition", out var uri, out var text, out var position)
+      ? GetDefinition(uri, text, position)
       : null;
     Send(new Response<Location[]?>(id, locations), LspJsonContext.Default.ResponseLocationArray);
   }
 
   private void HandleSignatureHelp(JsonElement id, Envelope envelope)
   {
-    var help = TryGetPositionRequest(envelope, "signatureHelp", out var text, out var position)
+    var help = TryGetPositionRequest(envelope, "signatureHelp", out _, out var text, out var position)
       ? GetSignatureHelp(text, position)
       : null;
     Send(new Response<SignatureHelp?>(id, help), LspJsonContext.Default.ResponseSignatureHelp);
   }
 
-  private bool TryGetPositionRequest(Envelope envelope, string name, [NotNullWhen(true)] out string? text,
-    [NotNullWhen(true)] out Lsp.Position? position)
+  private bool TryGetPositionRequest(Envelope envelope, string name, [NotNullWhen(true)] out string? uri,
+    [NotNullWhen(true)] out string? text, [NotNullWhen(true)] out Lsp.Position? position)
   {
+    uri = null;
     text = null;
     position = null;
     try
@@ -317,6 +318,7 @@ internal class LanguageServer(MessageTransport transport, TextWriter logger)
         return false;
       }
 
+      uri = textDocument.Uri;
       position = found;
       return true;
     }
@@ -485,8 +487,16 @@ internal class LanguageServer(MessageTransport transport, TextWriter logger)
     return symbol.Documentation == "" ? code : $"{code}\n\n{symbol.Documentation}";
   }
 
-  private static Location[]? GetDefinition(string text, Lsp.Position position)
+  private static Location[]? GetDefinition(string uri, string text, Lsp.Position position)
   {
+    // The program's own names first, as in hover: the type checker knows
+    // where each one was declared, in this same document. The URI goes back
+    // as the client sent it, so the editor matches it to the open tab.
+    if (Pipeline.Analyze(text).Symbols.LastOrDefault(s => Contains(s.Span, position)) is { } symbol)
+    {
+      return [new Location(uri, ToRange(symbol.Definition))];
+    }
+
     var program = Pipeline.Parse(text).Program;
     if (FindPathAt(text, position, program) is not { } found)
     {
