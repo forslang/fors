@@ -1,0 +1,28 @@
+use std.io.read_file
+use std.strings
+use std.lists
+
+"./examples/aoc_2023/day1.input"
+  >> read_file
+  >> strings.lines
+  -> lines
+
+lines
+  >> map(extract_code)
+  >> lists.sum
+  >> print
+
+fn extract_code(line: string): int {
+  line >> strings.chars 
+    >> for c { if !(c >> is_digit) { continue } else { c } }
+    >> then x { (x >> get(0)) ++ (x >> get((x >> length) - 1)) }
+    >> int
+}
+
+fn is_digit(c: string): bool {
+  "1234567890" >> strings.chars >> has(c)
+}
+
+fn map[T, U](items: [T], run: fn(T): U): [U] {
+  items >> for item { item >> run }
+}

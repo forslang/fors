@@ -1,0 +1,42 @@
+use std.io.read_file
+use std.strings
+use std.lists
+
+"./examples/aoc_2023/day9.input"
+  >> read_file
+  -> raw_input
+  >> strings.lines
+  -> input
+
+input >> for pattern {
+  pattern 
+    >> strings.words
+    >> for x { x >> int }
+    >> predict
+} >> lists.sum
+  -> total
+
+"\n######### Part 1 #########\n" >> print
+"Expected: 1798691765" >> print
+"Actual: " ++ (total >> string) >> print
+
+fn predict(row: [int]): int {
+  if row >> is_all_zeros { 0 }
+  else {
+    (row >> length) - 1 -> last_index
+    
+    0..last_index >> for k {
+      (row >> get(k + 1)) - (row >> get(k))
+    } -> diffs
+
+    (row >> get(last_index)) + (diffs >> predict)
+  }
+}
+
+
+fn is_all_zeros(row: [int]): bool {
+  row >> for n {
+    if n == 0 { continue }
+    else { n }
+  } >> length == 0
+}
