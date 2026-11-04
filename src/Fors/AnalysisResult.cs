@@ -5,4 +5,5 @@ namespace Fors;
 public sealed record AnalysisResult(
   IReadOnlyList<SymbolInfo> Symbols,
   IReadOnlyList<NativeCallInfo> NativeCalls,
-  IReadOnlyList<CallSite> CallSites);
+  IReadOnlyList<CallSite> CallSites,
+  IReadOnlyList<StageInfo> Stages);

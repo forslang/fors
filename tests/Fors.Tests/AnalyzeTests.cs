@@ -109,4 +109,66 @@ public class AnalyzeTests
   {
     Assert.DoesNotContain(Pipeline.Analyze(source).Symbols, s => s.Name == "");
   }
+
+  // Stages: the type each pipe stage gives, ending where its text ends, for
+  // the editor's type hints.
+
+  private static (string Before, string Type)[] Stages(string source) =>
+    [.. Pipeline.Analyze(source).Stages.Select(s => (source[..s.End.Index], s.Type))];
+
+  [Fact]
+  public void EachPipeStage_HasItsType()
+  {
+    const string source = "\"1 2\" >> std.strings.words >> for w { w >> int } >> std.lists.sum";
+
+    var stages = Stages(source);
+
+    Assert.Contains(stages, s => s.Before.EndsWith("words") && s.Type == "[string]");
+    Assert.Contains(stages, s => s.Before.EndsWith("w >> int") && s.Type == "int");
+    Assert.Contains(stages, s => s.Before.EndsWith("}") && s.Type == "[int]");
+    Assert.Contains(stages, s => s.Before == source && s.Type == "int");
+    Assert.Equal(4, stages.Length);
+  }
+
+  [Theory]
+  [InlineData("5 >> then n { n * 2 }", "int")]
+  [InlineData("5 >> string", "string")]
+  [InlineData("[1] >> push(2)", "[int]")]
+  [InlineData("fn double(n: int): int { n * 2 }\n5 >> double", "int")]
+  public void EachKindOfStage_IsFound(string source, string type)
+  {
+    var stage = Assert.Single(Stages(source));
+
+    Assert.Equal(source, stage.Before);
+    Assert.Equal(type, stage.Type);
+  }
+
+  [Theory]
+  [InlineData("print(1)")]
+  [InlineData("std.strings.words(\"a\")")]
+  [InlineData("x >> unknown_function")]
+  [InlineData("1 + 2")]
+  public void OtherCallsAndUnknownTypes_AreNoStages(string source)
+  {
+    Assert.Empty(Stages(source));
+  }
+
+  [Fact]
+  public void AMidFlowBind_KeepsTheStagesOnBothSides()
+  {
+    const string source = "5 >> string -> s >> std.strings.chars";
+
+    Assert.Equal([("5 >> string", "string"), (source, "[string]")], Stages(source));
+  }
+
+  [Fact]
+  public void APipedCall_IsMarkedAsPiped()
+  {
+    var statements = Pipeline.Parse("x >> f\nx >> f(1)\nf(x)").Program.Statements;
+
+    var calls = statements.Cast<Fors.Syntax.ExpressionStatement>().Select(s => s.Expression)
+      .Cast<Fors.Syntax.CallExpression>().ToArray();
+
+    Assert.Equal([true, true, false], calls.Select(c => c.IsPiped));
+  }
 }

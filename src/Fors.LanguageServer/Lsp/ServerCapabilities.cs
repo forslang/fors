@@ -5,4 +5,5 @@ internal record ServerCapabilities(
   CompletionOptions CompletionProvider,
   bool HoverProvider,
   bool DefinitionProvider,
-  SignatureHelpOptions SignatureHelpProvider);
+  SignatureHelpOptions SignatureHelpProvider,
+  bool InlayHintProvider);

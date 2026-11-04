@@ -2,7 +2,13 @@ namespace Fors.Syntax;
 
 public abstract record Expression(Span Span);
 
-public sealed record CallExpression(Expression Callee, IReadOnlyList<Expression> Arguments, Span Span)
+// IsPiped: written as a pipe stage (`a >> f(b)`), which the parser rewrote
+// into this call, so the editor can show the type each stage gives.
+public sealed record CallExpression(
+  Expression Callee,
+  IReadOnlyList<Expression> Arguments,
+  Span Span,
+  bool IsPiped = false)
   : Expression(Span);
 
 public sealed record IntLiteralExpression(int Value, Span Span) : Expression(Span);

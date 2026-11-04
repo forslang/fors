@@ -42,6 +42,11 @@ internal class TypeChecker(
 
   internal IReadOnlyList<(Span Span, FunctionDeclaration Function)> FunctionCallSites => _functionCallSites;
 
+  // Every pipe stage with the type it gives, for the editor's type hints.
+  private readonly List<CheckedStage> _stages = [];
+
+  internal IReadOnlyList<CheckedStage> Stages => _stages;
+
   private readonly ProgramNode _program = program;
 
   private readonly DiagnosticBag _diagnostics = diagnostics;
@@ -191,7 +196,15 @@ internal class TypeChecker(
       case MapLiteralExpression e:
         return CheckMap(e);
       case CallExpression e:
-        return CheckCall(e);
+      {
+        var callType = CheckCall(e);
+        if (e.IsPiped)
+        {
+          RecordStage(e.Span, callType);
+        }
+
+        return callType;
+      }
       case FieldExpression e:
       {
         if (CalleeName(e) is { } name && _moduleNatives.TryGetValue(ResolveAlias(name), out var found))
@@ -211,15 +224,18 @@ internal class TypeChecker(
         var iterableType = CheckExpression(e.Iterable);
         var itemType = ItemType(iterableType, e.Iterable.Span);
         var bodyType = CheckInScope(e.Variable, e.VariableSpan, itemType, e.Body);
-        if (bodyType == TypeSymbol.None || bodyType == TypeSymbol.Never || bodyType == TypeSymbol.Unknown)
-        {
-          return new ListTypeSymbol(TypeSymbol.Unknown);
-        }
-
-        return new ListTypeSymbol(bodyType);
+        var forType = bodyType == TypeSymbol.None || bodyType == TypeSymbol.Never || bodyType == TypeSymbol.Unknown
+          ? new ListTypeSymbol(TypeSymbol.Unknown)
+          : new ListTypeSymbol(bodyType);
+        RecordStage(e.Span, forType);
+        return forType;
       }
       case ThenExpression e:
-        return CheckInScope(e.Variable, e.VariableSpan, CheckExpression(e.Value), e.Body);
+      {
+        var thenType = CheckInScope(e.Variable, e.VariableSpan, CheckExpression(e.Value), e.Body);
+        RecordStage(e.Span, thenType);
+        return thenType;
+      }
       case LambdaExpression e:
         var type = FunctionType(e.Parameters, e.ReturnType, new HashSet<string>(), _diagnostics);
         CheckFunctionBody(e.Parameters, type, e.Body);
@@ -793,6 +809,12 @@ internal class TypeChecker(
     var variable = new Variable(type, mutable, SymbolKind.Variable, nameSpan);
     _scopes[^1][name] = variable;
     Record(nameSpan, name, variable);
+  }
+
+  // `for` and `then` only exist as pipe stages, so they are always recorded.
+  private void RecordStage(Span span, TypeSymbol type)
+  {
+    _stages.Add(new CheckedStage(span.End, type));
   }
 
   private void Record(Span span, string name, Variable variable)

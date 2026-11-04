@@ -90,6 +90,9 @@ internal class LanguageServer(MessageTransport transport, TextWriter logger)
       case "textDocument/signatureHelp":
         HandleSignatureHelp(id, envelope);
         break;
+      case "textDocument/inlayHint":
+        HandleInlayHint(id, envelope);
+        break;
       default:
         MethodNotFound(id);
         break;
@@ -245,7 +248,8 @@ internal class LanguageServer(MessageTransport transport, TextWriter logger)
       new CompletionOptions([".", " "]),
       HoverProvider: true,
       DefinitionProvider: true,
-      new SignatureHelpOptions(["(", ","]));
+      new SignatureHelpOptions(["(", ","]),
+      InlayHintProvider: true);
     var result = new InitializeResult(capabilities);
     var response = new Response<InitializeResult>(id, result);
     Send(response, LspJsonContext.Default.ResponseInitializeResult);
@@ -328,6 +332,99 @@ internal class LanguageServer(MessageTransport transport, TextWriter logger)
       ? GetSignatureHelp(text, position)
       : null;
     Send(new Response<SignatureHelp?>(id, help), LspJsonContext.Default.ResponseSignatureHelp);
+  }
+
+  private void HandleInlayHint(JsonElement id, Envelope envelope)
+  {
+    InlayHint[]? hints = null;
+    try
+    {
+      if (envelope.Params?.Deserialize(LspJsonContext.Default.InlayHintParams) is not
+          { TextDocument: { Uri: not null } textDocument, Range: { Start: not null, End: not null } range })
+      {
+        Log(MessageType.Warning, "inlayHint: missing or incomplete params");
+      }
+      else if (!_textDocuments.TryGetValue(textDocument.Uri, out var text))
+      {
+        Log(MessageType.Warning, $"inlayHint: {textDocument.Uri} not opened");
+      }
+      else
+      {
+        hints = GetInlayHints(text, range);
+      }
+    }
+    catch (JsonException ex)
+    {
+      Log(MessageType.Error, $"inlayHint: parse error ({ex.Message})");
+    }
+
+    Send(new Response<InlayHint[]?>(id, hints), LspJsonContext.Default.ResponseInlayHintArray);
+  }
+
+  // The type each pipe stage gives, after the stage, the flow tooling idea:
+  // only in a pipe written over several lines, at a stage that ends its
+  // line, so the hints line up down the chain where the types would
+  // otherwise go in comments. A one-line pipe gets none (every
+  // `x >> print` would show `none`); hover still gives a name's type.
+  private static InlayHint[] GetInlayHints(string text, Lsp.Range range) =>
+  [
+    .. Pipeline.Analyze(text).Stages
+      .Where(s => s.End.Line - 1 >= range.Start.Line && s.End.Line - 1 <= range.End.Line)
+      .Where(s => EndsLine(text, s.End.Index) && IsInMultiLinePipe(text, s.End.Index))
+      .DistinctBy(s => s.End.Index)
+      .Select(s => new InlayHint(
+        new Lsp.Position(s.End.Line - 1, s.End.Column - 1),
+        s.Type,
+        InlayHintKind.Type,
+        PaddingLeft: true))
+  ];
+
+  // Whether only spaces, a comment or the line break follow the index.
+  private static bool EndsLine(string text, int index)
+  {
+    for (var i = index; i < text.Length; i++)
+    {
+      switch (text[i])
+      {
+        case ' ' or '\t':
+          continue;
+        case '\n' or '\r' or '#':
+          return true;
+        default:
+          return false;
+      }
+    }
+
+    return true;
+  }
+
+  // Whether the line ending at index starts with `>>` (a stage on a line of
+  // its own), or the flow goes on on a later line (`>>`, `->` or `=>`
+  // first, past blank and comment lines, as the Terminator pass does), so
+  // the first stage of a chain gets its hint too.
+  private static bool IsInMultiLinePipe(string text, int index)
+  {
+    var lineStart = text.LastIndexOf('\n', Math.Max(0, index - 1)) + 1;
+    if (text.AsSpan(lineStart, index - lineStart).TrimStart().StartsWith(">>"))
+    {
+      return true;
+    }
+
+    var next = text.IndexOf('\n', index);
+    while (next >= 0)
+    {
+      var end = text.IndexOf('\n', next + 1);
+      var line = text.AsSpan(next + 1, (end < 0 ? text.Length : end) - next - 1).Trim();
+      if (line.IsEmpty || line.StartsWith("#"))
+      {
+        next = end;
+        continue;
+      }
+
+      return line.StartsWith(">>") || line.StartsWith("->") || line.StartsWith("=>");
+    }
+
+    return false;
   }
 
   private bool TryGetPositionRequest(Envelope envelope, string name, [NotNullWhen(true)] out string? uri,

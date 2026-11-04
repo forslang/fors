@@ -408,6 +408,136 @@ public class LanguageServerTests
     Assert.NotEmpty(session.Log);
   }
 
+  // Inlay hints: the type a pipe stage gives, after each stage that ends
+  // its line in a pipe written over several lines.
+
+  private static string InlayHintRequest(int startLine = 0, int endLine = 1000, string uri = Uri) =>
+    """{"jsonrpc":"2.0","id":12,"method":"textDocument/inlayHint","params":{"textDocument":{"uri":""" +
+    Json(uri) +
+    $$"""},"range":{"start":{"line":{{startLine}},"character":0},"end":{"line":{{endLine}},"character":0""" +
+    "}}}}";
+
+  private static (int Line, int Character, string Label)[] HintsIn(string text, int startLine = 0,
+    int endLine = 1000)
+  {
+    var result = ResultOf(Run(Initialize, DidOpen(text), InlayHintRequest(startLine, endLine)), 12);
+    return
+    [
+      .. result.EnumerateArray().Select(h => (
+        h.GetProperty("position").GetProperty("line").GetInt32(),
+        h.GetProperty("position").GetProperty("character").GetInt32(),
+        h.GetProperty("label").GetString()!))
+    ];
+  }
+
+  [Fact]
+  public void Initialize_AdvertisesInlayHints()
+  {
+    var capabilities = Single(Initialize).GetProperty("result").GetProperty("capabilities");
+
+    Assert.True(capabilities.GetProperty("inlayHintProvider").GetBoolean());
+  }
+
+  [Fact]
+  public void APipeOverSeveralLines_GetsTheTypeAfterEachStage()
+  {
+    const string text = """
+                        "1 2 3"
+                          >> std.strings.words
+                          >> for x { x >> int }
+                          >> std.lists.sum
+                          -> total
+                        """;
+
+    Assert.Equal([(1, 22, "[string]"), (2, 23, "[int]"), (3, 18, "int")], HintsIn(text));
+  }
+
+  [Fact]
+  public void AHint_IsATypeHintWithSpaceBeforeIt()
+  {
+    var result = ResultOf(Run(Initialize, DidOpen("5\n  >> string\n"), InlayHintRequest()), 12);
+
+    var hint = Assert.Single(result.EnumerateArray());
+    Assert.Equal(1, hint.GetProperty("kind").GetInt32());
+    Assert.True(hint.GetProperty("paddingLeft").GetBoolean());
+  }
+
+  [Theory]
+  [InlineData("\"a\" >> print")]
+  [InlineData("1 >> string -> s")]
+  [InlineData("1 >> string >> std.strings.chars")]
+  [InlineData("[1, 2] >> for x {\n  x * 2\n} >> std.lists.sum")]
+  public void APipeOnOneLine_GetsNoHints(string text)
+  {
+    Assert.Empty(HintsIn(text));
+  }
+
+  [Fact]
+  public void TheFirstStage_GetsAHintWhenTheFlowGoesOnBelow()
+  {
+    Assert.Equal([(0, 13, "string"), (1, 22, "[string]")], HintsIn("\"a\" >> string\n  >> std.strings.chars\n"));
+  }
+
+  [Fact]
+  public void AStageFollowedByAComment_StillGetsItsHint()
+  {
+    Assert.Equal([(1, 11, "string")], HintsIn("\"a\"\n  >> string # text\n  -> s"));
+  }
+
+  [Fact]
+  public void BlankAndCommentLines_DontEndTheFlow()
+  {
+    Assert.Equal([(0, 13, "string")], HintsIn("\"a\" >> string\n\n# note\n  -> s"));
+  }
+
+  [Fact]
+  public void AStageInTheMiddleOfALine_GetsNoHint()
+  {
+    Assert.Equal([(1, 32, "[string]")], HintsIn("\"a\"\n  >> string >> std.strings.chars"));
+  }
+
+  [Fact]
+  public void AStageOfUnknownType_GetsNoHint()
+  {
+    Assert.Empty(HintsIn("x\n  >> foo\n  >> bar"));
+  }
+
+  [Fact]
+  public void APipeInsideAForBody_GetsItsHints()
+  {
+    const string text = "[\"1\"] >> for line {\n  line\n    >> int\n}";
+
+    Assert.Equal([(2, 10, "int")], HintsIn(text));
+  }
+
+  [Fact]
+  public void OnlyHintsInTheRequestedLines_AreSent()
+  {
+    const string text = "\"a\"\n  >> string\n  >> std.strings.chars\n  >> std.lists.sort";
+
+    Assert.Equal([(2, 22, "[string]")], HintsIn(text, startLine: 2, endLine: 2));
+  }
+
+  [Theory]
+  [InlineData("")]
+  [InlineData(""","params":{}""")]
+  [InlineData(""","params":{"textDocument":{"uri":"file:///home/fors/test.fors"}}""")]
+  public void ABrokenInlayHintRequest_IsAnsweredWithNull(string parameters)
+  {
+    var request = $$"""{"jsonrpc":"2.0","id":12,"method":"textDocument/inlayHint"{{parameters}}}""";
+
+    Assert.Equal(JsonValueKind.Null, ResultOf(Run(Initialize, DidOpen("1"), request), 12).ValueKind);
+  }
+
+  [Fact]
+  public void InlayHintsForADocumentNotOpened_AreNull()
+  {
+    var session = Run(Initialize, InlayHintRequest(uri: "file:///home/fors/other.fors"));
+
+    Assert.Equal(JsonValueKind.Null, ResultOf(session, 12).ValueKind);
+    Assert.Contains("inlayHint: file:///home/fors/other.fors not opened", session.Log);
+  }
+
   // A standard library file, opened through go-to-definition or edited, is
   // checked as one: its natives are no errors, its parse errors still are.
 

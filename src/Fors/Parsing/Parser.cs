@@ -298,11 +298,11 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
         var right = ParseCall();
         if (right is CallExpression ce)
         {
-          left = ce with { Arguments = [left, .. ce.Arguments], Span = Span.Join(left.Span, right.Span) };
+          left = ce with { Arguments = [left, .. ce.Arguments], Span = Span.Join(left.Span, right.Span), IsPiped = true };
         }
         else if (right is NameExpression or FieldExpression)
         {
-          left = new CallExpression(right, [left], Span.Join(left.Span, right.Span));
+          left = new CallExpression(right, [left], Span.Join(left.Span, right.Span), IsPiped: true);
         }
         else
         {

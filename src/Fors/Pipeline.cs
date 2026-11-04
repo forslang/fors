@@ -99,6 +99,11 @@ public static class Pipeline
     [
       .. checker.NativeCallSites.Select(CallSite),
       .. checker.FunctionCallSites.Select(s => FunctionCallSite(s.Span, s.Function, source, parsed.Comments))
+    ],
+    [
+      .. checker.Stages
+        .Where(s => s.Type != TypeSymbol.Unknown)
+        .Select(s => new StageInfo(s.End, s.Type.ToString()))
     ]);
   }
 
