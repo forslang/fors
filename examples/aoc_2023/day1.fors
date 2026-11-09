@@ -15,7 +15,7 @@ lines
 fn extract_code(line: string): int {
   line >> strings.chars 
     >> for c { if !(c >> is_digit) { continue } else { c } }
-    >> then x { (x >> get(0)) ++ (x >> get((x >> length) - 1)) }
+    >> then x { (x >> get(0)) ++ (x >> last) }
     >> int
 }
 

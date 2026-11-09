@@ -29,7 +29,7 @@ fn predict(row: [int]): int {
       (row >> get(k + 1)) - (row >> get(k))
     } -> diffs
 
-    (row >> get(last_index)) + (diffs >> predict)
+    (row >> last) + (diffs >> predict)
   }
 }
 
