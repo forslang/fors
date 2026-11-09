@@ -536,6 +536,17 @@ internal class LanguageServer(MessageTransport transport, TextWriter logger)
 
   private static bool IsPathChar(char c) => IsIdentifierChar(c) || c == '.';
 
+  // A function declaration whose body stops the program with a todo named
+  // after it, so it runs before it is written. The name is mirrored into the
+  // message; the last stop selects the todo line, to type over it or keep it.
+  private static readonly CompletionItem FunctionSnippet = new(
+    "fn …",
+    CompletionItemKind.Snippet,
+    Detail: "a function with a todo body",
+    FilterText: "fn",
+    InsertText: "fn ${1:name}($2): ${3:int} {\n  ${4:\"${1:name}\" >> todo}\n}$0",
+    InsertTextFormat: InsertTextFormat.Snippet);
+
   private static CompletionItem[] GetCompletions(string before, ProgramNode program, string text)
   {
     if (TryGetUseListModule(before, out var module))
@@ -565,7 +576,14 @@ internal class LanguageServer(MessageTransport transport, TextWriter logger)
         .. keywords.Select(k => new CompletionItem(k, CompletionItemKind.Keyword)),
       ];
 
-      return [.. all.Where(i => i.Label.Length > 0).DistinctBy(i => i.Label)];
+      // A function can only be declared at the top level, so the snippet is
+      // only offered for a word at the very start of a line.
+      var atLineStart = before.Length == path.Length;
+      return
+      [
+        .. all.Where(i => i.Label.Length > 0).DistinctBy(i => i.Label),
+        .. atLineStart ? [FunctionSnippet] : Array.Empty<CompletionItem>()
+      ];
     }
 
     var prefix = Resolve(path[..dot], UsedNames(program.Uses));

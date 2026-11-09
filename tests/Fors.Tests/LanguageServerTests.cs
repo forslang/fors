@@ -1361,6 +1361,85 @@ public class LanguageServerTests
     Assert.True(Offers(text, "for"));
   }
 
+  // The fn snippet: a whole declaration whose body is a todo named after the
+  // function, offered only where a declaration can stand, a word at the very
+  // start of a line.
+
+  private const string FunctionSnippetLabel = "fn …";
+
+  [Theory]
+  [InlineData("")]
+  [InlineData("f")]
+  [InlineData("fn")]
+  [InlineData("x -> y\nfn")]
+  public void AtTheStartOfALine_TheFnSnippetIsOffered(string text)
+  {
+    Assert.True(Offers(text, FunctionSnippetLabel));
+  }
+
+  [Theory]
+  [InlineData("  fn")]
+  [InlineData("{ fn")]
+  [InlineData("x >> fn")]
+  [InlineData("5 -> fn")]
+  [InlineData("std.")]
+  public void AnywhereElse_TheFnSnippetIsNotOffered(string text)
+  {
+    Assert.False(Offers(text, FunctionSnippetLabel));
+  }
+
+  [Fact]
+  public void TheFnSnippet_InsertsADeclarationWithATodoBody()
+  {
+    var item = Item("", FunctionSnippetLabel);
+
+    Assert.Equal(15, item.GetProperty("kind").GetInt32());
+    Assert.Equal(2, item.GetProperty("insertTextFormat").GetInt32());
+    Assert.Equal("fn", item.GetProperty("filterText").GetString());
+    Assert.Equal(
+      "fn ${1:name}($2): ${3:int} {\n  ${4:\"${1:name}\" >> todo}\n}$0",
+      item.GetProperty("insertText").GetString());
+  }
+
+  // The keyword stays next to the snippet, for writing a declaration by hand.
+  [Fact]
+  public void TheFnKeyword_IsStillOfferedNextToTheSnippet()
+  {
+    var items = Complete("", 0, 0);
+
+    Assert.Equal(KeywordKind, KindOf(items, "fn"));
+  }
+
+  // Filled in the way the editor would, the snippet is a program that checks
+  // cleanly and stops at the todo with the function's name.
+  [Fact]
+  public void TheFnSnippet_FilledIn_RunsUpToItsTodo()
+  {
+    const string source = """
+      fn part2(lines: [string]): int {
+        "part2" >> todo
+      }
+
+      ["a"] >> part2 >> print
+      """;
+
+    var output = new StringWriter { NewLine = "\n" };
+    var error = Assert.Single(Pipeline.Run(source, output));
+
+    Assert.Equal("not implemented yet: part2", error.Message);
+  }
+
+  // Other items send no snippet fields.
+  [Fact]
+  public void OtherItems_HaveNoInsertText()
+  {
+    var item = Item("", "print");
+
+    Assert.False(item.TryGetProperty("insertText", out _));
+    Assert.False(item.TryGetProperty("insertTextFormat", out _));
+    Assert.False(item.TryGetProperty("filterText", out _));
+  }
+
   // Completion details: a built-in shows its signature next to it and its
   // documentation as Markdown. With one shape the documentation is the doc
   // text alone, since the detail already shows the signature; with several,
