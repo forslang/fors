@@ -10,7 +10,7 @@ use std.lists
 lines
   >> map(extract_code)
   >> lists.sum
-  >> print
+  >> report(1, 55123)
 
 fn extract_code(line: string): int {
   line >> strings.chars 
@@ -25,4 +25,11 @@ fn is_digit(c: string): bool {
 
 fn map[T, U](items: [T], run: fn(T): U): [U] {
   items >> for item { item >> run }
+}
+
+fn report(actual: int, part: int, expected: int): none {
+  "\n######## Part " ++ (part >> string) ++ " ########\n" >> print
+  "Expected: " ++ (expected >> string) >> print
+  "Actual:   " ++ (actual >> string) >> print
+  "Status:   " ++ if actual == expected { "Correct" } else { "Wrong" } >> print
 }
