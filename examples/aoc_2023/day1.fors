@@ -7,16 +7,55 @@ use std.lists
   >> strings.lines
   -> lines
 
+# Part 1
 lines
   >> map(extract_code)
   >> lists.sum
   >> report(1, 55123)
+
+# Part 2
+lines
+  >> map(extract_code_2)
+  >> lists.sum
+  >> report(2, 55260)
 
 fn extract_code(line: string): int {
   line >> strings.chars 
     >> for c { if !(c >> is_digit) { continue } else { c } }
     >> then x { (x >> get(0)) ++ (x >> last) }
     >> int
+}
+
+fn extract_code_2(line: string): int {
+  ["one", "two", "three", "four", "five", "six", "seven", "eight", "nine"] -> words
+
+  line >> strings.chars -> cs
+  0..(cs >> length) >> for i {
+    cs >> get(i) -> d
+    if is_digit(d) { d }
+    else {
+      0..(words >> length) >> for k {
+        if matches_at(cs, i, words >> get(k)) { break (k + 1) >> string }
+        else { continue }
+      }
+      >> then found {
+        if found >> length > 0 { found >> get(0) }
+        else { continue }
+      }
+    }
+  } 
+  >> then x { (x >> get(0)) ++ (x >> last) }
+  >> int
+}
+
+fn matches_at(cs: [string], i: int, word: string): bool {
+  word >> strings.chars -> word_chars
+  0..(word >> length) >> for j {
+    word_chars >> get(j) -> a
+    cs >> get_or(i + j, "") -> b
+    if a == b { continue }
+    else { b }
+  } >> length == 0
 }
 
 fn is_digit(c: string): bool {
