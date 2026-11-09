@@ -42,6 +42,11 @@ native fn get_or(numbers: range, index: int, fallback: int): int
 # Gives the value stored under `key`, or `fallback` when the key is missing.
 native fn get_or[K, V](entries: [K: V], key: K, fallback: V): V
 
+# Gives the last item. An empty list is an error.
+native fn last[T](items: [T]): T
+# Gives the last number of the range: `(1..4) >> last` is 3. An empty range is an error.
+native fn last(numbers: range): int
+
 # Tells whether the list contains `item`.
 native fn has[T](items: [T], item: T): bool
 # Tells whether the map has an entry for `key`.
@@ -64,3 +69,8 @@ native fn remove[K, V](entries: [K: V], key: K): [K: V]
 # Writes the value and where `dbg` is to the debug output, then gives the value
 # back unchanged, so it fits anywhere in a pipe.
 native fn dbg[T](value: T): T
+
+# Stops the program with an error saying what isn't written yet:
+# `"part 2" >> todo` stops with `not implemented yet: part 2`. It fits wherever
+# a value is expected, so it can stand in for an unfinished body or branch.
+native fn todo(message: string): never

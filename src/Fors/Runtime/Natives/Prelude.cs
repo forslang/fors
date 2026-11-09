@@ -169,6 +169,31 @@ internal static class Prelude
       }
     }),
 
+    new("last", 1, (_, arguments) =>
+    {
+      var collection = arguments[0];
+      switch (collection.Kind)
+      {
+        case ValueKind.List:
+        {
+          var list = collection.AsList;
+          return list.Length == 0 ? throw new RuntimeError("last of an empty list") : list[^1];
+        }
+        case ValueKind.Range:
+        {
+          var range = collection.AsRange;
+          return range.End <= range.Start
+            ? throw new RuntimeError("last of an empty range")
+            : Value.Int(range.End - 1);
+        }
+        case ValueKind.String:
+          throw new RuntimeError(
+            $"expected list or range, found {collection.Kind.Name()} (use '{Modules.Strings}.chars' first)");
+        default:
+          throw new RuntimeError($"expected list or range, found {collection.Kind.Name()}");
+      }
+    }),
+
     new("has", 2, (_, arguments) =>
     {
       var collection = arguments[0];
@@ -261,6 +286,9 @@ internal static class Prelude
       var value = arguments[0];
       context.Debug.Write($"{context.Call.End.Line}:{context.Call.End.Column}: {Value.QuotedIfString(value)}\n");
       return value;
-    })
+    }),
+
+    new("todo", 1, (_, arguments) =>
+      throw new RuntimeError($"not implemented yet: {arguments[0].AsString}"))
   ];
 }

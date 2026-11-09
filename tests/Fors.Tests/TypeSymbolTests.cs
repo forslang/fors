@@ -366,9 +366,17 @@ public class TypeSymbolTests
     Assert.Equal(["foo", "bar", "baz"], diagnostics.Select(d => Covered(source, d.Span)));
   }
 
-  // never is the type of code that never finishes; nothing writes it.
+  // never is written for a function that never finishes, such as todo.
+  [Fact]
+  public void Never_IsATypeName()
+  {
+    var (symbol, diagnostics, _) = ConvertWithDiagnostics("never");
+
+    Assert.Same(TypeSymbol.Never, symbol);
+    Assert.Empty(diagnostics);
+  }
+
   [Theory]
-  [InlineData("never")]
   [InlineData("Int")]
   [InlineData("list")]
   [InlineData("function")]

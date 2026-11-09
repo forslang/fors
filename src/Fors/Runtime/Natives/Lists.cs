@@ -92,6 +92,13 @@ internal static class Lists
         default:
           throw new RuntimeError($"expected list or range, found {collection.Kind.Name()}");
       }
+    }),
+
+    Native("reverse", 1, (_, arguments) =>
+    {
+      var reversed = arguments[0].AsList.ToArray();
+      Array.Reverse(reversed);
+      return Value.List(reversed);
     })
   ];
 

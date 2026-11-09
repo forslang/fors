@@ -647,4 +647,135 @@ public class ListBuiltinsTests
     Assert.Equal(message, error.Message);
     Assert.Equal($"v >> {call}", source[error.Span.Start.Index..error.Span.End.Index]);
   }
+
+  [Theory]
+  [InlineData("[1, 2, 3] >> last >> print", "3\n")]
+  [InlineData("[\"a\"] >> last >> print", "a\n")]
+  [InlineData("[[1], [2, 3]] >> last >> print", "[2, 3]\n")]
+  [InlineData("(1..4) >> last >> print", "3\n")]
+  [InlineData("(1..=4) >> last >> print", "4\n")]
+  [InlineData("(-5..-2) >> last >> print", "-3\n")]
+  [InlineData("(0..1) >> last >> print", "0\n")]
+  [InlineData("[1, 2, 3] >> last -> x\nx + 1 >> print", "4\n")]
+  [InlineData("[5, 1, 3] >> std.lists.sort >> last >> print", "5\n")]
+  public void Last_GivesTheLastItem(string source, string expected)
+  {
+    Assert.Equal(expected, Run(source));
+  }
+
+  // last agrees with get at the last index, the long way it replaces.
+  [Fact]
+  public void Last_AgreesWithGetAtTheLastIndex()
+  {
+    const string source = """
+      [4, 8, 15, 16, 23, 42] -> xs
+      ((xs >> last) == (xs >> get((xs >> length) - 1))) >> print
+      """;
+
+    Assert.Equal("true\n", Run(source));
+  }
+
+  [Theory]
+  [InlineData("[] >> last", "last of an empty list")]
+  [InlineData("(3..3) >> last", "last of an empty range")]
+  [InlineData("(5..1) >> last", "last of an empty range")]
+  public void Last_OfSomethingEmpty_IsARuntimeErrorAtTheCall(string source, string message)
+  {
+    var error = RunError(source);
+
+    Assert.Equal(message, error.Message);
+    Assert.Equal(source, source[error.Span.Start.Index..error.Span.End.Index]);
+  }
+
+  [Theory]
+  [InlineData("5 >> last", "expected list or range, found int", "5")]
+  [InlineData("\"abc\" >> last", "expected list or range, found string", "\"abc\"")]
+  [InlineData("[\"a\": 1] >> last", "expected list or range, found [string: int]", "[\"a\": 1]")]
+  [InlineData("[1] >> last >> std.strings.trim", "expected string, found int", "[1] >> last")]
+  public void Last_OfTheWrongType_IsACompileError(string source, string message, string covered)
+  {
+    var (output, diagnostics) = RunWithDiagnostics(source);
+    var error = Assert.Single(diagnostics);
+
+    Assert.Equal(message, error.Message);
+    Assert.Equal(covered, source[error.Span.Start.Index..error.Span.End.Index]);
+    Assert.Equal("", output);
+  }
+
+  // The native's own checks, reached through a variable the checker can't type.
+  [Theory]
+  [InlineData("\"abc\"", "expected list or range, found string (use 'std.strings.chars' first)")]
+  [InlineData("5", "expected list or range, found int")]
+  [InlineData("[\"a\": 1]", "expected list or range, found map")]
+  public void Last_OnKindsItCantHandle_IsARuntimeError(string value, string message)
+  {
+    var source = $"none -> mut v\n{value} => v\nv >> last";
+
+    Assert.Equal(message, RunError(source).Message);
+  }
+
+  [Theory]
+  [InlineData("[1, 2, 3]", "[3, 2, 1]")]
+  [InlineData("[]", "[]")]
+  [InlineData("[7]", "[7]")]
+  [InlineData("[\"a\", \"b\"]", "[\"b\", \"a\"]")]
+  [InlineData("[[1, 2], [3]]", "[[3], [1, 2]]")]
+  public void Reverse_GivesTheItemsInTheOppositeOrder(string list, string expected)
+  {
+    Assert.Equal(expected + "\n", Run($"{list} >> std.lists.reverse >> print"));
+  }
+
+  [Fact]
+  public void Reverse_LeavesTheOriginalListAlone()
+  {
+    const string source = """
+      use std.lists.reverse
+      [1, 2, 3] -> xs
+      xs >> reverse -> ys
+      xs >> print
+      ys >> print
+      ys >> reverse >> print
+      """;
+
+    Assert.Equal("[1, 2, 3]\n[3, 2, 1]\n[1, 2, 3]\n", Run(source));
+  }
+
+  [Fact]
+  public void SortThenReverse_SortsFromLargestToSmallest()
+  {
+    const string source = """
+      use std.lists.{sort, reverse}
+      [3, 1, 2] >> sort >> reverse >> print
+      """;
+
+    Assert.Equal("[3, 2, 1]\n", Run(source));
+  }
+
+  [Fact]
+  public void Reverse_KeepsTheItemType()
+  {
+    var (_, diagnostics) = RunWithDiagnostics("[1, 2] >> std.lists.reverse >> get(0) >> std.strings.trim");
+
+    Assert.Equal("expected string, found int", Assert.Single(diagnostics).Message);
+  }
+
+  [Theory]
+  [InlineData("(1..4) >> std.lists.reverse", "expected list, found range", "(1..4)")]
+  [InlineData("\"abc\" >> std.lists.reverse", "expected list, found string", "\"abc\"")]
+  public void Reverse_OfANonList_IsACompileError(string source, string message, string covered)
+  {
+    var (_, diagnostics) = RunWithDiagnostics(source);
+    var error = Assert.Single(diagnostics);
+
+    Assert.Equal(message, error.Message);
+    Assert.Equal(covered, source[error.Span.Start.Index..error.Span.End.Index]);
+  }
+
+  [Fact]
+  public void Reverse_OfANonListThroughAVariable_IsARuntimeError()
+  {
+    Assert.Equal(
+      "expected list, found range",
+      RunError("none -> mut v\n(1..4) => v\nv >> std.lists.reverse").Message);
+  }
 }

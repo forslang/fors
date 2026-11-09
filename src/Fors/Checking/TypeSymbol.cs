@@ -92,6 +92,8 @@ internal abstract record TypeSymbol
         return Range;
       case "unknown":
         return Unknown;
+      case "never":
+        return Never;
       default:
       {
         if (typeParameters.Contains(named.Name))

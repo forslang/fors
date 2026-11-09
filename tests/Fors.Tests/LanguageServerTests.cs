@@ -989,7 +989,7 @@ public class LanguageServerTests
   [InlineData("std.maps.", new[] { "entries", "keys", "values" })]
   [InlineData("std.io.", new[] { "read_file" })]
   [InlineData("std.math.", new[] { "abs", "clamp", "max", "min" })]
-  [InlineData("std.lists.", new[] { "max", "min", "sort", "sum" })]
+  [InlineData("std.lists.", new[] { "max", "min", "reverse", "sort", "sum" })]
   [InlineData("x >> std.strings.", new[] { "chars", "lines", "split", "trim", "words" })]
   [InlineData("use std.maps.", new[] { "entries", "keys", "values" })]
   public void CompletionAfterAModule_OffersItsMembers(string text, string[] expected)

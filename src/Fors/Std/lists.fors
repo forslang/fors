@@ -19,3 +19,7 @@ native fn max(items: [string]): string
 native fn sum(items: [int]): int
 # Adds up the numbers in the range, without looping over them. An empty range gives 0.
 native fn sum(numbers: range): int
+
+# Gives a new list with the items in the opposite order.
+# Sorts from largest to smallest with `items >> sort >> reverse`.
+native fn reverse[T](items: [T]): [T]
