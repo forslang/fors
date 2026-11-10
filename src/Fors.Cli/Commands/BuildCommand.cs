@@ -42,10 +42,15 @@ public class BuildCommand : Command
     }
 
     var build = Pipeline.Build(source, path);
+    var format = ErrorFormatOption.Parse(result.GetValue(_errorFormat));
+    if (build.Diagnostics.Any() || build.Warnings.Any())
+    {
+      DiagnosticsReporter.Report([.. build.Diagnostics.Concat(build.Warnings).OrderBy(d => d.Span.Start.Index)], path,
+        source, format);
+    }
+
     if (build.Diagnostics.Any())
     {
-      DiagnosticsReporter.Report(build.Diagnostics, path, source,
-        ErrorFormatOption.Parse(result.GetValue(_errorFormat)));
       return ExitCode.Failure;
     }
 

@@ -17,7 +17,11 @@ internal static class DiagnosticsMapper
       ? null
       : [.. diagnostic.RelatedLabels.Select(l => new DiagnosticRelatedInformation(new Location(uri, Map(l.Span)), l.Text))];
 
-    return new Diagnostic(Map(diagnostic.Span), DiagnosticSeverity.Error, "fors", message, related);
+    var severity = diagnostic.Severity == Fors.DiagnosticSeverity.Warning
+      ? DiagnosticSeverity.Warning
+      : DiagnosticSeverity.Error;
+    int[]? tags = diagnostic.Unnecessary ? [DiagnosticTag.Unnecessary] : null;
+    return new Diagnostic(Map(diagnostic.Span), severity, "fors", message, related, tags);
   }
 
   private static Position Map(Fors.Position position)

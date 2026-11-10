@@ -234,11 +234,18 @@ public static class Pipeline
     return $"{(symbol.Mutable ? "mut " : "")}{symbol.Name}: {symbol.Type}";
   }
 
-  public static IReadOnlyList<Diagnostic> Run(string source, TextWriter output, TextWriter? debug = null)
+  // Gives the errors: the compile errors, or the runtime error. Warnings go
+  // to `warnings`, before the program runs, so they can be shown first.
+  public static IReadOnlyList<Diagnostic> Run(string source, TextWriter output, TextWriter? debug = null,
+    Action<IReadOnlyList<Diagnostic>>? warnings = null)
   {
-    return TryCompile(source, SourceKind.Program, out var chunk, out var diagnostics)
-      ? RunChunk(chunk, output, debug)
-      : diagnostics;
+    var compiled = TryCompile(source, SourceKind.Program, out var chunk, out var diagnostics, out var found);
+    if (found.Count > 0)
+    {
+      warnings?.Invoke(found);
+    }
+
+    return compiled ? RunChunk(chunk!, output, debug) : diagnostics!;
   }
 
   public static BytecodeRunResult RunBytecode(byte[] bytecode, TextWriter output, TextWriter? debug = null)
@@ -254,26 +261,29 @@ public static class Pipeline
 
   public static CompileResult Compile(string source, SourceKind kind = SourceKind.Program)
   {
-    return TryCompile(source, kind, out var chunk, out var diagnostics)
-      ? new CompileResult(Disassembler.Disassemble(chunk), [])
-      : new CompileResult("", diagnostics);
+    return TryCompile(source, kind, out var chunk, out var diagnostics, out var warnings)
+      ? new CompileResult(Disassembler.Disassemble(chunk), [], warnings)
+      : new CompileResult("", diagnostics, warnings);
   }
 
   public static BuildResult Build(string source, string sourceName)
   {
-    if (!TryCompile(source, SourceKind.Program, out var chunk, out var diagnostics))
+    if (!TryCompile(source, SourceKind.Program, out var chunk, out var diagnostics, out var warnings))
     {
-      return new BuildResult([], diagnostics);
+      return new BuildResult([], diagnostics, warnings);
     }
 
     var bytes = ChunkWriter.Write(chunk, sourceName);
-    return new BuildResult(bytes, []);
+    return new BuildResult(bytes, [], warnings);
   }
 
+  // Warnings come from the type checker, so a file that doesn't parse has
+  // none yet.
   private static bool TryCompile(string source, SourceKind kind, [NotNullWhen(true)] out Chunk? chunk,
-    [NotNullWhen(false)] out IReadOnlyList<Diagnostic>? diagnostics)
+    [NotNullWhen(false)] out IReadOnlyList<Diagnostic>? diagnostics, out IReadOnlyList<Diagnostic> warnings)
   {
     var parsed = Parse(source);
+    warnings = [];
     if (parsed.Diagnostics.Any())
     {
       chunk = null;
@@ -282,7 +292,9 @@ public static class Pipeline
     }
 
     var bag = new DiagnosticBag();
-    new TypeChecker(parsed.Program, NativeDeclarations, bag).Check();
+    var checker = new TypeChecker(parsed.Program, NativeDeclarations, bag);
+    checker.Check();
+    warnings = [.. checker.Warnings.OrderBy(d => d.Span.Start.Index)];
     var compiler = new Compiler(parsed.Program, bag, kind, StandardFunctionsFor(parsed, kind));
     var compiled = compiler.Compile();
     if (bag.Any())

@@ -84,17 +84,26 @@ public class RunCommand : Command
       : ConsoleWriter.Fail($"{path}: {result.FileError}");
   }
 
+  // Warnings are shown before the program runs, and with its errors when it
+  // doesn't compile; they never make it fail.
   private int RunSource(string source, string path)
   {
-    var diagnostics = Pipeline.Run(source, Console.Out, Console.Error);
-    return Finish(diagnostics, path, source);
+    var errors = Pipeline.Run(source, Console.Out, Console.Error, warnings =>
+    {
+      DiagnosticsReporter.Report(warnings, path, source, _format);
+      if (_format == ErrorFormat.Frame)
+      {
+        Console.Error.Write('\n');
+      }
+    });
+    return Finish(errors, path, source);
   }
 
   private int DumpBytecode(string source, string path)
   {
     var compiled = Pipeline.Compile(source);
     Dump.Bytecode(compiled.Disassembly);
-    return Finish(compiled.Diagnostics, path, source);
+    return Finish([.. compiled.Diagnostics, .. compiled.Warnings], path, source);
   }
 
   private int DumpTokens(Fors.Parsing.ParseResult parseResult, string path, string source)
@@ -116,8 +125,8 @@ public class RunCommand : Command
       return ExitCode.Success;
     }
 
-    DiagnosticsReporter.Report(diagnostics, path, source, _format);
-    return ExitCode.Failure;
+    DiagnosticsReporter.Report([.. diagnostics.OrderBy(d => d.Span.Start.Index)], path, source, _format);
+    return diagnostics.Any(d => d.Severity == DiagnosticSeverity.Error) ? ExitCode.Failure : ExitCode.Success;
   }
 
   // A built file only records its source's name; the frame shows the source

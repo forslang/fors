@@ -642,6 +642,29 @@ public class LanguageServerTests
     Assert.Equal("fors", diagnostic.GetProperty("source").GetString());
   }
 
+  // Warnings are published with the errors: an unused name as a warning
+  // tagged unnecessary, so the editor fades it; a todo as a plain warning.
+  [Fact]
+  public void AnUnusedName_IsAFadedWarning()
+  {
+    var diagnostic = SingleDiagnostic(Initialize, DidOpen("1 -> count"));
+    var tags = diagnostic.GetProperty("tags").EnumerateArray().Select(t => t.GetInt32());
+
+    Assert.Equal(2, diagnostic.GetProperty("severity").GetInt32());
+    Assert.Equal([1], tags);
+    Assert.Equal((0, 5, 0, 10), Range(diagnostic));
+  }
+
+  [Fact]
+  public void ATodo_IsAWarningWithoutTags()
+  {
+    var diagnostic = SingleDiagnostic(Initialize, DidOpen("fn f(): int { \"later\" >> todo }"));
+
+    Assert.Equal(2, diagnostic.GetProperty("severity").GetInt32());
+    Assert.False(diagnostic.TryGetProperty("tags", out _));
+    Assert.Equal("not implemented yet: later", Message(diagnostic));
+  }
+
   // A hint goes into the squiggle's text, notes onto lines of their own,
   // and other places into related information in the same document.
   [Fact]
@@ -702,7 +725,7 @@ public class LanguageServerTests
   // Compile errors are published too, once the file parses.
   [Theory]
   [InlineData("x >> print", "'x' is not defined", 0, 0, 0, 1)]
-  [InlineData("1 -> x\n2 => x", "'x' is not mutable", 1, 0, 1, 6)]
+  [InlineData("1 -> x\n2 => x\nx >> print", "'x' is not mutable", 1, 0, 1, 6)]
   public void CompileErrors_ArePublished(string text, string message, int startLine, int startCharacter,
     int endLine, int endCharacter)
   {

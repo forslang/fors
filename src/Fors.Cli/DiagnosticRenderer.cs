@@ -21,6 +21,7 @@ public static class DiagnosticRenderer
   private const int TabWidth = 4;
 
   private const string Red = "\e[31m";
+  private const string Yellow = "\e[33m";
   private const string Blue = "\e[34m";
   private const string Bold = "\e[1m";
   private const string Reset = "\e[0m";
@@ -28,7 +29,10 @@ public static class DiagnosticRenderer
   public static string Render(Diagnostic diagnostic, string path, string? source, bool color)
   {
     var output = new StringBuilder();
-    output.Append($"{Paint("error", Red + Bold, color)}{Paint($": {diagnostic.Message}", Bold, color)}\n");
+    var warning = diagnostic.Severity == DiagnosticSeverity.Warning;
+    var accent = warning ? Yellow : Red;
+    output.Append($"{Paint(warning ? "warning" : "error", accent + Bold, color)}"
+                  + $"{Paint($": {diagnostic.Message}", Bold, color)}\n");
 
     var start = diagnostic.Span.Start;
     if (source is null)
@@ -68,7 +72,7 @@ public static class DiagnosticRenderer
         var from = Width(Prefix(text, label.Span.Start.Column));
         var to = label.Span.End.Line == lineNumber ? Width(Prefix(text, label.Span.End.Column)) : Width(text);
         var marks = new string(label.Primary ? '^' : '-', Math.Max(1, to - from));
-        var mark = Paint(label.Text is null ? marks : $"{marks} {label.Text}", label.Primary ? Red : Blue, color);
+        var mark = Paint(label.Text is null ? marks : $"{marks} {label.Text}", label.Primary ? accent : Blue, color);
         output.Append($"{blank} {bar} {new string(' ', from)}{mark}\n");
       }
     }
@@ -85,7 +89,8 @@ public static class DiagnosticRenderer
   public static string RenderShort(Diagnostic diagnostic, string path)
   {
     var start = diagnostic.Span.Start;
-    return $"{path}:{start.Line}:{start.Column}: error: {diagnostic.MessageWithHint}\n";
+    var kind = diagnostic.Severity == DiagnosticSeverity.Warning ? "warning" : "error";
+    return $"{path}:{start.Line}:{start.Column}: {kind}: {diagnostic.MessageWithHint}\n";
   }
 
   private static void RenderWithoutSource(StringBuilder output, Diagnostic diagnostic, string path, bool color)

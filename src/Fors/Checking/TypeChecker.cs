@@ -94,6 +94,30 @@ internal class TypeChecker(
   // span of each `return` value, which decide the type with the body's.
   private List<(TypeSymbol Type, Span Span)>? _inferredReturns;
 
+  // Warnings never stop a program, so they are kept apart from the bag of
+  // errors.
+  private readonly List<Diagnostic> _warnings = [];
+
+  internal IReadOnlyList<Diagnostic> Warnings => _warnings;
+
+  // For unused-name warnings: every local and top-level variable declared,
+  // and which of them are read (a name in an expression) or written (`=>`).
+  private readonly List<(Variable Variable, string Name, Span NameSpan)> _declared = [];
+
+  private readonly HashSet<Variable> _reads = new(ReferenceEqualityComparer.Instance);
+
+  private readonly HashSet<Variable> _writes = new(ReferenceEqualityComparer.Instance);
+
+  // The names `use` brings in (a module alias, a member or a renamed one),
+  // where each is written, and those the file uses.
+  private readonly Dictionary<string, Span> _useNames = [];
+
+  private readonly HashSet<string> _usedUseNames = [];
+
+  // The prelude's todo, so a call to it (and not to a program's own todo)
+  // gets a warning.
+  private Variable? _todo;
+
   public void Check()
   {
     foreach (var ((module, name), shapes) in _natives)
@@ -109,6 +133,7 @@ internal class TypeChecker(
       Globals[name] = new Variable(NativeType(shapes), false, Shapes: NativeShapes(shapes), Declarations: shapes);
     }
 
+    _todo = Globals.GetValueOrDefault("todo");
     RegisterUses();
 
     // The file's own native declarations only have their signatures checked
@@ -145,14 +170,72 @@ internal class TypeChecker(
       var function = _program.Functions[i];
       CheckFunctionBody(function.Parameters, signatures[i], function.Body);
     }
+
+    WarnAboutUnusedNames();
   }
+
+  // A name declared but never read: never used at all, or (for a mut
+  // variable) only assigned. A name starting with `_` is unused on purpose.
+  // Functions are left out, since a helper written ahead of its first use
+  // is normal in a script.
+  private void WarnAboutUnusedNames()
+  {
+    foreach (var (variable, name, nameSpan) in _declared)
+    {
+      if (name.StartsWith('_') || _reads.Contains(variable))
+      {
+        continue;
+      }
+
+      var message = _writes.Contains(variable) ? $"'{name}' is assigned but never read" : $"'{name}' is never used";
+      Warn(message, nameSpan, unnecessary: true, hint: $"write '_{name}' if that's on purpose");
+    }
+
+    foreach (var (name, span) in _useNames)
+    {
+      if (!_usedUseNames.Contains(name))
+      {
+        Warn($"'{name}' is never used", span, unnecessary: true);
+      }
+    }
+  }
+
+  private void Warn(string message, Span span, bool unnecessary = false, string? hint = null,
+    IReadOnlyList<string>? notes = null)
+  {
+    _warnings.Add(new Diagnostic(message, span, hint, null, notes, DiagnosticSeverity.Warning, unnecessary));
+  }
+
+  // A bool computed by an operator and then dropped is almost always a
+  // mistake, most often `a == b >> f`, which compares with f's result. A call
+  // giving a bool is left alone, since it may be there for what it does.
+  private void WarnIfBoolThrownAway(Expression expression, TypeSymbol type)
+  {
+    if (type != TypeSymbol.Bool || !IsComputedBool(expression))
+    {
+      return;
+    }
+
+    var piped = Unparenthesized(expression) is BinaryExpression { Right: CallExpression { IsPiped: true } };
+    Warn("this bool is computed and thrown away", expression.Span,
+      notes: piped
+        ? ["'>>' binds tighter than a comparison, so this compares with what the pipe gives; "
+           + "put the comparison in parentheses before piping it"]
+        : null);
+  }
+
+  private static bool IsComputedBool(Expression expression) =>
+    Unparenthesized(expression) is BinaryExpression or UnaryExpression { Operator: UnaryOperator.Not }
+      or BoolLiteralExpression;
 
   private void CheckStatement(Statement statement)
   {
     switch (statement)
     {
       case ExpressionStatement s:
-        CheckExpression(s.Expression);
+        // Only top-level statements get here (a block checks its own), and
+        // their values are thrown away.
+        WarnIfBoolThrownAway(s.Expression, CheckExpression(s.Expression));
         break;
       case BindStatement s:
       {
@@ -170,6 +253,7 @@ internal class TypeChecker(
         var valueType = CheckExpression(s.Value, target?.Type);
         if (target is { } variable)
         {
+          _writes.Add(variable);
           Record(s.NameSpan, s.Name, variable);
           Expect(variable.Type, valueType, s.Value.Span,
             variable.Definition is { } declared
@@ -181,7 +265,7 @@ internal class TypeChecker(
       }
       case WhileStatement s:
         Expect(TypeSymbol.Bool, CheckExpression(s.Condition), s.Condition.Span);
-        CheckExpression(s.Body);
+        CheckBlock(s.Body, valueUsed: false);
         break;
       case BreakStatement s:
         if (s.Value is not null)
@@ -234,6 +318,13 @@ internal class TypeChecker(
         if (Lookup(e.Name) is not { } variable)
         {
           return TypeSymbol.Unknown;
+        }
+
+        _reads.Add(variable);
+        if (_useNames.ContainsKey(e.Name) && Globals.TryGetValue(e.Name, out var global)
+            && ReferenceEquals(global, variable))
+        {
+          _usedUseNames.Add(e.Name);
         }
 
         Record(e.Span, e.Name, variable);
@@ -423,6 +514,14 @@ internal class TypeChecker(
   private TypeSymbol CheckCallTo(CallExpression e, TypeSymbol calleeType, Variable? callee,
     List<TypeSymbol> argumentTypes)
   {
+    // A todo is unfinished code: a warning, so it is easy to find before it
+    // stops the program.
+    if (_todo is not null && ReferenceEquals(callee, _todo))
+    {
+      var what = e.Arguments is [StringLiteralExpression message] ? $": {message.Value}" : "";
+      Warn($"not implemented yet{what}", CalleeNameSpan(e.Callee) ?? e.Span);
+    }
+
     if (callee is { Shapes: { Count: > 0 } siteShapes, Declarations: { } siteDeclarations }
         && CalleeNameSpan(e.Callee) is { } siteSpan)
     {
@@ -811,7 +910,9 @@ internal class TypeChecker(
     return TypeSymbol.Unknown;
   }
 
-  private TypeSymbol CheckBlock(BlockExpression block, TypeSymbol? expected = null)
+  // valueUsed is false where the block's value is dropped (a while body, a
+  // function that returns none), so a bool at its end is thrown away too.
+  private TypeSymbol CheckBlock(BlockExpression block, TypeSymbol? expected = null, bool valueUsed = true)
   {
     PushScope([], block.Span.End);
     var type = TypeSymbol.None;
@@ -819,9 +920,12 @@ internal class TypeChecker(
     {
       if (statement is ExpressionStatement s)
       {
-        type = ReferenceEquals(statement, block.Statements[^1])
-          ? CheckExpression(s.Expression, expected)
-          : CheckExpression(s.Expression);
+        var isLast = ReferenceEquals(statement, block.Statements[^1]);
+        type = isLast ? CheckExpression(s.Expression, expected) : CheckExpression(s.Expression);
+        if (!isLast || !valueUsed)
+        {
+          WarnIfBoolThrownAway(s.Expression, type);
+        }
       }
       else
       {
@@ -867,6 +971,10 @@ internal class TypeChecker(
       Record(nameSpan, parameter.Name, variable);
       _locals.Add(new CheckedLocal(parameter.Name, SymbolKind.Parameter, false, parameterTypes[i], nameSpan,
         body.Span));
+      if (parameter.Name != "")
+      {
+        _declared.Add((variable, parameter.Name, nameSpan));
+      }
     }
 
     var outerReturnType = _returnType;
@@ -874,7 +982,9 @@ internal class TypeChecker(
     _returnType = returnType;
     _inferredReturns = returnType is null ? [] : null;
     PushScope(scope, body.Span.End);
-    var bodyType = CheckExpression(body, returnType);
+    var bodyType = returnType == TypeSymbol.None
+      ? CheckBlock(body, valueUsed: false)
+      : CheckExpression(body, returnType);
     PopScope();
     var result = returnType ?? InferReturnType(bodyType, body, _inferredReturns!);
     _returnType = outerReturnType;
@@ -954,31 +1064,33 @@ internal class TypeChecker(
         // use std.strings.{split -> cut, chars}
         foreach (var item in use.Items)
         {
-          AddUsedNative($"{path}.{item.Name.Text}", item.Alias?.Text ?? item.Name.Text);
+          AddUsedNative($"{path}.{item.Name.Text}", item.Alias ?? item.Name);
         }
       }
       else if (_moduleNatives.ContainsKey(path))
       {
         // use std.strings.split -> cut
-        AddUsedNative(path, use.Alias?.Text ?? use.Path[^1].Text);
+        AddUsedNative(path, use.Alias ?? use.Path[^1]);
       }
       else if (IsModule(path))
       {
         // use std.strings -> s
-        var name = use.Alias?.Text ?? use.Path[^1].Text;
-        if (name != "")
+        var name = use.Alias ?? use.Path[^1];
+        if (name.Text != "")
         {
-          _moduleAliases[name] = path;
+          _moduleAliases[name.Text] = path;
+          _useNames.TryAdd(name.Text, name.Span);
         }
       }
     }
   }
 
-  private void AddUsedNative(string fullPath, string name)
+  private void AddUsedNative(string fullPath, UseName name)
   {
-    if (name != "" && _moduleNatives.TryGetValue(fullPath, out var found))
+    if (name.Text != "" && _moduleNatives.TryGetValue(fullPath, out var found))
     {
-      Globals[name] = found;
+      Globals[name.Text] = found;
+      _useNames.TryAdd(name.Text, name.Span);
     }
   }
 
@@ -994,7 +1106,13 @@ internal class TypeChecker(
   {
     var dot = path.IndexOf('.');
     var first = dot < 0 ? path : path[..dot];
-    return _moduleAliases.TryGetValue(first, out var full) ? full + path[first.Length..] : path;
+    if (!_moduleAliases.TryGetValue(first, out var full))
+    {
+      return path;
+    }
+
+    _usedUseNames.Add(first);
+    return full + path[first.Length..];
   }
 
   private static FunctionTypeSymbol NativeType(IReadOnlyList<NativeFunctionDeclaration> shapes)
@@ -1076,6 +1194,11 @@ internal class TypeChecker(
   {
     var variable = new Variable(type, mutable, SymbolKind.Variable, nameSpan);
     _scopes[^1][name] = variable;
+    if (name != "")
+    {
+      _declared.Add((variable, name, nameSpan));
+    }
+
     Record(nameSpan, name, variable);
     if (_scopeEnds.Count > 0 && name != "")
     {

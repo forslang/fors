@@ -3,8 +3,8 @@ namespace Fors.Cli;
 public static class DiagnosticsReporter
 {
   // Every diagnostic in a frame around its source (or in the one-line form
-  // with `--error-format short`), with a blank line between frames. Colour
-  // only when stderr is a terminal.
+  // with `--error-format short`), with a blank line between frames, sorted
+  // by position. Colour only when stderr is a terminal.
   public static void Report(IReadOnlyList<Diagnostic> diagnostics, string filepath, string? source,
     ErrorFormat format)
   {

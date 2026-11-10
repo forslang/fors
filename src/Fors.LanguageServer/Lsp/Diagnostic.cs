@@ -8,7 +8,16 @@ internal record Diagnostic(
   string Source,
   string Message,
   [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-  DiagnosticRelatedInformation[]? RelatedInformation = null);
+  DiagnosticRelatedInformation[]? RelatedInformation = null,
+  [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+  int[]? Tags = null);
+
+// The LSP's DiagnosticTag values.
+internal static class DiagnosticTag
+{
+  // Code that does nothing, such as an unused name: shown faded.
+  public const int Unnecessary = 1;
+}
 
 // Another place an error is about; VS Code shows it as a link under the
 // error's message.
