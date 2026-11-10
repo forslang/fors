@@ -293,7 +293,7 @@ internal class LanguageServer(MessageTransport transport, TextWriter logger)
       }
 
       var program = Pipeline.Parse(fullText).Program;
-      var result = GetCompletions(before, program, fullText);
+      var result = GetCompletions(before, program, fullText, OffsetAt(fullText, position));
       Send(new Response<CompletionItem[]>(id, result), LspJsonContext.Default.ResponseCompletionItemArray);
     }
     catch (JsonException ex)
@@ -547,7 +547,7 @@ internal class LanguageServer(MessageTransport transport, TextWriter logger)
     InsertText: "fn ${1:name}($2): ${3:int} {\n  ${4:\"${1:name}\" >> todo}\n}$0",
     InsertTextFormat: InsertTextFormat.Snippet);
 
-  private static CompletionItem[] GetCompletions(string before, ProgramNode program, string text)
+  private static CompletionItem[] GetCompletions(string before, ProgramNode program, string text, int offset)
   {
     if (TryGetUseListModule(before, out var module))
     {
@@ -567,9 +567,11 @@ internal class LanguageServer(MessageTransport transport, TextWriter logger)
       var afterPipe = before[..^path.Length].TrimEnd().EndsWith(">>", StringComparison.Ordinal);
       IEnumerable<string> keywords = afterPipe ? ["for", "then"] : Pipeline.Keywords;
 
+      var analysis = Pipeline.Analyze(text);
       CompletionItem[] all =
       [
-        .. FileNames(program, text),
+        .. LocalNames(analysis, offset),
+        .. FileNames(program, analysis),
         new("std", CompletionItemKind.Module),
         .. Pipeline.Builtins.Where(b => b.Module == null)
           .Select(BuiltinItem),
@@ -929,11 +931,22 @@ internal class LanguageServer(MessageTransport transport, TextWriter logger)
     return markupBuilder.ToString();
   }
 
-  private static IEnumerable<CompletionItem> FileNames(ProgramNode program, string text)
+  // The locals visible at the cursor (parameters, and names bound in the
+  // blocks, loops and thens around it), innermost first, so that one which
+  // shadows another, or a top-level name, is the one kept.
+  private static IEnumerable<CompletionItem> LocalNames(AnalysisResult analysis, int offset)
+  {
+    return analysis.Locals
+      .Where(l => l.Visible.Start.Index <= offset && offset < l.Visible.End.Index)
+      .OrderByDescending(l => l.Definition.Start.Index)
+      .Select(l => new CompletionItem(l.Name, CompletionItemKind.Variable, l.Detail));
+  }
+
+  private static IEnumerable<CompletionItem> FileNames(ProgramNode program, AnalysisResult analysis)
   {
     // The type checker's view of each declaration, by where its name is:
     // what hover shows, as the item's detail and documentation.
-    var declarations = Pipeline.Analyze(text).Symbols
+    var declarations = analysis.Symbols
       .Where(s => s.Span == s.Definition)
       .GroupBy(s => s.Span.Start.Index)
       .ToDictionary(g => g.Key, g => g.First());

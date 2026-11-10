@@ -76,6 +76,16 @@ internal class TypeChecker(
 
   private Dictionary<string, Variable> Globals => _scopes[0];
 
+  // Where each scope after the globals ends, parallel to _scopes, so a
+  // local can record how far it is visible.
+  private readonly List<Position> _scopeEnds = [];
+
+  // Every local (a parameter, a bind inside a block, a for or then
+  // variable) with the span in which it is visible, for completion.
+  private readonly List<CheckedLocal> _locals = [];
+
+  internal IReadOnlyList<CheckedLocal> Locals => _locals;
+
   // The return type of the function whose body is being checked, for
   // `return x`; null at the top level, where the compiler reports it.
   private TypeSymbol? _returnType;
@@ -795,7 +805,7 @@ internal class TypeChecker(
 
   private TypeSymbol CheckBlock(BlockExpression block, TypeSymbol? expected = null)
   {
-    _scopes.Add([]);
+    PushScope([], block.Span.End);
     var type = TypeSymbol.None;
     foreach (var statement in block.Statements)
     {
@@ -814,17 +824,17 @@ internal class TypeChecker(
       }
     }
 
-    _scopes.RemoveAt(_scopes.Count - 1);
+    PopScope();
     return type;
   }
 
   // Checks the body with one variable around it, as for and then have.
   private TypeSymbol CheckInScope(string name, Span nameSpan, TypeSymbol type, BlockExpression body)
   {
-    _scopes.Add([]);
+    PushScope([], body.Span.End);
     Declare(name, nameSpan, type, false);
     var bodyType = CheckExpression(body);
-    _scopes.RemoveAt(_scopes.Count - 1);
+    PopScope();
     return bodyType;
   }
 
@@ -847,15 +857,17 @@ internal class TypeChecker(
       var variable = new Variable(parameterTypes[i], false, SymbolKind.Parameter, nameSpan);
       scope[parameter.Name] = variable;
       Record(nameSpan, parameter.Name, variable);
+      _locals.Add(new CheckedLocal(parameter.Name, SymbolKind.Parameter, false, parameterTypes[i], nameSpan,
+        body.Span));
     }
 
     var outerReturnType = _returnType;
     var outerReturns = _inferredReturns;
     _returnType = returnType;
     _inferredReturns = returnType is null ? [] : null;
-    _scopes.Add(scope);
+    PushScope(scope, body.Span.End);
     var bodyType = CheckExpression(body, returnType);
-    _scopes.RemoveAt(_scopes.Count - 1);
+    PopScope();
     var result = returnType ?? InferReturnType(bodyType, body, _inferredReturns!);
     _returnType = outerReturnType;
     _inferredReturns = outerReturns;
@@ -1057,6 +1069,23 @@ internal class TypeChecker(
     var variable = new Variable(type, mutable, SymbolKind.Variable, nameSpan);
     _scopes[^1][name] = variable;
     Record(nameSpan, name, variable);
+    if (_scopeEnds.Count > 0 && name != "")
+    {
+      _locals.Add(new CheckedLocal(name, SymbolKind.Variable, mutable, type, nameSpan,
+        new Span(nameSpan.End, _scopeEnds[^1])));
+    }
+  }
+
+  private void PushScope(Dictionary<string, Variable> scope, Position end)
+  {
+    _scopes.Add(scope);
+    _scopeEnds.Add(end);
+  }
+
+  private void PopScope()
+  {
+    _scopes.RemoveAt(_scopes.Count - 1);
+    _scopeEnds.RemoveAt(_scopeEnds.Count - 1);
   }
 
   // `for` and `then` only exist as pipe stages, so they are always recorded.

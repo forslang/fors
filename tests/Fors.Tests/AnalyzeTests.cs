@@ -171,4 +171,27 @@ public class AnalyzeTests
 
     Assert.Equal([true, true, false], calls.Select(c => c.IsPiped));
   }
+
+  // Locals with where they are visible, for completion.
+  [Fact]
+  public void Locals_AreVisibleFromTheirDeclarationToTheEndOfTheirScope()
+  {
+    const string source = "fn f(n: int): int {\n  n * 2 -> doubled\n  doubled\n}\n[1] >> for x { x }";
+    var locals = Pipeline.Analyze(source).Locals;
+
+    var n = Assert.Single(locals, l => l.Name == "n");
+    var doubled = Assert.Single(locals, l => l.Name == "doubled");
+    var x = Assert.Single(locals, l => l.Name == "x");
+
+    Assert.Equal((SymbolKind.Parameter, "int"), (n.Kind, n.Type));
+    Assert.Equal("{\n  n * 2 -> doubled\n  doubled\n}", Covered(source, n.Visible));
+    Assert.Equal("\n  doubled\n}", Covered(source, doubled.Visible));
+    Assert.Equal(" { x }", Covered(source, x.Visible));
+  }
+
+  [Fact]
+  public void TopLevelNames_AreNotLocals()
+  {
+    Assert.Empty(Pipeline.Analyze("1 -> x\nfn f(): int { 1 }").Locals);
+  }
 }

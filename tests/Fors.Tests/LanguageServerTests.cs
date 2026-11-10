@@ -1470,6 +1470,73 @@ public class LanguageServerTests
   // the detail shows the first and the documentation each shape as a fors
   // code block followed by its doc.
 
+  // Locals: the parameters and names bound around the cursor, as far as
+  // they are visible, with their types.
+
+  private static JsonElement[] CompleteAt(string marked)
+  {
+    var (text, line, character) = Cursor(marked);
+    return Complete(text, line, character);
+  }
+
+  private static string[] LabelsAt(string marked) =>
+    [.. CompleteAt(marked).Select(i => i.GetProperty("label").GetString()!)];
+
+  [Theory]
+  [InlineData("fn f(count: int): int {\n  c^\n}", "count", "count: int")]
+  [InlineData("fn f(xs: [string]): int {\n  xs >> length -> total\n  t^\n}", "total", "total: int")]
+  [InlineData("fn f(): int {\n  0 -> mut total\n  t^\n}", "total", "mut total: int")]
+  [InlineData("[\"a\"] >> for word {\n  w^\n}", "word", "word: string")]
+  [InlineData("5 >> then n { n^ }", "n", "n: int")]
+  [InlineData("{\n  1 -> inner\n  i^\n}", "inner", "inner: int")]
+  [InlineData("[1] >> std.lists.map(fn(item) { i^ })", "item", "item: int")]
+  [InlineData("fn f(a: int, b: string) {\n  ^\n}", "b", "b: string")]
+  public void ALocal_IsOfferedWithItsType(string marked, string label, string detail)
+  {
+    var item = CompleteAt(marked).Single(i => i.GetProperty("label").GetString() == label);
+
+    Assert.Equal(6, item.GetProperty("kind").GetInt32());
+    Assert.Equal(detail, Detail(item));
+  }
+
+  // Only where it can be used: not before its bind, not after its block,
+  // not in another function.
+  [Theory]
+  [InlineData("fn f(): int {\n  t^\n  0 -> total\n  total\n}", "total")]
+  [InlineData("{\n  1 -> inner\n}\ni^", "inner")]
+  [InlineData("fn f(count: int): int { count }\nfn g(): int {\n  c^\n}", "count")]
+  [InlineData("[1] >> for x { x }\nx^", "x")]
+  [InlineData("fn f(a: int): int { a }^", "a")]
+  public void ALocal_IsOnlyOfferedWhereItIsVisible(string marked, string label)
+  {
+    Assert.DoesNotContain(label, LabelsAt(marked));
+  }
+
+  // The innermost one wins, also over a top-level name or a built-in.
+  [Fact]
+  public void AnInnerLocal_ShadowsTheOuterOne()
+  {
+    var items = CompleteAt("\"top\" -> name\nfn f(name: int): int {\n  { [true] -> name\n  n^ }\n}");
+    var name = Assert.Single(items, i => i.GetProperty("label").GetString() == "name");
+
+    Assert.Equal("name: [bool]", Detail(name));
+  }
+
+  [Fact]
+  public void ALocalNamedLikeABuiltin_IsTheLocal()
+  {
+    var items = CompleteAt("fn f(length: string): int {\n  le^\n}");
+
+    Assert.Equal("length: string", Detail(Assert.Single(items, i => i.GetProperty("label").GetString() == "length")));
+  }
+
+  // A file being typed is usually broken, and locals are still offered.
+  [Fact]
+  public void Locals_AreOfferedInABrokenFile()
+  {
+    Assert.Contains("count", LabelsAt("fn f(count: int): int {\n  1 + \n  c^\n"));
+  }
+
   private static JsonElement Item(string text, string label) =>
     CompleteAtEnd(text).Single(i => i.GetProperty("label").GetString() == label);
 

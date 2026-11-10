@@ -113,6 +113,10 @@ public static class Pipeline
       .. checker.Stages
         .Where(s => s.Type != TypeSymbol.Unknown)
         .Select(s => new StageInfo(s.End, s.Type.ToString()))
+    ],
+    [
+      .. checker.Locals.Select(l => new LocalInfo(l.Name, l.Kind, l.Type.ToString(),
+        $"{(l.Mutable ? "mut " : "")}{l.Name}: {l.Type}", l.Definition, l.Visible))
     ]);
   }
 
