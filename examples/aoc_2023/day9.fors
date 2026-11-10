@@ -28,7 +28,7 @@ input >> for pattern {
   >> report(2, 1104)
 
 fn predict(row: [int]): int {
-  if row >> lists.all(is_zero) { 0 }
+  if row >> lists.all(fn(n) { n == 0 }) { 0 }
   else {
     (row >> length) - 1 -> last_index
     
@@ -39,8 +39,6 @@ fn predict(row: [int]): int {
     (row >> last) + (diffs >> predict)
   }
 }
-
-fn is_zero(value: int): bool { value == 0 }
 
 fn report(actual: int, part: int, expected: int): none {
   "\n######## Part " ++ (part >> string) ++ " ########\n" >> print
