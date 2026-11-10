@@ -2076,6 +2076,29 @@ public class LanguageServerTests
     Assert.Equal($"```fors\n{detail}\n```", HoverMarkdown(HoverAt(marked)));
   }
 
+  // At a call, a generic function shows the types this call gave it, as a
+  // native does; a type parameter nothing pinned down keeps its name. Its
+  // declaration, and the function used as a value, show it as written.
+  [Theory]
+  [InlineData("fn first[T](xs: [T]): T { xs >> get(0) }\n[1] >> fir^st", "fn first(xs: [int]): int")]
+  [InlineData("fn pair[T](a: T, b: T): [T] { [a, b] }\npa^ir(\"a\", \"b\")", "fn pair(a: string, b: string): [string]")]
+  [InlineData("fn first[T](xs: [T]): T { xs >> get(0) }\nfir^st([])", "fn first[T](xs: [T]): T")]
+  [InlineData("fn swap[K, V](m: [K: V]): [V: K] { [:] }\n[1: \"a\"] >> sw^ap",
+    "fn swap(m: [int: string]): [string: int]")]
+  [InlineData("fn fir^st[T](xs: [T]): T { xs >> get(0) }\n[1] >> first", "fn first[T](xs: [T]): T")]
+  [InlineData("fn id[T](x: T): T { x }\ni^d -> f", "fn id[T](x: T): T")]
+  public void AGenericFunction_ShowsTheTypesOfItsCall(string marked, string detail)
+  {
+    Assert.Equal($"```fors\n{detail}\n```", HoverMarkdown(HoverAt(marked)));
+  }
+
+  [Fact]
+  public void AGenericFunctionsCall_KeepsItsDocumentation()
+  {
+    Assert.Equal("```fors\nfn first(xs: [int]): int\n```\n\nThe first item.",
+      HoverMarkdown(HoverAt("# The first item.\nfn first[T](xs: [T]): T { xs >> get(0) }\n[1] >> fir^st")));
+  }
+
   // A function shows the comments directly above it, as built-ins do.
   [Fact]
   public void AFunction_ShowsItsDocumentation()
@@ -2468,6 +2491,27 @@ public class LanguageServerTests
   public void AProgramsOwnFunction_ShowsItsDeclarationAsWritten(string marked, string label)
   {
     Assert.Equal([label], SignatureLabels(SignatureHelpAt(marked)));
+  }
+
+  // A generic function is written out with what the arguments so far give
+  // its type parameters, as a native is.
+  [Theory]
+  [InlineData("fn first[T](xs: [T]): T { xs >> get(0) }\n[\"a\"] >> first(^", "fn first(xs: [string]): string",
+    new[] { "xs: [string]" }, 1)]
+  [InlineData(
+    "fn map[T, U](items: [T], run: fn(T): U): [U] { items >> for item { item >> run } }\n[1] >> map(^",
+    "fn map[U](items: [int], run: fn(int): U): [U]", new[] { "items: [int]", "run: fn(int): U" }, 1)]
+  [InlineData("fn pair[T](a: T, b: T): [T] { [a, b] }\npair(true, ^", "fn pair(a: bool, b: bool): [bool]",
+    new[] { "a: bool", "b: bool" }, 1)]
+  public void AGenericFunction_HasTheTypesOfItsArgumentsSoFar(string marked, string label, string[] parameters,
+    int active)
+  {
+    var help = SignatureHelpAt(marked);
+    var signature = Assert.Single(help.GetProperty("signatures").EnumerateArray());
+
+    Assert.Equal(label, signature.GetProperty("label").GetString());
+    Assert.Equal(parameters, ParameterTexts(signature));
+    Assert.Equal(active, ActiveParameter(help));
   }
 
   // A lambda bound to a name has no declaration to show yet.

@@ -78,6 +78,12 @@ public static class Pipeline
     var checker = new TypeChecker(parsed.Program, NativeDeclarations, new DiagnosticBag());
     checker.Check();
 
+    // At a call to a generic function, hover shows the types this call gave
+    // it, as for natives; everywhere else the declaration as written.
+    var genericCalls = checker.FunctionCalls
+      .Where(c => c.Function.TypeParameters.Count > 0)
+      .ToDictionary(c => c.Span);
+
     return new AnalysisResult(
     [
       .. checker.Symbols.Select(s => new SymbolInfo(
@@ -87,7 +93,10 @@ public static class Pipeline
         s.Mutable,
         s.Type.ToString(),
         s.Definition,
-        Detail(s, source),
+        genericCalls.TryGetValue(s.Span, out var call)
+          ? InstantiatedSignature(call.Function.Name, call.Function.TypeParameters, call.Function.Parameters,
+            call.Signature, call.Bindings).Label
+          : Detail(s, source),
         s.Function is null ? "" : DocumentationComments.Above(parsed.Comments, s.Function.Span.Start.Line)))
     ],
     [
@@ -98,7 +107,7 @@ public static class Pipeline
     ],
     [
       .. checker.NativeCallSites.Select(CallSite),
-      .. checker.FunctionCallSites.Select(s => FunctionCallSite(s.Span, s.Function, source, parsed.Comments))
+      .. checker.FunctionCallSites.Select(s => FunctionCallSite(s, source, parsed.Comments))
     ],
     [
       .. checker.Stages
@@ -120,7 +129,8 @@ public static class Pipeline
       }
 
       var declaration = site.Declarations[i];
-      var (label, parameters) = InstantiatedSignature(declaration, shape, bindings);
+      var (label, parameters) = InstantiatedSignature(declaration.Name, declaration.TypeParameters,
+        declaration.Parameters, shape, bindings);
       return new CallSignature(label, parameters,
         StandardLibrary.NativeDocumentation.GetValueOrDefault(declaration, ""));
     });
@@ -128,12 +138,28 @@ public static class Pipeline
     return new CallSite(site.Span, [.. signatures], Math.Max(0, TypeChecker.PickShape(site.Shapes, site.ArgumentTypes)));
   }
 
-  // A program's own function has one shape, its declaration as written up
-  // to the body, with each parameter where its `name: type` sits and the
-  // comments above it as documentation.
-  private static CallSite FunctionCallSite(Span span, FunctionDeclaration function, string source,
-    IReadOnlyList<Token> comments)
+  // A program's own function has one shape, with the comments above it as
+  // documentation. A generic one is written out with what the arguments so
+  // far give its type parameters, as natives are; any other is its
+  // declaration as written up to the body, each parameter where its
+  // `name: type` sits.
+  private static CallSite FunctionCallSite(CheckedFunctionCallSite site, string source, IReadOnlyList<Token> comments)
   {
+    var function = site.Function;
+    var documentation = DocumentationComments.Above(comments, function.Span.Start.Line);
+    if (function.TypeParameters.Count > 0)
+    {
+      var bindings = new Dictionary<string, TypeSymbol>();
+      for (var a = 0; a < site.ArgumentTypes.Count && a < site.Signature.Parameters.Count; a++)
+      {
+        TypeChecker.Unify(site.Signature.Parameters[a], site.ArgumentTypes[a], bindings);
+      }
+
+      var (instantiated, positions) = InstantiatedSignature(function.Name, function.TypeParameters,
+        function.Parameters, site.Signature, bindings);
+      return new CallSite(site.Span, [new CallSignature(instantiated, positions, documentation)], 0);
+    }
+
     var start = function.Span.Start.Index;
     var end = Math.Max(start, function.Body.Span.Start.Index);
     var label = source[start..end].TrimEnd();
@@ -141,8 +167,7 @@ public static class Pipeline
       .Select(p => (p.Span.Start.Index - start, p.Span.End.Index - start))
       .Where(p => p.Item2 <= label.Length)
       .ToList();
-    var documentation = DocumentationComments.Above(comments, function.Span.Start.Line);
-    return new CallSite(span, [new CallSignature(label, parameters, documentation)], 0);
+    return new CallSite(site.Span, [new CallSignature(label, parameters, documentation)], 0);
   }
 
   // The shape a call used, with the types its arguments gave the type
@@ -150,22 +175,24 @@ public static class Pipeline
   // `fn print[T](value: T): none`. A type parameter nothing pinned down
   // keeps its name and stays in the list after the function's name.
   private static string NativeCallDetail(CheckedNativeCall call) =>
-    InstantiatedSignature(call.Declaration, call.Shape, call.Bindings).Label;
+    InstantiatedSignature(call.Declaration.Name, call.Declaration.TypeParameters, call.Declaration.Parameters,
+      call.Shape, call.Bindings).Label;
 
   // A shape written out with the types its type parameters are bound to,
   // and where each parameter sits in the text. A type parameter with no
   // binding keeps its name and is listed after the function's name.
   private static (string Label, IReadOnlyList<(int Start, int End)> Parameters) InstantiatedSignature(
-    NativeFunctionDeclaration declaration, FunctionTypeSymbol shape, IReadOnlyDictionary<string, TypeSymbol> found)
+    string name, IReadOnlyList<TypeParameter> typeParameters, IReadOnlyList<ParameterDeclaration> declared,
+    FunctionTypeSymbol shape, IReadOnlyDictionary<string, TypeSymbol> found)
   {
     var bindings = new Dictionary<string, TypeSymbol>(found);
-    var unbound = declaration.TypeParameters.Select(t => t.Name).Where(n => !bindings.ContainsKey(n)).ToList();
-    foreach (var name in unbound)
+    var unbound = typeParameters.Select(t => t.Name).Distinct().Where(n => !bindings.ContainsKey(n)).ToList();
+    foreach (var typeParameter in unbound)
     {
-      bindings[name] = new TypeParameterSymbol(name);
+      bindings[typeParameter] = new TypeParameterSymbol(typeParameter);
     }
 
-    var label = new System.Text.StringBuilder($"fn {declaration.Name}");
+    var label = new System.Text.StringBuilder($"fn {name}");
     if (unbound.Count > 0)
     {
       label.Append($"[{string.Join(", ", unbound)}]");
@@ -173,7 +200,7 @@ public static class Pipeline
 
     label.Append('(');
     var parameters = new List<(int Start, int End)>();
-    for (var i = 0; i < declaration.Parameters.Count; i++)
+    for (var i = 0; i < declared.Count; i++)
     {
       if (i > 0)
       {
@@ -181,7 +208,7 @@ public static class Pipeline
       }
 
       var start = label.Length;
-      label.Append($"{declaration.Parameters[i].Name}: {TypeSymbol.Substitute(shape.Parameters[i], bindings)}");
+      label.Append($"{declared[i].Name}: {TypeSymbol.Substitute(shape.Parameters[i], bindings)}");
       parameters.Add((start, label.Length));
     }
 

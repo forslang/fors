@@ -271,14 +271,14 @@ public class TypeParameterTests
   public void AGenericFunctionOverAList_Runs()
   {
     const string source = """
-      fn twice[T](items: [T]): [T] {
-        items >> for item { item ++ item }
+      fn twice[T](items: [T]): [[T]] {
+        items >> for item { [item, item] }
       }
       ["a", "b"] >> twice >> print
       [[1], [2]] >> twice >> print
       """;
 
-    Assert.Equal("[\"aa\", \"bb\"]\n[[1, 1], [2, 2]]\n", Run(source));
+    Assert.Equal("[[\"a\", \"a\"], [\"b\", \"b\"]]\n[[[1], [1]], [[2], [2]]]\n", Run(source));
   }
 
   [Fact]

@@ -17,7 +17,8 @@ internal class TypeChecker(
     Span? Definition = null,
     FunctionDeclaration? Function = null,
     IReadOnlyList<FunctionTypeSymbol>? Shapes = null,
-    IReadOnlyList<NativeFunctionDeclaration>? Declarations = null);
+    IReadOnlyList<NativeFunctionDeclaration>? Declarations = null,
+    FunctionTypeSymbol? Signature = null);
 
   private static readonly IReadOnlyDictionary<string, TypeSymbol> NoBindings = new Dictionary<string, TypeSymbol>();
 
@@ -37,10 +38,17 @@ internal class TypeChecker(
 
   internal IReadOnlyList<CheckedNativeCallSite> NativeCallSites => _nativeCallSites;
 
-  // Every call to one of the program's own functions, for signature help.
-  private readonly List<(Span Span, FunctionDeclaration Function)> _functionCallSites = [];
+  // Every call to one of the program's own functions, finished or not, for
+  // signature help.
+  private readonly List<CheckedFunctionCallSite> _functionCallSites = [];
 
-  internal IReadOnlyList<(Span Span, FunctionDeclaration Function)> FunctionCallSites => _functionCallSites;
+  internal IReadOnlyList<CheckedFunctionCallSite> FunctionCallSites => _functionCallSites;
+
+  // Every call to one of the program's own functions with the right number
+  // of arguments, with what its type parameters turned out to be, for hover.
+  private readonly List<CheckedFunctionCall> _functionCalls = [];
+
+  internal IReadOnlyList<CheckedFunctionCall> FunctionCalls => _functionCalls;
 
   // Every pipe stage with the type it gives, for the editor's type hints.
   private readonly List<CheckedStage> _stages = [];
@@ -91,14 +99,18 @@ internal class TypeChecker(
       FunctionType(native.Parameters, native.ReturnType, TypeParameterNames(native.TypeParameters), _diagnostics);
     }
 
-    var functionTypes = new List<FunctionTypeSymbol>();
+    // A function keeps its type parameters in its signature, which its body
+    // and its calls are checked against; used as a value, it has them erased,
+    // so one function's T can't meet another's (natives do the same).
+    var signatures = new List<FunctionTypeSymbol>();
     foreach (var function in _program.Functions)
     {
-      var type = (FunctionTypeSymbol)TypeSymbol.Substitute(
-        FunctionType(function.Parameters, function.ReturnType, TypeParameterNames(function.TypeParameters),
-          _diagnostics), NoBindings);
-      functionTypes.Add(type);
-      var variable = new Variable(type, false, SymbolKind.Function, function.NameSpan, function);
+      var signature = FunctionType(function.Parameters, function.ReturnType,
+        TypeParameterNames(function.TypeParameters), _diagnostics);
+      signatures.Add(signature);
+      var type = (FunctionTypeSymbol)TypeSymbol.Substitute(signature, NoBindings);
+      var variable = new Variable(type, false, SymbolKind.Function, function.NameSpan, function,
+        Signature: signature);
       Globals[function.Name] = variable;
       Record(function.NameSpan, function.Name, variable);
     }
@@ -111,7 +123,7 @@ internal class TypeChecker(
     for (var i = 0; i < _program.Functions.Count; i++)
     {
       var function = _program.Functions[i];
-      CheckFunctionBody(function.Parameters, functionTypes[i], function.Body);
+      CheckFunctionBody(function.Parameters, signatures[i], function.Body);
     }
   }
 
@@ -255,9 +267,10 @@ internal class TypeChecker(
     {
       _nativeCallSites.Add(new CheckedNativeCallSite(siteSpan, siteDeclarations, siteShapes, argumentTypes));
     }
-    else if (callee is { Function: { } function } && CalleeNameSpan(e.Callee) is { } functionSpan)
+    else if (callee is { Function: { } function, Signature: { } siteSignature }
+             && CalleeNameSpan(e.Callee) is { } functionSpan)
     {
-      _functionCallSites.Add((functionSpan, function));
+      _functionCallSites.Add(new CheckedFunctionCallSite(functionSpan, function, siteSignature, argumentTypes));
     }
 
     // With several shapes and an unknown first argument, any shape could be
@@ -268,6 +281,11 @@ internal class TypeChecker(
         && (shapes.Count == 1 || argumentTypes.Count == 0 || argumentTypes[0] != TypeSymbol.Unknown))
     {
       return CheckNativeCall(e, native, argumentTypes);
+    }
+
+    if (callee is { Function: { } declaration, Signature: { } signature })
+    {
+      return CheckFunctionCall(e, declaration, signature, argumentTypes);
     }
 
     if (calleeType is FunctionTypeSymbol c)
@@ -297,6 +315,39 @@ internal class TypeChecker(
 
     _diagnostics.Report($"expected function, found {calleeType}", e.Callee.Span);
     return TypeSymbol.Unknown;
+  }
+
+  // A call to one of the program's own functions: its type parameters are
+  // worked out from the arguments, as for a native with one shape, and one
+  // nothing pins down is unknown in the result.
+  private TypeSymbol CheckFunctionCall(CallExpression e, FunctionDeclaration function, FunctionTypeSymbol signature,
+    List<TypeSymbol> argumentTypes)
+  {
+    if (e.Arguments.Count != signature.Parameters.Count)
+    {
+      var argText = signature.Parameters.Count == 1 ? "argument" : "arguments";
+      _diagnostics.Report(
+        $"'{CalleeName(e.Callee)}' takes {signature.Parameters.Count} {argText}, got {e.Arguments.Count}", e.Span);
+      return TypeSymbol.Substitute(signature.ReturnType, NoBindings);
+    }
+
+    var bindings = new Dictionary<string, TypeSymbol>();
+    for (var i = 0; i < argumentTypes.Count; i++)
+    {
+      Unify(signature.Parameters[i], argumentTypes[i], bindings);
+    }
+
+    for (var i = 0; i < argumentTypes.Count; i++)
+    {
+      Expect(TypeSymbol.Substitute(signature.Parameters[i], bindings), argumentTypes[i], e.Arguments[i].Span);
+    }
+
+    if (CalleeNameSpan(e.Callee) is { } span)
+    {
+      _functionCalls.Add(new CheckedFunctionCall(span, function, signature, bindings));
+    }
+
+    return TypeSymbol.Substitute(signature.ReturnType, bindings);
   }
 
   private TypeSymbol CheckNativeCall(CallExpression e, Variable native, List<TypeSymbol> argumentTypes)
