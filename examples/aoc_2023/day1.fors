@@ -50,12 +50,7 @@ fn extract_code_2(line: string): int {
 
 fn matches_at(cs: [string], i: int, word: string): bool {
   word >> strings.chars -> word_chars
-  0..(word >> length) >> for j {
-    word_chars >> get(j) -> a
-    cs >> get_or(i + j, "") -> b
-    if a == b { continue }
-    else { b }
-  } >> length == 0
+  cs >> slice(i..i + (word >> length)) == word_chars
 }
 
 fn is_digit(c: string): bool {
