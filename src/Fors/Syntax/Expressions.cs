@@ -15,6 +15,10 @@ public sealed record IntLiteralExpression(int Value, Span Span) : Expression(Spa
 
 public sealed record StringLiteralExpression(string Value, Span Span) : Expression(Span);
 
+// "a {x} b": text parts (string literals) and expressions, in order; the
+// value is each shown as print would show it, joined.
+public sealed record InterpolatedStringExpression(IReadOnlyList<Expression> Parts, Span Span) : Expression(Span);
+
 public sealed record BoolLiteralExpression(bool Value, Span Span) : Expression(Span);
 
 public sealed record NoneLiteralExpression(Span Span) : Expression(Span);

@@ -299,8 +299,6 @@ public class LexerTests
   [InlineData("\"ab\\x\"", 3, "unknown escape sequence '\\x'")]
   [InlineData("\"\\N\"", 1, "unknown escape sequence '\\N'")]
   [InlineData("\"\\ \"", 1, "unknown escape sequence '\\ '")]
-  [InlineData("\"\\{\"", 1, "'\\{' is reserved for string interpolation")]
-  [InlineData("\"x = \\{x}\"", 5, "'\\{' is reserved for string interpolation")]
   public void BadEscape_IsReportedAtTheEscape(string source, int index, string message)
   {
     var (tokens, diagnostics) = LexWithDiagnostics(source + " y");
@@ -317,7 +315,7 @@ public class LexerTests
   {
     var (_, diagnostics) = LexWithDiagnostics("\"\\q ok \\n \\{ \\w\"");
 
-    Assert.Equal([1, 10, 13], diagnostics.Select(d => d.Span.Start.Index));
+    Assert.Equal([1, 13], diagnostics.Select(d => d.Span.Start.Index));
   }
 
   // A backslash right before the end of the line or the file escapes

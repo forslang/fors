@@ -9,6 +9,7 @@ public static class Printer
       CallExpression ex => Node("call", [Print(ex.Callee), .. ex.Arguments.Select(Print)]),
       IntLiteralExpression ex => ex.Value.ToString(),
       StringLiteralExpression ex => $"\"{ex.Value}\"",
+      InterpolatedStringExpression ex => Node("interp", ex.Parts.Select(Print)),
       BoolLiteralExpression ex => ex.Value ? "true" : "false",
       NoneLiteralExpression => "none",
       NameExpression ex => ex.Name,

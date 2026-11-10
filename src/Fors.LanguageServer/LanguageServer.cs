@@ -738,13 +738,22 @@ internal class LanguageServer(MessageTransport transport, TextWriter logger)
     {
       switch (text[i])
       {
+        // An interpolation (`"{`) is code again until its `}`, so a call
+        // inside one gets help; it stops the search like a block does.
         case '"':
-          for (i++; i < end && text[i] != '"' && text[i] != '\n'; i++)
+          i++;
+          if (SkipStringText(text, ref i, end))
           {
-            if (text[i] == '\\' && i + 1 < end && text[i + 1] != '\n')
-            {
-              i++;
-            }
+            open.Add(('I', i, 0));
+          }
+
+          break;
+        case '}' when open.Count > 0 && open[^1].Bracket == 'I':
+          open.RemoveAt(open.Count - 1);
+          i++;
+          if (SkipStringText(text, ref i, end))
+          {
+            open.Add(('I', i, 0));
           }
 
           break;
@@ -781,12 +790,33 @@ internal class LanguageServer(MessageTransport transport, TextWriter logger)
       {
         case '(':
           return (open[i].Index, open[i].Commas);
-        case '{':
+        case '{' or 'I':
           return null;
       }
     }
 
     return null;
+  }
+
+  // Moves past a string's text, from just after its opening quote or the
+  // `}` of an interpolation, to its closing quote, the end of its line or
+  // the `{` of an interpolation (true), with escapes skipped.
+  private static bool SkipStringText(string text, ref int i, int end)
+  {
+    for (; i < end && text[i] != '"' && text[i] != '\n'; i++)
+    {
+      if (text[i] == '{')
+      {
+        return true;
+      }
+
+      if (text[i] == '\\' && i + 1 < end && text[i + 1] != '\n')
+      {
+        i++;
+      }
+    }
+
+    return false;
   }
 
   private static bool IsFnKeywordAtEnd(string text) =>

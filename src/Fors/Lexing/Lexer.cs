@@ -17,6 +17,11 @@ internal class Lexer(string source, DiagnosticBag diagnostics)
 
   private readonly List<Token> _tokens = [];
 
+  // For each interpolation the lexer is inside, innermost last, how many
+  // braces of its expression are open, so the `}` that ends it is found
+  // even with a block inside (`"{if a { 1 } else { 2 }}"`).
+  private readonly Stack<int> _interpolations = new();
+
   private readonly List<Token> _comments = [];
 
   private Position _tokenStart = new(0, 1, 1);
@@ -56,6 +61,7 @@ internal class Lexer(string source, DiagnosticBag diagnostics)
           ReadComment();
           break;
         case '\n':
+          EndOpenInterpolations();
           AddToken(TokenKind.Newline);
           break;
         case '(':
@@ -65,9 +71,26 @@ internal class Lexer(string source, DiagnosticBag diagnostics)
           AddToken(TokenKind.RightParen);
           break;
         case '{':
+          if (_interpolations.Count > 0)
+          {
+            _interpolations.Push(_interpolations.Pop() + 1);
+          }
+
           AddToken(TokenKind.LeftBrace);
           break;
         case '}':
+          if (_interpolations.TryPeek(out var open))
+          {
+            _interpolations.Pop();
+            if (open == 0)
+            {
+              ReadString(continuation: true);
+              break;
+            }
+
+            _interpolations.Push(open - 1);
+          }
+
           AddToken(TokenKind.RightBrace);
           break;
         case '[':
@@ -156,6 +179,7 @@ internal class Lexer(string source, DiagnosticBag diagnostics)
     }
 
     _tokenStart = CurrentPosition;
+    EndOpenInterpolations();
     AddToken(TokenKind.EOF);
     return new LexerResult([.. _tokens], [.. _comments]);
   }
@@ -172,13 +196,22 @@ internal class Lexer(string source, DiagnosticBag diagnostics)
     (kind == TokenKind.Comment ? _comments : _tokens).Add(token);
   }
 
-  private void ReadString()
+  // Reads a string up to its closing quote, or up to a `{` that starts an
+  // interpolation; a continuation starts after the `}` that ended one.
+  private void ReadString(bool continuation = false)
   {
     var builder = new StringBuilder();
     while (Peek() != '"' && Peek() != '\n' && Peek() != '\r' && !IsAtEnd)
     {
       var escapeStart = CurrentPosition;
       var c = Advance();
+      if (c == '{')
+      {
+        AddToken(continuation ? TokenKind.StringMiddle : TokenKind.StringStart, builder.ToString());
+        _interpolations.Push(0);
+        return;
+      }
+
       if (c == '\\')
       {
         if (Match('n'))
@@ -210,7 +243,13 @@ internal class Lexer(string source, DiagnosticBag diagnostics)
 
           if (Match('{'))
           {
-            _diagnostics.Report("'\\{' is reserved for string interpolation", new Span(escapeStart, CurrentPosition));
+            builder.Append('{');
+            continue;
+          }
+
+          if (Match('}'))
+          {
+            builder.Append('}');
             continue;
           }
 
@@ -226,13 +265,33 @@ internal class Lexer(string source, DiagnosticBag diagnostics)
 
     if (Peek() == '\n' || Peek() == '\r' || IsAtEnd)
     {
-      ReportError("unterminated string", TokenKind.String, _source[(_tokenStart.Index + 1).._current]);
+      ReportError("unterminated string", continuation ? TokenKind.StringEnd : TokenKind.String,
+        _source[(_tokenStart.Index + 1).._current]);
       return;
     }
 
     // consume the closing "
     _ = Advance();
-    AddToken(TokenKind.String, builder.ToString());
+    AddToken(continuation ? TokenKind.StringEnd : TokenKind.String, builder.ToString());
+  }
+
+  // A line break or the end of the file inside an interpolation: strings
+  // stay on one line, so each open one is reported once and closed with an
+  // empty StringEnd, which keeps the parser from reporting it again.
+  private void EndOpenInterpolations()
+  {
+    if (_interpolations.Count == 0)
+    {
+      return;
+    }
+
+    var at = new Position(_tokenStart.Index, _tokenStart.Line, _tokenStart.Column);
+    _diagnostics.Report("unterminated string", Span.Empty(at));
+    while (_interpolations.Count > 0)
+    {
+      _interpolations.Pop();
+      _tokens.Add(new Token(TokenKind.StringEnd, "", "", Span.Empty(at)));
+    }
   }
 
   private void ReadNumber()

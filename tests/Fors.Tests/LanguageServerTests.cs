@@ -2549,6 +2549,26 @@ public class LanguageServerTests
     Assert.Equal(0, SignatureHelpAt(marked).GetProperty("activeSignature").GetInt32());
   }
 
+  // A call inside an interpolation is code, so it gets help; text and a
+  // closed interpolation before it don't count.
+  [Theory]
+  [InlineData("\"x = {std.strings.split(^", 0)]
+  [InlineData("\"a (b, {1}, \" >> std.strings.split(^", 1)]
+  [InlineData("\"{1} and {std.strings.split(\"a\", ^", 1)]
+  public void ACallInsideAnInterpolation_HasSignatureHelp(string marked, int active)
+  {
+    var help = SignatureHelpAt(marked);
+
+    Assert.Equal(["fn split(text: string, separator: string): [string]"], SignatureLabels(help));
+    Assert.Equal(active, ActiveParameter(help));
+  }
+
+  [Fact]
+  public void TextOfAnInterpolatedString_HasNoSignatureHelp()
+  {
+    Assert.Equal(JsonValueKind.Null, SignatureHelpAt("\"{1} (^").ValueKind);
+  }
+
   // The program's own functions: one signature, the declaration as written,
   // with the comments above it.
   [Fact]

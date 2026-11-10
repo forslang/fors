@@ -7,6 +7,14 @@ public enum TokenKind
   Int,
   String,
 
+  // An interpolated string, "a {x} b {y} c", is split around its
+  // expressions: StringStart is `"a {`, StringMiddle `} b {`, StringEnd
+  // `} c"`, each holding its text as the value, with the expressions'
+  // own tokens in between.
+  StringStart,
+  StringMiddle,
+  StringEnd,
+
   // Keywords
   Fn,
   For,

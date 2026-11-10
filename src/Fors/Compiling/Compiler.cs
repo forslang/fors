@@ -426,6 +426,16 @@ internal class Compiler
       case StringLiteralExpression e:
         EmitConstant(Value.String(e.Value), e.Span);
         break;
+      case InterpolatedStringExpression e:
+        // Its own instruction rather than calls to `string` and `++`, so a
+        // program's own `string` can't change what it shows.
+        foreach (var part in e.Parts)
+        {
+          CompileExpression(part);
+        }
+
+        Emit(OpCode.Interpolate, e.Span, e.Parts.Count);
+        break;
       case BoolLiteralExpression e:
         EmitConstant(Value.Bool(e.Value), e.Span);
         break;
@@ -1160,6 +1170,7 @@ internal class Compiler
     OpCode.MakeMap => 1 - 2 * operand,
     OpCode.GetCapture => 1,
     OpCode.MakeClosure => -operand,
+    OpCode.Interpolate => 1 - operand,
     _ => throw new UnreachableException($"unhandled opcode: {opCode}")
   };
 

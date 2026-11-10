@@ -307,6 +307,18 @@ internal class VirtualMachine
 
             break;
           }
+          case OpCode.Interpolate:
+          {
+            // Each part as print shows it, so strings as they are.
+            var parts = new string[instruction.Operand];
+            for (var i = parts.Length - 1; i >= 0; i--)
+            {
+              parts[i] = Pop().ToString();
+            }
+
+            Push(Value.String(string.Concat(parts)));
+            break;
+          }
           case OpCode.GetCapture:
           {
             var captures = _stack[_base].AsFunction.Captures;

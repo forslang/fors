@@ -41,6 +41,11 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
       return new StringLiteralExpression((string)t.Value!, t.Span);
     }
 
+    if (Check(TokenKind.StringStart))
+    {
+      return ParseInterpolatedString();
+    }
+
     if (Match(TokenKind.True))
     {
       return new BoolLiteralExpression(true, t.Span);
@@ -110,6 +115,36 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
 
     ReportError("expected an expression", MissingSpan(t.Span));
     return new ErrorExpression(Span.Empty(MissingSpan(t.Span).Start));
+  }
+
+  // "a {x} b": the text parts and the expressions in order, each text part
+  // a string literal spanning its token, and empty ones left out.
+  private Expression ParseInterpolatedString()
+  {
+    var start = Advance();
+    var parts = new List<Expression>();
+    AddText(start);
+    while (true)
+    {
+      parts.Add(ParseExpression());
+      if (Match(TokenKind.StringMiddle))
+      {
+        AddText(Previous());
+        continue;
+      }
+
+      var end = Expect(TokenKind.StringEnd, "expected '}' to end the interpolation");
+      AddText(end);
+      return new InterpolatedStringExpression(parts, Span.Join(start.Span, Previous().Span));
+    }
+
+    void AddText(Token token)
+    {
+      if (token.Value is string { Length: > 0 } text)
+      {
+        parts.Add(new StringLiteralExpression(text, token.Span));
+      }
+    }
   }
 
   private Expression ParseLambda()

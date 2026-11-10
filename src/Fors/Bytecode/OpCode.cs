@@ -37,4 +37,5 @@ internal enum OpCode
   MakeMap,
   GetCapture,
   MakeClosure,
+  Interpolate,
 }

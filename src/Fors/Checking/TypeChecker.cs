@@ -217,6 +217,14 @@ internal class TypeChecker(
         return TypeSymbol.Int;
       case StringLiteralExpression:
         return TypeSymbol.String;
+      case InterpolatedStringExpression e:
+        // Any value can be shown, as print shows it.
+        foreach (var part in e.Parts)
+        {
+          CheckExpression(part);
+        }
+
+        return TypeSymbol.String;
       case BoolLiteralExpression:
         return TypeSymbol.Bool;
       case NoneLiteralExpression:

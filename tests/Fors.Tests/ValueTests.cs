@@ -351,7 +351,7 @@ public class ValueTests
   [InlineData("\\\"", "\"\\\\\\\"\"")]
   [InlineData("\r\n", "\"\\r\\n\"")]
   [InlineData("👋 é", "\"👋 é\"")]
-  [InlineData("{x}", "\"{x}\"")]
+  [InlineData("{x}", "\"\\{x}\"")]
   public void StringInAList_IsEscaped(string text, string expected)
   {
     Assert.Equal($"[{expected}]", Value.List([Value.String(text)]).ToString());

@@ -28,15 +28,29 @@
           "patterns": [
             {
               "name": "constant.character.escape.fors",
-              "match": "\\\\[ntr\\\\\"]"
+              "match": "\\\\[ntr\\\\\"{}]"
             },
             {
               "name": "invalid.illegal.escape.fors",
               "match": "\\\\."
-            }
+            },
+            { "include": "#interpolation" }
           ]
         }
       ]
+    },
+    "interpolation": {
+      "name": "meta.interpolation.fors",
+      "begin": "\\{",
+      "end": "\\}",
+      "beginCaptures": { "0": { "name": "punctuation.section.interpolation.begin.fors" } },
+      "endCaptures": { "0": { "name": "punctuation.section.interpolation.end.fors" } },
+      "patterns": [{ "include": "#interpolation-braces" }, { "include": "$self" }]
+    },
+    "interpolation-braces": {
+      "begin": "\\{",
+      "end": "\\}",
+      "patterns": [{ "include": "#interpolation-braces" }, { "include": "$self" }]
     },
     "keywords": {
       "patterns": [

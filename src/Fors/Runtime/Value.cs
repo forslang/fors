@@ -226,7 +226,8 @@ internal readonly struct Value : IEquatable<Value>
         .Replace("\"", "\\\"")
         .Replace("\n", @"\n")
         .Replace("\r", @"\r")
-        .Replace("\t", @"\t");
+        .Replace("\t", @"\t")
+        .Replace("{", @"\{");
       return $"\"{escaped}\"";
     }
 

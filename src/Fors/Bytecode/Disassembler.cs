@@ -47,6 +47,9 @@ internal static class Disassembler
         case OpCode.MakeClosure:
           builder.Append($"captures {instruction.Operand}");
           break;
+        case OpCode.Interpolate:
+          builder.Append($"parts {instruction.Operand}");
+          break;
       }
 
       builder.Append('\n');
