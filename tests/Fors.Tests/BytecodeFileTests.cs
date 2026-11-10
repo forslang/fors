@@ -320,7 +320,8 @@ public class BytecodeFileTests
 
   [Theory]
   [InlineData(0)]
-  [InlineData(2)]
+  [InlineData(1)]
+  [InlineData(3)]
   [InlineData(-1)]
   public void AnotherVersion_IsRefused(int version)
   {
@@ -697,5 +698,39 @@ public class BytecodeFileTests
 
       AssertDamaged(WithFunction(inner));
     }
+  }
+
+  // Positions name their file, so code from a module keeps pointing at it.
+  [Fact]
+  public void RoundTrip_KeepsEachPositionsFile()
+  {
+    var chunk = EmptyChunk();
+    var inModule = new Span(new Position(3, 1, 4) { File = "/p/common.fors" }, new Position(5, 1, 6) { File = "/p/common.fors" });
+    var inOther = new Span(new Position(0, 2, 1) { File = "/p/shared/input.fors" }, new Position(1, 2, 2) { File = "/p/shared/input.fors" });
+    chunk.Add(OpCode.Pop, inModule);
+    chunk.Add(OpCode.Pop, Nowhere);
+    chunk.Add(OpCode.Pop, inOther);
+
+    var read = RoundTrip(chunk);
+
+    Assert.Equal([inModule, Nowhere, inOther], read.Spans);
+    Assert.Equal("/p/common.fors", read.Spans[0].Start.File);
+    Assert.Null(read.Spans[1].Start.File);
+  }
+
+  [Fact]
+  public void AFileIndexOutsideTheTable_IsDamaged()
+  {
+    var chunk = EmptyChunk();
+    chunk.Add(OpCode.Pop, Nowhere);
+    var bytes = ChunkWriter.Write(chunk, "prog.fors");
+
+    // The first position's file index comes right after its three numbers.
+    var header = 4 + 4 + 4 + Fors.Runtime.Builtins.Functions.Sum(f => 1 + System.Text.Encoding.UTF8.GetByteCount(f.FullPath))
+                 + 1 + "prog.fors".Length + 4;
+    var firstFile = header + 4 + 4 + 1 + 4 + 12;
+    var patched = Patched(bytes, firstFile, BitConverter.GetBytes(7));
+
+    Assert.Equal("the file is damaged", ReadError(patched));
   }
 }

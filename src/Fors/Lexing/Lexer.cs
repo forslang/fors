@@ -3,9 +3,13 @@ using System.Text;
 
 namespace Fors.Lexing;
 
-internal class Lexer(string source, DiagnosticBag diagnostics)
+// file, when given, is stamped into every position, so a module's tokens
+// (and the errors and code made from them) know which file they are in.
+internal class Lexer(string source, DiagnosticBag diagnostics, string? file = null)
 {
   private readonly string _source = source;
+
+  private readonly string? _file = file;
 
   private readonly DiagnosticBag _diagnostics = diagnostics;
 
@@ -24,7 +28,7 @@ internal class Lexer(string source, DiagnosticBag diagnostics)
 
   private readonly List<Token> _comments = [];
 
-  private Position _tokenStart = new(0, 1, 1);
+  private Position _tokenStart = new(0, 1, 1) { File = file };
 
   internal static readonly FrozenDictionary<string, TokenKind> Keywords = new Dictionary<string, TokenKind>()
   {
@@ -207,7 +211,7 @@ internal class Lexer(string source, DiagnosticBag diagnostics)
 
   private char Peek() => IsAtEnd ? '\0' : _source[_current];
 
-  private Position CurrentPosition => new(_current, _line, _column);
+  private Position CurrentPosition => new(_current, _line, _column) { File = _file };
 
   private void AddToken(TokenKind kind, object? value = null)
   {
@@ -304,7 +308,7 @@ internal class Lexer(string source, DiagnosticBag diagnostics)
       return;
     }
 
-    var at = new Position(_tokenStart.Index, _tokenStart.Line, _tokenStart.Column);
+    var at = _tokenStart;
     _diagnostics.Report("unterminated string", Span.Empty(at));
     while (_interpolations.Count > 0)
     {

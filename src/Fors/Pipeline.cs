@@ -54,10 +54,12 @@ public static partial class Pipeline
   internal static IReadOnlyDictionary<(string? Module, string Name), IReadOnlyList<NativeFunctionDeclaration>>
     NativeDeclarations => StandardLibrary.NativeDeclarations;
 
-  public static ParseResult Parse(string source)
+  // file is the module file the source comes from, stamped into every
+  // position; null for the file being compiled.
+  public static ParseResult Parse(string source, string? file = null)
   {
     var diagnostics = new DiagnosticBag();
-    var lexer = new Lexer(source, diagnostics);
+    var lexer = new Lexer(source, diagnostics, file);
     var lexerResult = lexer.Tokenize();
     var tokens = Terminators.Insert(lexerResult.Tokens);
     var program = new Parser(tokens, diagnostics).Parse();

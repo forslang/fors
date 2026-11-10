@@ -10,14 +10,37 @@ internal static class ChunkWriter
     var stream = new MemoryStream();
     using (var writer = new BinaryWriter(stream))
     {
-      WriteHeader(writer, sourceName);
-      WriteChunk(writer, chunk);
+      // The files the spans point into (modules), written once and referred
+      // to by index from each position; -1 is the file being built.
+      var files = new Dictionary<string, int>();
+      CollectFiles(chunk, files);
+      WriteHeader(writer, sourceName, files);
+      WriteChunk(writer, chunk, files);
     }
 
     return stream.ToArray();
   }
 
-  private static void WriteHeader(BinaryWriter writer, string sourceName)
+  private static void CollectFiles(Chunk chunk, Dictionary<string, int> files)
+  {
+    foreach (var span in chunk.Spans)
+    {
+      foreach (var file in new[] { span.Start.File, span.End.File })
+      {
+        if (file is not null)
+        {
+          files.TryAdd(file, files.Count);
+        }
+      }
+    }
+
+    foreach (var constant in chunk.Constants.Where(c => c.IsFunction))
+    {
+      CollectFiles(constant.AsFunction.Chunk, files);
+    }
+  }
+
+  private static void WriteHeader(BinaryWriter writer, string sourceName, Dictionary<string, int> files)
   {
     writer.Write(BytecodeFormat.MagicBytes);
     writer.Write(BytecodeFormat.Version);
@@ -28,9 +51,14 @@ internal static class ChunkWriter
     }
 
     writer.Write(sourceName);
+    writer.Write(files.Count);
+    foreach (var file in files.OrderBy(f => f.Value).Select(f => f.Key))
+    {
+      writer.Write(file);
+    }
   }
 
-  private static void WriteChunk(BinaryWriter writer, Chunk chunk)
+  private static void WriteChunk(BinaryWriter writer, Chunk chunk, Dictionary<string, int> files)
   {
     writer.Write(chunk.GlobalCount);
     writer.Write(chunk.Instructions.Count);
@@ -45,25 +73,26 @@ internal static class ChunkWriter
 
       writer.Write((byte)instruction.Op);
       writer.Write(instruction.Operand);
-      WritePosition(writer, span.Start);
-      WritePosition(writer, span.End);
+      WritePosition(writer, span.Start, files);
+      WritePosition(writer, span.End, files);
     }
 
     writer.Write(chunk.Constants.Count);
     foreach (var constant in chunk.Constants)
     {
-      WriteConstant(writer, constant);
+      WriteConstant(writer, constant, files);
     }
   }
 
-  private static void WritePosition(BinaryWriter writer, Position position)
+  private static void WritePosition(BinaryWriter writer, Position position, Dictionary<string, int> files)
   {
     writer.Write(position.Index);
     writer.Write(position.Line);
     writer.Write(position.Column);
+    writer.Write(position.File is { } file ? files[file] : -1);
   }
 
-  private static void WriteConstant(BinaryWriter writer, Value constant)
+  private static void WriteConstant(BinaryWriter writer, Value constant, Dictionary<string, int> files)
   {
     switch (constant.Kind)
     {
@@ -88,7 +117,7 @@ internal static class ChunkWriter
         writer.Write((byte)BytecodeFormat.ConstantTag.Function);
         writer.Write(func.Name);
         writer.Write(func.Arity);
-        WriteChunk(writer, func.Chunk);
+        WriteChunk(writer, func.Chunk, files);
         break;
       }
       case ValueKind.StructCreation:

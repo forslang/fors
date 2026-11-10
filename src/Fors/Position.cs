@@ -1,3 +1,9 @@
 namespace Fors;
 
-public record Position(int Index, int Line, int Column);
+// A place in a source file: its character index, and its line and column
+// counted from 1. File is the module file it is in, as the loader read it;
+// null for the file being compiled (or analysed) itself.
+public record Position(int Index, int Line, int Column)
+{
+  public string? File { get; init; }
+}

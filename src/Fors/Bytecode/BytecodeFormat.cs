@@ -14,5 +14,7 @@ internal static class BytecodeFormat
 
   public static ReadOnlySpan<byte> MagicBytes => "FORS"u8;
 
-  public const int Version = 1;
+  // 2: positions name their file (an index into a table after the source
+  // name), for modules.
+  public const int Version = 2;
 }

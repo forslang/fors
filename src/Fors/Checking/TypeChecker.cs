@@ -854,7 +854,7 @@ internal partial class TypeChecker(
       {
         var end = e.Span.End;
         var length = e.Name.Length;
-        return new Span(new Position(end.Index - length, end.Line, end.Column - length), end);
+        return new Span(end with { Index = end.Index - length, Column = end.Column - length }, end);
       }
       default:
         return null;
@@ -1553,7 +1553,7 @@ internal partial class TypeChecker(
   {
     var start = parameter.Span.Start;
     var length = parameter.Name.Length;
-    return new Span(start, new Position(start.Index + length, start.Line, start.Column + length));
+    return new Span(start, start with { Index = start.Index + length, Column = start.Column + length });
   }
 
   private void Expect(TypeSymbol expected, TypeSymbol actual, Span span, DiagnosticLabel? related = null)

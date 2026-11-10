@@ -4,17 +4,23 @@ public static class DiagnosticsReporter
 {
   // Every diagnostic in a frame around its source (or in the one-line form
   // with `--error-format short`), with a blank line between frames, sorted
-  // by position. Colour only when stderr is a terminal.
+  // by position. One from a module shows that module's file and source;
+  // the others are in the file given. Colour only when stderr is a terminal.
   public static void Report(IReadOnlyList<Diagnostic> diagnostics, string filepath, string? source,
     ErrorFormat format)
   {
     var color = !Console.IsErrorRedirected;
+    var sources = new Dictionary<string, string?>();
     var first = true;
     foreach (var diagnostic in diagnostics)
     {
+      var (path, text) = diagnostic.File is { } file
+        ? (Shown(file), sources.TryGetValue(file, out var cached) ? cached : sources[file] = ReadOrNull(file))
+        : (filepath, source);
+
       if (format == ErrorFormat.Short)
       {
-        Console.Error.Write(DiagnosticRenderer.RenderShort(diagnostic, filepath));
+        Console.Error.Write(DiagnosticRenderer.RenderShort(diagnostic, path));
         continue;
       }
 
@@ -24,7 +30,26 @@ public static class DiagnosticsReporter
       }
 
       first = false;
-      Console.Error.Write(DiagnosticRenderer.Render(diagnostic, filepath, source, color));
+      Console.Error.Write(DiagnosticRenderer.Render(diagnostic, path, text, color));
+    }
+  }
+
+  // A module's path from the folder fors runs in, unless that climbs out.
+  private static string Shown(string file)
+  {
+    var relative = Path.GetRelativePath(Directory.GetCurrentDirectory(), file);
+    return relative.StartsWith("..", StringComparison.Ordinal) ? file : relative;
+  }
+
+  private static string? ReadOrNull(string file)
+  {
+    try
+    {
+      return File.ReadAllText(file);
+    }
+    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+    {
+      return null;
     }
   }
 }

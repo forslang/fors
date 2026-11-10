@@ -14,8 +14,8 @@ internal static class ChunkReader
     using var reader = new BinaryReader(stream);
     try
     {
-      sourceName = ReadHeader(reader);
-      chunk = ReadChunk(reader);
+      (sourceName, var files) = ReadHeader(reader);
+      chunk = ReadChunk(reader, files);
 
       if (stream.Position != stream.Length)
       {
@@ -43,7 +43,7 @@ internal static class ChunkReader
     }
   }
 
-  private static string ReadHeader(BinaryReader reader)
+  private static (string SourceName, string[] Files) ReadHeader(BinaryReader reader)
   {
     var magic = reader.ReadBytes(BytecodeFormat.MagicBytes.Length);
     if (!BytecodeFormat.MagicBytes.SequenceEqual(magic))
@@ -74,10 +74,17 @@ internal static class ChunkReader
       }
     }
 
-    return reader.ReadString();
+    var sourceName = reader.ReadString();
+    var files = new string[ReadCount(reader)];
+    for (var i = 0; i < files.Length; i++)
+    {
+      files[i] = reader.ReadString();
+    }
+
+    return (sourceName, files);
   }
 
-  private static Chunk ReadChunk(BinaryReader reader)
+  private static Chunk ReadChunk(BinaryReader reader, string[] files)
   {
     var chunk = new Chunk { GlobalCount = reader.ReadInt32() };
     var instructionCount = reader.ReadInt32();
@@ -91,8 +98,8 @@ internal static class ChunkReader
 
       var operand = reader.ReadInt32();
       var span = new Span(
-        ReadPosition(reader),
-        ReadPosition(reader)
+        ReadPosition(reader, files),
+        ReadPosition(reader, files)
       );
 
       chunk.Add(op, span, operand);
@@ -101,15 +108,23 @@ internal static class ChunkReader
     var constantCount = reader.ReadInt32();
     for (var i = 0; i < constantCount; i++)
     {
-      chunk.AddConstant(ReadConstant(reader));
+      chunk.AddConstant(ReadConstant(reader, files));
     }
 
     return chunk;
   }
 
-  private static Position ReadPosition(BinaryReader reader)
+  // A position's file is an index into the file table; -1 is the file built.
+  private static Position ReadPosition(BinaryReader reader, string[] files)
   {
-    return new Position(reader.ReadInt32(), reader.ReadInt32(), reader.ReadInt32());
+    var position = new Position(reader.ReadInt32(), reader.ReadInt32(), reader.ReadInt32());
+    var file = reader.ReadInt32();
+    if (file < -1 || file >= files.Length)
+    {
+      throw new BadFileException("the file is damaged");
+    }
+
+    return file < 0 ? position : position with { File = files[file] };
   }
 
   // A count of items to read: never negative or more than the bytes left.
@@ -124,7 +139,7 @@ internal static class ChunkReader
     return count;
   }
 
-  private static Value ReadConstant(BinaryReader reader)
+  private static Value ReadConstant(BinaryReader reader, string[] files)
   {
     var tag = (BytecodeFormat.ConstantTag)reader.ReadByte();
     switch (tag)
@@ -141,7 +156,7 @@ internal static class ChunkReader
       {
         var name = reader.ReadString();
         var arity = reader.ReadInt32();
-        var chunk = ReadChunk(reader);
+        var chunk = ReadChunk(reader, files);
         return Value.Function(new FunctionObject(name, arity, chunk));
       }
       case BytecodeFormat.ConstantTag.StructCreation:

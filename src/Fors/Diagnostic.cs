@@ -23,6 +23,9 @@ public record Diagnostic(
   public IReadOnlyList<DiagnosticLabel> RelatedLabels => Related ?? [];
 
   public IReadOnlyList<string> NoteLines => Notes ?? [];
+
+  // The module file it is in; null for the file being compiled.
+  public string? File => Span.Start.File;
 }
 
 // Another place an error is about, with what to say there.
