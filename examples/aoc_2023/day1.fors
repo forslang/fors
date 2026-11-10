@@ -9,13 +9,13 @@ use std.lists
 
 # Part 1
 lines
-  >> map(extract_code)
+  >> lists.map(extract_code)
   >> lists.sum
   >> report(1, 55123)
 
 # Part 2
 lines
-  >> map(extract_code_2)
+  >> lists.map(extract_code_2)
   >> lists.sum
   >> report(2, 55260)
 
@@ -60,10 +60,6 @@ fn matches_at(cs: [string], i: int, word: string): bool {
 
 fn is_digit(c: string): bool {
   "1234567890" >> strings.chars >> has(c)
-}
-
-fn map[T, U](items: [T], run: fn(T): U): [U] {
-  items >> for item { item >> run }
 }
 
 fn report(actual: int, part: int, expected: int): none {
