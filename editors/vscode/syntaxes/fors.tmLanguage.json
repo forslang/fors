@@ -64,7 +64,7 @@
         },
         {
           "name": "storage.modifier.fors",
-          "match": "\\b(mut|native)\\b"
+          "match": "\\b(mut|native|pub)\\b"
         },
         {
           "name": "keyword.control.import.fors",

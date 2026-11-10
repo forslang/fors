@@ -11,7 +11,11 @@ public sealed record FunctionDeclaration(
   IReadOnlyList<ParameterDeclaration> Parameters,
   TypeNode? ReturnType,
   BlockExpression Body,
-  Span Span);
+  Span Span)
+{
+  // `pub fn`: other files that use the module can call it.
+  public bool IsPublic { get; init; }
+}
 
 public sealed record NativeFunctionDeclaration(
   string Name,
@@ -49,6 +53,9 @@ public sealed record StructDeclaration(
 {
   // `struct LogLine[T] { … }`: the names its fields' types may use.
   public IReadOnlyList<TypeParameter> TypeParameters { get; init; } = [];
+
+  // `pub struct`: other files that use the module can use it.
+  public bool IsPublic { get; init; }
 }
 
 public sealed record FieldDeclaration(string Name, Span NameSpan, TypeNode Type, Expression? Default, Span Span);

@@ -48,7 +48,8 @@ internal class Lexer(string source, DiagnosticBag diagnostics, string? file = nu
     { "use", TokenKind.Use },
     { "native", TokenKind.Native },
     { "struct", TokenKind.Struct },
-    { "with", TokenKind.With }
+    { "with", TokenKind.With },
+    { "pub", TokenKind.Pub }
   }.ToFrozenDictionary();
 
   public LexerResult Tokenize()

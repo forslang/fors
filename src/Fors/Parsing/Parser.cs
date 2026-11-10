@@ -600,10 +600,21 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
 
     if (Match(TokenKind.Identifier))
     {
+      // A struct from another module: `common.Point`.
+      var name = t.Text;
+      var span = t.Span;
+      while (Check(TokenKind.Dot) && Peek(1).Kind == TokenKind.Identifier)
+      {
+        _ = Advance();
+        var part = Advance();
+        name += "." + part.Text;
+        span = Span.Join(span, part.Span);
+      }
+
       // A generic struct's type arguments: `LogLine[int]`.
       if (!Check(TokenKind.LeftBracket))
       {
-        return new NamedType(t.Text, t.Span);
+        return new NamedType(name, span);
       }
 
       _ = Advance();
@@ -611,7 +622,7 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
       var arguments = ParseCommaList(TokenKind.RightBracket, ParseType);
       var close = Expect(TokenKind.RightBracket, "expected ']'");
       _openBrackets--;
-      return new NamedType(t.Text, Span.Join(t.Span, close.Span), arguments);
+      return new NamedType(name, Span.Join(span, close.Span), arguments);
     }
 
     if (Match(TokenKind.LeftBracket))
@@ -769,11 +780,20 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
       Token name;
       if (Match(TokenKind.Arrow))
       {
+        // `-> pub name` for a module's value; `pub` and `mut` don't mix, since
+        // another file can't see a value change.
+        var isPublic = Match(TokenKind.Pub);
         var mutable = Match(TokenKind.Mut);
+        if (mutable && (isPublic || Check(TokenKind.Pub)))
+        {
+          ReportError("a pub value can't be mut", Previous().Span);
+          _ = Match(TokenKind.Pub);
+        }
+
         name = Expect(TokenKind.Identifier, "expected identifier after '->'");
         TypeNode? type = !IsMissing(name) && Match(TokenKind.Colon) ? ParseType() : null;
         statements.Add(new BindStatement(exp, name.Text, name.Span, mutable,
-          Span.Join(exp.Span, type?.Span ?? name.Span), type));
+          Span.Join(exp.Span, type?.Span ?? name.Span), type) { IsPublic = isPublic });
       }
       else if (Match(TokenKind.FatArrow))
       {
@@ -876,7 +896,29 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
         break;
       }
 
-      if (Check(TokenKind.Fn) && Peek(1).Kind == TokenKind.Identifier)
+      if (Check(TokenKind.Pub))
+      {
+        // `pub fn` and `pub struct`: what other files may use.
+        var pub = Advance();
+        if (!Check(TokenKind.Fn, TokenKind.Struct))
+        {
+          ReportError("'pub' goes before 'fn' or 'struct', or after '->' in a bind", pub.Span);
+        }
+        else if (!topLevel)
+        {
+          ReportError("'pub' only goes on a module's top-level names", pub.Span);
+          _ = Check(TokenKind.Fn) ? ParseFunction() : (object)ParseStruct();
+        }
+        else if (Check(TokenKind.Fn))
+        {
+          _functions.Add(ParseFunction() with { IsPublic = true });
+        }
+        else
+        {
+          _structs.Add(ParseStruct() with { IsPublic = true });
+        }
+      }
+      else if (Check(TokenKind.Fn) && Peek(1).Kind == TokenKind.Identifier)
       {
         if (topLevel)
         {

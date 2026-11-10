@@ -79,6 +79,7 @@ public enum TokenKind
   Native,
   Struct,
   With,
+  Pub,
   // A lone `=`, only meaningful before a struct field's default value.
   Equal
 }

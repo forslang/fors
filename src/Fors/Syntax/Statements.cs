@@ -11,8 +11,11 @@ public sealed record BindStatement(
   Span NameSpan,
   bool Mutable,
   Span Span,
-  TypeNode? Type = null)
-  : Statement(Span);
+  TypeNode? Type = null) : Statement(Span)
+{
+  // `10 -> pub limit`: other files that use the module can read it.
+  public bool IsPublic { get; init; }
+}
 
 // With Fields (`v => p.pos.x`), a field of the struct in a mut variable
 // gets the value: the variable is a copy with that field changed.

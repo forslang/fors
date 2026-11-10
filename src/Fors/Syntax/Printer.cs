@@ -52,7 +52,8 @@ public static class Printer
     {
       ExpressionStatement st => Print(st.Expression),
       BindStatement st => Node("->", [
-        Print(st.Value), .. st.Mutable ? ["mut"] : Array.Empty<string>(), NameOrMissing(st.Name),
+        Print(st.Value), .. st.IsPublic ? ["pub"] : Array.Empty<string>(),
+        .. st.Mutable ? ["mut"] : Array.Empty<string>(), NameOrMissing(st.Name),
         .. st.Type is { } type ? [Print(type)] : Array.Empty<string>()
       ]),
       AssignStatement st => Node("=>", Print(st.Value),
@@ -105,10 +106,11 @@ public static class Printer
 
   public static string Print(FunctionDeclaration fn)
   {
+    var head = fn.IsPublic ? "pub fn" : "fn";
     if (fn.TypeParameters.Count > 0)
     {
       return Node(
-        "fn",
+        head,
         NameOrMissing(fn.Name),
         $"[{string.Join(" ", fn.TypeParameters.Select(Print))}]",
         $"({string.Join(" ", fn.Parameters.Select(Print))})",
@@ -118,7 +120,7 @@ public static class Printer
     }
 
     return Node(
-      "fn",
+      head,
       NameOrMissing(fn.Name),
       $"({string.Join(" ", fn.Parameters.Select(Print))})",
       ReturnTypeOrNone(fn.ReturnType),
@@ -194,7 +196,7 @@ public static class Printer
     var name = declaration.TypeParameters.Count > 0
       ? $"{NameOrMissing(declaration.Name)} [{string.Join(" ", declaration.TypeParameters.Select(Print))}]"
       : NameOrMissing(declaration.Name);
-    return Node("struct", name,
+    return Node(declaration.IsPublic ? "pub struct" : "struct", name,
       $"({string.Join(" ", declaration.Fields.Select(f => f.Default is { } value
         ? Node(NameOrMissing(f.Name), Print(f.Type), Print(value))
         : Node(NameOrMissing(f.Name), Print(f.Type))))})");
