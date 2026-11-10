@@ -35,4 +35,6 @@ internal enum OpCode
   Return,
   Call,
   MakeMap,
+  GetCapture,
+  MakeClosure,
 }

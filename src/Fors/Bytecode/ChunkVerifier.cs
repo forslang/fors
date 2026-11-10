@@ -26,7 +26,7 @@ internal static class ChunkVerifier
         case OpCode.Jump or OpCode.JumpIfFalse:
           ThrowIf(OutsideJumpTarget(instruction.Operand, chunk));
           break;
-        case OpCode.Call or OpCode.MakeList or OpCode.MakeMap or OpCode.PopUnder:
+        case OpCode.Call or OpCode.MakeList or OpCode.MakeMap or OpCode.PopUnder or OpCode.MakeClosure:
           ThrowIfNegative(instruction.Operand);
           break;
         case OpCode.MakeRange:
@@ -36,6 +36,11 @@ internal static class ChunkVerifier
         // frame-relative slots: checking them needs the stack height at each instruction,
         // which the compiler tracks but the file doesn't store
         case OpCode.GetLocal or OpCode.SetLocal or OpCode.Append:
+          break;
+
+        // the number of captures is only known when the closure is made, at runtime
+        case OpCode.GetCapture:
+          ThrowIfNegative(instruction.Operand);
           break;
 
         // these ignore their operand

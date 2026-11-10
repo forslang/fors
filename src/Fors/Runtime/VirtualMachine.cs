@@ -307,6 +307,29 @@ internal class VirtualMachine
 
             break;
           }
+          case OpCode.GetCapture:
+          {
+            var captures = _stack[_base].AsFunction.Captures;
+            if (instruction.Operand >= captures.Count)
+            {
+              throw new UnreachableException($"capture {instruction.Operand} of {captures.Count}");
+            }
+
+            Push(captures[instruction.Operand]);
+            break;
+          }
+          case OpCode.MakeClosure:
+          {
+            var captures = new Value[instruction.Operand];
+            for (var i = captures.Length - 1; i >= 0; i--)
+            {
+              captures[i] = Pop();
+            }
+
+            var function = Pop().AsFunction;
+            Push(Value.Function(function.WithCaptures(captures)));
+            break;
+          }
           case OpCode.Return:
           {
             var result = Pop();

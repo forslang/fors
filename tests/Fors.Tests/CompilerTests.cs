@@ -233,7 +233,7 @@ public class CompilerTests
   }
 
   [Theory]
-  [InlineData("fn(x: int) { x }", "'Lambda'")]
+  [InlineData("1 -> x\nx.y", "'Field'")]
   public void UnsupportedNode_IsReportedByName(string source, string expectedInMessage)
   {
     var error = CompileError(source);
@@ -245,9 +245,9 @@ public class CompilerTests
   [Fact]
   public void UnsupportedNode_IsReportedWhereItStands()
   {
-    var error = CompileError("1 + fn(x: int) { x }");
+    var error = CompileError("1 -> x\n1 + x.y");
 
-    Assert.Equal((1, 5), (error.Span.Start.Line, error.Span.Start.Column));
+    Assert.Equal((2, 5), (error.Span.Start.Line, error.Span.Start.Column));
   }
 
   // A bind is a statement: SetGlobal takes the value off the stack, so
@@ -846,7 +846,7 @@ public class CompilerTests
   [Theory]
   [InlineData("x", new[] { "Constant none", "Pop" })]
   [InlineData("1 + x", new[] { "Constant 1", "Constant none", "Add", "Pop" })]
-  [InlineData("fn(x: int) { x }", new[] { "Constant none", "Pop" })]
+  [InlineData("1 -> x\nx.y", new[] { "Constant 1", "SetGlobal 0", "Constant none", "Pop" })]
   [InlineData("1 => x", new[] { "Constant 1", "Pop" })]
   [InlineData("1 -> x\n2 => x", new[] { "Constant 1", "SetGlobal 0", "Constant 2", "Pop" })]
   [InlineData(
@@ -891,8 +891,8 @@ public class CompilerTests
   [InlineData("1 -> x\nwhile false { 2 => x }", "'x' is not mutable")]
   [InlineData("x && true", "'x' is not defined")]
   [InlineData("true || x", "'x' is not defined")]
-  [InlineData("1 + fn(x: int) { x }", "'Lambda' isn't supported yet")]
-  [InlineData("1 -> mut a\nfn(x: int) { x } => a", "'Lambda' isn't supported yet")]
+  [InlineData("1 -> x\n1 + x.y", "'Field' isn't supported yet")]
+  [InlineData("1 -> x\n1 -> mut a\nx.y => a", "'Field' isn't supported yet")]
   [InlineData("{ 1 -> a\n2 => a\n3 }", "'a' is not mutable")]
   [InlineData("if true { 1 -> a\nb } else { 2 }", "'b' is not defined")]
   [InlineData("{ continue }", "'continue' must be inside a loop")]

@@ -59,10 +59,17 @@ internal class Compiler
   // `return x` gives none, as the end of the body does.
   private bool _returnsNone;
 
+  // The compiler of the function or top-level code around a lambda, whose
+  // locals the lambda can copy, and the names it copied, in capture order.
+  private readonly Compiler? _enclosing;
+
+  private readonly List<string> _captures = [];
+
   private Compiler(Dictionary<string, Global> globals, Dictionary<string, Dictionary<string, Global>> modules,
-    DiagnosticBag diagnostics, Chunk chunk, bool hideSpans = false)
+    DiagnosticBag diagnostics, Chunk chunk, bool hideSpans = false, Compiler? enclosing = null)
   {
     _hideSpans = hideSpans;
+    _enclosing = enclosing;
     _diagnostics = diagnostics;
     _chunk = chunk;
     _globals = globals;
@@ -293,6 +300,13 @@ internal class Compiler
       case AssignStatement s:
       {
         CompileExpression(s.Value);
+        if (_locals.All(l => l.Name != s.Name) && _enclosing?.FindLocal(s.Name) is not null)
+        {
+          _diagnostics.Report($"a lambda can't change '{s.Name}', which belongs outside it", s.Span);
+          Emit(OpCode.Pop, s.Span);
+          break;
+        }
+
         if (_locals.LastOrDefault(l => l.Name == s.Name) is { } local)
         {
           if (!local.Mutable)
@@ -482,6 +496,28 @@ internal class Compiler
           break;
         }
 
+        if (_enclosing?.FindLocal(e.Name) is { } outer)
+        {
+          if (outer.Mutable)
+          {
+            _diagnostics.Report(
+              $"a lambda can't use the mutable '{e.Name}' (it copies the values it uses, so it wouldn't see changes)",
+              e.Span);
+            EmitConstant(Value.None, e.Span);
+            break;
+          }
+
+          var index = _captures.IndexOf(e.Name);
+          if (index < 0)
+          {
+            index = _captures.Count;
+            _captures.Add(e.Name);
+          }
+
+          Emit(OpCode.GetCapture, e.Span, index);
+          break;
+        }
+
         if (!_globals.TryGetValue(e.Name, out var global))
         {
           if (_modules.ContainsKey(e.Name) || e.Name == Modules.Root)
@@ -510,6 +546,9 @@ internal class Compiler
         break;
       case FieldExpression e:
         CompileField(e);
+        break;
+      case LambdaExpression e:
+        CompileLambda(e);
         break;
 
       default:
@@ -554,29 +593,82 @@ internal class Compiler
 
   private void CompileFunction(FunctionDeclaration e)
   {
-    _returnsNone = e.ReturnType is null or NamedType { Name: "none" };
-    _stackHeight = 1 + e.Parameters.Count;
-    for (var i = 0; i < e.Parameters.Count; i++)
+    CompileFunction(e.Parameters, e.ReturnType, e.Body, e.Span);
+  }
+
+  private void CompileFunction(IReadOnlyList<ParameterDeclaration> parameters, TypeNode? returnType,
+    BlockExpression body, Span span)
+  {
+    _returnsNone = returnType is null or NamedType { Name: "none" };
+    _stackHeight = 1 + parameters.Count;
+    for (var i = 0; i < parameters.Count; i++)
     {
-      var parameter = e.Parameters[i];
+      var parameter = parameters[i];
       ReportIfModule(parameter.Name, parameter.Span);
       _locals.Add(new Local(parameter.Name, i + 1, false, 0));
     }
 
-    CompileBlock(e.Body);
-    if (e.ReturnType is null or NamedType { Name: "none" })
+    CompileBlock(body);
+    if (_returnsNone)
     {
-      Emit(OpCode.Pop, e.Span);
-      EmitConstant(Value.None, e.Span);
+      Emit(OpCode.Pop, span);
+      EmitConstant(Value.None, span);
     }
 
-    if (_stackHeight != e.Parameters.Count + 2)
+    if (_stackHeight != parameters.Count + 2)
     {
       throw new UnreachableException(
-        $"stack height is {_stackHeight} after the function on line {e.Span.Start.Line}");
+        $"stack height is {_stackHeight} after the function on line {span.Start.Line}");
     }
 
-    Emit(OpCode.Return, e.Body.Span);
+    Emit(OpCode.Return, body.Span);
+  }
+
+  // A lambda's body is compiled into a function of its own, as a declared
+  // function's is. The values of the locals it uses from around it are
+  // copied into it when it is created (MakeClosure), so it needs no frame
+  // of the code around it; using a mutable one is an error, since a copy
+  // wouldn't see it change. Globals are read when the lambda runs, as in
+  // a declared function.
+  private void CompileLambda(LambdaExpression e)
+  {
+    var function = new FunctionObject("lambda", e.Parameters.Count, new Chunk());
+    var compiler = new Compiler(_globals, _modules, _diagnostics, function.Chunk, _hideSpans, this);
+    compiler.CompileFunction(e.Parameters, e.ReturnType, e.Body, e.Span);
+
+    if (_program is null)
+    {
+      _usedGlobals.UnionWith(compiler._usedGlobals);
+    }
+    else
+    {
+      // At the top level, creating a lambda counts as using everything its
+      // body reaches, since it may run any time after: the use-before-bind
+      // check follows the functions it calls.
+      foreach (var slot in compiler._usedGlobals)
+      {
+        var name = _globals.FirstOrDefault(g => g.Value.Slot == slot).Key ?? "lambda";
+        _functionUses.Add(new FunctionUse(name, slot, _statementIndex, e.Span));
+      }
+    }
+
+    EmitConstant(Value.Function(function), e.Span);
+    foreach (var name in compiler._captures)
+    {
+      CompileExpression(new NameExpression(name, e.Span));
+    }
+
+    if (compiler._captures.Count > 0)
+    {
+      Emit(OpCode.MakeClosure, e.Span, compiler._captures.Count);
+    }
+  }
+
+  // A local of this code, or one it can copy from further out, as seen from
+  // a lambda inside it; null when the name is not a local anywhere around.
+  private Local? FindLocal(string name)
+  {
+    return _locals.LastOrDefault(l => l.Name == name) ?? _enclosing?.FindLocal(name);
   }
 
   private void CompileFor(ForExpression e)
@@ -680,6 +772,7 @@ internal class Compiler
 
     if (RootName(e.Target) is { } root
         && _locals.All(x => x.Name != root.Name)
+        && _enclosing?.FindLocal(root.Name) is null
         && !_globals.ContainsKey(root.Name)
         && !_modules.ContainsKey(root.Name))
     {
@@ -1028,6 +1121,8 @@ internal class Compiler
     OpCode.Return => -1,
     OpCode.Call => -operand,
     OpCode.MakeMap => 1 - 2 * operand,
+    OpCode.GetCapture => 1,
+    OpCode.MakeClosure => -operand,
     _ => throw new UnreachableException($"unhandled opcode: {opCode}")
   };
 

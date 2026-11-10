@@ -41,6 +41,12 @@ internal static class Disassembler
         case OpCode.Call:
           builder.Append($"args {instruction.Operand}");
           break;
+        case OpCode.GetCapture:
+          builder.Append($"capture {instruction.Operand}");
+          break;
+        case OpCode.MakeClosure:
+          builder.Append($"captures {instruction.Operand}");
+          break;
       }
 
       builder.Append('\n');
