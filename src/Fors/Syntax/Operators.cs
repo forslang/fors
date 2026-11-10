@@ -16,6 +16,8 @@ public enum BinaryOperator
   GreaterEqual,
   And,
   Or,
+  // `a ?? b`: a, or b when a is none.
+  Fallback,
 }
 
 public static class BinaryOperatorExtensions
@@ -37,6 +39,7 @@ public static class BinaryOperatorExtensions
       BinaryOperator.LessEqual => "<=",
       BinaryOperator.Concat => "++",
       BinaryOperator.Or => "||",
+      BinaryOperator.Fallback => "??",
       BinaryOperator.Remainder => "%",
       _ => op.ToString()
     };

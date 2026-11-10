@@ -118,6 +118,23 @@ internal class Lexer(string source, DiagnosticBag diagnostics)
         case '/':
           AddToken(TokenKind.Slash);
           break;
+        case '?':
+          if (Match('?'))
+          {
+            AddToken(TokenKind.QuestionQuestion);
+          }
+          else if (Peek() == '>' && _current + 1 < _source.Length && _source[_current + 1] == '>')
+          {
+            _ = Advance();
+            _ = Advance();
+            AddToken(TokenKind.QuestionPipe);
+          }
+          else
+          {
+            AddToken(TokenKind.Question);
+          }
+
+          break;
         case '>':
           if (Match('>')) AddToken(TokenKind.Pipe);
           else if (Match('=')) AddToken(TokenKind.GreaterEqual);

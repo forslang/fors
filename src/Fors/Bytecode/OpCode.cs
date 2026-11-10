@@ -38,4 +38,9 @@ internal enum OpCode
   GetCapture,
   MakeClosure,
   Interpolate,
+  // Jumps keeping the top value when it isn't none; otherwise pops it and
+  // goes on. Its stack effect is counted for going on.
+  JumpIfNotNone,
+  // Jumps when the top value is none, keeping it either way.
+  JumpIfNone,
 }

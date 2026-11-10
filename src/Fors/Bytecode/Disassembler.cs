@@ -29,7 +29,7 @@ internal static class Disassembler
         case OpCode.PopUnder:
           builder.Append($"drop {instruction.Operand}");
           break;
-        case OpCode.Jump or OpCode.JumpIfFalse:
+        case OpCode.Jump or OpCode.JumpIfFalse or OpCode.JumpIfNotNone or OpCode.JumpIfNone:
           builder.Append($"goto {instruction.Operand:D4}");
           break;
         case OpCode.MakeList or OpCode.MakeMap:

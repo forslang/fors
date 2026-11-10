@@ -64,6 +64,7 @@ static internal class Terminators
       TokenKind.Int => true,
       TokenKind.String => true,
       TokenKind.StringEnd => true,
+      TokenKind.Question => true,
       TokenKind.True => true,
       TokenKind.False => true,
       TokenKind.NoneKeyword => true,
@@ -83,6 +84,8 @@ static internal class Terminators
     return kind switch
     {
       TokenKind.Pipe => true,
+      TokenKind.QuestionPipe => true,
+      TokenKind.QuestionQuestion => true,
       TokenKind.Arrow => true,
       TokenKind.FatArrow => true,
       TokenKind.Else => true,

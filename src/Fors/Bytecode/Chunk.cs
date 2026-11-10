@@ -45,7 +45,7 @@ internal class Chunk
     }
 
     var instruction = _instructions[index];
-    if (instruction.Op is not (OpCode.Jump or OpCode.JumpIfFalse))
+    if (instruction.Op is not (OpCode.Jump or OpCode.JumpIfFalse or OpCode.JumpIfNotNone or OpCode.JumpIfNone))
     {
       throw new UnreachableException($"instruction at index {index} is not a jump instruction, found {instruction.Op}");
     }

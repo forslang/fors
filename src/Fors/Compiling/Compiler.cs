@@ -74,6 +74,9 @@ internal class Compiler
 
   private readonly List<string> _captures = [];
 
+  // The hidden slots of the values `?>>` stages read, innermost last.
+  private readonly Stack<int> _pipedValueSlots = new();
+
   private Compiler(Dictionary<string, Global> globals, Dictionary<string, Dictionary<string, Global>> modules,
     DiagnosticBag diagnostics, Chunk chunk, bool hideSpans = false, Compiler? enclosing = null)
   {
@@ -455,6 +458,15 @@ internal class Compiler
         {
           CompileAndOr(e);
         }
+        else if (e.Operator is BinaryOperator.Fallback)
+        {
+          // The left value stays when it isn't none (the jump keeps it);
+          // otherwise it is dropped and the right side runs instead.
+          CompileExpression(e.Left);
+          var toEnd = Emit(OpCode.JumpIfNotNone, e.Span);
+          CompileExpression(e.Right);
+          _chunk.Patch(toEnd, _chunk.Count);
+        }
         else
         {
           CompileExpression(e.Left);
@@ -572,6 +584,23 @@ internal class Compiler
         break;
       case LambdaExpression e:
         CompileLambda(e);
+        break;
+      case OptionalPipeExpression e:
+      {
+        // The value is a hidden local the stage reads; a none skips the stage
+        // and is the result.
+        CompileExpression(e.Value);
+        var slot = _stackHeight - 1;
+        var toEnd = Emit(OpCode.JumpIfNone, e.Span);
+        _pipedValueSlots.Push(slot);
+        CompileExpression(e.Stage);
+        _pipedValueSlots.Pop();
+        Emit(OpCode.PopUnder, e.Span, 1);
+        _chunk.Patch(toEnd, _chunk.Count);
+        break;
+      }
+      case PipedValueExpression e:
+        Emit(OpCode.GetLocal, e.Span, _pipedValueSlots.Peek());
         break;
 
       default:
@@ -1154,6 +1183,8 @@ internal class Compiler
     OpCode.Negate or OpCode.Not => 0,
     OpCode.Jump => 0,
     OpCode.JumpIfFalse => -1,
+    OpCode.JumpIfNotNone => -1,
+    OpCode.JumpIfNone => 0,
     OpCode.Pop => -1,
     OpCode.GetGlobal or OpCode.GetLocal => +1,
     OpCode.SetGlobal or OpCode.SetLocal => -1,

@@ -36,14 +36,54 @@ internal abstract record TypeSymbol
       // Only a lambda leaves a type out, and the checker works it out from
       // the context before it gets here.
       InferredType => Unknown,
+      OptionalType optional => Optional(FromNode(optional.Inner, typeParameters, diagnostics)),
       _ => throw new UnreachableException("unhandled node type"),
     };
+  }
+
+  // T?, kept normalized: `T??` is `T?`, and `none?`, `unknown?` and `never?`
+  // need no question mark (never? is just none).
+  public static TypeSymbol Optional(TypeSymbol inner)
+  {
+    if (inner is OptionalTypeSymbol || inner == None || inner == Unknown)
+    {
+      return inner;
+    }
+
+    return inner == Never ? None : new OptionalTypeSymbol(inner);
+  }
+
+  // The type both fit: equal types, a type and none (an optional), or a type
+  // and its optional; null when there is none, such as int and string.
+  public static TypeSymbol? Join(TypeSymbol a, TypeSymbol b)
+  {
+    if (a == Never) return b;
+    if (b == Never) return a;
+    if (IsAssignable(a, b) && IsAssignable(b, a)) return a == Unknown ? b : a;
+    if (a == None) return Optional(b);
+    if (b == None) return Optional(a);
+    if (a is OptionalTypeSymbol && IsAssignable(a, b)) return a;
+    if (b is OptionalTypeSymbol && IsAssignable(b, a)) return b;
+    if (IsAssignable(Optional(a), b) && IsAssignable(Optional(b), a)) return Optional(a == Unknown ? b : a);
+    return null;
   }
 
   public static bool IsAssignable(TypeSymbol expected, TypeSymbol actual)
   {
     if (IsUnknown(expected) || IsUnknown(actual)) return true;
     if (IsNever(actual)) return true;
+
+    // A T or none fits a T?; a T? only fits a T? (or unknown).
+    if (expected is OptionalTypeSymbol optional)
+    {
+      return actual == None
+             || IsAssignable(optional.Inner, actual is OptionalTypeSymbol a ? a.Inner : actual);
+    }
+
+    if (actual is OptionalTypeSymbol)
+    {
+      return false;
+    }
 
     switch (expected, actual)
     {
@@ -75,6 +115,7 @@ internal abstract record TypeSymbol
       MapTypeSymbol t => new MapTypeSymbol(Substitute(t.Key, bindings), Substitute(t.Value, bindings)),
       FunctionTypeSymbol t => new FunctionTypeSymbol([.. t.Parameters.Select(p => Substitute(p, bindings))],
         Substitute(t.ReturnType, bindings)),
+      OptionalTypeSymbol t => Optional(Substitute(t.Inner, bindings)),
       _ => type
     };
   }

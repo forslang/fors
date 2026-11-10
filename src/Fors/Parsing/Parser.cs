@@ -312,38 +312,71 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
     return ParsePipeTail(ParseRange());
   }
 
+  // The stages of a flow, left to right: `>> f`, `>> for x { … }`, `>> then
+  // x { … }`, and `?? fallback`, which is a stage too, so `best ?? 0 >> print`
+  // prints the int and `xs >> get(k) ?? 0 >> double` falls back before
+  // doubling. A fallback is an operand (`a ?? (b >> f)` needs the parentheses).
   private Expression ParsePipeTail(Expression left)
   {
-    while (Match(TokenKind.Pipe))
+    while (true)
     {
-      if (Match(TokenKind.For))
+      if (Match(TokenKind.QuestionQuestion))
       {
-        var name = Expect(TokenKind.Identifier, "expected an identifier after 'for'");
-        var body = ParseBlock();
-        left = new ForExpression(left, name.Text, name.Span, body, Span.Join(left.Span, body.Span));
+        var fallback = ParseRange();
+        left = new BinaryExpression(BinaryOperator.Fallback, left, fallback, Span.Join(left.Span, fallback.Span));
+        continue;
       }
-      else if (Match(TokenKind.Then))
+
+      if (Match(TokenKind.Pipe))
       {
-        var name = Expect(TokenKind.Identifier, "expected an identifier after 'then'");
-        var body = ParseBlock();
-        left = new ThenExpression(left, name.Text, name.Span, body, Span.Join(left.Span, body.Span));
+        left = ParsePipeStage(left);
+        continue;
+      }
+
+      // `?>>`: the stage gets a stand-in for the value, and the whole is
+      // none when the value is.
+      if (Match(TokenKind.QuestionPipe))
+      {
+        var stage = ParsePipeStage(new PipedValueExpression(left.Span));
+        left = new OptionalPipeExpression(left, stage, Span.Join(left.Span, stage.Span));
+        continue;
+      }
+
+      return left;
+    }
+  }
+
+  // The stage after `>>` or `?>>`, with `left` as its input: a call (the
+  // input as its first argument), `for x { … }` or `then x { … }`.
+  private Expression ParsePipeStage(Expression left)
+  {
+    if (Match(TokenKind.For))
+    {
+      var name = Expect(TokenKind.Identifier, "expected an identifier after 'for'");
+      var body = ParseBlock();
+      left = new ForExpression(left, name.Text, name.Span, body, Span.Join(left.Span, body.Span));
+    }
+    else if (Match(TokenKind.Then))
+    {
+      var name = Expect(TokenKind.Identifier, "expected an identifier after 'then'");
+      var body = ParseBlock();
+      left = new ThenExpression(left, name.Text, name.Span, body, Span.Join(left.Span, body.Span));
+    }
+    else
+    {
+      var right = ParseCall();
+      if (right is CallExpression ce)
+      {
+        left = ce with { Arguments = [left, .. ce.Arguments], Span = Span.Join(left.Span, right.Span), IsPiped = true };
+      }
+      else if (right is NameExpression or FieldExpression)
+      {
+        left = new CallExpression(right, [left], Span.Join(left.Span, right.Span), IsPiped: true);
       }
       else
       {
-        var right = ParseCall();
-        if (right is CallExpression ce)
-        {
-          left = ce with { Arguments = [left, .. ce.Arguments], Span = Span.Join(left.Span, right.Span), IsPiped = true };
-        }
-        else if (right is NameExpression or FieldExpression)
-        {
-          left = new CallExpression(right, [left], Span.Join(left.Span, right.Span), IsPiped: true);
-        }
-        else
-        {
-          ReportError("expected a function name or call after '>>'", Span.Empty(right.Span.Start));
-          left = new ErrorExpression(Span.Join(left.Span, right.Span));
-        }
+        ReportError("expected a function name or call after '>>'", Span.Empty(right.Span.Start));
+        left = new ErrorExpression(Span.Join(left.Span, right.Span));
       }
     }
 
@@ -414,7 +447,21 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
     return exp;
   }
 
+  // A `?` after a type makes it optional, binding to the nearest type, so
+  // `fn(int): int?` returns an `int?` and `[int?]` holds them; `[int]?` is
+  // an optional list.
   private TypeNode ParseType()
+  {
+    var type = ParseTypeWithoutQuestion();
+    while (Match(TokenKind.Question))
+    {
+      type = new OptionalType(type, Span.Join(type.Span, Previous().Span));
+    }
+
+    return type;
+  }
+
+  private TypeNode ParseTypeWithoutQuestion()
   {
     var t = Peek();
     if (Match(TokenKind.NoneKeyword))
@@ -584,7 +631,9 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
       {
         var mutable = Match(TokenKind.Mut);
         name = Expect(TokenKind.Identifier, "expected identifier after '->'");
-        statements.Add(new BindStatement(exp, name.Text, name.Span, mutable, Span.Join(exp.Span, name.Span)));
+        TypeNode? type = !IsMissing(name) && Match(TokenKind.Colon) ? ParseType() : null;
+        statements.Add(new BindStatement(exp, name.Text, name.Span, mutable,
+          Span.Join(exp.Span, type?.Span ?? name.Span), type));
       }
       else if (Match(TokenKind.FatArrow))
       {
@@ -597,7 +646,7 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
         return;
       }
 
-      if (IsMissing(name) || !Check(TokenKind.Pipe))
+      if (IsMissing(name) || !Check(TokenKind.Pipe, TokenKind.QuestionPipe))
       {
         return;
       }

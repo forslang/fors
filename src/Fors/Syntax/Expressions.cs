@@ -64,4 +64,12 @@ public sealed record ThenExpression(Expression Value, string Variable, Span Vari
 
 public sealed record FieldExpression(Expression Target, string Name, Span Span) : Expression(Span);
 
+// `value ?>> stage`: none when the value is none, otherwise the stage with
+// the value where PipedValueExpression stands in it (as the call's first
+// argument, a for's list or a then's value).
+public sealed record OptionalPipeExpression(Expression Value, Expression Stage, Span Span) : Expression(Span);
+
+// Where the value of a `?>>` goes in its stage; its span is the value's.
+public sealed record PipedValueExpression(Span Span) : Expression(Span);
+
 public sealed record ErrorExpression(Span Span) : Expression(Span);

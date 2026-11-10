@@ -6,7 +6,7 @@ namespace Fors.Checking;
 // library is true for a standard library file, whose functions are there
 // for programs to use, so an unused one isn't worth a warning (as `pub`
 // functions won't be, once modules exist).
-internal class TypeChecker(
+internal partial class TypeChecker(
   ProgramNode program,
   IReadOnlyDictionary<(string? Module, string Name), IReadOnlyList<NativeFunctionDeclaration>> natives,
   DiagnosticBag diagnostics,
@@ -22,7 +22,8 @@ internal class TypeChecker(
     FunctionDeclaration? Function = null,
     IReadOnlyList<FunctionTypeSymbol>? Shapes = null,
     IReadOnlyList<NativeFunctionDeclaration>? Declarations = null,
-    FunctionTypeSymbol? Signature = null);
+    FunctionTypeSymbol? Signature = null,
+    Variable? NarrowedFrom = null);
 
   private static readonly IReadOnlyDictionary<string, TypeSymbol> NoBindings = new Dictionary<string, TypeSymbol>();
 
@@ -63,7 +64,9 @@ internal class TypeChecker(
 
   private readonly ProgramNode _program = program;
 
-  private readonly DiagnosticBag _diagnostics = diagnostics;
+  // Not readonly: a speculative check of a loop body reports into a
+  // throwaway bag (see CheckLoopBody).
+  private DiagnosticBag _diagnostics = diagnostics;
 
   private readonly IReadOnlyDictionary<(string? Module, string Name), IReadOnlyList<NativeFunctionDeclaration>>
     _natives = natives;
@@ -310,18 +313,39 @@ internal class TypeChecker(
         break;
       case BindStatement s:
       {
-        var valueType = CheckExpression(s.Value);
+        // With an annotation, the value must fit it and the name has its type;
+        // without one, a mut variable starting as none is meant to be filled
+        // in later, so it is unknown rather than none.
+        var annotated = s.Type is null ? null : TypeSymbol.FromNode(s.Type, NoTypeParameters, _diagnostics);
+        var valueType = CheckExpression(s.Value, annotated);
+        if (annotated is not null)
+        {
+          Expect(annotated, valueType, s.Value.Span);
+        }
 
-        // A mut variable that starts as none is meant to be filled in later, so
-        // it is unknown until optional types can say "int or none".
-        var declared = s.Mutable && valueType == TypeSymbol.None ? TypeSymbol.Unknown : valueType;
+        var declared = annotated
+                       ?? (s.Mutable && valueType == TypeSymbol.None ? TypeSymbol.Unknown : valueType);
         Declare(s.Name, s.NameSpan, declared, s.Mutable);
         break;
       }
       case AssignStatement s:
       {
+        // A narrowed name takes any value of its declared type, and stops
+        // being narrowed from here on.
         var target = Lookup(s.Name);
+        var narrowed = target;
+        if (target is { NarrowedFrom: { } original })
+        {
+          target = original;
+        }
+
         var valueType = CheckExpression(s.Value, target?.Type);
+        if (narrowed is { NarrowedFrom: not null } && MayBeNone(valueType))
+        {
+          EndNarrowing(s.Name, narrowed);
+          _invalidated?.Add(s.Name);
+        }
+
         if (target is { } variable)
         {
           _writes.Add(variable);
@@ -335,8 +359,12 @@ internal class TypeChecker(
         break;
       }
       case WhileStatement s:
-        Expect(TypeSymbol.Bool, CheckExpression(s.Condition), s.Condition.Span);
-        CheckBlock(s.Body, valueUsed: false);
+        CheckLoopBody(s, s.Body.Span.End, () =>
+        {
+          Expect(TypeSymbol.Bool, CheckExpression(s.Condition), s.Condition.Span);
+          return CheckNarrowed(Narrowings(s.Condition, whenTrue: true), s.Body.Span.End,
+            () => CheckBlock(s.Body, valueUsed: false));
+        });
         break;
       case BreakStatement s:
         if (s.Value is not null)
@@ -391,7 +419,7 @@ internal class TypeChecker(
           return TypeSymbol.Unknown;
         }
 
-        _reads.Add(variable);
+        _reads.Add(variable.NarrowedFrom ?? variable);
         if (variable.Kind == SymbolKind.Function)
         {
           RecordFunctionRead(variable);
@@ -447,7 +475,8 @@ internal class TypeChecker(
       {
         var iterableType = CheckExpression(e.Iterable);
         var itemType = ItemType(iterableType, e.Iterable.Span);
-        var bodyType = CheckInScope(e.Variable, e.VariableSpan, itemType, e.Body);
+        var bodyType = CheckLoopBody(e.Body, e.Body.Span.End,
+          () => CheckInScope(e.Variable, e.VariableSpan, itemType, e.Body));
         var forType = bodyType == TypeSymbol.None || bodyType == TypeSymbol.Never || bodyType == TypeSymbol.Unknown
           ? new ListTypeSymbol(TypeSymbol.Unknown)
           : new ListTypeSymbol(bodyType);
@@ -462,6 +491,10 @@ internal class TypeChecker(
       }
       case LambdaExpression e:
         return CheckLambda(e, null);
+      case OptionalPipeExpression e:
+        return CheckOptionalPipe(e);
+      case PipedValueExpression:
+        return _pipedValueTypes.TryPeek(out var piped) ? piped : TypeSymbol.Unknown;
       default:
         return TypeSymbol.Unknown;
     }
@@ -581,6 +614,45 @@ internal class TypeChecker(
     }
 
     return CheckCallTo(e, calleeType, callee, argumentTypes);
+  }
+
+  // The type of the value a `?>>` stage is checked with, innermost last.
+  private readonly Stack<TypeSymbol> _pipedValueTypes = new();
+
+  // `value ?>> stage`: the stage sees the value without its none, and the
+  // result is optional, since a none value skips the stage.
+  private TypeSymbol CheckOptionalPipe(OptionalPipeExpression e)
+  {
+    var valueType = CheckExpression(e.Value);
+    var inner = valueType switch
+    {
+      OptionalTypeSymbol optional => optional.Inner,
+      _ when valueType == TypeSymbol.None => TypeSymbol.Never,
+      _ => valueType,
+    };
+
+    if (valueType is not OptionalTypeSymbol && valueType != TypeSymbol.None && valueType != TypeSymbol.Unknown
+        && valueType != TypeSymbol.Never)
+    {
+      Warn("'?>>' is not needed: the value is never none", e.Stage.Span, notes: ["write '>>' instead"]);
+    }
+
+    _pipedValueTypes.Push(inner);
+    var stageType = CheckExpression(e.Stage);
+    _pipedValueTypes.Pop();
+
+    var result = valueType == TypeSymbol.None ? TypeSymbol.None
+      : valueType == TypeSymbol.Unknown ? TypeSymbol.Unknown
+      : valueType is OptionalTypeSymbol ? TypeSymbol.Optional(stageType)
+      : stageType;
+
+    // The stage's own type hint becomes the whole's.
+    if (_stages.Count > 0 && _stages[^1].End == e.Stage.Span.End)
+    {
+      _stages[^1] = _stages[^1] with { Type = result };
+    }
+
+    return result;
   }
 
   private static Expression Unparenthesized(Expression expression) =>
@@ -798,6 +870,20 @@ internal class TypeChecker(
     }
   }
 
+  // The type of a collection's items so far, joined with the next one's: a
+  // none makes it optional (`[1, none]` is `[int?]`), and an item that fits
+  // neither way is reported at the item.
+  private TypeSymbol JoinOrReport(TypeSymbol sofar, TypeSymbol next, Span span)
+  {
+    if (TypeSymbol.Join(sofar, next) is { } joined)
+    {
+      return joined;
+    }
+
+    Expect(sofar, next, span);
+    return sofar;
+  }
+
   private TypeSymbol CheckMap(MapLiteralExpression e)
   {
     if (e.Entries.Count == 0)
@@ -812,23 +898,8 @@ internal class TypeChecker(
       var k = CheckExpression(entry.Key);
       var v = CheckExpression(entry.Value);
 
-      if (keyType == TypeSymbol.Unknown && k != TypeSymbol.Unknown)
-      {
-        keyType = k;
-      }
-      else
-      {
-        Expect(keyType, k, entry.Key.Span);
-      }
-
-      if (valueType == TypeSymbol.Unknown && v != TypeSymbol.Unknown)
-      {
-        valueType = v;
-      }
-      else
-      {
-        Expect(valueType, v, entry.Value.Span);
-      }
+      keyType = JoinOrReport(keyType, k, entry.Key.Span);
+      valueType = JoinOrReport(valueType, v, entry.Value.Span);
     }
 
     return new MapTypeSymbol(keyType, valueType);
@@ -845,14 +916,7 @@ internal class TypeChecker(
     foreach (var element in e.Elements)
     {
       var t = CheckExpression(element);
-      if (elementType == TypeSymbol.Unknown && t != TypeSymbol.Unknown)
-      {
-        elementType = t;
-      }
-      else
-      {
-        Expect(elementType, t, element.Span);
-      }
+      elementType = JoinOrReport(elementType, t, element.Span);
     }
 
     return new ListTypeSymbol(elementType);
@@ -877,27 +941,25 @@ internal class TypeChecker(
   private TypeSymbol CheckIf(IfExpression e)
   {
     Expect(TypeSymbol.Bool, CheckExpression(e.Condition), e.Condition.Span);
-    var thenType = CheckExpression(e.Then);
+    var thenType = CheckNarrowed(Narrowings(e.Condition, whenTrue: true), e.Then.Span.End,
+      () => CheckExpression(e.Then));
+
+    // Without an else, a false condition gives none, so the if is optional.
     if (e.Else is null)
     {
-      return thenType == TypeSymbol.None ? TypeSymbol.None : TypeSymbol.Unknown;
+      _ifEnds[e] = (thenType == TypeSymbol.Never, false);
+      return TypeSymbol.Optional(thenType);
     }
 
-    var elseType = CheckExpression(e.Else);
+    var elseType = CheckNarrowed(Narrowings(e.Condition, whenTrue: false), e.Else.Span.End,
+      () => CheckExpression(e.Else));
+    _ifEnds[e] = (thenType == TypeSymbol.Never, elseType == TypeSymbol.Never);
 
-    if (thenType == TypeSymbol.Never)
+    // One type, a branch that never finishes giving the other's, or none in
+    // one branch making it optional.
+    if (TypeSymbol.Join(thenType, elseType) is { } joined)
     {
-      return elseType;
-    }
-
-    if (elseType == TypeSymbol.Never)
-    {
-      return thenType;
-    }
-
-    if (TypeSymbol.IsAssignable(thenType, elseType) && TypeSymbol.IsAssignable(elseType, thenType))
-    {
-      return thenType == TypeSymbol.Unknown ? elseType : thenType;
+      return joined;
     }
 
     _diagnostics.Report($"'if' and 'else' have different types: {thenType} and {elseType}", ValueSpan(e.Else),
@@ -924,10 +986,53 @@ internal class TypeChecker(
     }
   }
 
+  // `a ?? b`: a's type without its none, joined with b's, so `int? ?? 0` is
+  // an int and `int? ?? none` stays an int?. A fallback for a value that is
+  // never none can't be used, which is worth a warning.
+  private TypeSymbol CheckFallback(BinaryExpression e, TypeSymbol left, TypeSymbol right)
+  {
+    if (left == TypeSymbol.Unknown)
+    {
+      return TypeSymbol.Unknown;
+    }
+
+    if (left == TypeSymbol.None)
+    {
+      return right;
+    }
+
+    if (left is not OptionalTypeSymbol optional)
+    {
+      if (left != TypeSymbol.Never)
+      {
+        Warn("the fallback is never used: the value is never none", e.Right.Span, unnecessary: true);
+      }
+
+      return left;
+    }
+
+    if (TypeSymbol.Join(optional.Inner, right) is { } joined)
+    {
+      return joined;
+    }
+
+    Expect(optional.Inner, right, e.Right.Span);
+    return optional.Inner;
+  }
+
   private TypeSymbol CheckBinary(BinaryExpression e)
   {
+    // The right side of && runs only when the left is true (of || when it is
+    // false), so it sees what that narrows.
     var left = CheckExpression(e.Left);
-    var right = CheckExpression(e.Right);
+    var right = e.Operator switch
+    {
+      BinaryOperator.And => CheckNarrowed(Narrowings(e.Left, whenTrue: true), e.Right.Span.End,
+        () => CheckExpression(e.Right)),
+      BinaryOperator.Or => CheckNarrowed(Narrowings(e.Left, whenTrue: false), e.Right.Span.End,
+        () => CheckExpression(e.Right)),
+      _ => CheckExpression(e.Right),
+    };
 
     switch (e.Operator)
     {
@@ -951,9 +1056,16 @@ internal class TypeChecker(
         Expect(TypeSymbol.Bool, left, e.Left.Span);
         Expect(TypeSymbol.Bool, right, e.Right.Span);
         return TypeSymbol.Bool;
+      case BinaryOperator.Fallback:
+        return CheckFallback(e, left, right);
+      // Either side may be the optional one: `x == none` and `none == x`.
       case BinaryOperator.Equal:
       case BinaryOperator.NotEqual:
-        Expect(left, right, e.Right.Span);
+        if (!TypeSymbol.IsAssignable(right, left))
+        {
+          Expect(left, right, e.Right.Span);
+        }
+
         return TypeSymbol.Bool;
       case BinaryOperator.Concat:
         return CheckConcat(e, left, right);
@@ -1001,6 +1113,8 @@ internal class TypeChecker(
         {
           WarnIfBoolThrownAway(s.Expression, type);
         }
+
+        ApplyGuard(statement);
       }
       else
       {
@@ -1234,6 +1348,16 @@ internal class TypeChecker(
     {
       case (TypeParameterSymbol t, _):
         bindings.TryAdd(t.Name, argument);
+        break;
+      // T? against an optional or a plain value: T is what is inside; against
+      // none, nothing is learned.
+      case (OptionalTypeSymbol p, OptionalTypeSymbol a):
+        Unify(p.Inner, a.Inner, bindings);
+        break;
+      case (OptionalTypeSymbol, _) when argument == TypeSymbol.None:
+        break;
+      case (OptionalTypeSymbol p, _):
+        Unify(p.Inner, argument, bindings);
         break;
       case (ListTypeSymbol p, ListTypeSymbol a):
         Unify(p.Element, a.Element, bindings);

@@ -23,7 +23,7 @@ internal static class ChunkVerifier
         case OpCode.GetGlobal or OpCode.SetGlobal:
           ThrowIf(OutsideCount(instruction.Operand, globalCount));
           break;
-        case OpCode.Jump or OpCode.JumpIfFalse:
+        case OpCode.Jump or OpCode.JumpIfFalse or OpCode.JumpIfNotNone or OpCode.JumpIfNone:
           ThrowIf(OutsideJumpTarget(instruction.Operand, chunk));
           break;
         case OpCode.Call or OpCode.MakeList or OpCode.MakeMap or OpCode.PopUnder or OpCode.MakeClosure

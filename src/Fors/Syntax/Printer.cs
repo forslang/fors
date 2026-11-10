@@ -10,6 +10,8 @@ public static class Printer
       IntLiteralExpression ex => ex.Value.ToString(),
       StringLiteralExpression ex => $"\"{ex.Value}\"",
       InterpolatedStringExpression ex => Node("interp", ex.Parts.Select(Print)),
+      OptionalPipeExpression ex => Node("?>>", Print(ex.Value), Print(ex.Stage)),
+      PipedValueExpression => "_",
       BoolLiteralExpression ex => ex.Value ? "true" : "false",
       NoneLiteralExpression => "none",
       NameExpression ex => ex.Name,
@@ -44,9 +46,10 @@ public static class Printer
     return statement switch
     {
       ExpressionStatement st => Print(st.Expression),
-      BindStatement st => st.Mutable
-        ? Node("->", Print(st.Value), "mut", NameOrMissing(st.Name))
-        : Node("->", Print(st.Value), NameOrMissing(st.Name)),
+      BindStatement st => Node("->", [
+        Print(st.Value), .. st.Mutable ? ["mut"] : Array.Empty<string>(), NameOrMissing(st.Name),
+        .. st.Type is { } type ? [Print(type)] : Array.Empty<string>()
+      ]),
       AssignStatement st => Node("=>", Print(st.Value), NameOrMissing(st.Name)),
       WhileStatement st => Node("while", Print(st.Condition), Print(st.Body)),
       ContinueStatement => Node("continue"),
@@ -66,6 +69,7 @@ public static class Printer
       FunctionType tn => Print(tn),
       ErrorType => "(error)",
       InferredType => "_",
+      OptionalType tn => $"{Print(tn.Inner)}?",
       _ => throw new Exception($"unknown type node: {typeNode.GetType().Name}")
     };
   }

@@ -155,6 +155,26 @@ internal class VirtualMachine
 
             break;
           }
+          case OpCode.JumpIfNone:
+            if (_stack[_top - 1].IsNone)
+            {
+              next = instruction.Operand;
+            }
+
+            break;
+          case OpCode.JumpIfNotNone:
+          {
+            if (_stack[_top - 1].IsNone)
+            {
+              _ = Pop();
+            }
+            else
+            {
+              next = instruction.Operand;
+            }
+
+            break;
+          }
           case OpCode.Pop:
             _ = Pop();
             break;

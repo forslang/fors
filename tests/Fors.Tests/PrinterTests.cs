@@ -88,6 +88,7 @@ public class PrinterTests
       [BinaryOperator.GreaterEqual] = ">=",
       [BinaryOperator.And] = "&&",
       [BinaryOperator.Or] = "||",
+      [BinaryOperator.Fallback] = "??",
     };
 
     // Fails when a new operator is added to the enum without a symbol here.

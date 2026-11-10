@@ -325,15 +325,14 @@ public class TypeCheckerTests
   }
 
   // Without an else, a false condition gives none, so a then-branch with a
-  // value makes the type unknown (an optional, later), never that value's
-  // type: if false { 1 } is none when it runs.
+  // value makes the if optional: if false { 1 } is an int?, which an int
+  // can't stand in for.
   [Theory]
-  [InlineData("if false { 1 } -> n\nn + 1")]
-  [InlineData("if false { 1 } -> n\nn ++ \"x\"")]
-  [InlineData("(if false { \"a\" }) ++ \"b\"")]
-  public void AnIfWithoutAnElse_IsUnknownUnlessItsBranchIsNone(string source)
+  [InlineData("if false { 1 } -> n\nn + 1", "expected int, found int?", "n")]
+  [InlineData("(if false { \"a\" }) ++ \"b\"", "expected string or list, found string?", "(if false { \"a\" })")]
+  public void AnIfWithoutAnElse_IsOptional(string source, string message, string covered)
   {
-    AssertClean(source);
+    AssertError(source, message, covered);
   }
 
   // An if with an else has one type: both branches must agree (decided
@@ -344,8 +343,6 @@ public class TypeCheckerTests
   [InlineData("if true { \"a\" } else { 1 }", "int", "string", "1")]
   [InlineData("if true { 1 } else { \"a\" } -> v", "string", "int", "\"a\"")]
   [InlineData("if true { 1 } else { true }", "bool", "int", "true")]
-  [InlineData("if true { 1 } else { }", "none", "int", "{ }")]
-  [InlineData("if true { 1 } else { 1 -> x }", "none", "int", "{ 1 -> x }")]
   [InlineData("fn f(xs: [int], ys: [string]): none { if true { xs } else { ys } }", "[string]", "[int]", "ys")]
   public void AnIfWithBranchesOfDifferentTypes_IsAnError(string source, string elseType, string thenType, string covered)
   {
@@ -666,7 +663,6 @@ public class TypeCheckerTests
   [Theory]
   [InlineData("[1, \"a\"]", "expected int, found string", "\"a\"")]
   [InlineData("[\"a\", 1]", "expected string, found int", "1")]
-  [InlineData("[true, none]", "expected bool, found none", "none")]
   [InlineData("[1, [1]]", "expected int, found [int]", "[1]")]
   [InlineData("[[1], [\"a\"]]", "expected [int], found [string]", "[\"a\"]")]
   [InlineData("[unknown_name, 1, \"a\"]", "expected int, found string", "\"a\"")]

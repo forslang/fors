@@ -33,6 +33,12 @@ public enum TokenKind
 
   // Operators
   Pipe,
+  // `?>>`: a pipe stage that is skipped when the value is none.
+  QuestionPipe,
+  // `??`: the value, or a fallback when it is none.
+  QuestionQuestion,
+  // `?` after a type: `int?`, an int or none.
+  Question,
   Arrow,
   Dot,
   DotDot,

@@ -4,7 +4,14 @@ public abstract record Statement(Span Span);
 
 public sealed record ExpressionStatement(Expression Expression, Span Span) : Statement(Span);
 
-public sealed record BindStatement(Expression Value, string Name, Span NameSpan, bool Mutable, Span Span)
+// Type is the annotation after the name (`-> mut best: int?`), if any.
+public sealed record BindStatement(
+  Expression Value,
+  string Name,
+  Span NameSpan,
+  bool Mutable,
+  Span Span,
+  TypeNode? Type = null)
   : Statement(Span);
 
 public sealed record AssignStatement(Expression Value, string Name, Span NameSpan, Span Span) : Statement(Span);
