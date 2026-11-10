@@ -175,8 +175,8 @@ public class BuiltinDeclarationTests
         var source = File.ReadAllText(d.File);
         var covered = source[d.Span.Start.Index..d.Span.End.Index];
 
-        Assert.StartsWith("native", covered);
-        Assert.Equal(d.Signature, covered["native".Length..].TrimStart());
+        // A function with a body is covered up to the body, without `native`.
+        Assert.Equal(d.Signature, covered.StartsWith("native") ? covered["native".Length..].TrimStart() : covered);
       });
   }
 

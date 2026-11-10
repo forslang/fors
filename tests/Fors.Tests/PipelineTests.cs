@@ -239,7 +239,24 @@ public class PipelineTests
   [Fact]
   public void Builtins_HasEveryNative()
   {
-    Assert.Equal(Fors.Runtime.Builtins.Functions.Count, Pipeline.Builtins.Count);
+    foreach (var native in Fors.Runtime.Builtins.Functions)
+    {
+      Assert.Contains(Pipeline.Builtins, b => b.Name == native.Name && b.Module == native.Module);
+    }
+  }
+
+  // The functions the standard library writes in Fors are built-ins too.
+  [Theory]
+  [InlineData("map", 2)]
+  [InlineData("filter", 2)]
+  [InlineData("all", 2)]
+  [InlineData("any", 2)]
+  public void Builtins_HasTheStandardLibrarysOwnFunctions(string name, int arity)
+  {
+    var builtin = Assert.Single(Pipeline.Builtins, b => b.Name == name && b.Module == "std.lists");
+
+    Assert.Equal(arity, builtin.Arity);
+    Assert.Single(builtin.Declarations);
   }
 
   [Theory]

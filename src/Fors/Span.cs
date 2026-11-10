@@ -11,4 +11,10 @@ public record Span(Position Start, Position End)
   {
     return new(at, at);
   }
+
+  // The span of code that has no place in the program being run, such as a
+  // standard library function's instructions: line 0, which no real span has.
+  internal static Span Hidden { get; } = Empty(new Position(0, 0, 0));
+
+  internal bool IsHidden => Start.Line == 0;
 }

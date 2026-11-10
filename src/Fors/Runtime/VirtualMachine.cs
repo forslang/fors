@@ -329,18 +329,41 @@ internal class VirtualMachine
     }
     catch (RuntimeError ex)
     {
-      return new Diagnostic(ex.Message, _chunk.Spans[_ip]);
+      return new Diagnostic(ex.Message, ErrorSpan());
     }
 
     catch (OverflowException)
     {
-      return new Diagnostic("integer overflow", _chunk.Spans[_ip]);
+      return new Diagnostic("integer overflow", ErrorSpan());
     }
 
     catch (DivideByZeroException)
     {
-      return new Diagnostic("division by zero", _chunk.Spans[_ip]);
+      return new Diagnostic("division by zero", ErrorSpan());
     }
+  }
+
+  // Where an error is reported: the current instruction, or, inside a
+  // standard library function, whose instructions carry no place in the
+  // program (Span.Hidden), the call that led into it from the program.
+  private Span ErrorSpan()
+  {
+    var span = _chunk.Spans[_ip];
+    if (!span.IsHidden)
+    {
+      return span;
+    }
+
+    foreach (var frame in _frames)
+    {
+      var call = frame.Chunk.Spans[frame.Ip - 1];
+      if (!call.IsHidden)
+      {
+        return call;
+      }
+    }
+
+    return span;
   }
 
   private void Push(Value value)

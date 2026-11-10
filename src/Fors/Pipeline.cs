@@ -279,7 +279,7 @@ public static class Pipeline
 
     var bag = new DiagnosticBag();
     new TypeChecker(parsed.Program, NativeDeclarations, bag).Check();
-    var compiler = new Compiler(parsed.Program, bag, kind);
+    var compiler = new Compiler(parsed.Program, bag, kind, StandardFunctionsFor(parsed, kind));
     var compiled = compiler.Compile();
     if (bag.Any())
     {
@@ -291,6 +291,21 @@ public static class Pipeline
     diagnostics = null;
     chunk = compiled;
     return true;
+  }
+
+  // The standard library's functions with bodies, compiled into a program
+  // only when one of their names appears in it, so a program that uses none
+  // compiles as before. A standard library file defines them itself.
+  private static IReadOnlyList<StandardFunction> StandardFunctionsFor(ParseResult parsed, SourceKind kind)
+  {
+    if (kind == SourceKind.StandardLibrary)
+    {
+      return [];
+    }
+
+    var functions = StandardLibrary.Functions;
+    var names = functions.Select(f => f.Declaration.Name).ToHashSet();
+    return parsed.Tokens.Any(t => t.Kind == TokenKind.Identifier && names.Contains(t.Text)) ? functions : [];
   }
 
   private static IReadOnlyList<Diagnostic> RunChunk(Chunk chunk, TextWriter output, TextWriter? debug)
@@ -307,6 +322,7 @@ public static class Pipeline
     var nativeDeclarations = new Dictionary<(string? Module, string Name), List<NativeFunctionDeclaration>>();
     // By reference: two shapes can be equal records in different files.
     var nativeDocumentation = new Dictionary<NativeFunctionDeclaration, string>(ReferenceEqualityComparer.Instance);
+    var functions = new List<StandardFunction>();
     var folder = StandardLibraryFolder;
 
     if (Directory.Exists(folder))
@@ -347,11 +363,34 @@ public static class Pipeline
           shapes.Add(native);
           nativeDocumentation[native] = documentation;
         }
+
+        // A function with a body is described like a native with one shape:
+        // its declaration up to the body.
+        foreach (var function in result.Program.Functions)
+        {
+          var end = Math.Max(function.Span.Start.Index, function.Body.Span.Start.Index);
+          var signature = source[function.Span.Start.Index..end].TrimEnd();
+          var span = new Span(function.Span.Start, PositionAt(source, function.Span.Start.Index + signature.Length));
+          var view = new NativeFunctionDeclaration(function.Name, function.TypeParameters, function.Parameters,
+            function.ReturnType, span);
+          var documentation = DocumentationComments.Above(result.Comments, function.Span.Start.Line);
+          var key = (module, function.Name);
+          ref var inner = ref CollectionsMarshal.GetValueRefOrAddDefault(declarations, key, out _);
+          inner ??= [];
+          inner.Add(new BuiltinDeclaration(signature, documentation, path, span));
+
+          ref var shapes = ref CollectionsMarshal.GetValueRefOrAddDefault(nativeDeclarations, key, out _);
+          shapes ??= [];
+          shapes.Add(view);
+          nativeDocumentation[view] = documentation;
+          functions.Add(new StandardFunction(module, function, view));
+        }
       }
     }
 
     var modulePaths = Runtime.Builtins.Functions
       .Select(f => f.Module)
+      .Concat(functions.Select(f => f.Module))
       .OfType<string>()
       .Distinct()
       .ToList();
@@ -387,11 +426,31 @@ public static class Pipeline
     [
       .. Runtime.Builtins.Functions.Select(f => new BuiltinInfo(
         f.Name, f.Module, f.Arity,
-        declarations.TryGetValue((f.Module, f.Name), out var found) ? found : []))
+        declarations.TryGetValue((f.Module, f.Name), out var found) ? found : [])),
+      .. functions.Select(f => new BuiltinInfo(
+        f.Declaration.Name, f.Module, f.Declaration.Parameters.Count, declarations[(f.Module, f.Declaration.Name)]))
     ];
 
     return new StandardLibrary(builtins, modules,
       nativeDeclarations.ToDictionary(e => e.Key, IReadOnlyList<NativeFunctionDeclaration> (e) => e.Value),
-      nativeDocumentation);
+      nativeDocumentation, functions);
+  }
+
+  // The position of a character index, counting lines and UTF-16 columns
+  // from 1 as the lexer does.
+  private static Position PositionAt(string source, int index)
+  {
+    var line = 1;
+    var lineStart = 0;
+    for (var i = 0; i < index; i++)
+    {
+      if (source[i] == '\n')
+      {
+        line++;
+        lineStart = i + 1;
+      }
+    }
+
+    return new Position(index, line, index - lineStart + 1);
   }
 }

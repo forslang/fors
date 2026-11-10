@@ -49,19 +49,28 @@ internal class Compiler
 
   private readonly SourceKind _kind;
 
+  private readonly IReadOnlyList<StandardFunction> _standardFunctions = [];
+
+  // A standard library function's instructions get Span.Hidden, since its
+  // spans point into a Std file, not into the program being compiled.
+  private readonly bool _hideSpans;
+
   private Compiler(Dictionary<string, Global> globals, Dictionary<string, Dictionary<string, Global>> modules,
-    DiagnosticBag diagnostics, Chunk chunk)
+    DiagnosticBag diagnostics, Chunk chunk, bool hideSpans = false)
   {
+    _hideSpans = hideSpans;
     _diagnostics = diagnostics;
     _chunk = chunk;
     _globals = globals;
     _modules = modules;
   }
 
-  public Compiler(ProgramNode program, DiagnosticBag diagnostics, SourceKind kind = SourceKind.Program)
+  public Compiler(ProgramNode program, DiagnosticBag diagnostics, SourceKind kind = SourceKind.Program,
+    IReadOnlyList<StandardFunction>? standardFunctions = null)
   {
     _program = program;
     _kind = kind;
+    _standardFunctions = standardFunctions ?? [];
     _diagnostics = diagnostics;
     _chunk = new Chunk();
     _globals = new Dictionary<string, Global>();
@@ -89,6 +98,35 @@ internal class Compiler
       {
         _globals[nativeFunc.Name] = new Global(slot, false, true, true);
       }
+    }
+
+    // The standard library's own functions are compiled into the program like
+    // its own, but under their module only, and their bodies see only the
+    // prelude and their module, so nothing the program defines changes them.
+    var preludeScope = new Dictionary<string, Global>(_globals);
+    var standardFuncs = new List<(FunctionObject Function, StandardFunction Source)>();
+    foreach (var standard in _standardFunctions)
+    {
+      var declaration = standard.Declaration;
+      var fnObj = new FunctionObject(declaration.Name, declaration.Parameters.Count, new Chunk());
+      var slot = _globalCount;
+      _globalCount++;
+      EmitConstant(Value.Function(fnObj), Span.Hidden);
+      Emit(OpCode.SetGlobal, Span.Hidden, slot);
+      var global = new Global(slot, false, true, true);
+      if (standard.Module is { } module)
+      {
+        ref var inner = ref CollectionsMarshal.GetValueRefOrAddDefault(_modules, module, out _);
+        inner ??= new Dictionary<string, Global>();
+        inner[declaration.Name] = global;
+      }
+      else
+      {
+        _globals[declaration.Name] = global;
+        preludeScope[declaration.Name] = global;
+      }
+
+      standardFuncs.Add((fnObj, standard));
     }
 
     CompileUses(_program.Uses);
@@ -138,6 +176,29 @@ internal class Compiler
     }
 
     var bodyUses = new Dictionary<int, HashSet<int>>();
+    var moduleScopes = new Dictionary<string, Dictionary<string, Global>>();
+    foreach (var (fnObj, standard) in standardFuncs)
+    {
+      var scope = preludeScope;
+      if (standard.Module is { } module)
+      {
+        if (!moduleScopes.TryGetValue(module, out scope))
+        {
+          scope = new Dictionary<string, Global>(preludeScope);
+          foreach (var (name, member) in _modules[module])
+          {
+            scope[name] = member;
+          }
+
+          moduleScopes[module] = scope;
+        }
+      }
+
+      var compiler = new Compiler(scope, _modules, _diagnostics, fnObj.Chunk, hideSpans: true);
+      compiler.CompileFunction(standard.Declaration);
+      bodyUses[scope[standard.Declaration.Name].Slot] = compiler._usedGlobals;
+    }
+
     for (var i = 0; i < globalFuncs.Count; i++)
     {
       var func = globalFuncs[i];
@@ -897,7 +958,7 @@ internal class Compiler
 
   private int Emit(OpCode opCode, Span span, int operand = 0)
   {
-    var index = _chunk.Add(opCode, span, operand);
+    var index = _chunk.Add(opCode, _hideSpans ? Span.Hidden : span, operand);
     _stackHeight += StackEffect(opCode, operand);
     return index;
   }

@@ -989,7 +989,7 @@ public class LanguageServerTests
   [InlineData("std.maps.", new[] { "entries", "keys", "values" })]
   [InlineData("std.io.", new[] { "read_file" })]
   [InlineData("std.math.", new[] { "abs", "clamp", "max", "min" })]
-  [InlineData("std.lists.", new[] { "max", "min", "reverse", "sort", "sum" })]
+  [InlineData("std.lists.", new[] { "all", "any", "filter", "map", "max", "min", "reverse", "sort", "sum" })]
   [InlineData("x >> std.strings.", new[] { "chars", "contains", "ends_with", "lines", "split", "starts_with", "trim", "words" })]
   [InlineData("use std.maps.", new[] { "entries", "keys", "values" })]
   public void CompletionAfterAModule_OffersItsMembers(string text, string[] expected)
@@ -1803,7 +1803,7 @@ public class LanguageServerTests
 
   [Theory]
   [InlineData("std.io", "Reading files.")]
-  [InlineData("std.lists", "Sorting and summing lists.")]
+  [InlineData("std.lists", "Sorting, summing and transforming lists.")]
   [InlineData("std.maps", "Views of a map's keys, values and entries.")]
   [InlineData("std.math", "Arithmetic on numbers.")]
   public void EveryModule_ShowsItsOwnHeader(string path, string header)
@@ -1821,7 +1821,7 @@ public class LanguageServerTests
       "```fors\nnamespace std\n```\n"
       + "\n"
       + "- `std.io`: Reading files.\n"
-      + "- `std.lists`: Sorting and summing lists.\n"
+      + "- `std.lists`: Sorting, summing and transforming lists.\n"
       + "- `std.maps`: Views of a map's keys, values and entries.\n"
       + "- `std.math`: Arithmetic on numbers.\n"
       + "- `std.strings`: Taking text apart. After `use std.strings`, write `text >> strings.lines`.\n",

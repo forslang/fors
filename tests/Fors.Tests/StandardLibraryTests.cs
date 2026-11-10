@@ -5,7 +5,8 @@ namespace Fors.Tests;
 
 // The standard library's declaration files, Std/*.fors next to the binary:
 // one file per module (prelude.fors for the prelude), holding a documented
-// native fn for every native the runtime has. The runtime keeps the natives'
+// native fn for every native the runtime has, and documented functions
+// written in Fors with their bodies (std.lists.map). The runtime keeps the natives'
 // names and arities in C#, so these tests keep both sides in step: every
 // native is declared in its module's file, nothing else is, and every
 // declaration takes as many parameters as the native. A native that takes
@@ -58,14 +59,38 @@ public class StandardLibraryTests
 
   [Theory]
   [MemberData(nameof(Files))]
-  public void EachFile_HoldsOnlyNativeDeclarations(string file)
+  public void EachFile_HoldsOnlyDeclarations(string file)
   {
     var program = ParseFile(file).Program;
 
     Assert.Empty(program.Uses);
-    Assert.Empty(program.Functions);
     Assert.Empty(program.Statements);
     Assert.NotEmpty(program.NativeFunctions);
+  }
+
+  // Function bodies are checked and compiled as the standard library, where
+  // native declarations are allowed.
+  [Theory]
+  [MemberData(nameof(Files))]
+  public void EachFile_CompilesWithoutErrors(string file)
+  {
+    var diagnostics = Pipeline.Compile(File.ReadAllText(Path.Combine(StdDirectory, file)), SourceKind.StandardLibrary)
+      .Diagnostics;
+
+    Assert.True(
+      diagnostics.Count == 0,
+      string.Join("\n", diagnostics.Select(d => $"{file}:{d.Span.Start.Line}:{d.Span.Start.Column}: {d.Message}")));
+  }
+
+  // A function written in Fors is one name of the module, so it can't share
+  // a name with a native.
+  [Theory]
+  [MemberData(nameof(Files))]
+  public void NoFunction_HasANativesName(string file)
+  {
+    var natives = NativesOf(file).Select(f => f.Name).ToHashSet();
+
+    Assert.All(ParseFile(file).Program.Functions, f => Assert.DoesNotContain(f.Name, natives));
   }
 
   // Every native of the module is declared, and nothing else is.
@@ -103,11 +128,13 @@ public class StandardLibraryTests
     var result = ParseFile(file);
     var commentLines = result.Comments.Select(c => c.Span.Start.Line).ToHashSet();
 
-    foreach (var declaration in result.Program.NativeFunctions)
+    var declarations = result.Program.NativeFunctions.Select(n => (n.Name, n.Span))
+      .Concat(result.Program.Functions.Select(f => (f.Name, f.Span)));
+    foreach (var (name, span) in declarations)
     {
       Assert.True(
-        commentLines.Contains(declaration.Span.Start.Line - 1),
-        $"{file}:{declaration.Span.Start.Line}: '{declaration.Name}' has no comment directly above it");
+        commentLines.Contains(span.Start.Line - 1),
+        $"{file}:{span.Start.Line}: '{name}' has no comment directly above it");
     }
   }
 
@@ -116,9 +143,11 @@ public class StandardLibraryTests
   [MemberData(nameof(Files))]
   public void EveryParameter_HasADistinctName(string file)
   {
-    foreach (var declaration in ParseFile(file).Program.NativeFunctions)
+    var program = ParseFile(file).Program;
+    foreach (var parameters in program.NativeFunctions.Select(n => n.Parameters)
+               .Concat(program.Functions.Select(f => f.Parameters)))
     {
-      var names = declaration.Parameters.Select(p => p.Name).ToList();
+      var names = parameters.Select(p => p.Name).ToList();
 
       Assert.Equal(names.Distinct(), names);
     }
