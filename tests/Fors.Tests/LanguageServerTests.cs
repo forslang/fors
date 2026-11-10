@@ -985,12 +985,12 @@ public class LanguageServerTests
   }
 
   [Theory]
-  [InlineData("std.strings.", new[] { "chars", "lines", "split", "trim", "words" })]
+  [InlineData("std.strings.", new[] { "chars", "contains", "ends_with", "lines", "split", "starts_with", "trim", "words" })]
   [InlineData("std.maps.", new[] { "entries", "keys", "values" })]
   [InlineData("std.io.", new[] { "read_file" })]
   [InlineData("std.math.", new[] { "abs", "clamp", "max", "min" })]
   [InlineData("std.lists.", new[] { "max", "min", "reverse", "sort", "sum" })]
-  [InlineData("x >> std.strings.", new[] { "chars", "lines", "split", "trim", "words" })]
+  [InlineData("x >> std.strings.", new[] { "chars", "contains", "ends_with", "lines", "split", "starts_with", "trim", "words" })]
   [InlineData("use std.maps.", new[] { "entries", "keys", "values" })]
   public void CompletionAfterAModule_OffersItsMembers(string text, string[] expected)
   {
@@ -1160,8 +1160,8 @@ public class LanguageServerTests
   [InlineData("use std.math\nmath.", new[] { "abs", "clamp", "max", "min" })]
   [InlineData("use std.math\n-235 >> math.", new[] { "abs", "clamp", "max", "min" })]
   [InlineData("use std.maps -> m\nm.", new[] { "entries", "keys", "values" })]
-  [InlineData("use std.strings -> str\n\"a\" >> str.", new[] { "chars", "lines", "split", "trim", "words" })]
-  [InlineData("use std.strings -> str\n\"a\" >> str.sp", new[] { "chars", "lines", "split", "trim", "words" })]
+  [InlineData("use std.strings -> str\n\"a\" >> str.", new[] { "chars", "contains", "ends_with", "lines", "split", "starts_with", "trim", "words" })]
+  [InlineData("use std.strings -> str\n\"a\" >> str.sp", new[] { "chars", "contains", "ends_with", "lines", "split", "starts_with", "trim", "words" })]
   [InlineData("use std.maps -> m\nfn f(): none { [:] >> m.", new[] { "entries", "keys", "values" })]
   public void CompletionAfterAUsedModule_OffersItsMembers(string text, string[] expected)
   {
@@ -1181,8 +1181,8 @@ public class LanguageServerTests
   }
 
   [Theory]
-  [InlineData("use std.strings.{", new[] { "chars", "lines", "split", "trim", "words" })]
-  [InlineData("use std.strings.{ split, tr", new[] { "chars", "lines", "split", "trim", "words" })]
+  [InlineData("use std.strings.{", new[] { "chars", "contains", "ends_with", "lines", "split", "starts_with", "trim", "words" })]
+  [InlineData("use std.strings.{ split, tr", new[] { "chars", "contains", "ends_with", "lines", "split", "starts_with", "trim", "words" })]
   [InlineData("  use std.maps.{", new[] { "entries", "keys", "values" })]
   [InlineData("use std.nope.{", new string[0])]
   public void CompletionInAUseList_OffersTheModulesMembers(string text, string[] expected)

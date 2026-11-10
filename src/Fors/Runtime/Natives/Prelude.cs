@@ -194,6 +194,51 @@ internal static class Prelude
       }
     }),
 
+    // Positions past the end are left out and an empty or backwards range
+    // gives nothing, as in Gleam, Elixir and Python; a negative start is more
+    // often a bug (an `i - 1` at 0) than a request, so it is an error.
+    new("slice", 2, (_, arguments) =>
+    {
+      var collection = arguments[0];
+      if (collection.Kind is not ValueKind.String and not ValueKind.List)
+      {
+        throw new RuntimeError($"expected string or list, found {collection.Kind.Name()}");
+      }
+
+      var range = arguments[1].AsRange;
+      if (range.Start < 0)
+      {
+        throw new RuntimeError($"a slice can't start at {range.Start} (positions count from 0)");
+      }
+
+      if (collection.IsList)
+      {
+        var list = collection.AsList;
+        var end = Math.Min(range.End, list.Length);
+        return range.Start >= end ? Value.List([]) : Value.List([.. list[range.Start..end]]);
+      }
+
+      // Code points, the unit of chars and length.
+      var text = new System.Text.StringBuilder();
+      var position = 0;
+      foreach (var rune in collection.AsString.EnumerateRunes())
+      {
+        if (position >= range.End)
+        {
+          break;
+        }
+
+        if (position >= range.Start)
+        {
+          text.Append(rune.ToString());
+        }
+
+        position++;
+      }
+
+      return Value.String(text.ToString());
+    }),
+
     new("has", 2, (_, arguments) =>
     {
       var collection = arguments[0];

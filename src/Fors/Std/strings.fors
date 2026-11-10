@@ -11,6 +11,16 @@ native fn lines(text: string): [string]
 # An empty separator is an error; use `chars` to split into characters.
 native fn split(text: string, separator: string): [string]
 
+# Tells whether the text begins with `prefix`. An empty prefix is always there.
+native fn starts_with(text: string, prefix: string): bool
+
+# Tells whether the text ends with `suffix`. An empty suffix is always there.
+native fn ends_with(text: string, suffix: string): bool
+
+# Tells whether `part` appears anywhere in the text. An empty part is always there.
+# `has` asks about items of a collection instead, so it doesn't take a string.
+native fn contains(text: string, part: string): bool
+
 # Removes whitespace from both ends of the text.
 native fn trim(text: string): string
 

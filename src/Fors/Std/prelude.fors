@@ -47,6 +47,15 @@ native fn last[T](items: [T]): T
 # Gives the last number of the range: `(1..4) >> last` is 3. An empty range is an error.
 native fn last(numbers: range): int
 
+# Gives the characters at `positions`, counting from 0: `"hello" >> slice(1..3)` is "el".
+# Positions past the end are left out, so `"ab" >> slice(1..9)` is "b", and an
+# empty or backwards range gives "". A negative start is an error.
+native fn slice(text: string, positions: range): string
+# Gives the items at `positions`, counting from 0: `[5, 6, 7] >> slice(1..9)` is [6, 7].
+# Positions past the end are left out, and an empty or backwards range gives [].
+# A negative start is an error.
+native fn slice[T](items: [T], positions: range): [T]
+
 # Tells whether the list contains `item`.
 native fn has[T](items: [T], item: T): bool
 # Tells whether the map has an entry for `key`.

@@ -36,6 +36,17 @@ internal static class Strings
       return Value.List([.. source.Split(separator).Select(Value.String)]);
     }),
 
+    // The three questions about a part of a text compare ordinally, as
+    // strings compare everywhere else; an empty part is always there.
+    Native("starts_with", 2, (_, arguments) =>
+      Value.Bool(arguments[0].AsString.StartsWith(arguments[1].AsString, StringComparison.Ordinal))),
+
+    Native("ends_with", 2, (_, arguments) =>
+      Value.Bool(arguments[0].AsString.EndsWith(arguments[1].AsString, StringComparison.Ordinal))),
+
+    Native("contains", 2, (_, arguments) =>
+      Value.Bool(arguments[0].AsString.Contains(arguments[1].AsString, StringComparison.Ordinal))),
+
     Native("trim", 1, (_, arguments) => Value.String(arguments[0].AsString.Trim())),
 
     Native("words", 1, (_, arguments) =>
