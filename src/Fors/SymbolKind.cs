@@ -5,4 +5,6 @@ public enum SymbolKind
   Variable,
   Parameter,
   Function,
+  Struct,
+  Field,
 }

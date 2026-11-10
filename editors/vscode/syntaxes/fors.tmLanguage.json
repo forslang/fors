@@ -56,7 +56,7 @@
       "patterns": [
         {
           "name": "keyword.control.fors",
-          "match": "\\b(if|else|while|for|then|break|continue|return)\\b"
+          "match": "\\b(if|else|while|for|then|break|continue|return|with)\\b"
         },
         {
           "name": "storage.type.function.fors",
@@ -108,6 +108,13 @@
             "1": { "name": "storage.type.function.fors" },
             "2": { "name": "entity.name.function.fors" }
           }
+        },
+        {
+          "match": "\\b(struct)\\s+([A-Za-z_][A-Za-z0-9_]*)",
+          "captures": {
+            "1": { "name": "storage.type.struct.fors" },
+            "2": { "name": "entity.name.type.struct.fors" }
+          }
         }
       ]
     },
@@ -116,6 +123,10 @@
         {
           "name": "support.type.fors",
           "match": "\\b(int|string|bool|range)\\b"
+        },
+        {
+          "name": "entity.name.type.fors",
+          "match": "\\b[A-Z][A-Za-z0-9_]*\\b"
         }
       ]
     },

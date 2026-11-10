@@ -78,8 +78,10 @@ internal class Compiler
   private readonly Stack<int> _pipedValueSlots = new();
 
   private Compiler(Dictionary<string, Global> globals, Dictionary<string, Dictionary<string, Global>> modules,
-    DiagnosticBag diagnostics, Chunk chunk, bool hideSpans = false, Compiler? enclosing = null)
+    DiagnosticBag diagnostics, Chunk chunk, Dictionary<string, CompiledStruct> structs, bool hideSpans = false,
+    Compiler? enclosing = null)
   {
+    _structs = structs;
     _hideSpans = hideSpans;
     _enclosing = enclosing;
     _diagnostics = diagnostics;
@@ -98,7 +100,18 @@ internal class Compiler
     _chunk = new Chunk();
     _globals = new Dictionary<string, Global>();
     _modules = new Dictionary<string, Dictionary<string, Global>>();
+    _structs = program.Structs
+      .Where(s => s.Name != "")
+      .DistinctBy(s => s.Name)
+      .ToDictionary(s => s.Name,
+        s => new CompiledStruct(new StructShape(s.Name, [.. s.Fields.Select(f => f.Name).Distinct()]), s));
   }
+
+  // A struct's shape for the runtime, and its declaration for the defaults.
+  private sealed record CompiledStruct(StructShape Shape, StructDeclaration Declaration);
+
+  // The program's structs by name; the type checker has checked their use.
+  private readonly Dictionary<string, CompiledStruct> _structs;
 
   public Chunk Compile()
   {
@@ -158,10 +171,12 @@ internal class Compiler
     var globalFuncDeclarations = new List<FunctionDeclaration>();
     foreach (var func in _program.Functions)
     {
-      if (_globals.TryGetValue(func.Name, out var f) && !f.IsBuiltin)
+      if ((_globals.TryGetValue(func.Name, out var f) && !f.IsBuiltin) || _structs.ContainsKey(func.Name))
       {
         _diagnostics.Report($"'{func.Name}' is already defined", func.NameSpan,
-          related: FirstDefined(func.Name, f));
+          related: _structs.TryGetValue(func.Name, out var clash)
+            ? [new DiagnosticLabel(clash.Declaration.NameSpan, "first defined here")]
+            : FirstDefined(func.Name, f!));
       }
       else
       {
@@ -218,7 +233,7 @@ internal class Compiler
         }
       }
 
-      var compiler = new Compiler(scope, _modules, _diagnostics, fnObj.Chunk, hideSpans: true);
+      var compiler = new Compiler(scope, _modules, _diagnostics, fnObj.Chunk, [], hideSpans: true);
       compiler.CompileFunction(standard.Declaration);
       bodyUses[scope[standard.Declaration.Name].Slot] = compiler._usedGlobals;
     }
@@ -227,7 +242,7 @@ internal class Compiler
     {
       var func = globalFuncs[i];
       var funcDecl = globalFuncDeclarations[i];
-      var compiler = new Compiler(_globals, _modules, _diagnostics, func.Chunk);
+      var compiler = new Compiler(_globals, _modules, _diagnostics, func.Chunk, _structs);
       compiler.CompileFunction(funcDecl);
       bodyUses[_globals[funcDecl.Name].Slot] = compiler._usedGlobals;
     }
@@ -310,6 +325,27 @@ internal class Compiler
           }
         }
 
+        break;
+      }
+      // `v => p.pos.x` is `p with(pos: p.pos with(x: v)) => p`: the variable
+      // gets a copy with the field changed.
+      case AssignStatement { Fields: { } fields } s:
+      {
+        Expression Rebuilt(Expression current, int depth)
+        {
+          if (depth == fields.Count)
+          {
+            return s.Value;
+          }
+
+          var (name, span) = fields[depth];
+          var inner = new FieldExpression(current, name, Span.Join(current.Span, span));
+          return new WithExpression(current,
+            [new NamedArgumentExpression(name, span, Rebuilt(inner, depth + 1), span)], s.Span);
+        }
+
+        CompileStatement(new AssignStatement(Rebuilt(new NameExpression(s.Name, s.NameSpan), 0), s.Name, s.NameSpan,
+          s.Span));
         break;
       }
       case AssignStatement s:
@@ -514,6 +550,16 @@ internal class Compiler
         Emit(OpCode.MakeMap, e.Span, e.Entries.Count);
         break;
       }
+      case CallExpression e when StructCreatedBy(e) is { } created:
+        CompileStructCreation(e, created);
+        break;
+      case WithExpression e:
+        CompileWith(e);
+        break;
+      case NamedArgumentExpression e:
+        // Outside a struct's creation; the type checker reports it.
+        CompileExpression(e.Value);
+        break;
       case CallExpression e:
         CompileExpression(e.Callee);
         foreach (var arg in e.Arguments)
@@ -558,6 +604,11 @@ internal class Compiler
           if (_modules.ContainsKey(e.Name) || e.Name == Modules.Root)
           {
             _diagnostics.Report($"'{e.Name}' is a module, not a value", e.Span);
+          }
+          else if (_structs.ContainsKey(e.Name))
+          {
+            _diagnostics.Report($"'{e.Name}' is a struct, not a value", e.Span,
+              hint: $"create one with {e.Name}(field: value)");
           }
           else
           {
@@ -698,7 +749,7 @@ internal class Compiler
   private void CompileLambda(LambdaExpression e)
   {
     var function = new FunctionObject("lambda", e.Parameters.Count, new Chunk());
-    var compiler = new Compiler(_globals, _modules, _diagnostics, function.Chunk, _hideSpans, this);
+    var compiler = new Compiler(_globals, _modules, _diagnostics, function.Chunk, _structs, _hideSpans, this);
     compiler.CompileFunction(e.Parameters, e.ReturnType, e.Body, e.Span, inferReturn: true);
 
     if (_program is null)
@@ -846,8 +897,92 @@ internal class Compiler
       return;
     }
 
-    _diagnostics.Report($"'Field' isn't supported yet", e.Span);
-    EmitConstant(Value.None, e.Span);
+    // A field of a struct, found by name when the program runs.
+    CompileExpression(e.Target);
+    Emit(OpCode.GetField, e.Span, _chunk.AddConstant(Value.String(e.Name)));
+  }
+
+  // The struct a call creates: `Point(…)` where Point is a struct and no
+  // local or global of that name hides it.
+  private CompiledStruct? StructCreatedBy(CallExpression e) =>
+    e.Callee is NameExpression name && _locals.All(l => l.Name != name.Name)
+                                    && _enclosing?.FindLocal(name.Name) is null
+                                    && !_globals.ContainsKey(name.Name)
+      ? _structs.GetValueOrDefault(name.Name)
+      : null;
+
+  // The creation constant, then each given field's value in the order it is
+  // written (so they run in that order), then the defaults of the fields
+  // left out; the constant says which field each value goes to. Arguments the
+  // type checker rejected are compiled and dropped, keeping the stack right.
+  private void CompileStructCreation(CallExpression e, CompiledStruct created)
+  {
+    var shape = created.Shape;
+
+    // Which argument fills which field, worked out first, so the constant
+    // can be pushed before the values.
+    var given = new List<(int Field, Expression Value)>();
+    foreach (var argument in e.Arguments)
+    {
+      if (argument is NamedArgumentExpression named && shape.IndexOf(named.Name) is var index and >= 0
+          && given.All(g => g.Field != index))
+      {
+        given.Add((index, named.Value));
+      }
+    }
+
+    var defaults = Enumerable.Range(0, shape.FieldNames.Count).Where(i => given.All(g => g.Field != i)).ToList();
+    var slots = given.Select(g => g.Field).Concat(defaults).ToArray();
+    EmitConstant(Value.StructCreation(new StructCreation(shape, slots)), e.Span);
+
+    foreach (var argument in e.Arguments)
+    {
+      if (given.FirstOrDefault(g => argument is NamedArgumentExpression n && ReferenceEquals(n.Value, g.Value)) is
+          { Value: not null } fill)
+      {
+        CompileExpression(fill.Value);
+      }
+      else
+      {
+        // Rejected by the type checker: compiled for its errors, then dropped.
+        CompileExpression(argument);
+        Emit(OpCode.Pop, argument.Span);
+      }
+    }
+
+    foreach (var index in defaults)
+    {
+      var field = created.Declaration.Fields.FirstOrDefault(f => f.Name == shape.FieldNames[index]);
+      if (field?.Default is { } value)
+      {
+        CompileExpression(value);
+      }
+      else
+      {
+        EmitConstant(Value.None, e.Span);
+      }
+    }
+
+    Emit(OpCode.MakeStruct, e.Span, slots.Length);
+  }
+
+  // `p with(x: 1)`: the struct, then for each field its value and a SetField.
+  private void CompileWith(WithExpression e)
+  {
+    CompileExpression(e.Target);
+    foreach (var argument in e.Arguments)
+    {
+      if (argument is NamedArgumentExpression named)
+      {
+        CompileExpression(named.Value);
+        Emit(OpCode.SetField, named.Span, _chunk.AddConstant(Value.String(named.Name)));
+      }
+      else
+      {
+        CompileExpression(argument);
+        Emit(OpCode.Pop, argument.Span);
+      }
+    }
   }
 
   private void CompileAndOr(BinaryExpression e)
@@ -1245,6 +1380,9 @@ internal class Compiler
     OpCode.GetCapture => 1,
     OpCode.MakeClosure => -operand,
     OpCode.Interpolate => 1 - operand,
+    OpCode.MakeStruct => -operand,
+    OpCode.GetField => 0,
+    OpCode.SetField => -1,
     _ => throw new UnreachableException($"unhandled opcode: {opCode}")
   };
 

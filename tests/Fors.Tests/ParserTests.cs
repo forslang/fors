@@ -1449,4 +1449,17 @@ public class ParserTests
   {
     Assert.Equal(expected, Parse(source));
   }
+
+  // A lone `=` is only meaningful before a struct field's default; anywhere
+  // else the parser says what to write instead.
+  [Theory]
+  [InlineData("x = 5")]
+  [InlineData("1 -> x\nx = 2")]
+  public void ALoneEquals_SaysWhatToWriteInstead(string source)
+  {
+    var error = Assert.Single(Pipeline.Parse(source).Diagnostics);
+
+    Assert.Equal("unexpected '='. Use '->' to bind, '=>' to reassign or '==' to compare", error.Message);
+    Assert.Equal("=", source[error.Span.Start.Index..error.Span.End.Index]);
+  }
 }

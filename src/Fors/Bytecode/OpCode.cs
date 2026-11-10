@@ -43,4 +43,11 @@ internal enum OpCode
   JumpIfNotNone,
   // Jumps when the top value is none, keeping it either way.
   JumpIfNone,
+  // Pops n values and the StructCreation constant pushed before them, and
+  // pushes the struct.
+  MakeStruct,
+  // Replaces the struct on top with the field named by the string constant.
+  GetField,
+  // Pops a value and a struct, and pushes a copy with the named field set.
+  SetField,
 }

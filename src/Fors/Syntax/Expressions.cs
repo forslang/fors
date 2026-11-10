@@ -77,6 +77,16 @@ public sealed record FieldExpression(Expression Target, string Name, Span Span) 
 // argument, a for's list or a then's value).
 public sealed record OptionalPipeExpression(Expression Value, Expression Stage, Span Span) : Expression(Span);
 
+// `name: value` among a call's arguments, which creates a struct
+// (`Point(x: 1, y: 2)`) or changes fields in a with.
+public sealed record NamedArgumentExpression(string Name, Span NameSpan, Expression Value, Span Span)
+  : Expression(Span);
+
+// `p with(x: 2)` or `p >> with(x: 2)`: a copy of the struct with those
+// fields changed.
+public sealed record WithExpression(Expression Target, IReadOnlyList<Expression> Arguments, Span Span)
+  : Expression(Span);
+
 // `?? continue`, `?? break` or `?? return x`: a jump as a fallback, which
 // never finishes, so `row >> get(k) ?? continue` is a plain value.
 public sealed record JumpExpression(Statement Jump, Span Span) : Expression(Span);

@@ -76,5 +76,9 @@ public enum TokenKind
   EOF,
   Error,
   Comment,
-  Native
+  Native,
+  Struct,
+  With,
+  // A lone `=`, only meaningful before a struct field's default value.
+  Equal
 }

@@ -219,7 +219,7 @@ public class BytecodeFileTests
   {
     var chunk = EmptyChunk();
     chunk.AddConstant(Value.Int(0));
-    chunk.AddConstant(Value.Int(1));
+    chunk.AddConstant(Value.String("field"));
     foreach (var op in Enum.GetValues<OpCode>())
     {
       chunk.Add(op, Nowhere, 1);

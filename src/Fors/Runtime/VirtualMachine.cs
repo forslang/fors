@@ -339,6 +339,48 @@ internal class VirtualMachine
             Push(Value.String(string.Concat(parts)));
             break;
           }
+          case OpCode.MakeStruct:
+          {
+            var values = new Value[instruction.Operand];
+            for (var i = values.Length - 1; i >= 0; i--)
+            {
+              values[i] = Pop();
+            }
+
+            var creation = Pop().AsStructCreation;
+            var fields = new Value[creation.Shape.FieldNames.Count];
+            for (var i = 0; i < values.Length; i++)
+            {
+              fields[creation.Slots[i]] = values[i];
+            }
+
+            Push(Value.Struct(creation.Shape, fields));
+            break;
+          }
+          case OpCode.GetField:
+          {
+            var target = Pop().AsStruct;
+            var name = _chunk.Constants[instruction.Operand].AsString;
+            var index = target.Shape.IndexOf(name);
+            Push(index < 0 ? throw new RuntimeError($"{target.Shape.Name} has no field '{name}'") : target.Fields[index]);
+            break;
+          }
+          case OpCode.SetField:
+          {
+            var value = Pop();
+            var target = Pop().AsStruct;
+            var name = _chunk.Constants[instruction.Operand].AsString;
+            var index = target.Shape.IndexOf(name);
+            if (index < 0)
+            {
+              throw new RuntimeError($"{target.Shape.Name} has no field '{name}'");
+            }
+
+            var fields = target.CopyFields();
+            fields[index] = value;
+            Push(Value.Struct(target.Shape, fields));
+            break;
+          }
           case OpCode.GetCapture:
           {
             var captures = _stack[_base].AsFunction.Captures;

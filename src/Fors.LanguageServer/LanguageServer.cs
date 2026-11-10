@@ -591,6 +591,12 @@ internal class LanguageServer(MessageTransport transport, TextWriter logger)
       ];
     }
 
+    // `p.` or `p.pos.`, where p is a struct: its fields.
+    if (StructFields(path[..dot], Pipeline.Analyze(text), offset) is { } fields)
+    {
+      return [.. fields.Select(f => new CompletionItem(f.Name, CompletionItemKind.Field, f.Detail))];
+    }
+
     var prefix = Resolve(path[..dot], UsedNames(program.Uses));
     var modulePrefix = $"{prefix}.";
     return
@@ -975,6 +981,28 @@ internal class LanguageServer(MessageTransport transport, TextWriter logger)
       .Select(l => new CompletionItem(l.Name, CompletionItemKind.Variable, l.Detail));
   }
 
+  // The fields of what a path such as `p` or `p.pos` is, when that is a
+  // struct: p's type from its declaration visible at the cursor (the
+  // innermost local, otherwise the last top-level one), then field by field.
+  private static IReadOnlyList<FieldInfo>? StructFields(string path, AnalysisResult analysis, int offset)
+  {
+    var segments = path.Split('.');
+    var local = analysis.Locals
+      .Where(l => l.Name == segments[0] && l.Visible.Start.Index <= offset && offset < l.Visible.End.Index)
+      .MaxBy(l => l.Definition.Start.Index);
+    var type = local?.Type ?? analysis.Symbols
+      .Where(s => s.Name == segments[0] && s.Span == s.Definition && s.Definition.Start.Index < offset)
+      .MaxBy(s => s.Definition.Start.Index)?.Type;
+
+    foreach (var segment in segments.Skip(1))
+    {
+      type = analysis.Structs.FirstOrDefault(s => s.Name == type?.TrimEnd('?'))?.Fields
+        .FirstOrDefault(f => f.Name == segment)?.Type;
+    }
+
+    return analysis.Structs.FirstOrDefault(s => s.Name == type)?.Fields;
+  }
+
   private static IEnumerable<CompletionItem> FileNames(ProgramNode program, AnalysisResult analysis)
   {
     // The type checker's view of each declaration, by where its name is:
@@ -1014,6 +1042,11 @@ internal class LanguageServer(MessageTransport transport, TextWriter logger)
     foreach (var function in program.Functions)
     {
       yield return Item(function.Name, function.NameSpan, CompletionItemKind.Function);
+    }
+
+    foreach (var structDeclaration in program.Structs)
+    {
+      yield return Item(structDeclaration.Name, structDeclaration.NameSpan, CompletionItemKind.Struct);
     }
 
     // The last binding of a name first, so it is the one kept: it is what

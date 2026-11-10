@@ -27,7 +27,7 @@ internal static class ChunkVerifier
           ThrowIf(OutsideJumpTarget(instruction.Operand, chunk));
           break;
         case OpCode.Call or OpCode.MakeList or OpCode.MakeMap or OpCode.PopUnder or OpCode.MakeClosure
-          or OpCode.Interpolate:
+          or OpCode.Interpolate or OpCode.MakeStruct:
           ThrowIfNegative(instruction.Operand);
           break;
         case OpCode.MakeRange:
@@ -55,6 +55,12 @@ internal static class ChunkVerifier
         case OpCode.Pop or OpCode.Return or OpCode.NewBuffer or OpCode.FinishList or OpCode.Length or OpCode.GetItem:
           break;
 
+        // the field's name is a string constant
+        case OpCode.GetField or OpCode.SetField:
+          ThrowIf(OutsideCount(instruction.Operand, chunk.Constants.Count)
+                  || !chunk.Constants[instruction.Operand].IsString);
+          break;
+
         default:
           throw new UnreachableException($"unhandled opcode: {instruction.Op}");
       }
@@ -65,6 +71,13 @@ internal static class ChunkVerifier
       var func = constant.AsFunction;
       ThrowIfNegative(func.Arity);
       VerifyChunk(func.Chunk, globalCount);
+    }
+
+    // every value a struct creation places goes to one of its fields
+    foreach (var constant in chunk.Constants.Where(c => c.Kind == ValueKind.StructCreation))
+    {
+      var creation = constant.AsStructCreation;
+      ThrowIf(creation.Slots.Any(slot => OutsideCount(slot, creation.Shape.FieldNames.Count)));
     }
   }
 

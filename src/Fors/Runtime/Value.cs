@@ -48,6 +48,15 @@ internal readonly struct Value : IEquatable<Value>
 
   public bool IsBuffer => _kind is ValueKind.Buffer;
 
+  public bool IsStruct => _kind is ValueKind.Struct;
+
+  public StructObject AsStruct =>
+    IsStruct ? (StructObject)_ref! : throw new RuntimeError($"expected struct, found {_kind.Name()}");
+
+  public StructCreation AsStructCreation => _kind is ValueKind.StructCreation
+    ? (StructCreation)_ref!
+    : throw new UnreachableException($"expected struct creation, found {_kind.Name()}");
+
   public int AsInt => IsInt ? _number : throw new RuntimeError($"expected int, found {_kind.Name()}");
 
   public string AsString => IsString ? (string)_ref! : throw new RuntimeError($"expected string, found {_kind.Name()}");
@@ -104,6 +113,10 @@ internal readonly struct Value : IEquatable<Value>
 
   public static Value Buffer() => new(ValueKind.Buffer, 0, new List<Value>());
 
+  public static Value Struct(StructShape shape, Value[] fields) => new(ValueKind.Struct, 0, new StructObject(shape, fields));
+
+  public static Value StructCreation(StructCreation creation) => new(ValueKind.StructCreation, 0, creation);
+
   public bool Equals(Value other)
   {
     if (_kind != other._kind)
@@ -119,6 +132,9 @@ internal readonly struct Value : IEquatable<Value>
       ValueKind.Map => MapEquals(other),
       ValueKind.Range => AsRange.Equals(other.AsRange),
       ValueKind.Function or ValueKind.NativeFunction => ReferenceEquals(_ref, other._ref),
+      ValueKind.Struct => AsStruct.Shape.Name == other.AsStruct.Shape.Name
+                          && AsStruct.Fields.SequenceEqual(other.AsStruct.Fields),
+      ValueKind.StructCreation => ReferenceEquals(_ref, other._ref),
       ValueKind.None => true,
       _ => throw new UnreachableException($"unhandled value kind: '{_kind.Name()}'")
     };
@@ -192,6 +208,17 @@ internal readonly struct Value : IEquatable<Value>
       }
       case ValueKind.Range:
         return AsRange.GetHashCode();
+      case ValueKind.Struct:
+      {
+        var hash = new HashCode();
+        hash.Add(AsStruct.Shape.Name);
+        foreach (var field in AsStruct.Fields)
+        {
+          hash.Add(field);
+        }
+
+        return hash.ToHashCode();
+      }
       default:
         return HashCode.Combine(_kind, _number, _ref);
     }
@@ -212,10 +239,17 @@ internal readonly struct Value : IEquatable<Value>
         : $"[{string.Join(", ", AsMap.Select(entry => $"{QuotedIfString(entry.Key)}: {QuotedIfString(entry.Value)}"))}]",
       ValueKind.Function => $"<fn {AsFunction.Name}>",
       ValueKind.NativeFunction => $"<native fn {AsNativeFunction.FullPath}>",
+      // As it is written, so it can be pasted back as code.
+      ValueKind.Struct => StructText(AsStruct),
+      ValueKind.StructCreation => $"<struct {AsStructCreation.Shape.Name}>",
       ValueKind.None => "none",
       _ => throw new UnreachableException($"unhandled value kind: '{_kind.Name()}'")
     };
   }
+
+  private static string StructText(StructObject value) =>
+    $"{value.Shape.Name}({string.Join(", ",
+      value.Shape.FieldNames.Select((name, i) => $"{name}: {QuotedIfString(value.Fields[i])}"))})";
 
   internal static string QuotedIfString(Value value)
   {

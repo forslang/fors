@@ -162,15 +162,18 @@ internal partial class TypeChecker(
       FunctionType(native.Parameters, native.ReturnType, TypeParameterNames(native.TypeParameters), _diagnostics);
     }
 
+    RegisterStructs();
+
     // A function keeps its type parameters in its signature, which its body
     // and its calls are checked against; used as a value, it has them erased,
     // so one function's T can't meet another's (natives do the same).
+
     var signatures = new List<FunctionTypeSymbol>();
     var functionVariables = new List<Variable>();
     foreach (var function in _program.Functions)
     {
       var signature = FunctionType(function.Parameters, function.ReturnType,
-        TypeParameterNames(function.TypeParameters), _diagnostics);
+        TypeParameterNames(function.TypeParameters), _diagnostics, _structs);
       signatures.Add(signature);
       var type = (FunctionTypeSymbol)TypeSymbol.Substitute(signature, NoBindings);
       var variable = new Variable(type, false, SymbolKind.Function, function.NameSpan, function,
@@ -316,7 +319,7 @@ internal partial class TypeChecker(
         // With an annotation, the value must fit it and the name has its type;
         // without one, a mut variable starting as none is meant to be filled
         // in later, so it is unknown rather than none.
-        var annotated = s.Type is null ? null : TypeSymbol.FromNode(s.Type, NoTypeParameters, _diagnostics);
+        var annotated = s.Type is null ? null : TypeSymbol.FromNode(s.Type, NoTypeParameters, _diagnostics, _structs);
         var valueType = CheckExpression(s.Value, annotated);
         if (annotated is not null)
         {
@@ -337,6 +340,25 @@ internal partial class TypeChecker(
         if (target is { NarrowedFrom: { } original })
         {
           target = original;
+        }
+
+        // `v => p.x`: the value goes into the field at the end of the path.
+        if (s.Fields is { } fields)
+        {
+          var fieldType = narrowed is null ? null : FieldPathType(narrowed.Type, fields);
+          var fieldValue = CheckExpression(s.Value, fieldType);
+          if (target is not null)
+          {
+            _writes.Add(target);
+            _reads.Add(target);
+            Record(s.NameSpan, s.Name, target);
+            if (fieldType is not null)
+            {
+              Expect(fieldType, fieldValue, s.Value.Span);
+            }
+          }
+
+          break;
         }
 
         var valueType = CheckExpression(s.Value, target?.Type);
@@ -471,8 +493,7 @@ internal partial class TypeChecker(
           return found.Type;
         }
 
-        CheckExpression(e.Target);
-        return TypeSymbol.Unknown;
+        return CheckFieldAccess(e);
       }
       case IfExpression e:
         return CheckIf(e);
@@ -501,6 +522,11 @@ internal partial class TypeChecker(
         return CheckLambda(e, null);
       case OptionalPipeExpression e:
         return CheckOptionalPipe(e);
+      case WithExpression e:
+        return CheckWith(e);
+      case NamedArgumentExpression e:
+        _diagnostics.Report("a named argument creates a struct: only a struct takes one", e.NameSpan);
+        return CheckExpression(e.Value);
       case JumpExpression e:
         CheckStatement(e.Jump);
         return TypeSymbol.Never;
@@ -542,7 +568,7 @@ internal partial class TypeChecker(
       var parameter = e.Parameters[i];
       if (parameter.Type is not InferredType)
       {
-        parameterTypes.Add(TypeSymbol.FromNode(parameter.Type, NoTypeParameters, _diagnostics));
+        parameterTypes.Add(TypeSymbol.FromNode(parameter.Type, NoTypeParameters, _diagnostics, _structs));
         continue;
       }
 
@@ -557,7 +583,9 @@ internal partial class TypeChecker(
       parameterTypes.Add(fromContext);
     }
 
-    var declared = e.ReturnType is null ? null : TypeSymbol.FromNode(e.ReturnType, NoTypeParameters, _diagnostics);
+    var declared = e.ReturnType is null
+      ? null
+      : TypeSymbol.FromNode(e.ReturnType, NoTypeParameters, _diagnostics, _structs);
     var returnType = CheckFunctionBody(e.Parameters, parameterTypes, declared, e.Body);
     return new FunctionTypeSymbol(parameterTypes, returnType);
   }
@@ -601,6 +629,11 @@ internal partial class TypeChecker(
 
   private TypeSymbol CheckCall(CallExpression e)
   {
+    if (StructCreatedBy(e) is { } structType)
+    {
+      return CheckStructCreation(e, structType);
+    }
+
     // A lambda called on the spot (`fn(n) { … }(x)`) takes its parameter
     // types from the arguments, so they are checked first.
     if (Unparenthesized(e.Callee) is LambdaExpression immediate)
@@ -1276,11 +1309,12 @@ internal partial class TypeChecker(
   }
 
   private static FunctionTypeSymbol FunctionType(IReadOnlyList<ParameterDeclaration> parameters, TypeNode? returnType,
-    IReadOnlySet<string> typeParameters, DiagnosticBag diagnostics)
+    IReadOnlySet<string> typeParameters, DiagnosticBag diagnostics,
+    IReadOnlyDictionary<string, StructTypeSymbol>? structs = null)
   {
     return new FunctionTypeSymbol(
-      [.. parameters.Select(p => TypeSymbol.FromNode(p.Type, typeParameters, diagnostics))],
-      returnType is null ? TypeSymbol.None : TypeSymbol.FromNode(returnType, typeParameters, diagnostics));
+      [.. parameters.Select(p => TypeSymbol.FromNode(p.Type, typeParameters, diagnostics, structs))],
+      returnType is null ? TypeSymbol.None : TypeSymbol.FromNode(returnType, typeParameters, diagnostics, structs));
   }
 
   private static HashSet<string> TypeParameterNames(IReadOnlyList<TypeParameter> typeParameters)

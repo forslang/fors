@@ -12,6 +12,9 @@ internal enum ValueKind
   Function,
   NativeFunction,
   Buffer,
+  Struct,
+  // The constant describing a struct to make; never a program's value.
+  StructCreation,
 }
 
 internal static class ValueKindExtensions
@@ -29,6 +32,8 @@ internal static class ValueKindExtensions
       ValueKind.Map => "map",
       ValueKind.Function or ValueKind.NativeFunction => "function",
       ValueKind.Buffer => "buffer",
+      ValueKind.Struct => "struct",
+      ValueKind.StructCreation => "struct creation",
       _ => kind.ToString(),
     };
   }

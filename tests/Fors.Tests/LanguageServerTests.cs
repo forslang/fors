@@ -1560,6 +1560,29 @@ public class LanguageServerTests
     Assert.Contains("count", LabelsAt("fn f(count: int): int {\n  1 + \n  c^\n"));
   }
 
+  // Structs: `p.` offers p's fields, also through a field (`r.pos.`), and
+  // the general list offers the file's structs.
+  [Theory]
+  [InlineData("struct P { x: int, y: string }\nP(x: 1, y: \"a\") -> p\np.^", new[] { "x", "y" })]
+  [InlineData("struct P { x: int }\nstruct R { pos: P }\nR(pos: P(x: 1)) -> r\nr.pos.^", new[] { "x" })]
+  [InlineData("struct P { x: int }\nfn f(p: P): int {\n  p.^\n}", new[] { "x" })]
+  public void AfterAStruct_ItsFieldsAreOffered(string marked, string[] fields)
+  {
+    var items = CompleteAt(marked);
+
+    Assert.Equal(fields, items.Select(i => i.GetProperty("label").GetString()!).Order(StringComparer.Ordinal));
+    Assert.All(items, i => Assert.Equal(5, i.GetProperty("kind").GetInt32()));
+  }
+
+  [Fact]
+  public void AStruct_IsOfferedByName()
+  {
+    var item = CompleteAt("struct Point { x: int }\nPo^").Single(i => i.GetProperty("label").GetString() == "Point");
+
+    Assert.Equal(22, item.GetProperty("kind").GetInt32());
+    Assert.Equal("struct Point { x: int }", Detail(item));
+  }
+
   private static JsonElement Item(string text, string label) =>
     CompleteAtEnd(text).Single(i => i.GetProperty("label").GetString() == label);
 

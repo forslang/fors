@@ -34,4 +34,17 @@ public sealed record ProgramNode(
   IReadOnlyList<UseDeclaration> Uses,
   IReadOnlyList<FunctionDeclaration> Functions,
   IReadOnlyList<NativeFunctionDeclaration> NativeFunctions,
-  IReadOnlyList<Statement> Statements);
+  IReadOnlyList<Statement> Statements)
+{
+  public IReadOnlyList<StructDeclaration> Structs { get; init; } = [];
+}
+
+// `struct Point { x: int, y: int = 0 }`: a record of named fields, each
+// with a type and maybe a default (a literal, or a list or map of them).
+public sealed record StructDeclaration(
+  string Name,
+  Span NameSpan,
+  IReadOnlyList<FieldDeclaration> Fields,
+  Span Span);
+
+public sealed record FieldDeclaration(string Name, Span NameSpan, TypeNode Type, Expression? Default, Span Span);

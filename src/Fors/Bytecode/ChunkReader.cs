@@ -112,6 +112,18 @@ internal static class ChunkReader
     return new Position(reader.ReadInt32(), reader.ReadInt32(), reader.ReadInt32());
   }
 
+  // A count of items to read: never negative or more than the bytes left.
+  private static int ReadCount(BinaryReader reader)
+  {
+    var count = reader.ReadInt32();
+    if (count < 0 || count > reader.BaseStream.Length - reader.BaseStream.Position)
+    {
+      throw new BadFileException("the file is damaged");
+    }
+
+    return count;
+  }
+
   private static Value ReadConstant(BinaryReader reader)
   {
     var tag = (BytecodeFormat.ConstantTag)reader.ReadByte();
@@ -131,6 +143,23 @@ internal static class ChunkReader
         var arity = reader.ReadInt32();
         var chunk = ReadChunk(reader);
         return Value.Function(new FunctionObject(name, arity, chunk));
+      }
+      case BytecodeFormat.ConstantTag.StructCreation:
+      {
+        var name = reader.ReadString();
+        var fields = new string[ReadCount(reader)];
+        for (var i = 0; i < fields.Length; i++)
+        {
+          fields[i] = reader.ReadString();
+        }
+
+        var slots = new int[ReadCount(reader)];
+        for (var i = 0; i < slots.Length; i++)
+        {
+          slots[i] = reader.ReadInt32();
+        }
+
+        return Value.StructCreation(new StructCreation(new StructShape(name, fields), slots));
       }
       default:
         throw new BadFileException("unknown constant");

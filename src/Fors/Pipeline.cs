@@ -96,7 +96,7 @@ public static class Pipeline
         genericCalls.TryGetValue(s.Span, out var call)
           ? InstantiatedSignature(call.Function.Name, call.Function.TypeParameters, call.Function.Parameters,
             call.Signature, call.Bindings).Label
-          : Detail(s, source),
+          : Detail(s, source, parsed.Program),
         s.Function is null ? "" : DocumentationComments.Above(parsed.Comments, s.Function.Span.Start.Line)))
     ],
     [
@@ -117,7 +117,14 @@ public static class Pipeline
     [
       .. checker.Locals.Select(l => new LocalInfo(l.Name, l.Kind, l.Type.ToString(),
         $"{(l.Mutable ? "mut " : "")}{l.Name}: {l.Type}", l.Definition, l.Visible))
-    ]);
+    ])
+    {
+      Structs =
+      [
+        .. checker.Structs.Select(st => new StructInfo(st.Name,
+          [.. st.Fields.Select(f => new FieldInfo(f.Name, f.Type.ToString(), $"{f.Name}: {f.Type}"))]))
+      ],
+    };
   }
 
   // Each shape with what the arguments so far give its type parameters; the
@@ -222,8 +229,15 @@ public static class Pipeline
 
   // A function shows its declaration up to the body, as written; anything
   // else its name and type, with mut for a variable that can change.
-  private static string Detail(CheckedSymbol symbol, string source)
+  private static string Detail(CheckedSymbol symbol, string source, ProgramNode program)
   {
+    // A struct shows its declaration, a field `x: int` as any name does.
+    if (symbol.Kind == SymbolKind.Struct
+        && program.Structs.FirstOrDefault(s => s.NameSpan == symbol.Definition) is { } declaration)
+    {
+      return source[declaration.Span.Start.Index..declaration.Span.End.Index];
+    }
+
     if (symbol.Function is { } function)
     {
       var start = function.Span.Start.Index;

@@ -85,8 +85,8 @@ public class ModuleTests
   [InlineData("\"a\" >> std.strings.splitt(\",\")", "'std.strings' has no member 'splitt'", "std.strings.splitt")]
   [InlineData("\"a\" >> std.strng.split(\",\")", "'std.strng' is not a module", "std.strng.split")]
   [InlineData("\"a\" >> std.lines", "'std' is not a module", "std.lines")]
-  [InlineData("1 -> x\nx.y", "'Field' isn't supported yet", "x.y")]
-  [InlineData("print(1).y", "'Field' isn't supported yet", "print(1).y")]
+  [InlineData("1 -> x\nx.y", "int has no fields", "y")]
+  [InlineData("print(1).y", "none has no fields", "y")]
   public void BadPath_IsAnError(string source, string message, string covered)
   {
     AssertError(source, message, covered);
@@ -103,17 +103,17 @@ public class ModuleTests
     AssertError(source, message, covered);
   }
 
-  // A field on something that does exist waits for structs.
+  // A field on something that exists but isn't a struct is a type error.
   [Theory]
-  [InlineData("1 -> x\nx.y")]
-  [InlineData("{ 1 -> x\nx.y }")]
-  [InlineData("fn f(p: int): int { p.y }")]
-  [InlineData("[1] >> for x { x.y }")]
-  [InlineData("fn f(): int { 1 }\nf.y")]
-  [InlineData("print.y")]
-  public void FieldOnADefinedName_IsNotSupportedYet(string source)
+  [InlineData("1 -> x\nx.y", "int has no fields")]
+  [InlineData("{ 1 -> x\nx.y }", "int has no fields")]
+  [InlineData("fn f(p: int): int { p.y }", "int has no fields")]
+  [InlineData("[1] >> for x { x.y }", "int has no fields")]
+  [InlineData("fn f(): int { 1 }\nf.y", "fn(): int has no fields")]
+  [InlineData("print.y", "fn(unknown): none has no fields")]
+  public void FieldOnSomethingNotAStruct_IsAnError(string source, string message)
   {
-    AssertErrorMessage(source, "'Field' isn't supported yet");
+    AssertErrorMessage(source, message);
   }
 
   // The hint only names a module that really has the member, and always
@@ -134,7 +134,7 @@ public class ModuleTests
   [Fact]
   public void NameStartingWithStd_IsNotAModulePath()
   {
-    AssertErrorMessage("1 -> stdout\nstdout.x", "'Field' isn't supported yet");
+    AssertErrorMessage("1 -> stdout\nstdout.x", "int has no fields");
   }
 
   // use

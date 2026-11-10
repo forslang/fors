@@ -22,10 +22,12 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
 
   private readonly List<UseDeclaration> _uses = [];
 
+  private readonly List<StructDeclaration> _structs = [];
+
   public ProgramNode Parse()
   {
     var statements = ParseStatements(TokenKind.EOF, topLevel: true);
-    return new ProgramNode([.. _uses], [.. _functions], [.. _nativeFunctions], statements);
+    return new ProgramNode([.. _uses], [.. _functions], [.. _nativeFunctions], statements) { Structs = [.. _structs] };
   }
 
   private Expression ParsePrimary()
@@ -373,6 +375,11 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
   // input as its first argument), `for x { … }` or `then x { … }`.
   private Expression ParsePipeStage(Expression left)
   {
+    if (Match(TokenKind.With))
+    {
+      return ParseWith(left);
+    }
+
     if (Match(TokenKind.For))
     {
       var name = Expect(TokenKind.Identifier, "expected an identifier after 'for'");
@@ -449,10 +456,14 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
   private Expression ParseCall()
   {
     var exp = ParsePrimary();
-    while (Check(TokenKind.LeftParen, TokenKind.Dot))
+    while (Check(TokenKind.LeftParen, TokenKind.Dot) || (Check(TokenKind.With) && Peek(1).Kind == TokenKind.LeftParen))
     {
       var t = Advance();
-      if (t.Kind == TokenKind.Dot)
+      if (t.Kind == TokenKind.With)
+      {
+        exp = ParseWith(exp);
+      }
+      else if (t.Kind == TokenKind.Dot)
       {
         var identifier = Expect(TokenKind.Identifier, "expected an identifier after '.'");
         exp = new FieldExpression(exp, identifier.Text, Span.Join(exp.Span, identifier.Span));
@@ -460,7 +471,7 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
       else
       {
         _openBrackets++;
-        var args = ParseCommaList(TokenKind.RightParen, ParseExpression);
+        var args = ParseCommaList(TokenKind.RightParen, ParseArgument);
         var close = Expect(TokenKind.RightParen, "expected ')'");
         _openBrackets--;
         exp = new CallExpression(exp, args, Span.Join(exp.Span, close.Span));
@@ -468,6 +479,80 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
     }
 
     return exp;
+  }
+
+  // An argument, or `name: value` for a struct's field.
+  private Expression ParseArgument()
+  {
+    if (Check(TokenKind.Identifier) && Peek(1).Kind == TokenKind.Colon)
+    {
+      var name = Advance();
+      _ = Advance();
+      var value = ParseExpression();
+      return new NamedArgumentExpression(name.Text, name.Span, value, Span.Join(name.Span, value.Span));
+    }
+
+    return ParseExpression();
+  }
+
+  // `with(x: 1, y: 2)` after its target, the `with` already consumed.
+  private Expression ParseWith(Expression target)
+  {
+    var open = Expect(TokenKind.LeftParen, "expected '(' after 'with'");
+    IReadOnlyList<Expression> args = [];
+    if (!IsMissing(open))
+    {
+      _openBrackets++;
+      args = ParseCommaList(TokenKind.RightParen, ParseArgument);
+      _ = Expect(TokenKind.RightParen, "expected ')'");
+      _openBrackets--;
+    }
+
+    return new WithExpression(target, args, Span.Join(target.Span, Previous().Span));
+  }
+
+  // `struct Point { x: int, y: int = 0 }`, fields separated by commas or
+  // line breaks.
+  private StructDeclaration ParseStruct()
+  {
+    var structToken = Expect(TokenKind.Struct, "expected 'struct'");
+    var name = Expect(TokenKind.Identifier, "expected a struct name");
+    var fields = new List<FieldDeclaration>();
+    var open = Expect(TokenKind.LeftBrace, "expected '{' after the struct's name");
+    if (!IsMissing(open))
+    {
+      while (true)
+      {
+        while (Match(TokenKind.Terminator) || Match(TokenKind.Comma))
+        {
+        }
+
+        if (Check(TokenKind.RightBrace) || IsAtEnd())
+        {
+          break;
+        }
+
+        var fieldName = Expect(TokenKind.Identifier, "expected a field name");
+        if (IsMissing(fieldName))
+        {
+          break;
+        }
+
+        _ = Expect(TokenKind.Colon, "expected ':' after the field's name");
+        var type = ParseType();
+        var value = Match(TokenKind.Equal) ? ParseExpression() : null;
+        fields.Add(new FieldDeclaration(fieldName.Text, fieldName.Span, type, value,
+          Span.Join(fieldName.Span, value?.Span ?? type.Span)));
+        if (!Check(TokenKind.Comma, TokenKind.Terminator, TokenKind.RightBrace))
+        {
+          ReportError("expected ',' or a new line after a field", Peek().Span);
+          break;
+        }
+      }
+    }
+
+    _ = Expect(TokenKind.RightBrace, "expected '}'");
+    return new StructDeclaration(name.Text, name.Span, fields, Span.Join(structToken.Span, Previous().Span));
   }
 
   // A `?` after a type makes it optional, binding to the nearest type, so
@@ -661,7 +746,20 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
       else if (Match(TokenKind.FatArrow))
       {
         name = Expect(TokenKind.Identifier, "expected identifier after '=>'");
-        statements.Add(new AssignStatement(exp, name.Text, name.Span, Span.Join(exp.Span, name.Span)));
+        var fields = new List<(string Name, Span Span)>();
+        while (!IsMissing(name) && Match(TokenKind.Dot))
+        {
+          var field = Expect(TokenKind.Identifier, "expected a field name after '.'");
+          fields.Add((field.Text, field.Span));
+        }
+
+        var end = fields.Count > 0 ? fields[^1].Span : name.Span;
+        statements.Add(new AssignStatement(exp, name.Text, name.Span, Span.Join(exp.Span, end),
+          fields.Count > 0 ? fields : null));
+        if (fields.Count > 0)
+        {
+          return;
+        }
       }
       else
       {
@@ -770,6 +868,18 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
           _ = ParseNativeFunction();
         }
       }
+      else if (Check(TokenKind.Struct))
+      {
+        if (topLevel)
+        {
+          _structs.Add(ParseStruct());
+        }
+        else
+        {
+          ReportError("structs can only be declared at the top level", Peek().Span);
+          _ = ParseStruct();
+        }
+      }
       else if (Check(TokenKind.Use))
       {
         if (topLevel)
@@ -797,7 +907,9 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
       }
       else
       {
-        ReportError("expected end of line", Peek().Span);
+        ReportError(Check(TokenKind.Equal)
+          ? "unexpected '='. Use '->' to bind, '=>' to reassign or '==' to compare"
+          : "expected end of line", Peek().Span);
         Synchronize(stop);
       }
     }

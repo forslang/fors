@@ -91,6 +91,25 @@ internal static class ChunkWriter
         WriteChunk(writer, func.Chunk);
         break;
       }
+      case ValueKind.StructCreation:
+      {
+        var creation = constant.AsStructCreation;
+        writer.Write((byte)BytecodeFormat.ConstantTag.StructCreation);
+        writer.Write(creation.Shape.Name);
+        writer.Write(creation.Shape.FieldNames.Count);
+        foreach (var field in creation.Shape.FieldNames)
+        {
+          writer.Write(field);
+        }
+
+        writer.Write(creation.Slots.Count);
+        foreach (var slot in creation.Slots)
+        {
+          writer.Write(slot);
+        }
+
+        break;
+      }
       default:
         throw new UnreachableException($"unhandled constant kind {constant.Kind.Name()}");
     }

@@ -73,6 +73,27 @@ internal sealed class MapKeyComparer : IComparer<Value>
 
         return xMap.Count.CompareTo(yMap.Count);
       }
+      case ValueKind.Struct:
+      {
+        var xStruct = x.AsStruct;
+        var yStruct = y.AsStruct;
+        var nameCompare = string.CompareOrdinal(xStruct.Shape.Name, yStruct.Shape.Name);
+        if (nameCompare != 0)
+        {
+          return nameCompare;
+        }
+
+        foreach (var (xField, yField) in xStruct.Fields.Zip(yStruct.Fields))
+        {
+          var fieldCompare = Compare(xField, yField);
+          if (fieldCompare != 0)
+          {
+            return fieldCompare;
+          }
+        }
+
+        return xStruct.Fields.Count.CompareTo(yStruct.Fields.Count);
+      }
       default:
         throw new UnreachableException($"unhandled value kind {x.Kind}");
     }
@@ -89,6 +110,7 @@ internal sealed class MapKeyComparer : IComparer<Value>
       ValueKind.Range => 4,
       ValueKind.List => 5,
       ValueKind.Map => 6,
+      ValueKind.Struct => 7,
       _ => throw new UnreachableException($"unhandled value kind {value.Kind}")
     };
   }
@@ -104,6 +126,7 @@ internal sealed class MapKeyComparer : IComparer<Value>
       ValueKind.Range => true,
       ValueKind.Map => key.AsMap.All(entry => CanBeKey(entry.Key) && CanBeKey(entry.Value)),
       ValueKind.None => true,
+      ValueKind.Struct => key.AsStruct.Fields.All(CanBeKey),
       _ => false,
     };
   }

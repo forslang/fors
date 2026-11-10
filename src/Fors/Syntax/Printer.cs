@@ -13,6 +13,8 @@ public static class Printer
       OptionalPipeExpression ex => Node("?>>", Print(ex.Value), Print(ex.Stage)),
       PipedValueExpression => "_",
       JumpExpression ex => Print(ex.Jump),
+      NamedArgumentExpression ex => Node($"{NameOrMissing(ex.Name)}:", Print(ex.Value)),
+      WithExpression ex => Node("with", [Print(ex.Target), .. ex.Arguments.Select(Print)]),
       BoolLiteralExpression ex => ex.Value ? "true" : "false",
       NoneLiteralExpression => "none",
       NameExpression ex => ex.Name,
@@ -52,7 +54,8 @@ public static class Printer
         Print(st.Value), .. st.Mutable ? ["mut"] : Array.Empty<string>(), NameOrMissing(st.Name),
         .. st.Type is { } type ? [Print(type)] : Array.Empty<string>()
       ]),
-      AssignStatement st => Node("=>", Print(st.Value), NameOrMissing(st.Name)),
+      AssignStatement st => Node("=>", Print(st.Value),
+        string.Join(".", [NameOrMissing(st.Name), .. (st.Fields ?? []).Select(f => NameOrMissing(f.Name))])),
       WhileStatement st => Node("while", Print(st.Condition), Print(st.Body)),
       ContinueStatement => Node("continue"),
       BreakStatement st => st.Value is { } value ? Node("break", Print(value)) : Node("break"),
@@ -177,9 +180,18 @@ public static class Printer
   {
     var uses = programNode.Uses.Select(Print);
     var functions = programNode.Functions.Select(Print);
+    var structs = programNode.Structs.Select(Print);
     var nativeFunctions = programNode.NativeFunctions.Select(Print);
     var statements = programNode.Statements.Select(Print);
-    return string.Join("\n", [.. uses, .. functions, .. nativeFunctions, .. statements]);
+    return string.Join("\n", [.. uses, .. structs, .. functions, .. nativeFunctions, .. statements]);
+  }
+
+  public static string Print(StructDeclaration declaration)
+  {
+    return Node("struct", NameOrMissing(declaration.Name),
+      $"({string.Join(" ", declaration.Fields.Select(f => f.Default is { } value
+        ? Node(NameOrMissing(f.Name), Print(f.Type), Print(value))
+        : Node(NameOrMissing(f.Name), Print(f.Type))))})");
   }
 
   private static string Node(string head, params IEnumerable<string> children)

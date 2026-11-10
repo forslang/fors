@@ -411,7 +411,6 @@ public class LexerTests
   }
 
   [Theory]
-  [InlineData("x =", "'->'")]
   [InlineData("x &", "'&&'")]
   [InlineData("x |", "'||'")]
   [InlineData("x @", "'@'")]

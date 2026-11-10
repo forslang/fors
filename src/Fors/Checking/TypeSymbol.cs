@@ -21,22 +21,24 @@ internal abstract record TypeSymbol
   // The type of code that never finishes, such as break and continue.
   public static readonly TypeSymbol Never = new PrimitiveTypeSymbol("never");
 
-  public static TypeSymbol FromNode(TypeNode node, IReadOnlySet<string> typeParameters, DiagnosticBag diagnostics)
+  // structs are the program's own struct types, by name.
+  public static TypeSymbol FromNode(TypeNode node, IReadOnlySet<string> typeParameters, DiagnosticBag diagnostics,
+    IReadOnlyDictionary<string, StructTypeSymbol>? structs = null)
   {
     return node switch
     {
-      NamedType named => FromName(named, typeParameters, diagnostics),
-      ListType list => new ListTypeSymbol(FromNode(list.Element, typeParameters, diagnostics)),
-      MapType map => new MapTypeSymbol(FromNode(map.Key, typeParameters, diagnostics),
-        FromNode(map.Value, typeParameters, diagnostics)),
+      NamedType named => FromName(named, typeParameters, diagnostics, structs),
+      ListType list => new ListTypeSymbol(FromNode(list.Element, typeParameters, diagnostics, structs)),
+      MapType map => new MapTypeSymbol(FromNode(map.Key, typeParameters, diagnostics, structs),
+        FromNode(map.Value, typeParameters, diagnostics, structs)),
       FunctionType func => new FunctionTypeSymbol(
-        [.. func.Parameters.Select(n => FromNode(n, typeParameters, diagnostics))],
-        func.ReturnType is null ? None : FromNode(func.ReturnType, typeParameters, diagnostics)),
+        [.. func.Parameters.Select(n => FromNode(n, typeParameters, diagnostics, structs))],
+        func.ReturnType is null ? None : FromNode(func.ReturnType, typeParameters, diagnostics, structs)),
       ErrorType => Unknown,
       // Only a lambda leaves a type out, and the checker works it out from
       // the context before it gets here.
       InferredType => Unknown,
-      OptionalType optional => Optional(FromNode(optional.Inner, typeParameters, diagnostics)),
+      OptionalType optional => Optional(FromNode(optional.Inner, typeParameters, diagnostics, structs)),
       _ => throw new UnreachableException("unhandled node type"),
     };
   }
@@ -120,7 +122,8 @@ internal abstract record TypeSymbol
     };
   }
 
-  private static TypeSymbol FromName(NamedType named, IReadOnlySet<string> typeParameters, DiagnosticBag diagnostics)
+  private static TypeSymbol FromName(NamedType named, IReadOnlySet<string> typeParameters, DiagnosticBag diagnostics,
+    IReadOnlyDictionary<string, StructTypeSymbol>? structs)
   {
     switch (named.Name)
     {
@@ -143,6 +146,11 @@ internal abstract record TypeSymbol
         if (typeParameters.Contains(named.Name))
         {
           return new TypeParameterSymbol(named.Name);
+        }
+
+        if (structs is not null && structs.TryGetValue(named.Name, out var structType))
+        {
+          return structType;
         }
 
         diagnostics.Report($"unknown type '{named.Name}'", named.Span);

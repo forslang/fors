@@ -42,7 +42,9 @@ internal class Lexer(string source, DiagnosticBag diagnostics)
     { "none", TokenKind.NoneKeyword },
     { "then", TokenKind.Then },
     { "use", TokenKind.Use },
-    { "native", TokenKind.Native }
+    { "native", TokenKind.Native },
+    { "struct", TokenKind.Struct },
+    { "with", TokenKind.With }
   }.ToFrozenDictionary();
 
   public LexerResult Tokenize()
@@ -155,7 +157,7 @@ internal class Lexer(string source, DiagnosticBag diagnostics)
         case '=':
           if (Match('=')) AddToken(TokenKind.EqualEqual);
           else if (Match('>')) AddToken(TokenKind.FatArrow);
-          else ReportError("unexpected '='. Use '->' to bind, '=>' to reassign or '==' to compare");
+          else AddToken(TokenKind.Equal);
           break;
         case '&':
           if (Match('&')) AddToken(TokenKind.AmpAmp);
