@@ -61,8 +61,8 @@ fn is_digit(c: string): bool {
 }
 
 fn report(actual: int, part: int, expected: int): none {
-  "\n######## Part " ++ (part >> string) ++ " ########\n" >> print
-  "Expected: " ++ (expected >> string) >> print
-  "Actual:   " ++ (actual >> string) >> print
-  "Status:   " ++ if actual == expected { "Correct" } else { "Wrong" } >> print
+  "\n######## Part {part} ########\n" >> print
+  "Expected: {expected}" >> print
+  "Actual:   {actual}" >> print
+  "Status:   {if actual == expected { "Correct" } else { "Wrong" }}" >> print
 }
