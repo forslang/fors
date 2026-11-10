@@ -12,5 +12,6 @@ internal static class Builtins
     .. IO.Functions,
     .. Lists.Functions,
     .. StdMath.Functions,
+    .. Project.Functions,
   ];
 }

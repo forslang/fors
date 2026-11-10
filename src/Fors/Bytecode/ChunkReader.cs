@@ -14,8 +14,9 @@ internal static class ChunkReader
     using var reader = new BinaryReader(stream);
     try
     {
-      (sourceName, var files) = ReadHeader(reader);
+      (sourceName, var projectFolder, var files) = ReadHeader(reader);
       chunk = ReadChunk(reader, files);
+      chunk.ProjectFolder = projectFolder;
 
       if (stream.Position != stream.Length)
       {
@@ -43,7 +44,7 @@ internal static class ChunkReader
     }
   }
 
-  private static (string SourceName, string[] Files) ReadHeader(BinaryReader reader)
+  private static (string SourceName, string? ProjectFolder, string[] Files) ReadHeader(BinaryReader reader)
   {
     var magic = reader.ReadBytes(BytecodeFormat.MagicBytes.Length);
     if (!BytecodeFormat.MagicBytes.SequenceEqual(magic))
@@ -75,13 +76,14 @@ internal static class ChunkReader
     }
 
     var sourceName = reader.ReadString();
+    var projectFolder = reader.ReadString() is { Length: > 0 } folder ? folder : null;
     var files = new string[ReadCount(reader)];
     for (var i = 0; i < files.Length; i++)
     {
       files[i] = reader.ReadString();
     }
 
-    return (sourceName, files);
+    return (sourceName, projectFolder, files);
   }
 
   private static Chunk ReadChunk(BinaryReader reader, string[] files)

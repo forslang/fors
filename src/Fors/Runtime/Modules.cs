@@ -13,4 +13,6 @@ internal static class Modules
   public const string IO = $"{Root}.io";
 
   public const string Math = $"{Root}.math";
+
+  public const string Project = $"{Root}.project";
 }

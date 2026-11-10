@@ -19,6 +19,10 @@ internal class Chunk
 
   public int GlobalCount { get; set; }
 
+  // The folder std.project.path starts from, decided when compiling (the
+  // project's folder, or the main file's); only the top-level chunk has one.
+  public string? ProjectFolder { get; set; }
+
   public int Count => _instructions.Count;
 
   public int Add(OpCode op, Span span, int operand = 0)

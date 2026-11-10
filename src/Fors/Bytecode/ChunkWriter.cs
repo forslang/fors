@@ -14,7 +14,7 @@ internal static class ChunkWriter
       // to by index from each position; -1 is the file being built.
       var files = new Dictionary<string, int>();
       CollectFiles(chunk, files);
-      WriteHeader(writer, sourceName, files);
+      WriteHeader(writer, sourceName, chunk.ProjectFolder, files);
       WriteChunk(writer, chunk, files);
     }
 
@@ -40,7 +40,8 @@ internal static class ChunkWriter
     }
   }
 
-  private static void WriteHeader(BinaryWriter writer, string sourceName, Dictionary<string, int> files)
+  private static void WriteHeader(BinaryWriter writer, string sourceName, string? projectFolder,
+    Dictionary<string, int> files)
   {
     writer.Write(BytecodeFormat.MagicBytes);
     writer.Write(BytecodeFormat.Version);
@@ -51,6 +52,7 @@ internal static class ChunkWriter
     }
 
     writer.Write(sourceName);
+    writer.Write(projectFolder ?? "");
     writer.Write(files.Count);
     foreach (var file in files.OrderBy(f => f.Value).Select(f => f.Key))
     {

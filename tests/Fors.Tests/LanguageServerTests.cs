@@ -996,7 +996,7 @@ public class LanguageServerTests
   private const int ModuleKind = 9;
   private const int KeywordKind = 14;
 
-  private static readonly string[] StdModules = ["io", "lists", "maps", "math", "strings"];
+  private static readonly string[] StdModules = ["io", "lists", "maps", "math", "project", "strings"];
 
   [Fact]
   public void Initialize_AdvertisesCompletionAfterADotAndASpace()
@@ -1980,6 +1980,7 @@ public class LanguageServerTests
       + "- `std.lists`: Sorting, summing and transforming lists.\n"
       + "- `std.maps`: Views of a map's keys, values and entries.\n"
       + "- `std.math`: Arithmetic on numbers.\n"
+      + "- `std.project`: Projects: their file, and paths inside them.\n"
       + "- `std.strings`: Taking text apart. After `use std.strings`, write `text >> strings.lines`.\n",
       HoverMarkdown(HoverAt("s^td.strings.split(x, \",\")")));
   }

@@ -321,7 +321,8 @@ public class BytecodeFileTests
   [Theory]
   [InlineData(0)]
   [InlineData(1)]
-  [InlineData(3)]
+  [InlineData(2)]
+  [InlineData(4)]
   [InlineData(-1)]
   public void AnotherVersion_IsRefused(int version)
   {
@@ -727,7 +728,7 @@ public class BytecodeFileTests
 
     // The first position's file index comes right after its three numbers.
     var header = 4 + 4 + 4 + Fors.Runtime.Builtins.Functions.Sum(f => 1 + System.Text.Encoding.UTF8.GetByteCount(f.FullPath))
-                 + 1 + "prog.fors".Length + 4;
+                 + 1 + "prog.fors".Length + 1 + 4;
     var firstFile = header + 4 + 4 + 1 + 4 + 12;
     var patched = Patched(bytes, firstFile, BitConverter.GetBytes(7));
 

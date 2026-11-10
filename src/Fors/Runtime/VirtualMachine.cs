@@ -27,9 +27,13 @@ internal class VirtualMachine
 
   private int _ip;
 
+  // The top-level chunk's, kept since _chunk changes with every call.
+  private readonly string? _projectFolder;
+
   public VirtualMachine(Chunk chunk, TextWriter writer, TextWriter? debug = null)
   {
     _chunk = chunk;
+    _projectFolder = chunk.ProjectFolder;
     _writer = writer;
     _debug = debug ?? writer;
     _globals = new Value[chunk.GlobalCount];
@@ -311,7 +315,7 @@ internal class VirtualMachine
               AssertArity(nativeFn.FullPath, nativeFn.Arity, argCount);
 
               var args = _stack[(calleeSlot + 1).._top];
-              var result = nativeFn.Implementation(new NativeContext(_writer, _debug, _chunk.Spans[_ip]), args);
+              var result = nativeFn.Implementation(new NativeContext(_writer, _debug, _chunk.Spans[_ip], _projectFolder), args);
               _top = calleeSlot;
               Push(result);
               break;

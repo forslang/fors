@@ -437,6 +437,7 @@ public static partial class Pipeline
     }
 
     diagnostics = null;
+    compiled.ProjectFolder = path is null ? null : Path.GetFullPath(ModuleRoot(path));
     chunk = compiled;
     return true;
   }

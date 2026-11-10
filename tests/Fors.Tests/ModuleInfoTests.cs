@@ -24,7 +24,7 @@ public class ModuleInfoTests
   public void Modules_AreStdAndEachModule_InOrder()
   {
     Assert.Equal(
-      ["std", "std.io", "std.lists", "std.maps", "std.math", "std.strings"],
+      ["std", "std.io", "std.lists", "std.maps", "std.math", "std.project", "std.strings"],
       Pipeline.Modules.Select(m => m.Path));
   }
 

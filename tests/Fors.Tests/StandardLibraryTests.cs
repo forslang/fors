@@ -43,10 +43,10 @@ public class StandardLibraryTests
   {
     var files = Directory.EnumerateFiles(StdDirectory, "*.fors").Select(Path.GetFileName).Order();
 
-    Assert.Equal(ExpectedFiles().Append(ProjectFile).Order(), files);
+    Assert.Equal(ExpectedFiles().Order(), files);
   }
 
-  // The project file's struct lives in a file of its own, with no natives.
+  // std.project holds the project file's struct next to its path native.
   private const string ProjectFile = "project.fors";
 
   [Fact]
