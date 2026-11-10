@@ -1566,6 +1566,7 @@ public class LanguageServerTests
   [InlineData("struct P { x: int, y: string }\nP(x: 1, y: \"a\") -> p\np.^", new[] { "x", "y" })]
   [InlineData("struct P { x: int }\nstruct R { pos: P }\nR(pos: P(x: 1)) -> r\nr.pos.^", new[] { "x" })]
   [InlineData("struct P { x: int }\nfn f(p: P): int {\n  p.^\n}", new[] { "x" })]
+  [InlineData("struct B[T] { value: T, n: int }\nB(value: \"a\", n: 1) -> b\nb.^", new[] { "n", "value" })]
   public void AfterAStruct_ItsFieldsAreOffered(string marked, string[] fields)
   {
     var items = CompleteAt(marked);

@@ -263,4 +263,77 @@ public class StructTests
     Assert.Equal("Point", info.Name);
     Assert.Equal(["x: int", "y: int"], info.Fields.Select(f => f.Detail));
   }
+
+  // Generic structs: `struct LogLine[T] { value: T }`, created without type
+  // arguments (the fields decide them) and written with them in types.
+
+  private const string LogLine = "struct LogLine[T] {\n  value: T\n  log_level: string = \"info\"\n}\n";
+
+  [Theory]
+  [InlineData("struct Box[T] { value: T }", "(struct Box [T] ((value T)))")]
+  [InlineData("struct Pair[A, B] { first: A, second: B }", "(struct Pair [A B] ((first A) (second B)))")]
+  [InlineData("fn f(b: Box[int]): int { 1 }", "(fn f ((b Box[int])) int (block 1))")]
+  [InlineData("fn f(b: [Pair[int, string]?]) { }", "(fn f ((b [Pair[int, string]?])) none (block))")]
+  public void GenericStructSyntax_Parses(string source, string expected)
+  {
+    Assert.Equal(expected, Printed(source));
+  }
+
+  [Theory]
+  [InlineData("LogLine(value: 5) -> r", "LogLine[int]")]
+  [InlineData("LogLine(value: \"x\", log_level: \"warn\") -> r", "LogLine[string]")]
+  [InlineData("LogLine(value: 5).value -> r", "int")]
+  [InlineData("LogLine(value: [1]).value -> r", "[int]")]
+  [InlineData("LogLine(value: 5) with(value: 6) -> r", "LogLine[int]")]
+  [InlineData("LogLine(value: []) -> r", "LogLine[[unknown]]")]
+  [InlineData("fn first[T](lines: [LogLine[T]]): T? { lines >> get(0) ?>> then l { l.value } }\n[LogLine(value: 2)] >> first -> r",
+    "int?")]
+  public void AGenericStruct_GetsItsTypeArgumentsFromItsFields(string source, string type)
+  {
+    Assert.Empty(Pipeline.Compile(LogLine + source).Diagnostics);
+    Assert.Equal(type, TypeOf(LogLine + source, "r"));
+  }
+
+  [Theory]
+  [InlineData("LogLine(value: 5) with(value: \"a\") -> _x", "expected int, found string", "\"a\"")]
+  [InlineData("fn f(l: LogLine): int { 1 }", "'LogLine' takes 1 type argument: LogLine[T]", "LogLine")]
+  [InlineData("fn f(l: LogLine[int, int]): int { 1 }", "'LogLine' takes 1 type argument: LogLine[T]",
+    "LogLine[int, int]")]
+  [InlineData("struct P { x: int }\nfn f(p: P[int]): int { 1 }", "'P' takes no type arguments", "P[int]")]
+  [InlineData("fn f(l: LogLine[string]): int { 1 }\nLogLine(value: 5) >> f", "expected LogLine[string], found LogLine[int]",
+    "LogLine(value: 5)")]
+  [InlineData("struct B[T] { v: T = 5 }", "expected T, found int", "5")]
+  [InlineData("fn f[T](l: LogLine[T]): int { l.value + 1 }", "expected int, found T", "l.value")]
+  public void AGenericStruct_IsTypeChecked(string source, string message, string covered)
+  {
+    var error = Assert.Single(Pipeline.Compile(LogLine + source).Diagnostics);
+
+    Assert.Equal((message, covered), (error.Message, (LogLine + source)[error.Span.Start.Index..error.Span.End.Index]));
+  }
+
+  [Fact]
+  public void GenericStructs_Run()
+  {
+    const string source = LogLine + """
+      struct Pair[A, B] { first: A, second: B }
+      fn values[T](lines: [LogLine[T]]): [T] { lines >> for l { l.value } }
+      fn show(line: LogLine[string]): string { "[{line.log_level}] {line.value}" }
+      [LogLine(value: 5), LogLine(value: 7)] >> values >> std.lists.sum >> print
+      LogLine(value: "x", log_level: "warn") >> show >> print
+      Pair(first: 1, second: "one") -> p
+      p.second >> print
+      p >> print
+      """;
+
+    Assert.Equal("12\n[warn] x\none\nPair(first: 1, second: \"one\")\n", Run(source));
+  }
+
+  [Fact]
+  public void HoverOnAGenericStruct_ShowsItsDeclaration()
+  {
+    var symbol = Pipeline.Analyze(LogLine + "LogLine(value: 1) -> _l").Symbols.Last(s => s.Name == "LogLine");
+
+    Assert.Equal(LogLine.TrimEnd(), symbol.Detail);
+    Assert.Equal("LogLine[T]", symbol.Type);
+  }
 }

@@ -1310,7 +1310,7 @@ internal partial class TypeChecker(
 
   private static FunctionTypeSymbol FunctionType(IReadOnlyList<ParameterDeclaration> parameters, TypeNode? returnType,
     IReadOnlySet<string> typeParameters, DiagnosticBag diagnostics,
-    IReadOnlyDictionary<string, StructTypeSymbol>? structs = null)
+    IReadOnlyDictionary<string, StructDefinition>? structs = null)
   {
     return new FunctionTypeSymbol(
       [.. parameters.Select(p => TypeSymbol.FromNode(p.Type, typeParameters, diagnostics, structs))],
@@ -1455,6 +1455,13 @@ internal partial class TypeChecker(
         break;
       case (OptionalTypeSymbol p, _):
         Unify(p.Inner, argument, bindings);
+        break;
+      case (StructTypeSymbol p, StructTypeSymbol a) when p.Name == a.Name:
+        foreach (var (pArgument, aArgument) in p.TypeArguments.Zip(a.TypeArguments))
+        {
+          Unify(pArgument, aArgument, bindings);
+        }
+
         break;
       case (ListTypeSymbol p, ListTypeSymbol a):
         Unify(p.Element, a.Element, bindings);

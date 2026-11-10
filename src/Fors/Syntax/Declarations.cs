@@ -45,6 +45,10 @@ public sealed record StructDeclaration(
   string Name,
   Span NameSpan,
   IReadOnlyList<FieldDeclaration> Fields,
-  Span Span);
+  Span Span)
+{
+  // `struct LogLine[T] { … }`: the names its fields' types may use.
+  public IReadOnlyList<TypeParameter> TypeParameters { get; init; } = [];
+}
 
 public sealed record FieldDeclaration(string Name, Span NameSpan, TypeNode Type, Expression? Default, Span Span);

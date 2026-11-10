@@ -2,7 +2,8 @@ namespace Fors.Syntax;
 
 public abstract record TypeNode(Span Span);
 
-public sealed record NamedType(string Name, Span Span) : TypeNode(Span);
+// Arguments are a generic struct's type arguments: `LogLine[int]`.
+public sealed record NamedType(string Name, Span Span, IReadOnlyList<TypeNode>? Arguments = null) : TypeNode(Span);
 
 public sealed record ListType(TypeNode Element, Span Span) : TypeNode(Span);
 

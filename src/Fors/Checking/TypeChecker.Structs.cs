@@ -6,11 +6,13 @@ namespace Fors.Checking;
 // fields, `Point(x: 1)` creates one (every field by name, a missing one
 // only if it has a default), `p.x` reads a field, `p with(x: 2)` gives a
 // copy with fields changed, and `v => p.x` changes a mut variable's field.
+// A generic struct (`struct LogLine[T] { value: T }`) gets its type
+// arguments from the fields it is created with, as a generic call does.
 internal partial class TypeChecker
 {
-  private readonly Dictionary<string, StructTypeSymbol> _structs = [];
+  private readonly Dictionary<string, StructDefinition> _structs = [];
 
-  internal IReadOnlyCollection<StructTypeSymbol> Structs => _structs.Values;
+  internal IReadOnlyCollection<StructDefinition> Structs => _structs.Values;
 
   // Every struct first, so a field (or a function) can name any of them, in
   // any order; then their fields.
@@ -29,7 +31,8 @@ internal partial class TypeChecker
           declaration.NameSpan, hint: $"write '{char.ToUpperInvariant(declaration.Name[0])}{declaration.Name[1..]}'");
       }
 
-      if (!_structs.TryAdd(declaration.Name, new StructTypeSymbol(declaration.Name, declaration)))
+      var typeParameters = declaration.TypeParameters.Select(p => p.Name).ToList();
+      if (!_structs.TryAdd(declaration.Name, new StructDefinition(declaration.Name, declaration, typeParameters)))
       {
         _diagnostics.Report($"'{declaration.Name}' is already defined", declaration.NameSpan,
           related: [new DiagnosticLabel(_structs[declaration.Name].Declaration.NameSpan, "first defined here")]);
@@ -41,6 +44,7 @@ internal partial class TypeChecker
 
     foreach (var structType in _structs.Values)
     {
+      var typeParameters = structType.TypeParameters.ToHashSet();
       foreach (var field in structType.Declaration.Fields)
       {
         if (field.Name == "")
@@ -48,8 +52,8 @@ internal partial class TypeChecker
           continue;
         }
 
-        var type = TypeSymbol.FromNode(field.Type, NoTypeParameters, _diagnostics, _structs);
-        if (structType.Field(field.Name) is { } earlier)
+        var type = TypeSymbol.FromNode(field.Type, typeParameters, _diagnostics, _structs);
+        if (structType.Fields.FirstOrDefault(f => f.Name == field.Name) is { } earlier)
         {
           _diagnostics.Report($"'{field.Name}' is already a field of {structType.Name}", field.NameSpan,
             related: [new DiagnosticLabel(earlier.NameSpan, "first declared here")]);
@@ -85,21 +89,22 @@ internal partial class TypeChecker
     _ => false,
   };
 
-  private static Variable StructVariable(StructTypeSymbol structType) =>
-    new(structType, false, SymbolKind.Struct, structType.Declaration.NameSpan);
+  private static Variable StructVariable(StructDefinition structType) =>
+    new(structType.Generic, false, SymbolKind.Struct, structType.Declaration.NameSpan);
 
   private static Variable FieldVariable(StructField field) =>
     new(field.Type, false, SymbolKind.Field, field.NameSpan);
 
   // The struct a call creates: `Point(…)` where Point is a struct and no
   // local or function of that name hides it.
-  private StructTypeSymbol? StructCreatedBy(CallExpression e) =>
+  private StructDefinition? StructCreatedBy(CallExpression e) =>
     e.Callee is NameExpression name && Lookup(name.Name) is null ? _structs.GetValueOrDefault(name.Name) : null;
 
-  private TypeSymbol CheckStructCreation(CallExpression e, StructTypeSymbol structType)
+  private TypeSymbol CheckStructCreation(CallExpression e, StructDefinition structType)
   {
     Record(e.Callee.Span, structType.Name, StructVariable(structType));
-    var given = CheckFieldArguments(structType, e.Arguments);
+    var bindings = new Dictionary<string, TypeSymbol>();
+    var given = CheckFieldArguments(structType.Generic, e.Arguments, bindings);
 
     // With positional arguments, which are already reported, the fields they
     // were meant for would only show up again as missing.
@@ -112,13 +117,18 @@ internal partial class TypeChecker
         related: [new DiagnosticLabel(structType.Declaration.NameSpan, $"{structType.Name} is declared here")]);
     }
 
-    return structType;
+    return new StructTypeSymbol(structType,
+      [.. structType.TypeParameters.Select(p => bindings.GetValueOrDefault(p, TypeSymbol.Unknown))]);
   }
 
   // `name: value` arguments for a struct's fields: each a field of it, once,
-  // with a value of its type. Gives the names given.
-  private HashSet<string> CheckFieldArguments(StructTypeSymbol structType, IReadOnlyList<Expression> arguments)
+  // with a value of its type. Gives the names given. With bindings (when
+  // creating a generic struct), the values decide its type parameters, and
+  // are checked once all are known.
+  private HashSet<string> CheckFieldArguments(StructTypeSymbol structType, IReadOnlyList<Expression> arguments,
+    Dictionary<string, TypeSymbol>? bindings = null)
   {
+    var checks = new List<(TypeSymbol Declared, TypeSymbol Actual, Span Span)>();
     var given = new HashSet<string>();
     foreach (var argument in arguments)
     {
@@ -142,7 +152,19 @@ internal partial class TypeChecker
       }
 
       Record(named.NameSpan, named.Name, FieldVariable(field));
-      Expect(field.Type, CheckExpression(named.Value, field.Type), named.Value.Span);
+      var expected = bindings is null ? field.Type : TypeSymbol.Substitute(field.Type, bindings);
+      var actual = CheckExpression(named.Value, expected);
+      if (bindings is not null)
+      {
+        Unify(field.Type, actual, bindings);
+      }
+
+      checks.Add((field.Type, actual, named.Value.Span));
+    }
+
+    foreach (var (declared, actual, span) in checks)
+    {
+      Expect(bindings is null ? declared : TypeSymbol.Substitute(declared, bindings), actual, span);
     }
 
     return given;

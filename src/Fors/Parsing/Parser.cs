@@ -517,6 +517,7 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
   {
     var structToken = Expect(TokenKind.Struct, "expected 'struct'");
     var name = Expect(TokenKind.Identifier, "expected a struct name");
+    var typeParameters = ParseTypeParameters();
     var fields = new List<FieldDeclaration>();
     var open = Expect(TokenKind.LeftBrace, "expected '{' after the struct's name");
     if (!IsMissing(open))
@@ -552,7 +553,10 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
     }
 
     _ = Expect(TokenKind.RightBrace, "expected '}'");
-    return new StructDeclaration(name.Text, name.Span, fields, Span.Join(structToken.Span, Previous().Span));
+    return new StructDeclaration(name.Text, name.Span, fields, Span.Join(structToken.Span, Previous().Span))
+    {
+      TypeParameters = typeParameters,
+    };
   }
 
   // A `?` after a type makes it optional, binding to the nearest type, so
@@ -579,7 +583,18 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
 
     if (Match(TokenKind.Identifier))
     {
-      return new NamedType(t.Text, t.Span);
+      // A generic struct's type arguments: `LogLine[int]`.
+      if (!Check(TokenKind.LeftBracket))
+      {
+        return new NamedType(t.Text, t.Span);
+      }
+
+      _ = Advance();
+      _openBrackets++;
+      var arguments = ParseCommaList(TokenKind.RightBracket, ParseType);
+      var close = Expect(TokenKind.RightBracket, "expected ']'");
+      _openBrackets--;
+      return new NamedType(t.Text, Span.Join(t.Span, close.Span), arguments);
     }
 
     if (Match(TokenKind.LeftBracket))

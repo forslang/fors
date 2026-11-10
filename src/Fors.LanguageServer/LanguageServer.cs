@@ -996,11 +996,19 @@ internal class LanguageServer(MessageTransport transport, TextWriter logger)
 
     foreach (var segment in segments.Skip(1))
     {
-      type = analysis.Structs.FirstOrDefault(s => s.Name == type?.TrimEnd('?'))?.Fields
+      type = analysis.Structs.FirstOrDefault(s => s.Name == StructName(type))?.Fields
         .FirstOrDefault(f => f.Name == segment)?.Type;
     }
 
-    return analysis.Structs.FirstOrDefault(s => s.Name == type)?.Fields;
+    return analysis.Structs.FirstOrDefault(s => s.Name == StructName(type))?.Fields;
+  }
+
+  // The struct's name in a type's text: `LogLine` in `LogLine[int]?`.
+  private static string? StructName(string? type)
+  {
+    var name = type?.TrimEnd('?');
+    var bracket = name?.IndexOf('[') ?? -1;
+    return bracket > 0 ? name![..bracket] : name;
   }
 
   private static IEnumerable<CompletionItem> FileNames(ProgramNode program, AnalysisResult analysis)

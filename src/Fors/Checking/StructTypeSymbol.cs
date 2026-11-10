@@ -2,20 +2,53 @@ using Fors.Syntax;
 
 namespace Fors.Checking;
 
-// A struct, by name: two structs are the same type only when they are the
-// same declaration. Its fields are filled in after every struct is known,
-// so a field may name another struct, or its own (through an optional).
-internal sealed record StructTypeSymbol(string Name, StructDeclaration Declaration) : TypeSymbol
+// A struct's declaration as the checker knows it: its type parameters and
+// its fields with their declared types, which may use the type parameters.
+// Fields are filled in after every struct is registered, so a field may
+// name any struct, including its own (through an optional).
+internal sealed class StructDefinition(string name, StructDeclaration declaration, IReadOnlyList<string> typeParameters)
 {
+  public string Name { get; } = name;
+
+  public StructDeclaration Declaration { get; } = declaration;
+
+  public IReadOnlyList<string> TypeParameters { get; } = typeParameters;
+
   public List<StructField> Fields { get; } = [];
 
-  public StructField? Field(string name) => Fields.FirstOrDefault(f => f.Name == name);
+  // The struct with its own type parameters as arguments, `LogLine[T]`.
+  public StructTypeSymbol Generic => new(this, [.. TypeParameters.Select(p => (TypeSymbol)new TypeParameterSymbol(p))]);
+}
 
-  public bool Equals(StructTypeSymbol? other) => other is not null && Name == other.Name;
+// A struct type: a definition with a type argument for each of its type
+// parameters (none for a plain struct), `LogLine[int]`. Two are the same
+// type when they have the same name and the same arguments; a field's type
+// is its declared one with the arguments put in.
+internal sealed record StructTypeSymbol(StructDefinition Definition, IReadOnlyList<TypeSymbol> TypeArguments)
+  : TypeSymbol
+{
+  public string Name => Definition.Name;
+
+  public StructDeclaration Declaration => Definition.Declaration;
+
+  public IEnumerable<StructField> Fields => Definition.Fields.Select(Instantiate);
+
+  public StructField? Field(string name) =>
+    Definition.Fields.FirstOrDefault(f => f.Name == name) is { } field ? Instantiate(field) : null;
+
+  private StructField Instantiate(StructField field) =>
+    TypeArguments.Count == 0 ? field : field with { Type = Substitute(field.Type, Bindings) };
+
+  private Dictionary<string, TypeSymbol> Bindings =>
+    Definition.TypeParameters.Zip(TypeArguments).ToDictionary(p => p.First, p => p.Second);
+
+  public bool Equals(StructTypeSymbol? other) =>
+    other is not null && Name == other.Name && TypeArguments.SequenceEqual(other.TypeArguments);
 
   public override int GetHashCode() => Name.GetHashCode();
 
-  public override string ToString() => Name;
+  public override string ToString() =>
+    TypeArguments.Count == 0 ? Name : $"{Name}[{string.Join(", ", TypeArguments)}]";
 }
 
 internal sealed record StructField(string Name, TypeSymbol Type, bool HasDefault, Span NameSpan);

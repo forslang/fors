@@ -68,7 +68,9 @@ public static class Printer
   {
     return typeNode switch
     {
-      NamedType tn => tn.Name,
+      NamedType tn => tn.Arguments is { Count: > 0 } arguments
+        ? $"{tn.Name}[{string.Join(", ", arguments.Select(Print))}]"
+        : tn.Name,
       ListType tn => $"[{Print(tn.Element)}]",
       MapType tn => $"[{Print(tn.Key)}: {Print(tn.Value)}]",
       FunctionType tn => Print(tn),
@@ -188,7 +190,10 @@ public static class Printer
 
   public static string Print(StructDeclaration declaration)
   {
-    return Node("struct", NameOrMissing(declaration.Name),
+    var name = declaration.TypeParameters.Count > 0
+      ? $"{NameOrMissing(declaration.Name)} [{string.Join(" ", declaration.TypeParameters.Select(Print))}]"
+      : NameOrMissing(declaration.Name);
+    return Node("struct", name,
       $"({string.Join(" ", declaration.Fields.Select(f => f.Default is { } value
         ? Node(NameOrMissing(f.Name), Print(f.Type), Print(value))
         : Node(NameOrMissing(f.Name), Print(f.Type))))})");
