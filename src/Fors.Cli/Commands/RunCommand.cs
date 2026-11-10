@@ -61,6 +61,11 @@ public class RunCommand : Command
       return ConsoleWriter.Fail(error);
     }
 
+    if (!ProjectCheck.IsValid(path, _format))
+    {
+      return ExitCode.Failure;
+    }
+
     return dumpKind switch
     {
       DumpKind.None => RunSource(source, path),

@@ -665,6 +665,24 @@ public class LanguageServerTests
     Assert.Equal("not implemented yet: later", Message(diagnostic));
   }
 
+  // A project file is checked as one, not compiled as a program.
+  [Fact]
+  public void AProjectFile_IsCheckedAsOne()
+  {
+    const string uri = "file:///home/fors/aoc/fors.project";
+    var diagnostic = SingleDiagnostic(Initialize, DidOpen("Project(nam: \"x\", name: \"y\")", uri));
+
+    Assert.Equal("Project has no field 'nam'", Message(diagnostic));
+  }
+
+  [Fact]
+  public void AGoodProjectFile_HasNoErrors()
+  {
+    var session = Run(Initialize, DidOpen("Project(name: \"aoc\")", "file:///home/fors/aoc/fors.project"));
+
+    Assert.Empty(Diagnostics(Assert.Single(Published(session))));
+  }
+
   // A hint goes into the squiggle's text, notes onto lines of their own,
   // and other places into related information in the same document.
   [Fact]

@@ -1,0 +1,10 @@
+# The project file. A file named `fors.project` makes its folder the root of
+# a project, and holds one `Project(…)`, written with values only.
+
+# A project: `Project(name: "aoc_2023")` in its `fors.project`.
+struct Project {
+  # The project's name, in snake_case like other Fors names.
+  name: string
+  # The project's version, such as "1.2.0".
+  version: string = "0.1.0"
+}

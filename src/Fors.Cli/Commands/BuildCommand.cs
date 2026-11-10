@@ -41,8 +41,13 @@ public class BuildCommand : Command
       return ConsoleWriter.Fail($"'{output}' is a directory, not a file");
     }
 
-    var build = Pipeline.Build(source, path);
     var format = ErrorFormatOption.Parse(result.GetValue(_errorFormat));
+    if (!ProjectCheck.IsValid(path, format))
+    {
+      return ExitCode.Failure;
+    }
+
+    var build = Pipeline.Build(source, path);
     if (build.Diagnostics.Any() || build.Warnings.Any())
     {
       DiagnosticsReporter.Report([.. build.Diagnostics.Concat(build.Warnings).OrderBy(d => d.Span.Start.Index)], path,

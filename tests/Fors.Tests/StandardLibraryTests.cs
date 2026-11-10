@@ -43,7 +43,23 @@ public class StandardLibraryTests
   {
     var files = Directory.EnumerateFiles(StdDirectory, "*.fors").Select(Path.GetFileName).Order();
 
-    Assert.Equal(ExpectedFiles(), files);
+    Assert.Equal(ExpectedFiles().Append(ProjectFile).Order(), files);
+  }
+
+  // The project file's struct lives in a file of its own, with no natives.
+  private const string ProjectFile = "project.fors";
+
+  [Fact]
+  public void TheProjectFile_DeclaresTheProjectStruct()
+  {
+    var result = ParseFile(ProjectFile);
+    var project = Assert.Single(result.Program.Structs);
+
+    Assert.Empty(result.Diagnostics);
+    Assert.Equal("Project", project.Name);
+    Assert.Equal(["name", "version"], project.Fields.Select(f => f.Name));
+    Assert.Empty(Pipeline.Compile(File.ReadAllText(Path.Combine(StdDirectory, ProjectFile)), SourceKind.StandardLibrary)
+      .Diagnostics);
   }
 
   [Theory]

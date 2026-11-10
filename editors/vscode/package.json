@@ -44,6 +44,9 @@
         "extensions": [
           ".fors"
         ],
+        "filenames": [
+          "fors.project"
+        ],
         "configuration": "./language-configuration.json"
       }
     ],

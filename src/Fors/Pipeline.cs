@@ -10,7 +10,7 @@ using Fors.Syntax;
 
 namespace Fors;
 
-public static class Pipeline
+public static partial class Pipeline
 {
   private static readonly Lazy<StandardLibrary> LazyStandardLibrary = new(LoadStandardLibrary);
 
@@ -367,6 +367,7 @@ public static class Pipeline
     // By reference: two shapes can be equal records in different files.
     var nativeDocumentation = new Dictionary<NativeFunctionDeclaration, string>(ReferenceEqualityComparer.Instance);
     var functions = new List<StandardFunction>();
+    var structs = new Dictionary<string, StructDeclaration>();
     var folder = StandardLibraryFolder;
 
     if (Directory.Exists(folder))
@@ -406,6 +407,11 @@ public static class Pipeline
           shapes ??= [];
           shapes.Add(native);
           nativeDocumentation[native] = documentation;
+        }
+
+        foreach (var declaration in result.Program.Structs)
+        {
+          structs.TryAdd(declaration.Name, declaration);
         }
 
         // A function with a body is described like a native with one shape:
@@ -477,7 +483,7 @@ public static class Pipeline
 
     return new StandardLibrary(builtins, modules,
       nativeDeclarations.ToDictionary(e => e.Key, IReadOnlyList<NativeFunctionDeclaration> (e) => e.Value),
-      nativeDocumentation, functions);
+      nativeDocumentation, functions) { Structs = structs };
   }
 
   // The position of a character index, counting lines and UTF-16 columns

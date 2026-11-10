@@ -200,6 +200,13 @@ internal class LanguageServer(MessageTransport transport, TextWriter logger)
 
   private void Publish(string uri, string text)
   {
+    // A project file is checked as one, not compiled as a program.
+    if (uri.EndsWith("/" + Pipeline.ProjectFileName, StringComparison.Ordinal))
+    {
+      PublishDiagnostics(uri, [.. Pipeline.ReadProject(text).Diagnostics.Select(d => DiagnosticsMapper.Map(d, uri))]);
+      return;
+    }
+
     var compileResult = Pipeline.Compile(text, SourceKindOf(uri));
     var diagnostics = compileResult.Diagnostics.Concat(compileResult.Warnings)
       .OrderBy(d => d.Span.Start.Index)
