@@ -14,9 +14,7 @@ public static class DiagnosticsReporter
     var first = true;
     foreach (var diagnostic in diagnostics)
     {
-      var (path, text) = diagnostic.File is { } file
-        ? (Shown(file), sources.TryGetValue(file, out var cached) ? cached : sources[file] = ReadOrNull(file))
-        : (filepath, source);
+      var (path, text) = FileOf(diagnostic.File);
 
       if (format == ErrorFormat.Short)
       {
@@ -30,8 +28,14 @@ public static class DiagnosticsReporter
       }
 
       first = false;
-      Console.Error.Write(DiagnosticRenderer.Render(diagnostic, path, text, color));
+      Console.Error.Write(DiagnosticRenderer.Render(diagnostic, path, text, color, FileOf));
     }
+
+    // A module's path and source, read once; null is the file given.
+    (string Path, string? Source) FileOf(string? file) =>
+      file is null
+        ? (filepath, source)
+        : (Shown(file), sources.TryGetValue(file, out var cached) ? cached : sources[file] = ReadOrNull(file));
   }
 
   // A module's path from the folder fors runs in, unless that climbs out.

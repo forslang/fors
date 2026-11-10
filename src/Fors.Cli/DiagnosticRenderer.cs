@@ -26,7 +26,11 @@ public static class DiagnosticRenderer
   private const string Bold = "\e[1m";
   private const string Reset = "\e[0m";
 
-  public static string Render(Diagnostic diagnostic, string path, string? source, bool color)
+  // files gives the shown path and source of another file a related place
+  // is in (a module); without it, or without that file's source, such a
+  // place is listed as `file:line:col: text`.
+  public static string Render(Diagnostic diagnostic, string path, string? source, bool color,
+    Func<string?, (string Path, string? Source)>? files = null)
   {
     var output = new StringBuilder();
     var warning = diagnostic.Severity == DiagnosticSeverity.Warning;
@@ -34,27 +38,68 @@ public static class DiagnosticRenderer
     output.Append($"{Paint(warning ? "warning" : "error", accent + Bold, color)}"
                   + $"{Paint($": {diagnostic.Message}", Bold, color)}\n");
 
-    var start = diagnostic.Span.Start;
     if (source is null)
     {
       RenderWithoutSource(output, diagnostic, path, color);
       return output.ToString();
     }
 
-    var lines = source.Split('\n').Select(l => l.TrimEnd('\r')).ToArray();
     var labels = new List<Label> { new(diagnostic.Span, diagnostic.Hint, Primary: true) };
     labels.AddRange(diagnostic.RelatedLabels.Select(l => new Label(l.Span, l.Text, Primary: false)));
 
-    var lineNumbers = labels.Select(l => l.Span.Start.Line).Distinct().Order().ToList();
-    var gutter = lineNumbers.Max().ToString(CultureInfo.InvariantCulture).Length;
+    // The diagnostic's own file first, then each other file in the order
+    // its places come up.
+    var sections = labels
+      .GroupBy(l => l.Span.Start.File == diagnostic.File ? diagnostic.File : l.Span.Start.File)
+      .Select(g => (File: g.Key, Labels: g.ToList()))
+      .ToList();
+
+    var gutter = labels.Max(l => l.Span.Start.Line).ToString(CultureInfo.InvariantCulture).Length;
     var blank = new string(' ', gutter);
     var bar = Paint("│", Blue, color);
+    foreach (var (file, group) in sections)
+    {
+      var (shownPath, text) = file == diagnostic.File ? (path, source) : files?.Invoke(file) ?? (file ?? path, null);
+      var first = group[0].Span.Start;
+      if (file != diagnostic.File)
+      {
+        output.Append($"{blank} {bar}\n");
+      }
 
-    output.Append($"{blank} {Paint("┌─", Blue, color)} {path}:{start.Line}:{start.Column}\n");
-    output.Append($"{blank} {bar}\n");
+      if (text is null)
+      {
+        foreach (var label in group)
+        {
+          var at = label.Span.Start;
+          output.Append($"{blank} {Paint("·", Blue, color)} {shownPath}:{at.Line}:{at.Column}: {label.Text}\n");
+        }
 
+        continue;
+      }
+
+      output.Append($"{blank} {Paint("┌─", Blue, color)} {shownPath}:{first.Line}:{first.Column}\n");
+      output.Append($"{blank} {bar}\n");
+      AppendLines(output, text, group, gutter, color, accent);
+    }
+
+    foreach (var note in diagnostic.NoteLines)
+    {
+      output.Append($"{blank} {Paint("=", Blue, color)} {Paint("note", Bold, color)}: {note}\n");
+    }
+
+    return output.ToString();
+  }
+
+  // The source lines the labels are on, each with its marks under it, and
+  // `·` where lines are left out.
+  private static void AppendLines(StringBuilder output, string source, List<Label> labels, int gutter, bool color,
+    string accent)
+  {
+    var lines = source.Split('\n').Select(l => l.TrimEnd('\r')).ToArray();
+    var blank = new string(' ', gutter);
+    var bar = Paint("│", Blue, color);
     int? previous = null;
-    foreach (var lineNumber in lineNumbers)
+    foreach (var lineNumber in labels.Select(l => l.Span.Start.Line).Distinct().Order())
     {
       if (previous is { } p && lineNumber > p + 1)
       {
@@ -76,13 +121,6 @@ public static class DiagnosticRenderer
         output.Append($"{blank} {bar} {new string(' ', from)}{mark}\n");
       }
     }
-
-    foreach (var note in diagnostic.NoteLines)
-    {
-      output.Append($"{blank} {Paint("=", Blue, color)} {Paint("note", Bold, color)}: {note}\n");
-    }
-
-    return output.ToString();
   }
 
   // The one-line form, `file:line:col: error: message (hint)`, for scripts.

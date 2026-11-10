@@ -10,7 +10,13 @@ namespace Fors.Checking;
 // arguments from the fields it is created with, as a generic call does.
 internal partial class TypeChecker
 {
-  private readonly Dictionary<string, StructDefinition> _structs = [];
+  private StructTable? _structTable;
+
+  private StructTable _structs => _structTable ??= new StructTable(StructFound);
+
+  // The struct names a `use` brought in, mapped to the name the `use` gave
+  // (the module's alias, or the struct's own name), for unused warnings.
+  private readonly Dictionary<string, string> _structUseNames = [];
 
   internal IReadOnlyCollection<StructDefinition> Structs => _structs.Values;
 
@@ -34,15 +40,18 @@ internal partial class TypeChecker
       var typeParameters = declaration.TypeParameters.Select(p => p.Name).ToList();
       if (!_structs.TryAdd(declaration.Name, new StructDefinition(declaration.Name, declaration, typeParameters)))
       {
+        var first = _structs[declaration.Name];
         _diagnostics.Report($"'{declaration.Name}' is already defined", declaration.NameSpan,
-          related: [new DiagnosticLabel(_structs[declaration.Name].Declaration.NameSpan, "first defined here")]);
+          related: [new DiagnosticLabel(
+            _structUseNames.ContainsKey(declaration.Name) ? UseSpanOf(declaration.Name) : first.Declaration.NameSpan,
+            "first defined here")]);
         continue;
       }
 
       Record(declaration.NameSpan, declaration.Name, StructVariable(_structs[declaration.Name]));
     }
 
-    foreach (var structType in _structs.Values)
+    foreach (var structType in _structs.Values.Where(s => _program.Structs.Contains(s.Declaration)))
     {
       var typeParameters = structType.TypeParameters.ToHashSet();
       foreach (var field in structType.Declaration.Fields)
@@ -53,6 +62,7 @@ internal partial class TypeChecker
         }
 
         var type = TypeSymbol.FromNode(field.Type, typeParameters, _diagnostics, _structs);
+        MarkTypeNames(field.Type);
         if (structType.Fields.FirstOrDefault(f => f.Name == field.Name) is { } earlier)
         {
           _diagnostics.Report($"'{field.Name}' is already a field of {structType.Name}", field.NameSpan,
@@ -97,8 +107,16 @@ internal partial class TypeChecker
 
   // The struct a call creates: `Point(…)` where Point is a struct and no
   // local or function of that name hides it.
-  private StructDefinition? StructCreatedBy(CallExpression e) =>
-    e.Callee is NameExpression name && Lookup(name.Name) is null ? _structs.GetValueOrDefault(name.Name) : null;
+  // A struct from a used module is created through its path, `common.Point(…)`.
+  private StructDefinition? StructCreatedBy(CallExpression e) => e.Callee switch
+  {
+    NameExpression name when Lookup(name.Name) is null => _structs.GetValueOrDefault(name.Name),
+    FieldExpression field when CalleeName(field) is { } path && Lookup(path[..path.IndexOf('.')]) is null
+      => _structs.GetValueOrDefault(path),
+    _ => null,
+  };
+
+  private Span UseSpanOf(string name) => _useNames.TryGetValue(name, out var span) ? span : Span.Hidden;
 
   private TypeSymbol CheckStructCreation(CallExpression e, StructDefinition structType)
   {

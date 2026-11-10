@@ -11,7 +11,7 @@ internal class Compiler
 {
   // Declared is where the name was given, and What how, for errors that
   // point back at it (`'x' is bound here`); natives have neither.
-  private sealed record Global(
+  internal sealed record Global(
     int Slot,
     bool Mutable,
     bool IsFunction,
@@ -79,8 +79,11 @@ internal class Compiler
 
   private Compiler(Dictionary<string, Global> globals, Dictionary<string, Dictionary<string, Global>> modules,
     DiagnosticBag diagnostics, Chunk chunk, Dictionary<string, CompiledStruct> structs, bool hideSpans = false,
-    Compiler? enclosing = null)
+    Compiler? enclosing = null, Dictionary<string, (string Path, CompiledModule Module)>? usedModules = null,
+    IReadOnlyDictionary<string, CompiledModule>? imports = null)
   {
+    _usedModules = usedModules ?? [];
+    _imports = imports ?? new Dictionary<string, CompiledModule>();
     _structs = structs;
     _hideSpans = hideSpans;
     _enclosing = enclosing;
@@ -90,14 +93,22 @@ internal class Compiler
     _modules = modules;
   }
 
+  // imports are the modules loaded for this file, by path, compiled before
+  // it into the same chunk; this file's own globals start at firstSlot, after
+  // theirs. moduleRoot is the folder `use` paths start from, for errors.
   public Compiler(ProgramNode program, DiagnosticBag diagnostics, SourceKind kind = SourceKind.Program,
-    IReadOnlyList<StandardFunction>? standardFunctions = null)
+    IReadOnlyList<StandardFunction>? standardFunctions = null,
+    IReadOnlyDictionary<string, CompiledModule>? imports = null, Chunk? chunk = null, int firstSlot = 0,
+    string? moduleRoot = null)
   {
     _program = program;
     _kind = kind;
     _standardFunctions = standardFunctions ?? [];
+    _imports = imports ?? new Dictionary<string, CompiledModule>();
+    _firstSlot = firstSlot;
+    _moduleRoot = moduleRoot;
     _diagnostics = diagnostics;
-    _chunk = new Chunk();
+    _chunk = chunk ?? new Chunk();
     _globals = new Dictionary<string, Global>();
     _modules = new Dictionary<string, Dictionary<string, Global>>();
     _structs = program.Structs
@@ -108,7 +119,27 @@ internal class Compiler
   }
 
   // A struct's shape for the runtime, and its declaration for the defaults.
-  private sealed record CompiledStruct(StructShape Shape, StructDeclaration Declaration);
+  internal sealed record CompiledStruct(StructShape Shape, StructDeclaration Declaration);
+
+  // What a module gives the files that use it: its pub functions' and
+  // values' globals, its pub structs, and where its other names are
+  // declared, so using one can say it is private.
+  internal sealed record CompiledModule(
+    Dictionary<string, Global> Members,
+    IReadOnlyDictionary<string, CompiledStruct> Structs,
+    IReadOnlyDictionary<string, Span> Private);
+
+  private readonly IReadOnlyDictionary<string, CompiledModule> _imports = new Dictionary<string, CompiledModule>();
+
+  private readonly int _firstSlot;
+
+  private readonly string? _moduleRoot;
+
+  // Each name a `use` gave a whole module of the program's own, with its path.
+  private readonly Dictionary<string, (string Path, CompiledModule Module)> _usedModules = [];
+
+  // The global slots used so far, where the next file's start.
+  public int GlobalCount => _globalCount;
 
   // The program's structs by name; the type checker has checked their use.
   private readonly Dictionary<string, CompiledStruct> _structs;
@@ -120,10 +151,11 @@ internal class Compiler
       throw new UnreachableException("Compile is only for the top-level compiler");
     }
 
-    foreach (var nativeFunc in Builtins.Functions)
+    // Natives are always the first slots, in list order; a module compiled
+    // before this file has taken the slots up to firstSlot.
+    for (var slot = 0; slot < Builtins.Functions.Count; slot++)
     {
-      var slot = _globalCount;
-      _globalCount++;
+      var nativeFunc = Builtins.Functions[slot];
       if (nativeFunc.Module is { } module)
       {
         ref var inner = ref CollectionsMarshal.GetValueRefOrAddDefault(_modules, module, out _);
@@ -135,6 +167,8 @@ internal class Compiler
         _globals[nativeFunc.Name] = new Global(slot, false, true, true);
       }
     }
+
+    _globalCount = Math.Max(Builtins.Functions.Count, _firstSlot);
 
     // The standard library's own functions are compiled into the program like
     // its own, but under their module only, and their bodies see only the
@@ -242,7 +276,8 @@ internal class Compiler
     {
       var func = globalFuncs[i];
       var funcDecl = globalFuncDeclarations[i];
-      var compiler = new Compiler(_globals, _modules, _diagnostics, func.Chunk, _structs);
+      var compiler = new Compiler(_globals, _modules, _diagnostics, func.Chunk, _structs,
+        usedModules: _usedModules, imports: _imports);
       compiler.CompileFunction(funcDecl);
       bodyUses[_globals[funcDecl.Name].Slot] = compiler._usedGlobals;
     }
@@ -759,7 +794,8 @@ internal class Compiler
   private void CompileLambda(LambdaExpression e)
   {
     var function = new FunctionObject("lambda", e.Parameters.Count, new Chunk());
-    var compiler = new Compiler(_globals, _modules, _diagnostics, function.Chunk, _structs, _hideSpans, this);
+    var compiler = new Compiler(_globals, _modules, _diagnostics, function.Chunk, _structs, _hideSpans, this,
+      _usedModules, _imports);
     compiler.CompileFunction(e.Parameters, e.ReturnType, e.Body, e.Span, inferReturn: true);
 
     if (_program is null)
@@ -879,7 +915,20 @@ internal class Compiler
       {
         if (!module.TryGetValue(e.Name, out var global))
         {
-          _diagnostics.Report($"'{targetPath}' has no member '{e.Name}'", e.Span);
+          if (_usedModules.TryGetValue(targetPath, out var used) && used.Module.Structs.ContainsKey(e.Name))
+          {
+            _diagnostics.Report($"'{targetPath}.{e.Name}' is a struct, not a value", e.Span,
+              hint: $"create one with {targetPath}.{e.Name}(field: value)");
+          }
+          else if (used.Module is not null && used.Module.Private.TryGetValue(e.Name, out var declared))
+          {
+            ReportPrivate(used.Path, e.Name, e.Span, declared);
+          }
+          else
+          {
+            _diagnostics.Report($"'{targetPath}' has no member '{e.Name}'", e.Span);
+          }
+
           EmitConstant(Value.None, e.Span);
           return;
         }
@@ -914,11 +963,15 @@ internal class Compiler
 
   // The struct a call creates: `Point(…)` where Point is a struct and no
   // local or global of that name hides it.
+  // A struct from a used module is created through its path, `common.Point(…)`.
   private CompiledStruct? StructCreatedBy(CallExpression e) =>
-    e.Callee is NameExpression name && _locals.All(l => l.Name != name.Name)
-                                    && _enclosing?.FindLocal(name.Name) is null
-                                    && !_globals.ContainsKey(name.Name)
-      ? _structs.GetValueOrDefault(name.Name)
+    e.Callee is NameExpression or FieldExpression
+    && TryGetPath(e.Callee, out var path)
+    && RootName(e.Callee) is { } root
+    && _locals.All(l => l.Name != root.Name)
+    && _enclosing?.FindLocal(root.Name) is null
+    && (path.Contains('.') || !_globals.ContainsKey(root.Name))
+      ? _structs.GetValueOrDefault(path)
       : null;
 
   // The creation constant, then each given field's value in the order it is
@@ -1151,6 +1204,34 @@ internal class Compiler
   {
     foreach (var use in uses)
     {
+      // The program's own modules, which the loader found as files.
+      var whole = string.Join('.', use.Path.Select(p => p.Text));
+      if (use.Items is not null && _imports.TryGetValue(whole, out var listed))
+      {
+        foreach (var item in use.Items)
+        {
+          UseModuleMember(whole, listed, item.Name, item.Alias);
+        }
+
+        continue;
+      }
+
+      if (use.Items is null)
+      {
+        if (_imports.TryGetValue(whole, out var module))
+        {
+          UseModule(whole, module, use.Alias ?? use.Path[^1]);
+          continue;
+        }
+
+        var owner = string.Join('.', use.Path.SkipLast(1).Select(p => p.Text));
+        if (owner != "" && _imports.TryGetValue(owner, out var ownerModule))
+        {
+          UseModuleMember(owner, ownerModule, use.Path[^1], use.Alias);
+          continue;
+        }
+      }
+
       if (use.Items is null)
       {
         var fullPath = string.Join('.', use.Path.Select(p => p.Text));
@@ -1175,7 +1256,7 @@ internal class Compiler
           var first = use.Path[0];
           var last = isSingle ? first : use.Path[^2];
           _diagnostics.Report($"'{(isSingle ? fullPath : path)}' is not a module",
-            Span.Join(first.Span, last.Span));
+            Span.Join(first.Span, last.Span), hint: ModuleFileHint(isSingle ? fullPath : path));
           continue;
         }
 
@@ -1186,7 +1267,8 @@ internal class Compiler
         var path = string.Join('.', use.Path.Select(p => p.Text));
         if (!_modules.TryGetValue(path, out var module))
         {
-          _diagnostics.Report($"'{path}' is not a module", Span.Join(use.Path[0].Span, use.Path[^1].Span));
+          _diagnostics.Report($"'{path}' is not a module", Span.Join(use.Path[0].Span, use.Path[^1].Span),
+            hint: ModuleFileHint(path));
           continue;
         }
 
@@ -1196,6 +1278,104 @@ internal class Compiler
         }
       }
     }
+  }
+
+  // `use common` (or `-> c`): the module's pub members through its name,
+  // and its pub structs as `common.Point`.
+  private void UseModule(string path, CompiledModule module, UseName used)
+  {
+    if (used.Text == "")
+    {
+      return;
+    }
+
+    if (_globals.ContainsKey(used.Text) || !_modules.TryAdd(used.Text, module.Members))
+    {
+      _diagnostics.Report($"'{used.Text}' is already defined", used.Span);
+      return;
+    }
+
+    _usedModules[used.Text] = (path, module);
+    foreach (var (name, compiled) in module.Structs)
+    {
+      _structs.TryAdd($"{used.Text}.{name}", compiled);
+    }
+  }
+
+  // `use common.report` or one item of `use common.{…}`: a pub member or
+  // struct under its own name or its rename.
+  private void UseModuleMember(string path, CompiledModule module, UseName member, UseName? alias)
+  {
+    var used = alias ?? member;
+    if (module.Structs.TryGetValue(member.Text, out var compiled))
+    {
+      if (used.Text != "" && !_structs.TryAdd(used.Text, compiled))
+      {
+        _diagnostics.Report($"'{used.Text}' is already defined", used.Span);
+      }
+
+      return;
+    }
+
+    if (!module.Members.ContainsKey(member.Text) && module.Private.TryGetValue(member.Text, out var declared))
+    {
+      ReportPrivate(path, member.Text, member.Span, declared);
+      return;
+    }
+
+    UseMember(path, module.Members, member, alias);
+  }
+
+  private void ReportPrivate(string path, string name, Span span, Span declared)
+  {
+    _diagnostics.Report($"'{name}' is private in {path}", span, hint: $"mark it 'pub' in {path}",
+      related: [new DiagnosticLabel(declared, $"'{name}' is declared here without 'pub'")]);
+  }
+
+  // An unknown module of the program's own: say where its file was looked for.
+  private string? ModuleFileHint(string path) =>
+    _moduleRoot is null || path == Modules.Root || path.StartsWith($"{Modules.Root}.", StringComparison.Ordinal)
+      ? null
+      : $"there is no {path.Replace('.', '/')}.fors in {_moduleRoot}";
+
+  // What this file gives the files that use it as a module.
+  public CompiledModule Exports()
+  {
+    var members = new Dictionary<string, Global>();
+    var hidden = new Dictionary<string, Span>();
+    foreach (var function in _program!.Functions.Where(f => f.Name != ""))
+    {
+      if (function.IsPublic && _globals.TryGetValue(function.Name, out var global))
+      {
+        members[function.Name] = global;
+      }
+      else if (!function.IsPublic)
+      {
+        hidden[function.Name] = function.NameSpan;
+      }
+    }
+
+    foreach (var bind in _program.Statements.OfType<BindStatement>().Where(b => b.Name != ""))
+    {
+      if (bind.IsPublic && _globals.TryGetValue(bind.Name, out var global))
+      {
+        members[bind.Name] = global;
+      }
+      else if (!bind.IsPublic)
+      {
+        hidden[bind.Name] = bind.NameSpan;
+      }
+    }
+
+    foreach (var declaration in _program.Structs.Where(s => s.Name != "" && !s.IsPublic))
+    {
+      hidden[declaration.Name] = declaration.NameSpan;
+    }
+
+    var structs = _program.Structs
+      .Where(s => s.IsPublic && _structs.TryGetValue(s.Name, out var c) && c.Declaration == s)
+      .ToDictionary(s => s.Name, s => _structs[s.Name]);
+    return new CompiledModule(members, structs, hidden);
   }
 
   private void UseMember(string modulePath, Dictionary<string, Global> module, UseName member, UseName? alias)
@@ -1298,8 +1478,10 @@ internal class Compiler
       .Order(StringComparer.Ordinal)
       .ToList();
 
-    _diagnostics.Report($"'{name}' is not defined", span,
-      hint: suggestions.Count == 0 ? null : $"did you mean {string.Join(" or ", suggestions)}?");
+    var hint = _imports.ContainsKey(name) ? $"add 'use {name}' to use the module"
+      : suggestions.Count == 0 ? null
+      : $"did you mean {string.Join(" or ", suggestions)}?";
+    _diagnostics.Report($"'{name}' is not defined", span, hint: hint);
   }
 
   // Points at where the name was declared, and for a plain bind says how to

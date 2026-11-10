@@ -116,13 +116,13 @@ public class RunCommand : Command
       {
         Console.Error.Write('\n');
       }
-    });
+    }, path);
     return Finish(errors, path, source);
   }
 
   private int DumpBytecode(string source, string path)
   {
-    var compiled = Pipeline.Compile(source);
+    var compiled = Pipeline.Compile(source, path: path);
     Dump.Bytecode(compiled.Disassembly);
     return Finish([.. compiled.Diagnostics, .. compiled.Warnings], path, source);
   }

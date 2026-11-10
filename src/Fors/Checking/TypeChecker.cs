@@ -4,17 +4,19 @@ using Fors.Syntax;
 namespace Fors.Checking;
 
 // library is true for a standard library file, whose functions are there
-// for programs to use, so an unused one isn't worth a warning (as `pub`
-// functions won't be, once modules exist).
+// for programs to use, so an unused one isn't worth a warning (as a `pub`
+// function never is). imports are the modules loaded for this file, by
+// path (`common`, `shared.input`), already checked.
 internal partial class TypeChecker(
   ProgramNode program,
   IReadOnlyDictionary<(string? Module, string Name), IReadOnlyList<NativeFunctionDeclaration>> natives,
   DiagnosticBag diagnostics,
-  bool library = false)
+  bool library = false,
+  IReadOnlyDictionary<string, ModuleTypes>? imports = null)
 {
   // Definition is where the name was declared, null for natives, which
   // the editor describes from the standard library's files instead.
-  private sealed record Variable(
+  internal sealed record Variable(
     TypeSymbol Type,
     bool Mutable,
     SymbolKind Kind = SymbolKind.Variable,
@@ -72,6 +74,13 @@ internal partial class TypeChecker(
     _natives = natives;
 
   private readonly Dictionary<string, Variable> _moduleNatives = [];
+
+  private readonly IReadOnlyDictionary<string, ModuleTypes> _imports =
+    imports ?? new Dictionary<string, ModuleTypes>();
+
+  // The pub values bound at the top level, there for other files, so never
+  // warned about as unused.
+  private readonly HashSet<Variable> _publicValues = new(ReferenceEqualityComparer.Instance);
 
   // The name a `use` gives a module in code (`strings`, or the alias after
   // `->`), mapped to the module's full path (`std.strings`).
@@ -152,6 +161,18 @@ internal partial class TypeChecker(
     }
 
     _todo = Globals.GetValueOrDefault("todo");
+
+    // A module's pub members are found by their full path like a standard
+    // module's, so `use common`, `common.report` and `use common.{report}`
+    // work the same way; only a `use` brings its name in.
+    foreach (var (path, module) in _imports)
+    {
+      foreach (var (name, member) in module.Members)
+      {
+        _moduleNatives[$"{path}.{name}"] = member;
+      }
+    }
+
     RegisterUses();
 
     // The file's own native declarations only have their signatures checked
@@ -181,6 +202,11 @@ internal partial class TypeChecker(
       Globals[function.Name] = variable;
       functionVariables.Add(variable);
       Record(function.NameSpan, function.Name, variable);
+      MarkTypeNames(function.ReturnType);
+      foreach (var parameter in function.Parameters)
+      {
+        MarkTypeNames(parameter.Type);
+      }
     }
 
     foreach (var statement in _program.Statements)
@@ -211,7 +237,7 @@ internal partial class TypeChecker(
   {
     foreach (var (variable, name, nameSpan) in _declared)
     {
-      if (name.StartsWith('_') || _reads.Contains(variable))
+      if (name.StartsWith('_') || _reads.Contains(variable) || _publicValues.Contains(variable))
       {
         continue;
       }
@@ -251,8 +277,10 @@ internal partial class TypeChecker(
   // by another unused one.
   private void WarnAboutUnusedFunctions(IReadOnlyList<Variable> functions)
   {
+    // A pub function is there for other files, so it counts as reached.
     var reached = new HashSet<Variable>(ReferenceEqualityComparer.Instance);
-    var pending = new Stack<Variable>(_topLevelFunctions);
+    var pending = new Stack<Variable>(_topLevelFunctions.Concat(
+      functions.Where(f => f.Function is { IsPublic: true })));
     while (pending.TryPop(out var function))
     {
       if (!reached.Add(function) || !_functionReads.TryGetValue(function, out var reads))
@@ -329,6 +357,12 @@ internal partial class TypeChecker(
         var declared = annotated
                        ?? (s.Mutable && valueType == TypeSymbol.None ? TypeSymbol.Unknown : valueType);
         Declare(s.Name, s.NameSpan, declared, s.Mutable);
+        MarkTypeNames(s.Type);
+        if (s.IsPublic && _scopes[^1].TryGetValue(s.Name, out var bound))
+        {
+          _publicValues.Add(bound);
+        }
+
         break;
       }
       case AssignStatement s:
@@ -490,6 +524,13 @@ internal partial class TypeChecker(
       {
         if (CalleeName(e) is { } name && _moduleNatives.TryGetValue(ResolveAlias(name), out var found))
         {
+          // A module's own member (not a native) is a symbol for hover and
+          // go-to-definition, at its name.
+          if (CalleeNameSpan(e) is { } memberSpan)
+          {
+            Record(memberSpan, e.Name, found);
+          }
+
           return found.Type;
         }
 
@@ -1366,7 +1407,7 @@ internal partial class TypeChecker(
         // use std.strings.split -> cut
         AddUsedNative(path, use.Alias ?? use.Path[^1]);
       }
-      else if (IsModule(path))
+      else if (IsModule(path) || _imports.ContainsKey(path))
       {
         // use std.strings -> s
         var name = use.Alias ?? use.Path[^1];
@@ -1376,7 +1417,128 @@ internal partial class TypeChecker(
           _useNames.TryAdd(name.Text, name.Span);
         }
       }
+
+      UseStructs(use, path);
     }
+  }
+
+  // The pub structs a `use` of a module brings in: every one under the
+  // module's name (`common.Point`), or one by itself (`Point`, or its rename).
+  private void UseStructs(UseDeclaration use, string path)
+  {
+    if (use.Items is not null)
+    {
+      if (_imports.TryGetValue(path, out var listed))
+      {
+        foreach (var item in use.Items)
+        {
+          UseStruct(listed, item.Name.Text, item.Alias ?? item.Name);
+        }
+      }
+
+      return;
+    }
+
+    if (_imports.TryGetValue(path, out var whole))
+    {
+      var alias = (use.Alias ?? use.Path[^1]).Text;
+      foreach (var (name, definition) in whole.Structs)
+      {
+        _structs.TryAdd($"{alias}.{name}", definition);
+        _structUseNames[$"{alias}.{name}"] = alias;
+      }
+
+      return;
+    }
+
+    var dot = path.LastIndexOf('.');
+    if (dot > 0 && _imports.TryGetValue(path[..dot], out var module))
+    {
+      UseStruct(module, use.Path[^1].Text, use.Alias ?? use.Path[^1]);
+    }
+  }
+
+  private void UseStruct(ModuleTypes module, string name, UseName used)
+  {
+    if (used.Text == "" || !module.Structs.TryGetValue(name, out var definition))
+    {
+      return;
+    }
+
+    _structs.TryAdd(used.Text, definition);
+    _structUseNames[used.Text] = used.Text;
+    _useNames.TryAdd(used.Text, used.Span);
+  }
+
+  // A struct name a file looked up: the `use` it came through is used.
+  private void StructFound(string key)
+  {
+    if (_structUseNames.TryGetValue(key, out var useName))
+    {
+      _usedUseNames.Add(useName);
+    }
+  }
+
+  // Looks up every struct a type names, so a `use` that only brings in a
+  // struct for annotations counts as used.
+  private void MarkTypeNames(TypeNode? node)
+  {
+    switch (node)
+    {
+      case NamedType named:
+        _ = ((IReadOnlyDictionary<string, StructDefinition>)_structs).TryGetValue(named.Name, out _);
+        foreach (var argument in named.Arguments ?? [])
+        {
+          MarkTypeNames(argument);
+        }
+
+        break;
+      case ListType list:
+        MarkTypeNames(list.Element);
+        break;
+      case MapType map:
+        MarkTypeNames(map.Key);
+        MarkTypeNames(map.Value);
+        break;
+      case FunctionType function:
+        foreach (var parameter in function.Parameters)
+        {
+          MarkTypeNames(parameter);
+        }
+
+        MarkTypeNames(function.ReturnType);
+        break;
+      case OptionalType optional:
+        MarkTypeNames(optional.Inner);
+        break;
+    }
+  }
+
+  // What this file gives the files that use it as a module: its pub
+  // functions, values and structs.
+  internal ModuleTypes Exports()
+  {
+    var members = new Dictionary<string, Variable>();
+    foreach (var function in _program.Functions.Where(f => f.IsPublic && f.Name != ""))
+    {
+      if (Globals.TryGetValue(function.Name, out var variable))
+      {
+        members[function.Name] = variable;
+      }
+    }
+
+    foreach (var bind in _program.Statements.OfType<BindStatement>().Where(b => b.IsPublic && b.Name != ""))
+    {
+      if (Globals.TryGetValue(bind.Name, out var variable))
+      {
+        members[bind.Name] = variable;
+      }
+    }
+
+    var structs = _program.Structs
+      .Where(s => s.IsPublic && s.Name != "" && _structs.ContainsKey(s.Name))
+      .ToDictionary(s => s.Name, s => _structs[s.Name]);
+    return new ModuleTypes(members, structs);
   }
 
   private void AddUsedNative(string fullPath, UseName name)
@@ -1464,7 +1626,7 @@ internal partial class TypeChecker(
       case (OptionalTypeSymbol p, _):
         Unify(p.Inner, argument, bindings);
         break;
-      case (StructTypeSymbol p, StructTypeSymbol a) when p.Name == a.Name:
+      case (StructTypeSymbol p, StructTypeSymbol a) when ReferenceEquals(p.Definition, a.Definition):
         foreach (var (pArgument, aArgument) in p.TypeArguments.Zip(a.TypeArguments))
         {
           Unify(pArgument, aArgument, bindings);

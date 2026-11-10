@@ -22,7 +22,7 @@ internal sealed class StructDefinition(string name, StructDeclaration declaratio
 
 // A struct type: a definition with a type argument for each of its type
 // parameters (none for a plain struct), `LogLine[int]`. Two are the same
-// type when they have the same name and the same arguments; a field's type
+// type when they have the same declaration and the same arguments; a field's type
 // is its declared one with the arguments put in.
 internal sealed record StructTypeSymbol(StructDefinition Definition, IReadOnlyList<TypeSymbol> TypeArguments)
   : TypeSymbol
@@ -42,8 +42,11 @@ internal sealed record StructTypeSymbol(StructDefinition Definition, IReadOnlyLi
   private Dictionary<string, TypeSymbol> Bindings =>
     Definition.TypeParameters.Zip(TypeArguments).ToDictionary(p => p.First, p => p.Second);
 
+  // The same declaration, not just the same name: two modules may each
+  // declare a Point.
   public bool Equals(StructTypeSymbol? other) =>
-    other is not null && Name == other.Name && TypeArguments.SequenceEqual(other.TypeArguments);
+    other is not null && ReferenceEquals(Definition, other.Definition)
+                      && TypeArguments.SequenceEqual(other.TypeArguments);
 
   public override int GetHashCode() => Name.GetHashCode();
 

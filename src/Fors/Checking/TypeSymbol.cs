@@ -94,7 +94,7 @@ internal abstract record TypeSymbol
       case (MapTypeSymbol e, MapTypeSymbol a):
         return IsAssignable(e.Key, a.Key) && IsAssignable(e.Value, a.Value);
       case (StructTypeSymbol e, StructTypeSymbol a):
-        return e.Name == a.Name && e.TypeArguments.Count == a.TypeArguments.Count
+        return ReferenceEquals(e.Definition, a.Definition) && e.TypeArguments.Count == a.TypeArguments.Count
                && e.TypeArguments.Zip(a.TypeArguments).All(p => IsAssignable(p.First, p.Second));
       case (FunctionTypeSymbol e, FunctionTypeSymbol a):
       {

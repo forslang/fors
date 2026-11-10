@@ -266,10 +266,12 @@ public static partial class Pipeline
 
   // Gives the errors: the compile errors, or the runtime error. Warnings go
   // to `warnings`, before the program runs, so they can be shown first.
+  // path is the source's file, where its own modules are found from.
   public static IReadOnlyList<Diagnostic> Run(string source, TextWriter output, TextWriter? debug = null,
-    Action<IReadOnlyList<Diagnostic>>? warnings = null)
+    Action<IReadOnlyList<Diagnostic>>? warnings = null, string? path = null)
   {
-    var compiled = TryCompile(source, SourceKind.Program, out var chunk, out var diagnostics, out var found);
+    var compiled = TryCompile(source, SourceKind.Program, path, null, out var chunk, out var diagnostics,
+      out var found);
     if (found.Count > 0)
     {
       warnings?.Invoke(found);
@@ -289,16 +291,22 @@ public static partial class Pipeline
     return new BytecodeRunResult(null, sourceName, diagnostics);
   }
 
-  public static CompileResult Compile(string source, SourceKind kind = SourceKind.Program)
+  // readFile may give a module's text instead of the disk's (an editor's
+  // unsaved file), or null to read the disk.
+  public static CompileResult Compile(string source, SourceKind kind = SourceKind.Program, string? path = null,
+    Func<string, string?>? readFile = null)
   {
-    return TryCompile(source, kind, out var chunk, out var diagnostics, out var warnings)
+    return TryCompile(source, kind, path, readFile, out var chunk, out var diagnostics, out var warnings)
       ? new CompileResult(Disassembler.Disassemble(chunk), [], warnings)
       : new CompileResult("", diagnostics, warnings);
   }
 
+  // sourceName is the source's path, as given, which is also where its own
+  // modules are found from.
   public static BuildResult Build(string source, string sourceName)
   {
-    if (!TryCompile(source, SourceKind.Program, out var chunk, out var diagnostics, out var warnings))
+    if (!TryCompile(source, SourceKind.Program, sourceName, null, out var chunk, out var diagnostics,
+          out var warnings))
     {
       return new BuildResult([], diagnostics, warnings);
     }
@@ -309,28 +317,59 @@ public static partial class Pipeline
 
   // Warnings come from the type checker, so a file that doesn't parse has
   // none yet.
-  private static bool TryCompile(string source, SourceKind kind, [NotNullWhen(true)] out Chunk? chunk,
-    [NotNullWhen(false)] out IReadOnlyList<Diagnostic>? diagnostics, out IReadOnlyList<Diagnostic> warnings)
+  //
+  // The program's own modules are checked and compiled first, each before
+  // the files that use it, into the same chunk.
+  private static bool TryCompile(string source, SourceKind kind, string? path, Func<string, string?>? readFile,
+    [NotNullWhen(true)] out Chunk? chunk, [NotNullWhen(false)] out IReadOnlyList<Diagnostic>? diagnostics,
+    out IReadOnlyList<Diagnostic> warnings)
   {
     var parsed = Parse(source);
     warnings = [];
-    if (parsed.Diagnostics.Any())
+    var loaded = kind == SourceKind.StandardLibrary ? NothingLoaded : LoadModules(parsed, path, readFile);
+    if (parsed.Diagnostics.Any() || loaded.Diagnostics.Any())
     {
       chunk = null;
-      diagnostics = parsed.Diagnostics;
+      diagnostics = Sorted([.. parsed.Diagnostics, .. loaded.Diagnostics]);
       return false;
     }
 
     var bag = new DiagnosticBag();
-    var checker = new TypeChecker(parsed.Program, NativeDeclarations, bag, library: kind == SourceKind.StandardLibrary);
+    var found = new List<Diagnostic>();
+    var types = new Dictionary<string, ModuleTypes>();
+    foreach (var module in loaded.Modules)
+    {
+      var moduleChecker = new TypeChecker(module.Parsed.Program, NativeDeclarations, bag, imports: types);
+      moduleChecker.Check();
+      types[module.Path] = moduleChecker.Exports();
+      found.AddRange(moduleChecker.Warnings);
+    }
+
+    var checker = new TypeChecker(parsed.Program, NativeDeclarations, bag, library: kind == SourceKind.StandardLibrary,
+      imports: types);
     checker.Check();
-    warnings = [.. checker.Warnings.OrderBy(d => d.Span.Start.Index)];
-    var compiler = new Compiler(parsed.Program, bag, kind, StandardFunctionsFor(parsed, kind));
+    found.AddRange(checker.Warnings);
+    warnings = Sorted(found);
+
+    var shared = new Chunk();
+    var modules = new Dictionary<string, Compiler.CompiledModule>();
+    var slot = 0;
+    foreach (var module in loaded.Modules)
+    {
+      var moduleCompiler = new Compiler(module.Parsed.Program, bag, SourceKind.Program,
+        StandardFunctionsFor(module.Parsed, kind), modules, shared, slot, loaded.Root);
+      moduleCompiler.Compile();
+      modules[module.Path] = moduleCompiler.Exports();
+      slot = moduleCompiler.GlobalCount;
+    }
+
+    var compiler = new Compiler(parsed.Program, bag, kind, StandardFunctionsFor(parsed, kind), modules, shared, slot,
+      loaded.Root ?? (path is null ? null : ModuleRoot(path)));
     var compiled = compiler.Compile();
     if (bag.Any())
     {
       chunk = null;
-      diagnostics = [.. bag.OrderBy(d => d.Span.Start.Index)];
+      diagnostics = Sorted(bag);
       return false;
     }
 
