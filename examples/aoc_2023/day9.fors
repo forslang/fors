@@ -3,8 +3,7 @@ use std.lists
 
 use utils.{ read_input_lines, report }
 
-"./examples/aoc_2023/day9.input"
-  >> read_input_lines
+9 >> read_input_lines
   -> input
 
 1798691765 -> part1_expected

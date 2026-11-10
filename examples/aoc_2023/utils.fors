@@ -9,9 +9,9 @@ pub fn report(actual: int, part: int, expected: int): none {
   "Status:   {if actual == expected { "Correct" } else { "Wrong" }}" >> print
 }
 
-# Reads the file at the specified `path` and returns a list of lines as `[string]`
-pub fn read_input_lines(path: string): [string] {
-  path
+# Reads the input file for the specified `day` and returns a list of lines as `[string]`
+pub fn read_input_lines(day: int): [string] {
+  "./examples/aoc_2023/day{day}.input"
     >> read_file
     >> strings.lines
 }
