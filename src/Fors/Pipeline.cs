@@ -292,7 +292,7 @@ public static class Pipeline
     }
 
     var bag = new DiagnosticBag();
-    var checker = new TypeChecker(parsed.Program, NativeDeclarations, bag);
+    var checker = new TypeChecker(parsed.Program, NativeDeclarations, bag, library: kind == SourceKind.StandardLibrary);
     checker.Check();
     warnings = [.. checker.Warnings.OrderBy(d => d.Span.Start.Index)];
     var compiler = new Compiler(parsed.Program, bag, kind, StandardFunctionsFor(parsed, kind));

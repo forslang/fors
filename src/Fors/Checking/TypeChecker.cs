@@ -3,10 +3,14 @@ using Fors.Syntax;
 
 namespace Fors.Checking;
 
+// library is true for a standard library file, whose functions are there
+// for programs to use, so an unused one isn't worth a warning (as `pub`
+// functions won't be, once modules exist).
 internal class TypeChecker(
   ProgramNode program,
   IReadOnlyDictionary<(string? Module, string Name), IReadOnlyList<NativeFunctionDeclaration>> natives,
-  DiagnosticBag diagnostics)
+  DiagnosticBag diagnostics,
+  bool library = false)
 {
   // Definition is where the name was declared, null for natives, which
   // the editor describes from the standard library's files instead.
@@ -118,6 +122,17 @@ internal class TypeChecker(
   // gets a warning.
   private Variable? _todo;
 
+  // For unused-function warnings: the program's functions the top-level
+  // code reads (directly, or in a lambda created there), and those each
+  // function's body reads, so the ones reachable from the top level are
+  // known. _currentFunction is the declared function whose body is being
+  // checked, null at the top level.
+  private readonly HashSet<Variable> _topLevelFunctions = new(ReferenceEqualityComparer.Instance);
+
+  private readonly Dictionary<Variable, HashSet<Variable>> _functionReads = new(ReferenceEqualityComparer.Instance);
+
+  private Variable? _currentFunction;
+
   public void Check()
   {
     foreach (var ((module, name), shapes) in _natives)
@@ -148,6 +163,7 @@ internal class TypeChecker(
     // and its calls are checked against; used as a value, it has them erased,
     // so one function's T can't meet another's (natives do the same).
     var signatures = new List<FunctionTypeSymbol>();
+    var functionVariables = new List<Variable>();
     foreach (var function in _program.Functions)
     {
       var signature = FunctionType(function.Parameters, function.ReturnType,
@@ -157,6 +173,7 @@ internal class TypeChecker(
       var variable = new Variable(type, false, SymbolKind.Function, function.NameSpan, function,
         Signature: signature);
       Globals[function.Name] = variable;
+      functionVariables.Add(variable);
       Record(function.NameSpan, function.Name, variable);
     }
 
@@ -168,10 +185,16 @@ internal class TypeChecker(
     for (var i = 0; i < _program.Functions.Count; i++)
     {
       var function = _program.Functions[i];
+      _currentFunction = functionVariables[i];
       CheckFunctionBody(function.Parameters, signatures[i], function.Body);
+      _currentFunction = null;
     }
 
     WarnAboutUnusedNames();
+    if (!library)
+    {
+      WarnAboutUnusedFunctions(functionVariables);
+    }
   }
 
   // A name declared but never read: never used at all, or (for a mut
@@ -196,6 +219,54 @@ internal class TypeChecker(
       if (!_usedUseNames.Contains(name))
       {
         Warn($"'{name}' is never used", span, unnecessary: true);
+      }
+    }
+  }
+
+  private void RecordFunctionRead(Variable function)
+  {
+    if (_currentFunction is null)
+    {
+      _topLevelFunctions.Add(function);
+      return;
+    }
+
+    if (!_functionReads.TryGetValue(_currentFunction, out var reads))
+    {
+      reads = new HashSet<Variable>(ReferenceEqualityComparer.Instance);
+      _functionReads[_currentFunction] = reads;
+    }
+
+    reads.Add(function);
+  }
+
+  // A function the top-level code can't reach, directly or through other
+  // functions, can never run: unused, even if it calls itself or is called
+  // by another unused one.
+  private void WarnAboutUnusedFunctions(IReadOnlyList<Variable> functions)
+  {
+    var reached = new HashSet<Variable>(ReferenceEqualityComparer.Instance);
+    var pending = new Stack<Variable>(_topLevelFunctions);
+    while (pending.TryPop(out var function))
+    {
+      if (!reached.Add(function) || !_functionReads.TryGetValue(function, out var reads))
+      {
+        continue;
+      }
+
+      foreach (var read in reads)
+      {
+        pending.Push(read);
+      }
+    }
+
+    foreach (var function in functions)
+    {
+      if (function.Function is { } declaration && !declaration.Name.StartsWith('_') && declaration.Name != ""
+          && !reached.Contains(function))
+      {
+        Warn($"'{declaration.Name}' is never used", declaration.NameSpan, unnecessary: true,
+          hint: $"write '_{declaration.Name}' if that's on purpose");
       }
     }
   }
@@ -321,6 +392,10 @@ internal class TypeChecker(
         }
 
         _reads.Add(variable);
+        if (variable.Kind == SymbolKind.Function)
+        {
+          RecordFunctionRead(variable);
+        }
         if (_useNames.ContainsKey(e.Name) && Globals.TryGetValue(e.Name, out var global)
             && ReferenceEquals(global, variable))
         {

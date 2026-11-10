@@ -65,14 +65,44 @@ public class WarningTests
     Assert.Empty(Messages(source));
   }
 
-  // A name starting with `_` is unused on purpose; functions are never
-  // warned about, since a helper may be written before its first use.
+  // A name starting with `_` is unused on purpose.
   [Theory]
   [InlineData("1 -> _x")]
   [InlineData("fn f(_n: int): int { 1 }\nf(1) >> print")]
   [InlineData("[1, 2] >> for _ { 0 } >> print")]
-  [InlineData("fn helper(): int { 1 }")]
-  public void AnUnderscoreOrAFunction_IsNoWarning(string source)
+  [InlineData("fn _helper(): int { 1 }")]
+  public void AnUnderscore_IsNoWarning(string source)
+  {
+    Assert.Empty(Messages(source));
+  }
+
+  // Functions: used when the top-level code reaches them, directly or
+  // through other functions. Calling itself, or being called only by
+  // another unused function, doesn't count.
+  [Theory]
+  [InlineData("fn helper(): int { 1 }", new[] { "helper" })]
+  [InlineData("fn count(n: int): int { if n == 0 { 0 } else { count(n - 1) } }", new[] { "count" })]
+  [InlineData("fn a(): int { b() }\nfn b(): int { 1 }", new[] { "a", "b" })]
+  [InlineData("fn a(): int { b() }\nfn b(): int { a() }", new[] { "a", "b" })]
+  [InlineData("fn a(): int { 1 }\nfn b(): int { 2 }\na() >> print", new[] { "b" })]
+  public void AFunctionTheTopLevelCantReach_IsAWarning(string source, string[] names)
+  {
+    var warnings = Warnings(source);
+
+    Assert.Equal(names.Select(n => $"'{n}' is never used"), warnings.Select(w => w.Message));
+    Assert.All(warnings, w => Assert.True(w.Unnecessary));
+    Assert.Equal(names, warnings.Select(w => Covered(source, w.Span)));
+  }
+
+  [Theory]
+  [InlineData("fn a(): int { b() }\nfn b(): int { 1 }\na() >> print")]
+  [InlineData("fn double(n: int): int { n * 2 }\n[1] >> std.lists.map(double) >> print")]
+  [InlineData("fn double(n: int): int { n * 2 }\ndouble -> f\nf(1) >> print")]
+  [InlineData("fn twice(n: int): int { n * 2 }\nfn(): int { twice(1) } -> f\nf() >> print")]
+  [InlineData("fn helper(): int { 1 }\nif false { helper() } else { 0 } >> print")]
+  [InlineData("fn fact(n: int): int { if n < 2 { 1 } else { n * fact(n - 1) } }\n5 >> fact >> print")]
+  [InlineData("fn helper(): int { 1 }\n\"{helper()}\" >> print")]
+  public void AFunctionTheTopLevelReaches_IsNoWarning(string source)
   {
     Assert.Empty(Messages(source));
   }
@@ -138,9 +168,9 @@ public class WarningTests
   // todo
 
   [Theory]
-  [InlineData("fn f(): int { \"part 2\" >> todo }", "not implemented yet: part 2", "todo")]
-  [InlineData("fn f(): int { todo(\"parse\") }", "not implemented yet: parse", "todo")]
-  [InlineData("fn f(what: string): int { what >> todo }", "not implemented yet", "todo")]
+  [InlineData("fn _f(): int { \"part 2\" >> todo }", "not implemented yet: part 2", "todo")]
+  [InlineData("fn _f(): int { todo(\"parse\") }", "not implemented yet: parse", "todo")]
+  [InlineData("fn _f(what: string): int { what >> todo }", "not implemented yet", "todo")]
   public void ATodoCall_IsAWarning(string source, string message, string covered)
   {
     AssertWarning(source, message, covered);

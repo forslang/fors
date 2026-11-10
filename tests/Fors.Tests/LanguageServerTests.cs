@@ -658,7 +658,7 @@ public class LanguageServerTests
   [Fact]
   public void ATodo_IsAWarningWithoutTags()
   {
-    var diagnostic = SingleDiagnostic(Initialize, DidOpen("fn f(): int { \"later\" >> todo }"));
+    var diagnostic = SingleDiagnostic(Initialize, DidOpen("fn _f(): int { \"later\" >> todo }"));
 
     Assert.Equal(2, diagnostic.GetProperty("severity").GetInt32());
     Assert.False(diagnostic.TryGetProperty("tags", out _));
