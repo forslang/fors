@@ -1,5 +1,6 @@
 use std.io.read_file
 use std.strings
+use std.project
 
 # Report the result to stdout for `part` with the `actual` and `expected` values
 pub fn report(actual: int, part: int, expected: int): none {
@@ -11,7 +12,8 @@ pub fn report(actual: int, part: int, expected: int): none {
 
 # Reads the input file for the specified `day` and returns a list of lines as `[string]`
 pub fn read_input_lines(day: int): [string] {
-  "./examples/aoc_2023/day{day}.input"
+  "day{day}.input"
+    >> project.path
     >> read_file
     >> strings.lines
 }
