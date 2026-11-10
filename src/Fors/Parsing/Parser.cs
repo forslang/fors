@@ -228,6 +228,14 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
   private Expression ParseIfRest(Position start)
   {
     var condition = ParseCondition("if");
+
+    // `if value -> name { … }`: run when the value isn't none, with it bound.
+    Token? bind = null;
+    if (Match(TokenKind.Arrow))
+    {
+      bind = Expect(TokenKind.Identifier, "expected an identifier after '->'");
+    }
+
     var thenBlock = ParseBlock();
     Expression? elseExp = null;
     if (Match(TokenKind.Else))
@@ -248,7 +256,8 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
       }
     }
 
-    return new IfExpression(condition, thenBlock, elseExp, new Span(start, (elseExp?.Span ?? thenBlock.Span).End));
+    return new IfExpression(condition, thenBlock, elseExp, new Span(start, (elseExp?.Span ?? thenBlock.Span).End),
+      bind?.Text, bind?.Span);
   }
 
   private Expression ParseExpression()
@@ -322,7 +331,21 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
     {
       if (Match(TokenKind.QuestionQuestion))
       {
-        var fallback = ParseRange();
+        // A jump as the fallback leaves the loop or function when the value
+        // is none, as Kotlin's `?: return` does.
+        Expression fallback;
+        if (Check(TokenKind.Continue, TokenKind.Break, TokenKind.Return))
+        {
+          var jump = Check(TokenKind.Continue) ? ParseContinue()
+            : Check(TokenKind.Break) ? ParseBreak()
+            : ParseReturn();
+          fallback = new JumpExpression(jump, jump.Span);
+        }
+        else
+        {
+          fallback = ParseRange();
+        }
+
         left = new BinaryExpression(BinaryOperator.Fallback, left, fallback, Span.Join(left.Span, fallback.Span));
         continue;
       }

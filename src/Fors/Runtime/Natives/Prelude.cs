@@ -319,6 +319,11 @@ internal static class Prelude
       return value;
     }),
 
+    // The value, or a runtime error with the program's own message when it
+    // is none: for a value the program knows is there.
+    new("expect", 2, (_, arguments) =>
+      arguments[0].IsNone ? throw new RuntimeError(arguments[1].AsString) : arguments[0]),
+
     new("todo", 1, (_, arguments) =>
       throw new RuntimeError($"not implemented yet: {arguments[0].AsString}"))
   ];

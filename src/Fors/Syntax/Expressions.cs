@@ -38,8 +38,16 @@ public sealed record MapEntry(Expression Key, Expression Value, Span Span);
 
 public sealed record MapLiteralExpression(IReadOnlyList<MapEntry> Entries, Span Span) : Expression(Span);
 
-public sealed record IfExpression(Expression Condition, BlockExpression Then, Expression? Else, Span Span)
-  : Expression(Span);
+// With Bind (`if row >> get(k) -> v { … }`), the condition is an optional
+// value rather than a bool: the then-branch runs when it isn't none, with
+// the value as Bind, and the else-branch when it is.
+public sealed record IfExpression(
+  Expression Condition,
+  BlockExpression Then,
+  Expression? Else,
+  Span Span,
+  string? Bind = null,
+  Span? BindSpan = null) : Expression(Span);
 
 public sealed record ForExpression(
   Expression Iterable,
@@ -68,6 +76,10 @@ public sealed record FieldExpression(Expression Target, string Name, Span Span) 
 // the value where PipedValueExpression stands in it (as the call's first
 // argument, a for's list or a then's value).
 public sealed record OptionalPipeExpression(Expression Value, Expression Stage, Span Span) : Expression(Span);
+
+// `?? continue`, `?? break` or `?? return x`: a jump as a fallback, which
+// never finishes, so `row >> get(k) ?? continue` is a plain value.
+public sealed record JumpExpression(Statement Jump, Span Span) : Expression(Span);
 
 // Where the value of a `?>>` goes in its stage; its span is the value's.
 public sealed record PipedValueExpression(Span Span) : Expression(Span);

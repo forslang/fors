@@ -493,6 +493,9 @@ internal partial class TypeChecker(
         return CheckLambda(e, null);
       case OptionalPipeExpression e:
         return CheckOptionalPipe(e);
+      case JumpExpression e:
+        CheckStatement(e.Jump);
+        return TypeSymbol.Never;
       case PipedValueExpression:
         return _pipedValueTypes.TryPeek(out var piped) ? piped : TypeSymbol.Unknown;
       default:
@@ -940,9 +943,33 @@ internal partial class TypeChecker(
 
   private TypeSymbol CheckIf(IfExpression e)
   {
-    Expect(TypeSymbol.Bool, CheckExpression(e.Condition), e.Condition.Span);
-    var thenType = CheckNarrowed(Narrowings(e.Condition, whenTrue: true), e.Then.Span.End,
-      () => CheckExpression(e.Then));
+    TypeSymbol thenType;
+    if (e.Bind is { } bind)
+    {
+      // The condition is an optional value, and the then-branch sees it,
+      // without its none, as the bound name.
+      var valueType = CheckExpression(e.Condition);
+      var inner = valueType switch
+      {
+        OptionalTypeSymbol optional => optional.Inner,
+        _ when valueType == TypeSymbol.None => TypeSymbol.Never,
+        _ => valueType,
+      };
+      if (valueType is not OptionalTypeSymbol && valueType != TypeSymbol.None && valueType != TypeSymbol.Unknown
+          && valueType != TypeSymbol.Never)
+      {
+        Warn("the value is never none, so the else-branch never runs", e.Condition.Span,
+          notes: ["bind it with '->' on its own line instead"]);
+      }
+
+      thenType = CheckInScope(bind, e.BindSpan!, inner, e.Then);
+    }
+    else
+    {
+      Expect(TypeSymbol.Bool, CheckExpression(e.Condition), e.Condition.Span);
+      thenType = CheckNarrowed(Narrowings(e.Condition, whenTrue: true), e.Then.Span.End,
+        () => CheckExpression(e.Then));
+    }
 
     // Without an else, a false condition gives none, so the if is optional.
     if (e.Else is null)
@@ -951,8 +978,9 @@ internal partial class TypeChecker(
       return TypeSymbol.Optional(thenType);
     }
 
-    var elseType = CheckNarrowed(Narrowings(e.Condition, whenTrue: false), e.Else.Span.End,
-      () => CheckExpression(e.Else));
+    var elseType = e.Bind is not null
+      ? CheckExpression(e.Else)
+      : CheckNarrowed(Narrowings(e.Condition, whenTrue: false), e.Else.Span.End, () => CheckExpression(e.Else));
     _ifEnds[e] = (thenType == TypeSymbol.Never, elseType == TypeSymbol.Never);
 
     // One type, a branch that never finishes giving the other's, or none in

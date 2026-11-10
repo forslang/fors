@@ -12,6 +12,7 @@ public static class Printer
       InterpolatedStringExpression ex => Node("interp", ex.Parts.Select(Print)),
       OptionalPipeExpression ex => Node("?>>", Print(ex.Value), Print(ex.Stage)),
       PipedValueExpression => "_",
+      JumpExpression ex => Print(ex.Jump),
       BoolLiteralExpression ex => ex.Value ? "true" : "false",
       NoneLiteralExpression => "none",
       NameExpression ex => ex.Name,
@@ -21,9 +22,10 @@ public static class Printer
         ? Node("..=", Print(ex.Start), Print(ex.End))
         : Node("..", Print(ex.Start), Print(ex.End)),
       ListLiteralExpression ex => Node("list", ex.Elements.Select(Print)),
-      IfExpression ex => ex.Else is { } el
-        ? Node("if", Print(ex.Condition), Print(ex.Then), Print(el))
-        : Node("if", Print(ex.Condition), Print(ex.Then)),
+      IfExpression ex => Node("if", [
+        ex.Bind is { } bind ? Node("->", Print(ex.Condition), NameOrMissing(bind)) : Print(ex.Condition),
+        Print(ex.Then), .. ex.Else is { } el ? [Print(el)] : Array.Empty<string>()
+      ]),
       ForExpression ex => Node("for", NameOrMissing(ex.Variable), Print(ex.Iterable), Print(ex.Body)),
       BlockExpression ex => Node("block", ex.Statements.Select(Print)),
       ParenthesizedExpression ex => Node("paren", Print(ex.Inner)),

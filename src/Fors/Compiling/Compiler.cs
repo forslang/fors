@@ -602,6 +602,12 @@ internal class Compiler
       case PipedValueExpression e:
         Emit(OpCode.GetLocal, e.Span, _pipedValueSlots.Peek());
         break;
+      case JumpExpression e:
+        // The jump leaves the height as it was before it; an expression
+        // leaves one value, which this dead code only pretends to.
+        CompileStatement(e.Jump);
+        _stackHeight++;
+        break;
 
       default:
         _diagnostics.Report($"'{expression.GetType().Name[..^"Expression".Length]}' isn't supported yet",
@@ -900,12 +906,49 @@ internal class Compiler
 
   private void CompileIf(IfExpression e)
   {
+    if (e.Bind is not null)
+    {
+      CompileBindingIf(e);
+      return;
+    }
+
     CompileExpression(e.Condition);
     var toElse = Emit(OpCode.JumpIfFalse, e.Condition.Span);
     CompileBlock(e.Then);
     var toEnd = Emit(OpCode.Jump, e.Then.Span);
     _stackHeight--; // the else part is reached by the JumpIfFalse, so the then-value isn't on the stack here
     _chunk.Patch(toElse, _chunk.Count);
+    if (e.Else is not null)
+    {
+      CompileExpression(e.Else);
+    }
+    else
+    {
+      EmitConstant(Value.None, e.Span);
+    }
+
+    _chunk.Patch(toEnd, _chunk.Count);
+  }
+
+  // `if value -> v { … } else { … }`: the value stays on the stack as v in
+  // the then-branch (as a then's value does); a none jumps to the else part,
+  // where it is dropped.
+  private void CompileBindingIf(IfExpression e)
+  {
+    CompileExpression(e.Condition);
+    var toElse = Emit(OpCode.JumpIfNone, e.Condition.Span);
+    var localIndex = _locals.Count;
+    ReportIfModule(e.Bind!, e.BindSpan ?? e.Span);
+    _locals.Add(new Local(e.Bind!, _stackHeight - 1, false, _blockDepth, e.BindSpan, "bound"));
+    CompileBlock(e.Then);
+    _locals.RemoveAt(localIndex);
+    Emit(OpCode.PopUnder, e.Then.Span, 1);
+    var toEnd = Emit(OpCode.Jump, e.Then.Span);
+
+    // The else part is reached with the none on the stack, as many values as
+    // the then-branch leaves.
+    _chunk.Patch(toElse, _chunk.Count);
+    Emit(OpCode.Pop, e.Span);
     if (e.Else is not null)
     {
       CompileExpression(e.Else);
