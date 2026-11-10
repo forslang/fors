@@ -2759,4 +2759,106 @@ public class LanguageServerTests
 
     Assert.Equal(JsonValueKind.Null, ResultOf(Run(Initialize, DidOpen("print("), request), 12).ValueKind);
   }
+
+  // Modules of the program's own: real files in a temporary folder, since
+  // the server finds them from the document's path.
+
+  private sealed class TempFolder : IDisposable
+  {
+    public string Path { get; } =
+      System.IO.Path.Combine(System.IO.Path.GetTempPath(), $"fors-server-{Guid.NewGuid():N}");
+
+    public TempFolder() => Directory.CreateDirectory(Path);
+
+    public string Write(string name, string text)
+    {
+      var file = System.IO.Path.Combine(Path, name);
+      File.WriteAllText(file, text);
+      return file;
+    }
+
+    public static string UriOf(string file) => new System.Uri(file).AbsoluteUri;
+
+    public void Dispose() => Directory.Delete(Path, recursive: true);
+  }
+
+  private const string CommonModule = """
+    # Doubles a number.
+    pub fn double(n: int): int { n * 2 }
+    fn helper(): int { 1 }
+    3 -> pub limit
+    """;
+
+  [Fact]
+  public void AnErrorInAModule_IsShownAtTheUse_PointingIntoTheModule()
+  {
+    using var folder = new TempFolder();
+    var common = folder.Write("common.fors", "pub fn f(): int { 1 + \"a\" }\n");
+    var main = TempFolder.UriOf(folder.Write("main.fors", "use common\n"));
+
+    var diagnostic = Assert.Single(Diagnostics(Assert.Single(Published(
+      Run(Initialize, DidOpen("use common\ncommon.f() >> print\n", main))))));
+
+    Assert.Equal("common.fors has an error: expected int, found string", diagnostic.GetProperty("message").GetString());
+    Assert.Equal((0, 4, 0, 10), Range(diagnostic));
+    var related = Assert.Single(diagnostic.GetProperty("relatedInformation").EnumerateArray());
+    Assert.Equal(TempFolder.UriOf(common), related.GetProperty("location").GetProperty("uri").GetString());
+  }
+
+  [Fact]
+  public void AnOpenModulesUnsavedText_IsUsed_AndChangingItChecksItsUsersAgain()
+  {
+    using var folder = new TempFolder();
+    var common = TempFolder.UriOf(folder.Write("common.fors", "pub fn f(): int { 1 }\n"));
+    var main = TempFolder.UriOf(folder.Write("main.fors", ""));
+
+    var published = Published(Run(
+      Initialize,
+      DidOpen("use common\ncommon.g() >> print\n", main),
+      DidOpen("pub fn g(): int { 2 }\n", common)));
+
+    Assert.Equal([main, common, main], published.Select(p => p.GetProperty("uri").GetString()));
+    Assert.Equal([1, 0, 0], published.Select(p => Diagnostics(p).Length));
+  }
+
+  [Fact]
+  public void HoverOnAModulesFunction_ShowsItsDeclarationAndDocumentation()
+  {
+    using var folder = new TempFolder();
+    folder.Write("common.fors", CommonModule);
+    var main = TempFolder.UriOf(folder.Write("main.fors", ""));
+
+    var hover = HoverIn(Run(Initialize, DidOpen("use common\n5 >> common.double >> print\n", main),
+      HoverRequest(1, 13, main)));
+
+    Assert.Equal("```fors\npub fn double(n: int): int\n```\n\nDoubles a number.", HoverMarkdown(hover));
+    Assert.Equal((1, 12, 1, 18), HoverRange(hover));
+  }
+
+  [Fact]
+  public void GoToDefinition_OfAModulesName_OpensTheModule()
+  {
+    using var folder = new TempFolder();
+    var common = folder.Write("common.fors", CommonModule);
+    var main = TempFolder.UriOf(folder.Write("main.fors", ""));
+
+    var result = ResultOf(Run(Initialize, DidOpen("use common.limit\nlimit >> print\n", main),
+      DefinitionRequest(1, 1, main)), 11);
+
+    Assert.Equal([(TempFolder.UriOf(common), (3, 9, 3, 14))], Locations(result));
+  }
+
+  [Fact]
+  public void CompletionAfterAModulesName_OffersItsPubNames()
+  {
+    using var folder = new TempFolder();
+    folder.Write("common.fors", CommonModule);
+    var main = TempFolder.UriOf(folder.Write("main.fors", ""));
+
+    var items = CompletionsIn(Run(Initialize, DidOpen("use common\ncommon.", main), CompletionRequest(1, 7, main)));
+
+    Assert.Equal(["double", "limit"], items.Select(i => i.GetProperty("label").GetString()).Order());
+    var function = items.Single(i => i.GetProperty("label").GetString() == "double");
+    Assert.Equal("pub fn double(n: int): int", function.GetProperty("detail").GetString());
+  }
 }

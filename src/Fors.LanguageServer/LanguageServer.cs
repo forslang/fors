@@ -138,6 +138,7 @@ internal class LanguageServer(MessageTransport transport, TextWriter logger)
       _textDocuments[textDocument.Uri] = textDocument.Text;
       Log(MessageType.Log, $"didOpen: opened {textDocument.Uri} ({textDocument.Text.Length} chars)");
       Publish(textDocument.Uri, textDocument.Text);
+      PublishOthers(textDocument.Uri);
     }
     catch (JsonException ex)
     {
@@ -165,6 +166,7 @@ internal class LanguageServer(MessageTransport transport, TextWriter logger)
       _textDocuments[textDocument.Uri] = lastContentChange.Text;
       Log(MessageType.Log, $"didChange: changed {textDocument.Uri} ({lastContentChange.Text.Length} chars)");
       Publish(textDocument.Uri, lastContentChange.Text);
+      PublishOthers(textDocument.Uri);
     }
     catch (JsonException ex)
     {
@@ -207,13 +209,88 @@ internal class LanguageServer(MessageTransport transport, TextWriter logger)
       return;
     }
 
-    var compileResult = Pipeline.Compile(text, SourceKindOf(uri));
-    var diagnostics = compileResult.Diagnostics.Concat(compileResult.Warnings)
+    var path = PathOf(uri);
+    var compileResult = Pipeline.Compile(text, SourceKindOf(uri), path, ReadOpen);
+    var all = compileResult.Diagnostics.Concat(compileResult.Warnings).ToList();
+
+    // An error in a module the file uses is shown at the file's `use`, with
+    // the place itself as related information; the module's own warnings
+    // show when it is opened.
+    var program = Pipeline.Parse(text).Program;
+    var fromModules = all
+      .Where(d => d.File is not null && d.Severity == Fors.DiagnosticSeverity.Error)
+      .GroupBy(d => d.File!)
+      .Select(g => ModuleErrors(g.Key, [.. g], program, path));
+    var diagnostics = all
+      .Where(d => d.File is null)
       .OrderBy(d => d.Span.Start.Index)
       .Select(d => DiagnosticsMapper.Map(d, uri))
+      .Concat(fromModules)
       .ToArray();
     PublishDiagnostics(uri, diagnostics);
   }
+
+  // A change to one file can change what the files using it see, so every
+  // other open file that uses a module of the program's own is checked
+  // again.
+  private void PublishOthers(string uri)
+  {
+    foreach (var (other, text) in _textDocuments.ToList())
+    {
+      if (other != uri && !other.EndsWith("/" + Pipeline.ProjectFileName, StringComparison.Ordinal)
+                       && Pipeline.Parse(text).Program.Uses.Any(u => u.Path.Count > 0 && u.Path[0].Text != "std"))
+      {
+        Publish(other, text);
+      }
+    }
+  }
+
+  // One error at the `use` that leads to a module with errors: the first
+  // `use` whose path starts with the module's, or else the first of the
+  // file's own modules.
+  private static Fors.LanguageServer.Lsp.Diagnostic ModuleErrors(string file, List<Fors.Diagnostic> errors,
+    ProgramNode program, string? path)
+  {
+    var root = path is null ? null : Pipeline.ModuleRoot(path);
+    var module = root is null
+      ? Path.GetFileNameWithoutExtension(file)
+      : Path.ChangeExtension(Path.GetRelativePath(root, file), null).Replace(Path.DirectorySeparatorChar, '.');
+    var uses = program.Uses.Where(u => u.Path.Count > 0 && u.Path[0].Text != "std").ToList();
+    var use = uses.FirstOrDefault(u =>
+                string.Join('.', u.Path.Select(p => p.Text)) is var written
+                && (written == module || written.StartsWith(module + ".", StringComparison.Ordinal)))
+              ?? uses.FirstOrDefault();
+    var span = use is null ? Span.Empty(new Fors.Position(0, 1, 1)) : Span.Join(use.Path[0].Span, use.Path[^1].Span);
+    var first = errors[0];
+    var more = errors.Count > 1 ? $" (and {errors.Count - 1} more)" : "";
+    var shown = root is null ? Path.GetFileName(file) : Path.GetRelativePath(root, file);
+    var at = new Fors.Diagnostic($"{shown} has an error: {first.MessageWithHint}{more}", span,
+      Related: [.. errors.Select(e => new DiagnosticLabel(e.Span, e.Message))]);
+    return DiagnosticsMapper.Map(at, "");
+  }
+
+  private static string? PathOf(string uri) =>
+    System.Uri.TryCreate(uri, UriKind.Absolute, out var parsed) && parsed.IsFile ? parsed.LocalPath : null;
+
+  // The editor's text of an open file, which may not be saved yet.
+  private string? ReadOpen(string file)
+  {
+    foreach (var (uri, text) in _textDocuments)
+    {
+      if (PathOf(uri) == file)
+      {
+        return text;
+      }
+    }
+
+    return null;
+  }
+
+  // The request being answered, whose file's modules the analysis uses.
+  private string? _requestUri;
+
+  private AnalysisResult Analyze(string text) =>
+    Pipeline.Analyze(text, _requestUri is null ? null : PathOf(_requestUri), ReadOpen);
 
   // A standard library file, opened through go-to-definition or edited,
   // may declare natives; the library decides which files those are.
@@ -292,6 +369,7 @@ internal class LanguageServer(MessageTransport transport, TextWriter logger)
         return;
       }
 
+      _requestUri = textDocument.Uri;
       var before = TextBeforeCursor(fullText, position);
 
       // A space only asks for completions right after a pipe; Ctrl+Space has
@@ -360,6 +438,7 @@ internal class LanguageServer(MessageTransport transport, TextWriter logger)
       }
       else
       {
+        _requestUri = textDocument.Uri;
         hints = GetInlayHints(text, range);
       }
     }
@@ -376,9 +455,9 @@ internal class LanguageServer(MessageTransport transport, TextWriter logger)
   // line, so the hints line up down the chain where the types would
   // otherwise go in comments. A one-line pipe gets none (every
   // `x >> print` would show `none`); hover still gives a name's type.
-  private static InlayHint[] GetInlayHints(string text, Lsp.Range range) =>
+  private InlayHint[] GetInlayHints(string text, Lsp.Range range) =>
   [
-    .. Pipeline.Analyze(text).Stages
+    .. Analyze(text).Stages
       .Where(s => s.End.Line - 1 >= range.Start.Line && s.End.Line - 1 <= range.End.Line)
       .Where(s => EndsLine(text, s.End.Index) && IsInMultiLinePipe(text, s.End.Index))
       .DistinctBy(s => s.End.Index)
@@ -459,6 +538,7 @@ internal class LanguageServer(MessageTransport transport, TextWriter logger)
       }
 
       uri = textDocument.Uri;
+      _requestUri = uri;
       position = found;
       return true;
     }
@@ -557,7 +637,7 @@ internal class LanguageServer(MessageTransport transport, TextWriter logger)
     InsertText: "fn ${1:name}($2): ${3:int} {\n  ${4:\"${1:name}\" >> todo}\n}$0",
     InsertTextFormat: InsertTextFormat.Snippet);
 
-  private static CompletionItem[] GetCompletions(string before, ProgramNode program, string text, int offset)
+  private CompletionItem[] GetCompletions(string before, ProgramNode program, string text, int offset)
   {
     if (TryGetUseListModule(before, out var module))
     {
@@ -577,7 +657,7 @@ internal class LanguageServer(MessageTransport transport, TextWriter logger)
       var afterPipe = before[..^path.Length].TrimEnd().EndsWith(">>", StringComparison.Ordinal);
       IEnumerable<string> keywords = afterPipe ? ["for", "then"] : Pipeline.Keywords;
 
-      var analysis = Pipeline.Analyze(text);
+      var analysis = Analyze(text);
       CompletionItem[] all =
       [
         .. LocalNames(analysis, offset),
@@ -599,9 +679,26 @@ internal class LanguageServer(MessageTransport transport, TextWriter logger)
     }
 
     // `p.` or `p.pos.`, where p is a struct: its fields.
-    if (StructFields(path[..dot], Pipeline.Analyze(text), offset) is { } fields)
+    var analyzed = Analyze(text);
+    if (StructFields(path[..dot], analyzed, offset) is { } fields)
     {
       return [.. fields.Select(f => new CompletionItem(f.Name, CompletionItemKind.Field, f.Detail))];
+    }
+
+    // `common.`: the pub names of a module of the program's own.
+    var members = analyzed.ModuleMembers.Where(m => m.Prefix == path[..dot]).ToList();
+    if (members.Count > 0)
+    {
+      return
+      [
+        .. members.Select(m => new CompletionItem(m.Name, m.Kind switch
+          {
+            SymbolKind.Function => CompletionItemKind.Function,
+            SymbolKind.Struct => CompletionItemKind.Struct,
+            _ => CompletionItemKind.Variable,
+          }, m.Detail,
+          m.Documentation == "" ? null : new MarkupContent(m.Documentation)))
+      ];
     }
 
     var prefix = Resolve(path[..dot], UsedNames(program.Uses));
@@ -619,11 +716,11 @@ internal class LanguageServer(MessageTransport transport, TextWriter logger)
     ];
   }
 
-  private static Hover? GetHover(string text, Lsp.Position position)
+  private Hover? GetHover(string text, Lsp.Position position)
   {
     // The program's own names first: the type checker resolved them with
     // their scopes, so a local named like a built-in shows the local.
-    var analysis = Pipeline.Analyze(text);
+    var analysis = Analyze(text);
     if (analysis.Symbols.LastOrDefault(s => Contains(s.Span, position)) is { } symbol)
     {
       return new Hover(new MarkupContent(SymbolMarkdown(symbol)), ToRange(symbol.Span));
@@ -653,14 +750,16 @@ internal class LanguageServer(MessageTransport transport, TextWriter logger)
     return symbol.Documentation == "" ? code : $"{code}\n\n{symbol.Documentation}";
   }
 
-  private static Location[]? GetDefinition(string uri, string text, Lsp.Position position)
+  private Location[]? GetDefinition(string uri, string text, Lsp.Position position)
   {
     // The program's own names first, as in hover: the type checker knows
     // where each one was declared, in this same document. The URI goes back
     // as the client sent it, so the editor matches it to the open tab.
-    if (Pipeline.Analyze(text).Symbols.LastOrDefault(s => Contains(s.Span, position)) is { } symbol)
+    // A name from a module goes to that module's file.
+    if (Analyze(text).Symbols.LastOrDefault(s => Contains(s.Span, position)) is { } symbol)
     {
-      return [new Location(uri, ToRange(symbol.Definition))];
+      var target = symbol.Definition.Start.File is { } definitionFile ? FileUri(definitionFile) : uri;
+      return [new Location(target, ToRange(symbol.Definition))];
     }
 
     var program = Pipeline.Parse(text).Program;
@@ -683,7 +782,7 @@ internal class LanguageServer(MessageTransport transport, TextWriter logger)
     return null;
   }
 
-  private static SignatureHelp? GetSignatureHelp(string text, Lsp.Position position)
+  private SignatureHelp? GetSignatureHelp(string text, Lsp.Position position)
   {
     if (FindOpenCall(text, OffsetAt(text, position)) is not { } call)
     {
@@ -707,7 +806,7 @@ internal class LanguageServer(MessageTransport transport, TextWriter logger)
     // the arguments so far give it, opened at the shape the first argument
     // picks. The callee's name ends right
     // before the `(`.
-    if (Pipeline.Analyze(text).CallSites.LastOrDefault(s => s.Span.End.Index == call.Open) is { } site)
+    if (Analyze(text).CallSites.LastOrDefault(s => s.Span.End.Index == call.Open) is { } site)
     {
       return new SignatureHelp([.. site.Signatures.Select(SignatureFor)], site.ActiveSignature, active);
     }

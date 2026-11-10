@@ -11,7 +11,15 @@ public sealed record AnalysisResult(
 {
   // The program's structs and their fields, for completion after `p.`.
   public IReadOnlyList<StructInfo> Structs { get; init; } = [];
+
+  // The pub names of each module the file uses whole, for completion after
+  // `common.`: Prefix is the name the file uses for the module.
+  public IReadOnlyList<ModuleMemberInfo> ModuleMembers { get; init; } = [];
 }
+
+// A module's pub function, value or struct, with what hover shows for it.
+public sealed record ModuleMemberInfo(string Prefix, string Name, SymbolKind Kind, string Detail,
+  string Documentation);
 
 public sealed record StructInfo(string Name, IReadOnlyList<FieldInfo> Fields);
 

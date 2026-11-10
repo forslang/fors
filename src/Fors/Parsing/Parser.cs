@@ -911,11 +911,13 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
         }
         else if (Check(TokenKind.Fn))
         {
-          _functions.Add(ParseFunction() with { IsPublic = true });
+          var function = ParseFunction();
+          _functions.Add(function with { IsPublic = true, Span = Span.Join(pub.Span, function.Span) });
         }
         else
         {
-          _structs.Add(ParseStruct() with { IsPublic = true });
+          var declaration = ParseStruct();
+          _structs.Add(declaration with { IsPublic = true, Span = Span.Join(pub.Span, declaration.Span) });
         }
       }
       else if (Check(TokenKind.Fn) && Peek(1).Kind == TokenKind.Identifier)

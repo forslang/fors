@@ -74,10 +74,28 @@ public static partial class Pipeline
   // Runs the type checker for what it learns about the file's names, even
   // when the file has parse errors, since a file being edited usually has
   // some. Its diagnostics are dropped: Compile and Run report them.
-  public static AnalysisResult Analyze(string source)
+  // path and readFile find the file's own modules, as for Compile; a
+  // module that doesn't parse is still checked as far as it goes.
+  public static AnalysisResult Analyze(string source, string? path = null, Func<string, string?>? readFile = null)
   {
     var parsed = Parse(source);
-    var checker = new TypeChecker(parsed.Program, NativeDeclarations, new DiagnosticBag());
+    var loaded = LoadModules(parsed, path, readFile);
+    var types = new Dictionary<string, ModuleTypes>();
+    foreach (var module in loaded.Modules)
+    {
+      var moduleChecker = new TypeChecker(module.Parsed.Program, NativeDeclarations, new DiagnosticBag(),
+        imports: types);
+      moduleChecker.Check();
+      types[module.Path] = moduleChecker.Exports();
+    }
+
+    // A name declared in a module is described from that module's text.
+    var files = loaded.Modules.ToDictionary(m => m.File, m => m);
+    var mainFile = new LoadedModule("", "", source, parsed);
+    LoadedModule FileOf(Span span) =>
+      span.Start.File is { } file && files.TryGetValue(file, out var found) ? found : mainFile;
+
+    var checker = new TypeChecker(parsed.Program, NativeDeclarations, new DiagnosticBag(), imports: types);
     checker.Check();
 
     // At a call to a generic function, hover shows the types this call gave
@@ -98,8 +116,10 @@ public static partial class Pipeline
         genericCalls.TryGetValue(s.Span, out var call)
           ? InstantiatedSignature(call.Function.Name, call.Function.TypeParameters, call.Function.Parameters,
             call.Signature, call.Bindings).Label
-          : Detail(s, source, parsed.Program),
-        s.Function is null ? "" : DocumentationComments.Above(parsed.Comments, s.Function.Span.Start.Line)))
+          : Detail(s, FileOf(s.Definition).Source, FileOf(s.Definition).Parsed.Program),
+        s.Function is null
+          ? ""
+          : DocumentationComments.Above(FileOf(s.Function.Span).Parsed.Comments, s.Function.Span.Start.Line)))
     ],
     [
       .. checker.NativeCalls.Select(c => new NativeCallInfo(
@@ -109,7 +129,8 @@ public static partial class Pipeline
     ],
     [
       .. checker.NativeCallSites.Select(CallSite),
-      .. checker.FunctionCallSites.Select(s => FunctionCallSite(s, source, parsed.Comments))
+      .. checker.FunctionCallSites.Select(s =>
+        FunctionCallSite(s, FileOf(s.Function.Span).Source, FileOf(s.Function.Span).Parsed.Comments))
     ],
     [
       .. checker.Stages
@@ -126,7 +147,49 @@ public static partial class Pipeline
         .. checker.Structs.Select(st => new StructInfo(st.Name,
           [.. st.Fields.Select(f => new FieldInfo(f.Name, f.Type.ToString(), $"{f.Name}: {f.Type}"))]))
       ],
+      ModuleMembers = [.. ModuleMembers(parsed.Program, types, FileOf)],
     };
+  }
+
+  // The pub names of each module the file uses whole, under the name it
+  // uses for it.
+  private static IEnumerable<ModuleMemberInfo> ModuleMembers(ProgramNode program,
+    IReadOnlyDictionary<string, ModuleTypes> types, Func<Span, LoadedModule> fileOf)
+  {
+    foreach (var use in program.Uses.Where(u => u.Items is null && u.Path.Count > 0))
+    {
+      var path = string.Join('.', use.Path.Select(p => p.Text));
+      if (!types.TryGetValue(path, out var module))
+      {
+        continue;
+      }
+
+      var prefix = (use.Alias ?? use.Path[^1]).Text;
+      foreach (var (name, variable) in module.Members)
+      {
+        var file = variable.Definition is { } definition ? fileOf(definition) : null;
+        if (variable.Function is { } function && file is not null)
+        {
+          var start = function.Span.Start.Index;
+          var end = Math.Max(start, function.Body.Span.Start.Index);
+          yield return new ModuleMemberInfo(prefix, name, SymbolKind.Function, file.Source[start..end].TrimEnd(),
+            DocumentationComments.Above(file.Parsed.Comments, function.Span.Start.Line));
+        }
+        else
+        {
+          yield return new ModuleMemberInfo(prefix, name, variable.Kind, $"{name}: {variable.Type}", "");
+        }
+      }
+
+      foreach (var (name, definition) in module.Structs)
+      {
+        var file = fileOf(definition.Declaration.Span);
+        var span = definition.Declaration.Span;
+        yield return new ModuleMemberInfo(prefix, name, SymbolKind.Struct,
+          file.Source[span.Start.Index..span.End.Index],
+          DocumentationComments.Above(file.Parsed.Comments, span.Start.Line));
+      }
+    }
   }
 
   // Each shape with what the arguments so far give its type parameters; the
