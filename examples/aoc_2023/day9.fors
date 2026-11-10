@@ -8,17 +8,24 @@ use std.lists
   >> strings.lines
   -> input
 
+# Part 1
 input >> for pattern {
-  pattern 
+  pattern
     >> strings.words
     >> for x { x >> int }
     >> predict
 } >> lists.sum
-  -> total
+  >> report(1, 1798691765)
 
-"\n######### Part 1 #########\n" >> print
-"Expected: 1798691765" >> print
-"Actual: " ++ (total >> string) >> print
+# Part 2
+input >> for pattern {
+  pattern
+    >> strings.words
+    >> for x { x >> int }
+    >> lists.reverse
+    >> predict
+} >> lists.sum
+  >> report(2, 1104)
 
 fn predict(row: [int]): int {
   if row >> is_all_zeros { 0 }
@@ -33,10 +40,16 @@ fn predict(row: [int]): int {
   }
 }
 
-
 fn is_all_zeros(row: [int]): bool {
   row >> for n {
     if n == 0 { continue }
     else { n }
   } >> length == 0
+}
+
+fn report(actual: int, part: int, expected: int): none {
+  "\n######## Part " ++ (part >> string) ++ " ########\n" >> print
+  "Expected: " ++ (expected >> string) >> print
+  "Actual:   " ++ (actual >> string) >> print
+  "Status:   " ++ if actual == expected { "Correct" } else { "Wrong" } >> print
 }
