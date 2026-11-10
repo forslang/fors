@@ -30,7 +30,7 @@ internal static class Lists
       var list = arguments[0].AsList;
       if (list.Length == 0)
       {
-        throw new RuntimeError("min of an empty list");
+        return Value.None;
       }
 
       var best = list[0];
@@ -50,7 +50,7 @@ internal static class Lists
       var list = arguments[0].AsList;
       if (list.Length == 0)
       {
-        throw new RuntimeError("max of an empty list");
+        return Value.None;
       }
 
       var best = list[0];

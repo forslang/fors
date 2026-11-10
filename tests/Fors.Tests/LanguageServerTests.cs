@@ -1602,7 +1602,7 @@ public class LanguageServerTests
   [Fact]
   public void ANativeWithSeveralShapes_ShowsTheFirstAndCountsTheOthers()
   {
-    Assert.Equal("fn get[T](items: [T], index: int): T (+2 overloads)", Detail(Item("ge", "get")));
+    Assert.Equal("fn get[T](items: [T], index: int): T? (+2 overloads)", Detail(Item("ge", "get")));
   }
 
   [Fact]
@@ -1767,10 +1767,10 @@ public class LanguageServerTests
   // arguments gave the type parameters, and that shape's documentation.
   [Theory]
   [InlineData("1 >> pr^int", "fn print(value: int): none")]
-  [InlineData("[\"a\": [1]] -> roles\nroles >> get(\"a\") >> pr^int", "fn print(value: [int]): none")]
-  [InlineData("[\"a\": [1]] -> roles\nroles >> g^et(\"a\")", "fn get(entries: [string: [int]], key: string): [int]")]
-  [InlineData("[1, 2] >> g^et(0)", "fn get(items: [int], index: int): int")]
-  [InlineData("(1..3) >> g^et(0)", "fn get(numbers: range, index: int): int")]
+  [InlineData("[\"a\": [1]] -> roles\nroles >> get(\"a\") >> pr^int", "fn print(value: [int]?): none")]
+  [InlineData("[\"a\": [1]] -> roles\nroles >> g^et(\"a\")", "fn get(entries: [string: [int]], key: string): [int]?")]
+  [InlineData("[1, 2] >> g^et(0)", "fn get(items: [int], index: int): int?")]
+  [InlineData("(1..3) >> g^et(0)", "fn get(numbers: range, index: int): int?")]
   [InlineData("[] >> pu^sh(\"a\")", "fn push(items: [string], item: string): [string]")]
   [InlineData("5 >> d^bg", "fn dbg(value: int): int")]
   [InlineData("\"5\" >> i^nt", "fn int(text: string): int")]
@@ -2520,9 +2520,9 @@ public class LanguageServerTests
 
     Assert.Equal(
       [
-        "fn get[T](items: [T], index: int): T",
-        "fn get(numbers: range, index: int): int",
-        "fn get[K, V](entries: [K: V], key: K): V",
+        "fn get[T](items: [T], index: int): T?",
+        "fn get(numbers: range, index: int): int?",
+        "fn get[K, V](entries: [K: V], key: K): V?",
       ],
       SignatureLabels(help));
     Assert.Equal(["entries: [K: V]", "key: K"], ParameterTexts(signatures[2]));
@@ -2539,14 +2539,14 @@ public class LanguageServerTests
 
     Assert.Equal(2, help.GetProperty("activeSignature").GetInt32());
     Assert.Equal(1, ActiveParameter(help));
-    Assert.Equal("fn get(entries: [string: string], key: string): string", SignatureLabels(help)[2]);
+    Assert.Equal("fn get(entries: [string: string], key: string): string?", SignatureLabels(help)[2]);
     Assert.Equal(["entries: [string: string]", "key: string"], ParameterTexts(signatures[2]));
     Assert.StartsWith("Gives the value stored under", signatures[2].GetProperty("documentation").GetProperty("value").GetString());
   }
 
   [Theory]
-  [InlineData("[1, 2] >> get(^", 0, "fn get(items: [int], index: int): int")]
-  [InlineData("(1..3) >> get(^", 1, "fn get(numbers: range, index: int): int")]
+  [InlineData("[1, 2] >> get(^", 0, "fn get(items: [int], index: int): int?")]
+  [InlineData("(1..3) >> get(^", 1, "fn get(numbers: range, index: int): int?")]
   [InlineData("[\"a\"] >> push(^", 0, "fn push(items: [string], item: string): [string]")]
   [InlineData("push([\"a\"], ^", 0, "fn push(items: [string], item: string): [string]")]
   [InlineData("[] >> push(^", 0, "fn push[T](items: [T], item: T): [T]")]

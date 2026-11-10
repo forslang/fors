@@ -104,7 +104,7 @@ public class StringBuiltinsTests
   [InlineData("\"a,b\" >> std.strings.split(\",\") >> print", "[\"a\", \"b\"]\n")]
   [InlineData("std.strings.split(\"1-2\", \"-\") >> print", "[\"1\", \"2\"]\n")]
   [InlineData("\"1,2,3\" >> std.strings.split(\",\") >> for x { x >> int } >> print", "[1, 2, 3]\n")]
-  [InlineData("\"x=1\" >> std.strings.split(\"=\") >> get(1) >> int >> print", "1\n")]
+  [InlineData("\"x=1\" >> std.strings.split(\"=\") >> get(1) ?? \"\" >> int >> print", "1\n")]
   public void Split_RunsInAProgram(string source, string expected)
   {
     Assert.Equal(expected, Run(source));

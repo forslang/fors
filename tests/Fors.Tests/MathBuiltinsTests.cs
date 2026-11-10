@@ -56,7 +56,7 @@ public class MathBuiltinsTests
       use std.lists.{sort, sum}
       [3, 4, 2, 1, 3, 3] >> sort -> left
       [4, 3, 5, 3, 9, 3] >> sort -> right
-      0..(left >> length) >> for i { (left >> get(i)) - (right >> get(i)) >> abs } >> sum >> print
+      0..(left >> length) >> for i { (left >> get(i) ?? 0) - (right >> get(i) ?? 0) >> abs } >> sum >> print
       """;
 
     Assert.Equal("11\n", Run(source));

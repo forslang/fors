@@ -299,13 +299,13 @@ public class ListBuiltinsTests
   // reached through a list the type checker can't type: the [key, value]
   // pairs of std.maps.entries are unknown to it until tuples exist.
   [Theory]
-  [InlineData("[1: \"a\"] >> std.maps.entries >> get(0) >> std.lists.sort", "can't compare int with string")]
-  [InlineData("[\"a\": 1] >> std.maps.entries >> get(0) >> std.lists.sort", "can't compare string with int")]
-  [InlineData("[1, 2, 3] ++ ([4: \"a\"] >> std.maps.entries >> get(0)) >> std.lists.sort", "can't compare int with string")]
-  [InlineData("[3, 2] ++ ([\"a\": none] >> std.maps.entries >> get(0)) >> std.lists.sort", "can't compare int with string")]
-  [InlineData("[1: none] >> std.maps.entries >> get(0) >> std.lists.sort", "can't compare int with none")]
-  [InlineData("[true: 1] >> std.maps.entries >> get(0) >> std.lists.sort", "can't compare bool with int")]
-  [InlineData("[1: [1]] >> std.maps.entries >> get(0) >> std.lists.sort", "can't compare int with list")]
+  [InlineData("[1: \"a\"] >> std.maps.entries >> get(0) ?? [] >> std.lists.sort", "can't compare int with string")]
+  [InlineData("[\"a\": 1] >> std.maps.entries >> get(0) ?? [] >> std.lists.sort", "can't compare string with int")]
+  [InlineData("[1, 2, 3] ++ ([4: \"a\"] >> std.maps.entries >> get(0) ?? []) >> std.lists.sort", "can't compare int with string")]
+  [InlineData("[3, 2] ++ ([\"a\": none] >> std.maps.entries >> get(0) ?? []) >> std.lists.sort", "can't compare int with string")]
+  [InlineData("[1: none] >> std.maps.entries >> get(0) ?? [] >> std.lists.sort", "can't compare int with none")]
+  [InlineData("[true: 1] >> std.maps.entries >> get(0) ?? [] >> std.lists.sort", "can't compare bool with int")]
+  [InlineData("[1: [1]] >> std.maps.entries >> get(0) ?? [] >> std.lists.sort", "can't compare int with list")]
   [InlineData("[1] >> std.lists.sort(2)", "'std.lists.sort' takes 1 argument, got 2")]
   [InlineData("std.lists.sort()", "'std.lists.sort' takes 1 argument, got 0")]
   public void Sort_WithTheWrongArguments_IsARuntimeErrorAtTheCall(string source, string message)
@@ -322,7 +322,7 @@ public class ListBuiltinsTests
   {
     const string source = """
       "before" >> print
-      [1: "a"] >> std.maps.entries >> get(0) >> std.lists.sort >> print
+      [1: "a"] >> std.maps.entries >> get(0) ?? [] >> std.lists.sort >> print
       "after" >> print
       """;
 
@@ -433,13 +433,11 @@ public class ListBuiltinsTests
   // the first item's kind, so a mixed list names the first kind first, as
   // sort does. Ranges aren't taken: their bounds are already known.
   [Theory]
-  [InlineData("[] >> std.lists.min", "min of an empty list")]
-  [InlineData("[] >> std.lists.max", "max of an empty list")]
-  [InlineData("[1: \"a\"] >> std.maps.entries >> get(0) >> std.lists.min", "can't compare int with string")]
-  [InlineData("[1: \"a\"] >> std.maps.entries >> get(0) >> std.lists.max", "can't compare int with string")]
-  [InlineData("[\"a\": 1] >> std.maps.entries >> get(0) >> std.lists.min", "can't compare string with int")]
-  [InlineData("[3, 2] ++ ([1: none] >> std.maps.entries >> get(0)) >> std.lists.min", "can't compare int with none")]
-  [InlineData("[1, 2] ++ ([3: none] >> std.maps.entries >> get(0)) >> std.lists.max", "can't compare int with none")]
+  [InlineData("[1: \"a\"] >> std.maps.entries >> get(0) ?? [] >> std.lists.min", "can't compare int with string")]
+  [InlineData("[1: \"a\"] >> std.maps.entries >> get(0) ?? [] >> std.lists.max", "can't compare int with string")]
+  [InlineData("[\"a\": 1] >> std.maps.entries >> get(0) ?? [] >> std.lists.min", "can't compare string with int")]
+  [InlineData("[3, 2] ++ ([1: none] >> std.maps.entries >> get(0) ?? []) >> std.lists.min", "can't compare int with none")]
+  [InlineData("[1, 2] ++ ([3: none] >> std.maps.entries >> get(0) ?? []) >> std.lists.max", "can't compare int with none")]
   [InlineData("[1, 2] >> std.lists.min(3)", "'std.lists.min' takes 1 argument, got 2")]
   [InlineData("std.lists.max()", "'std.lists.max' takes 1 argument, got 0")]
   public void MinAndMax_WithTheWrongArguments_AreARuntimeErrorAtTheCall(string source, string message)
@@ -549,8 +547,8 @@ public class ListBuiltinsTests
   [InlineData("(-2147483647 - 1..2147483647) >> std.lists.sum", "integer overflow")]
   [InlineData("(-65536..0) >> std.lists.sum", "integer overflow")]
   [InlineData("(2147483645..2147483647) >> std.lists.sum", "integer overflow")]
-  [InlineData("[1: \"a\"] >> std.maps.entries >> get(0) >> std.lists.sum", "expected int, found string")]
-  [InlineData("[1] ++ ([2: none] >> std.maps.entries >> get(0)) >> std.lists.sum", "expected int, found none")]
+  [InlineData("[1: \"a\"] >> std.maps.entries >> get(0) ?? [] >> std.lists.sum", "expected int, found string")]
+  [InlineData("[1] ++ ([2: none] >> std.maps.entries >> get(0) ?? []) >> std.lists.sum", "expected int, found none")]
   [InlineData("[1] >> std.lists.sum(2)", "'std.lists.sum' takes 1 argument, got 2")]
   [InlineData("std.lists.sum()", "'std.lists.sum' takes 1 argument, got 0")]
   public void Sum_WithTheWrongArguments_IsARuntimeErrorAtTheCall(string source, string message)
@@ -656,7 +654,7 @@ public class ListBuiltinsTests
   [InlineData("(1..=4) >> last >> print", "4\n")]
   [InlineData("(-5..-2) >> last >> print", "-3\n")]
   [InlineData("(0..1) >> last >> print", "0\n")]
-  [InlineData("[1, 2, 3] >> last -> x\nx + 1 >> print", "4\n")]
+  [InlineData("[1, 2, 3] >> last ?? 0 -> x\nx + 1 >> print", "4\n")]
   [InlineData("[5, 1, 3] >> std.lists.sort >> last >> print", "5\n")]
   public void Last_GivesTheLastItem(string source, string expected)
   {
@@ -675,23 +673,30 @@ public class ListBuiltinsTests
     Assert.Equal("true\n", Run(source));
   }
 
+  // Something empty has no last item: none, not an error.
   [Theory]
-  [InlineData("[] >> last", "last of an empty list")]
-  [InlineData("(3..3) >> last", "last of an empty range")]
-  [InlineData("(5..1) >> last", "last of an empty range")]
-  public void Last_OfSomethingEmpty_IsARuntimeErrorAtTheCall(string source, string message)
+  [InlineData("[] >> last")]
+  [InlineData("(3..3) >> last")]
+  [InlineData("(5..1) >> last")]
+  public void Last_OfSomethingEmpty_IsNone(string source)
   {
-    var error = RunError(source);
+    Assert.Equal("none\n", Run($"{source} >> print"));
+  }
 
-    Assert.Equal(message, error.Message);
-    Assert.Equal(source, source[error.Span.Start.Index..error.Span.End.Index]);
+  // The same for min and max of an empty list.
+  [Theory]
+  [InlineData("[] >> std.lists.min")]
+  [InlineData("[] >> std.lists.max")]
+  public void MinAndMax_OfAnEmptyList_AreNone(string source)
+  {
+    Assert.Equal("none\n", Run($"{source} >> print"));
   }
 
   [Theory]
   [InlineData("5 >> last", "expected list or range, found int", "5")]
   [InlineData("\"abc\" >> last", "expected list or range, found string", "\"abc\"")]
   [InlineData("[\"a\": 1] >> last", "expected list or range, found [string: int]", "[\"a\": 1]")]
-  [InlineData("[1] >> last >> std.strings.trim", "expected string, found int", "[1] >> last")]
+  [InlineData("[1] >> last >> std.strings.trim", "expected string, found int?", "[1] >> last")]
   public void Last_OfTheWrongType_IsACompileError(string source, string message, string covered)
   {
     var (output, diagnostics) = RunWithDiagnostics(source);
@@ -756,7 +761,7 @@ public class ListBuiltinsTests
   {
     var (_, diagnostics) = RunWithDiagnostics("[1, 2] >> std.lists.reverse >> get(0) >> std.strings.trim");
 
-    Assert.Equal("expected string, found int", Assert.Single(diagnostics).Message);
+    Assert.Equal("expected string, found int?", Assert.Single(diagnostics).Message);
   }
 
   [Theory]

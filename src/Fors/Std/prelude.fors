@@ -25,27 +25,28 @@ native fn int(text: string): int
 # Gives the number back unchanged.
 native fn int(number: int): int
 
-# Gives the item at `index`, counting from 0.
-# An index outside the list is an error; `get_or` gives a fallback instead.
-native fn get[T](items: [T], index: int): T
+# Gives the item at `index`, counting from 0, or `none` when the index is
+# outside the list: `xs >> get(i) ?? 0` gives a fallback.
+native fn get[T](items: [T], index: int): T?
 # Gives number `index` of the range, counting from 0: `(10..13) >> get(2)` is 12.
-# An index outside the range is an error; `get_or` gives a fallback instead.
-native fn get(numbers: range, index: int): int
-# Gives the value stored under `key`.
-# A missing key is an error; `get_or` gives a fallback instead.
-native fn get[K, V](entries: [K: V], key: K): V
+# An index outside the range gives `none`.
+native fn get(numbers: range, index: int): int?
+# Gives the value stored under `key`, or `none` when the key is missing:
+# `counts >> get(word) ?? 0` gives a fallback.
+native fn get[K, V](entries: [K: V], key: K): V?
 
-# Gives the item at `index`, or `fallback` when the index is outside the list.
+# Gives the item at `index`, or `fallback` when the index is outside the list;
+# the same as `items >> get(index) ?? fallback`.
 native fn get_or[T](items: [T], index: int, fallback: T): T
 # Gives number `index` of the range, or `fallback` when the index is outside it.
 native fn get_or(numbers: range, index: int, fallback: int): int
 # Gives the value stored under `key`, or `fallback` when the key is missing.
 native fn get_or[K, V](entries: [K: V], key: K, fallback: V): V
 
-# Gives the last item. An empty list is an error.
-native fn last[T](items: [T]): T
-# Gives the last number of the range: `(1..4) >> last` is 3. An empty range is an error.
-native fn last(numbers: range): int
+# Gives the last item, or `none` for an empty list.
+native fn last[T](items: [T]): T?
+# Gives the last number of the range: `(1..4) >> last` is 3; `none` when it is empty.
+native fn last(numbers: range): int?
 
 # Gives the characters at `positions`, counting from 0: `"hello" >> slice(1..3)` is "el".
 # Positions past the end are left out, so `"ab" >> slice(1..9)` is "b", and an

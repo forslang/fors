@@ -44,7 +44,7 @@ public class MapBuiltinsTests
   [InlineData("[(1..3): \"r\"] >> get(1..3) >> print", "r\n")]
   [InlineData("[[\"k\": 1]: \"m\"] >> get([\"k\": 1]) >> print", "m\n")]
   [InlineData("[\"a\\nb\": 1] >> get(\"a\\nb\") >> print", "1\n")]
-  [InlineData("[\"f\": [1, 2]] >> get(\"f\") >> get(1) >> print", "2\n")]
+  [InlineData("[\"f\": [1, 2]] >> get(\"f\") ?? [] >> get(1) >> print", "2\n")]
   [InlineData("get([\"a\": 1], \"a\") >> print", "1\n")]
   public void Get_LooksUpAKey(string source, string expected)
   {
@@ -59,30 +59,28 @@ public class MapBuiltinsTests
     Assert.Equal("ten\n", Run("[10: \"ten\", 20: \"twenty\"] >> get(10) >> print"));
   }
 
+  // A missing key gives none (get gives an optional).
   [Theory]
-  [InlineData("[\"a\": 1] >> get(\"z\")", "key \"z\" not found")]
-  [InlineData("[:] >> get(1)", "key 1 not found")]
-  [InlineData("[[1, 2]: true] >> get([2, 1])", "key [2, 1] not found")]
-  [InlineData("[\"a\": 1] >> get(\"a\\n\")", "key \"a\\n\" not found")]
-  public void GetOfAMissingKey_IsARuntimeError(string source, string message)
+  [InlineData("[\"a\": 1] >> get(\"z\")")]
+  [InlineData("[:] >> get(1)")]
+  [InlineData("[[1, 2]: true] >> get([2, 1])")]
+  [InlineData("[\"a\": 1] >> get(\"a\\n\")")]
+  public void GetOfAMissingKey_GivesNone(string source)
   {
-    AssertErrorAtTheCall(source, message);
+    Assert.Equal("none\n", Run($"{source} >> print"));
   }
 
-  // Through a map the checker can't type; in typed code a key of another
-  // type is a compile error.
+  // Through a map the checker can't type, a key of another kind, or one
+  // that can't be a key at all, is simply not there; in typed code a key of
+  // another type is a compile error.
   [Theory]
-  [InlineData("[\"a\": 1]", "get(none)", "key none not found")]
-  [InlineData("[1: \"a\"]", "get(\"1\")", "key \"1\" not found")]
-  [InlineData("[\"a\": 1]", "get(print)", "can't use <native fn print> as a map key")]
-  [InlineData("[\"a\": 1]", "get([print])", "can't use [<native fn print>] as a map key")]
-  public void GetWithAKeyOfAnotherKind_IsARuntimeError(string value, string call, string message)
+  [InlineData("[\"a\": 1]", "get(none)")]
+  [InlineData("[1: \"a\"]", "get(\"1\")")]
+  [InlineData("[\"a\": 1]", "get(print)")]
+  [InlineData("[\"a\": 1]", "get([print])")]
+  public void GetWithAKeyOfAnotherKind_GivesNone(string value, string call)
   {
-    var source = $"none -> mut v\n{value} => v\nv >> {call}";
-    var error = RunError(source);
-
-    Assert.Equal(message, error.Message);
-    Assert.Equal($"v >> {call}", source[error.Span.Start.Index..error.Span.End.Index]);
+    Assert.Equal("none\n", Run($"none -> mut v\n{value} => v\nv >> {call} >> print"));
   }
 
   // get_or: get without the error. A missing key, or an index outside a
@@ -165,7 +163,7 @@ public class MapBuiltinsTests
     const string source = """
       [[".", "#"], ["#", "."]] -> grid
       [[0, 0], [1, 0], [2, 0], [0, -1], [1, 1], [0, 2]] >> for p {
-        grid >> get_or(p >> get(1), []) >> get_or(p >> get(0), " ")
+        grid >> get_or(p >> get(1) ?? 0, []) >> get_or(p >> get(0) ?? 0, " ")
       } >> print
       """;
 
@@ -318,7 +316,8 @@ public class MapBuiltinsTests
   {
     const string source = """
       [:] >> set("say", print) -> actions
-      (actions >> get("say"))("hi")
+      actions >> get("say") -> say
+      if say != none { say("hi") }
       """;
 
     Assert.Equal("hi\n", Run(source));
@@ -370,7 +369,7 @@ public class MapBuiltinsTests
       "#.\n.#" >> std.strings.lines -> rows
       [:] -> mut walls
       0..(rows >> length) >> for y {
-        rows >> get(y) >> std.strings.chars -> row
+        rows >> get(y) ?? "" >> std.strings.chars -> row
         0..(row >> length) >> for x {
           if row >> get(x) == "#" { walls >> set([x, y], true) => walls }
         }
@@ -429,7 +428,7 @@ public class MapBuiltinsTests
   {
     const string source = """
       [[0, 0], [0, 0]] -> mut grid
-      grid >> set(1, grid >> get(1) >> set(0, 5)) => grid
+      grid >> set(1, grid >> get(1) ?? [] >> set(0, 5)) => grid
       grid >> print
       """;
 

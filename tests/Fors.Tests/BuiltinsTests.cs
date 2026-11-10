@@ -639,22 +639,19 @@ public class BuiltinsTests
     Assert.Equal("[1, 2]\n", Run("[1, 2] -> xs\nxs >> get(0) -> first\nxs >> print"));
   }
 
-  // An index outside the items is a runtime error with the numbers in it;
-  // negative indices don't count from the end.
+  // An index outside the items gives none, not an error (get gives an
+  // optional); negative indices don't count from the end.
   [Theory]
-  [InlineData("[10, 20, 30] >> get(3)", "index 3 is out of range for a list of 3 items")]
-  [InlineData("[10, 20, 30] >> get(0 - 1)", "index -1 is out of range for a list of 3 items")]
-  [InlineData("[7] >> get(1)", "index 1 is out of range for a list of 1 item")]
-  [InlineData("[] >> get(0)", "index 0 is out of range for a list of 0 items")]
-  [InlineData("(10..13) >> get(3)", "index 3 is out of range for a range of 3 items")]
-  [InlineData("(1..2) >> get(1)", "index 1 is out of range for a range of 1 item")]
-  [InlineData("(5..1) >> get(0)", "index 0 is out of range for a range of 0 items")]
-  public void GetOutOfRange_IsARuntimeErrorAtTheCall(string source, string message)
+  [InlineData("[10, 20, 30] >> get(3)")]
+  [InlineData("[10, 20, 30] >> get(0 - 1)")]
+  [InlineData("[7] >> get(1)")]
+  [InlineData("[] >> get(0)")]
+  [InlineData("(10..13) >> get(3)")]
+  [InlineData("(1..2) >> get(1)")]
+  [InlineData("(5..1) >> get(0)")]
+  public void GetOutOfRange_GivesNone(string source)
   {
-    var error = RunError(source);
-
-    Assert.Equal(message, error.Message);
-    Assert.Equal(source, Covered(source, error.Span));
+    Assert.Equal("none\n", Run($"{source} >> print"));
   }
 
   // Strings are read by position through chars, so get points there.

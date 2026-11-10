@@ -898,7 +898,7 @@ public class TypeCheckerTests
   }
 
   [Theory]
-  [InlineData("([\"a\": 1] >> get(\"a\")) + 1")]
+  [InlineData("([\"a\": 1] >> get(\"a\") ?? 0) + 1")]
   [InlineData("\"5\" >> int >> string >> print")]
   [InlineData("[1, 2] >> length >> print")]
   [InlineData("print -> p\n\"a\" >> p")]
@@ -999,13 +999,13 @@ public class TypeCheckerTests
   // what that gives and has the return type it gives.
 
   [Theory]
-  [InlineData("([1, 2] >> get(0)) ++ \"a\"", "expected string or list, found int", "([1, 2] >> get(0))")]
-  [InlineData("([\"a\"] >> get(0)) + 1", "expected int, found string", "([\"a\"] >> get(0))")]
-  [InlineData("([\"a\": [1]] >> get(\"a\")) + 1", "expected int, found [int]", "([\"a\": [1]] >> get(\"a\"))")]
-  [InlineData("((1..3) >> get(0)) ++ \"a\"", "expected string or list, found int", "((1..3) >> get(0))")]
+  [InlineData("([1, 2] >> get(0)) ++ \"a\"", "expected string or list, found int?", "([1, 2] >> get(0))")]
+  [InlineData("([\"a\"] >> get(0)) + 1", "expected int, found string?", "([\"a\"] >> get(0))")]
+  [InlineData("([\"a\": [1]] >> get(\"a\")) + 1", "expected int, found [int]?", "([\"a\": [1]] >> get(\"a\"))")]
+  [InlineData("((1..3) >> get(0)) ++ \"a\"", "expected string or list, found int?", "((1..3) >> get(0))")]
   [InlineData("([1] >> get_or(5, 0)) ++ \"a\"", "expected string or list, found int", "([1] >> get_or(5, 0))")]
   [InlineData("(5 >> dbg) ++ \"a\"", "expected string or list, found int", "(5 >> dbg)")]
-  [InlineData("([1, 2] >> std.lists.max) ++ \"a\"", "expected string or list, found int", "([1, 2] >> std.lists.max)")]
+  [InlineData("([1, 2] >> std.lists.max) ++ \"a\"", "expected string or list, found int?", "([1, 2] >> std.lists.max)")]
   [InlineData("([\"b\", \"a\"] >> std.lists.sort) + 1", "expected int, found [string]", "([\"b\", \"a\"] >> std.lists.sort)")]
   [InlineData("([] >> push(1)) + 1", "expected int, found [int]", "([] >> push(1))")]
   [InlineData("([\"a\": 1] >> set(\"b\", 2)) + 1", "expected int, found [string: int]", "([\"a\": 1] >> set(\"b\", 2))")]
@@ -1052,7 +1052,7 @@ public class TypeCheckerTests
   [InlineData("[] >> push(unknown_name) >> print")]
   [InlineData("([] >> get(0)) + 1")]
   [InlineData("([] >> get(0)) ++ \"a\"")]
-  [InlineData("[[1], []] >> get(1) >> push(2) >> print")]
+  [InlineData("[[1], []] >> get(1) ?? [] >> push(2) >> print")]
   [InlineData("[1] >> push(unknown_name) >> print")]
   [InlineData("print -> p\n5 >> p")]
   [InlineData("push -> add\n[1] >> add(\"a\")")]

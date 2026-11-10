@@ -180,10 +180,10 @@ public class DbgTests
   [Fact]
   public void Dbg_BeforeARuntimeError_IsKept()
   {
-    var (output, debug, diagnostics) = RunWithDiagnostics("[1: \"a\"] >> std.maps.entries >> get(0) >> dbg >> std.lists.sum >> print");
+    var (output, debug, diagnostics) = RunWithDiagnostics("[1: \"a\"] >> std.maps.entries >> get(0) ?? [] >> dbg >> std.lists.sum >> print");
 
     Assert.Equal("", output);
-    Assert.Equal("1:46: [1, \"a\"]\n", debug);
+    Assert.Equal("1:52: [1, \"a\"]\n", debug);
     Assert.Equal("expected int, found string", Assert.Single(diagnostics).Message);
   }
 

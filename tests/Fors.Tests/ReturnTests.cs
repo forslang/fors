@@ -130,7 +130,7 @@ public class ReturnTests
     const string source = """
       fn find(grid: [[int]], target: int): [int] {
         0..(grid >> length) >> for y {
-          grid >> get(y) >> then row {
+          grid >> get(y) ?? [] >> then row {
             0..(row >> length) >> for x {
               if (row >> get(x)) == target { return [x, y] }
             }

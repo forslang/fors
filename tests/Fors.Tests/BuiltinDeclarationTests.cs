@@ -67,9 +67,9 @@ public class BuiltinDeclarationTests
 
     Assert.Equal(
       [
-        "fn get[T](items: [T], index: int): T",
-        "fn get(numbers: range, index: int): int",
-        "fn get[K, V](entries: [K: V], key: K): V",
+        "fn get[T](items: [T], index: int): T?",
+        "fn get(numbers: range, index: int): int?",
+        "fn get[K, V](entries: [K: V], key: K): V?",
       ],
       get);
   }

@@ -72,40 +72,28 @@ internal static class Prelude
       {
         case ValueKind.List:
         {
+          // An index outside the list is none, not an error: get gives an
+          // optional, so the program decides what a missing item means.
           var index = indexer.AsInt;
           var list = value.AsList;
-          if (index < 0 || index >= list.Length)
-          {
-            var itemsStr = list.Length == 1 ? "item" : "items";
-            throw new RuntimeError($"index {index} is out of range for a list of {list.Length} {itemsStr}");
-          }
-
-          return list[index];
+          return index < 0 || index >= list.Length ? Value.None : list[index];
         }
         case ValueKind.Range:
         {
           var index = indexer.AsInt;
           var range = value.AsRange;
           var rangeLength = Math.Max(0, checked(range.End - range.Start));
-          if (index < 0 || index >= rangeLength)
-          {
-            var itemsStr = rangeLength == 1 ? "item" : "items";
-            throw new RuntimeError($"index {index} is out of range for a range of {rangeLength} {itemsStr}");
-          }
-
-          return Value.Int(checked(range.Start + index));
+          return index < 0 || index >= rangeLength ? Value.None : Value.Int(checked(range.Start + index));
         }
         case ValueKind.Map:
         {
-          MapKeyComparer.EnsureKey(indexer);
-
-          var map = value.AsMap;
-          if (!map.TryGetValue(indexer, out var found))
+          // A value that can't be a key (a function) is never in a map.
+          if (!MapKeyComparer.CanBeKey(indexer))
           {
-            throw new RuntimeError($"key {Value.QuotedIfString(indexer)} not found");
+            return Value.None;
           }
 
-          return found;
+          return value.AsMap.TryGetValue(indexer, out var found) ? found : Value.None;
         }
         default:
           throw new UnreachableException($"expected list, map or range, found {value.Kind.Name()}");
@@ -177,14 +165,12 @@ internal static class Prelude
         case ValueKind.List:
         {
           var list = collection.AsList;
-          return list.Length == 0 ? throw new RuntimeError("last of an empty list") : list[^1];
+          return list.Length == 0 ? Value.None : list[^1];
         }
         case ValueKind.Range:
         {
           var range = collection.AsRange;
-          return range.End <= range.Start
-            ? throw new RuntimeError("last of an empty range")
-            : Value.Int(range.End - 1);
+          return range.End <= range.Start ? Value.None : Value.Int(range.End - 1);
         }
         case ValueKind.String:
           throw new RuntimeError(
