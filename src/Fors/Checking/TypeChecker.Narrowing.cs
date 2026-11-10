@@ -305,6 +305,8 @@ internal partial class TypeChecker
         return e.Parts;
       case OptionalPipeExpression e:
         return [e.Value, e.Stage];
+      case PlaceholderPipeExpression e:
+        return [e.Value, e.Stage];
       case JumpExpression e:
         return [e.Jump];
       default:

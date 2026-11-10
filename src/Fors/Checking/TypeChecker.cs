@@ -522,6 +522,14 @@ internal partial class TypeChecker(
         return CheckLambda(e, null);
       case OptionalPipeExpression e:
         return CheckOptionalPipe(e);
+      case PlaceholderPipeExpression e:
+      {
+        // The stage sees the value wherever `_` stands.
+        _pipedValueTypes.Push(CheckExpression(e.Value));
+        var stageType = CheckExpression(e.Stage);
+        _pipedValueTypes.Pop();
+        return stageType;
+      }
       case WithExpression e:
         return CheckWith(e);
       case NamedArgumentExpression e:

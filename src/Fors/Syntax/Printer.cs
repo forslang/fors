@@ -11,6 +11,7 @@ public static class Printer
       StringLiteralExpression ex => $"\"{ex.Value}\"",
       InterpolatedStringExpression ex => Node("interp", ex.Parts.Select(Print)),
       OptionalPipeExpression ex => Node("?>>", Print(ex.Value), Print(ex.Stage)),
+      PlaceholderPipeExpression ex => Node(">>", Print(ex.Value), Print(ex.Stage)),
       PipedValueExpression => "_",
       JumpExpression ex => Print(ex.Jump),
       NamedArgumentExpression ex => Node($"{NameOrMissing(ex.Name)}:", Print(ex.Value)),

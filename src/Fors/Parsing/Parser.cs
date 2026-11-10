@@ -371,6 +371,9 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
     }
   }
 
+  private static bool IsPlaceholder(Expression argument) =>
+    argument is NameExpression { Name: "_" } or NamedArgumentExpression { Value: NameExpression { Name: "_" } };
+
   // The stage after `>>` or `?>>`, with `left` as its input: a call (the
   // input as its first argument), `for x { … }` or `then x { … }`.
   private Expression ParsePipeStage(Expression left)
@@ -395,7 +398,21 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
     else
     {
       var right = ParseCall();
-      if (right is CallExpression ce)
+
+      // `_` among the arguments says where the value goes, instead of first.
+      if (right is CallExpression { Arguments: var arguments } withHoles && arguments.Any(IsPlaceholder))
+      {
+        var stand = new PipedValueExpression(left.Span);
+        var filled = arguments.Select(a => a switch
+        {
+          NameExpression { Name: "_" } => stand,
+          NamedArgumentExpression { Value: NameExpression { Name: "_" } } named => named with { Value = stand },
+          _ => a,
+        }).ToList();
+        var stage = withHoles with { Arguments = filled, Span = Span.Join(left.Span, right.Span), IsPiped = true };
+        left = new PlaceholderPipeExpression(left, stage, stage.Span);
+      }
+      else if (right is CallExpression ce)
       {
         left = ce with { Arguments = [left, .. ce.Arguments], Span = Span.Join(left.Span, right.Span), IsPiped = true };
       }

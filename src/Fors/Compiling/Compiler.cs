@@ -653,6 +653,16 @@ internal class Compiler
       case PipedValueExpression e:
         Emit(OpCode.GetLocal, e.Span, _pipedValueSlots.Peek());
         break;
+      case PlaceholderPipeExpression e:
+      {
+        // The value is a hidden local each `_` in the stage reads.
+        CompileExpression(e.Value);
+        _pipedValueSlots.Push(_stackHeight - 1);
+        CompileExpression(e.Stage);
+        _pipedValueSlots.Pop();
+        Emit(OpCode.PopUnder, e.Span, 1);
+        break;
+      }
       case JumpExpression e:
         // The jump leaves the height as it was before it; an expression
         // leaves one value, which this dead code only pretends to.
@@ -1275,6 +1285,13 @@ internal class Compiler
 
   private void ReportNotDefined(string name, Span span)
   {
+    if (name == "_")
+    {
+      _diagnostics.Report("'_' stands for the piped value only as a whole argument of a pipe stage", span,
+        hint: "write x >> f(1, _)");
+      return;
+    }
+
     var suggestions = _modules
       .Where(x => x.Key.StartsWith($"{Modules.Root}.", StringComparison.Ordinal) && x.Value.ContainsKey(name))
       .Select(x => $"'{x.Key}.{name}'")

@@ -91,6 +91,11 @@ public sealed record WithExpression(Expression Target, IReadOnlyList<Expression>
 // never finishes, so `row >> get(k) ?? continue` is a plain value.
 public sealed record JumpExpression(Statement Jump, Span Span) : Expression(Span);
 
+// `value >> f(1, _)`: a pipe stage whose arguments say where the value goes
+// with `_` (also as a named field's value), instead of it going first. The
+// value is computed once and stands in for every `_` in the stage.
+public sealed record PlaceholderPipeExpression(Expression Value, Expression Stage, Span Span) : Expression(Span);
+
 // Where the value of a `?>>` goes in its stage; its span is the value's.
 public sealed record PipedValueExpression(Span Span) : Expression(Span);
 
