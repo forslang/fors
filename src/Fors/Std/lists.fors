@@ -42,14 +42,16 @@ fn filter[T](items: [T], keep: fn(T): bool): [T] {
 # It stops at the first item that fails.
 fn all[T](items: [T], check: fn(T): bool): bool {
   items >> for item {
-    if item >> check { continue } else { break true }
-  } >> length == 0
+    if !(item >> check) { return false }
+  }
+  true
 }
 
 # Tells whether `check` says `true` to any item. An empty list gives `false`.
 # It stops at the first item that passes.
 fn any[T](items: [T], check: fn(T): bool): bool {
   items >> for item {
-    if item >> check { break true } else { continue }
-  } >> length > 0
+    if item >> check { return true }
+  }
+  false
 }

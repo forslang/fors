@@ -68,6 +68,7 @@ static internal class Terminators
       TokenKind.NoneKeyword => true,
       TokenKind.Continue => true,
       TokenKind.Break => true,
+      TokenKind.Return => true,
       TokenKind.RightParen => true,
       TokenKind.RightBracket => true,
       TokenKind.RightBrace => true,

@@ -527,6 +527,12 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
       return;
     }
 
+    if (Check(TokenKind.Return))
+    {
+      statements.Add(ParseReturn());
+      return;
+    }
+
     var exp = ParseExpression();
     while (true)
     {
@@ -566,13 +572,25 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
   private Statement ParseBreak()
   {
     var breakToken = Expect(TokenKind.Break, "expected 'break'");
-    Expression? value = null;
-    if (!Check(TokenKind.Terminator, TokenKind.RightBrace, TokenKind.EOF, TokenKind.Arrow, TokenKind.FatArrow))
-    {
-      value = ParseExpression();
-    }
-
+    var value = ParseOptionalValue();
     return new BreakStatement(value, Span.Join(breakToken.Span, value?.Span ?? breakToken.Span));
+  }
+
+  private Statement ParseReturn()
+  {
+    var returnToken = Expect(TokenKind.Return, "expected 'return'");
+    var value = ParseOptionalValue();
+    return new ReturnStatement(value, Span.Join(returnToken.Span, value?.Span ?? returnToken.Span));
+  }
+
+  // The value after `break` or `return`: there is one unless the statement
+  // ends there. The arrows are in the list so `break -> x` leaves the `->`
+  // over ("expected end of line") rather than asking for an expression.
+  private Expression? ParseOptionalValue()
+  {
+    return Check(TokenKind.Terminator, TokenKind.RightBrace, TokenKind.EOF, TokenKind.Arrow, TokenKind.FatArrow)
+      ? null
+      : ParseExpression();
   }
 
   private Statement ParseWhile()

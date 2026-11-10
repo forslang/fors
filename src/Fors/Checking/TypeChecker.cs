@@ -74,6 +74,10 @@ internal class TypeChecker(
 
   private Dictionary<string, Variable> Globals => _scopes[0];
 
+  // The return type of the function whose body is being checked, for
+  // `return x`; null at the top level, where the compiler reports it.
+  private TypeSymbol? _returnType;
+
   public void Check()
   {
     foreach (var ((module, name), shapes) in _natives)
@@ -168,6 +172,16 @@ internal class TypeChecker(
         break;
       case ContinueStatement:
         break;
+      case ReturnStatement s:
+      {
+        var valueType = s.Value is null ? TypeSymbol.None : CheckExpression(s.Value);
+        if (_returnType is not null)
+        {
+          Expect(_returnType, valueType, s.Value?.Span ?? s.Span);
+        }
+
+        break;
+      }
     }
   }
 
@@ -660,7 +674,9 @@ internal class TypeChecker(
       else
       {
         CheckStatement(statement);
-        type = statement is BreakStatement or ContinueStatement ? TypeSymbol.Never : TypeSymbol.None;
+        type = statement is BreakStatement or ContinueStatement or ReturnStatement
+          ? TypeSymbol.Never
+          : TypeSymbol.None;
       }
     }
 
@@ -691,9 +707,12 @@ internal class TypeChecker(
       Record(nameSpan, parameter.Name, variable);
     }
 
+    var outerReturnType = _returnType;
+    _returnType = type.ReturnType;
     _scopes.Add(scope);
     CheckExpression(body);
     _scopes.RemoveAt(_scopes.Count - 1);
+    _returnType = outerReturnType;
   }
 
   private static FunctionTypeSymbol FunctionType(IReadOnlyList<ParameterDeclaration> parameters, TypeNode? returnType,

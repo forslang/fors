@@ -55,6 +55,10 @@ internal class Compiler
   // spans point into a Std file, not into the program being compiled.
   private readonly bool _hideSpans;
 
+  // Inside a function declared to return none (or nothing), where a
+  // `return x` gives none, as the end of the body does.
+  private bool _returnsNone;
+
   private Compiler(Dictionary<string, Global> globals, Dictionary<string, Dictionary<string, Global>> modules,
     DiagnosticBag diagnostics, Chunk chunk, bool hideSpans = false)
   {
@@ -363,6 +367,9 @@ internal class Compiler
 
         break;
       }
+      case ReturnStatement s:
+        CompileReturn(s);
+        break;
       case ContinueStatement s:
       {
         if (!_loops.TryPeek(out var loop))
@@ -513,8 +520,41 @@ internal class Compiler
     }
   }
 
+  // Return drops the whole frame (the function, its parameters, its locals
+  // and the hidden slots of any loop it is in), so nothing is popped first.
+  // The code after it is dead, so the height goes back to its value before.
+  private void CompileReturn(ReturnStatement s)
+  {
+    var height = _stackHeight;
+    if (s.Value is not null)
+    {
+      CompileExpression(s.Value);
+    }
+    else
+    {
+      EmitConstant(Value.None, s.Span);
+    }
+
+    if (_program is not null)
+    {
+      _diagnostics.Report("'return' must be inside a function", s.Span);
+      Emit(OpCode.Pop, s.Span);
+      return;
+    }
+
+    if (_returnsNone && s.Value is not null)
+    {
+      Emit(OpCode.Pop, s.Span);
+      EmitConstant(Value.None, s.Span);
+    }
+
+    Emit(OpCode.Return, s.Span);
+    _stackHeight = height;
+  }
+
   private void CompileFunction(FunctionDeclaration e)
   {
+    _returnsNone = e.ReturnType is null or NamedType { Name: "none" };
     _stackHeight = 1 + e.Parameters.Count;
     for (var i = 0; i < e.Parameters.Count; i++)
     {

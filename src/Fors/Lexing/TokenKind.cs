@@ -15,6 +15,7 @@ public enum TokenKind
   While,
   Continue,
   Break,
+  Return,
   True,
   False,
   Mut,

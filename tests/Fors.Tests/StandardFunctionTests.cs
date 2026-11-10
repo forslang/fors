@@ -93,8 +93,9 @@ public class StandardFunctionTests
   }
 
   // The bodies see only the prelude and their module: a program's own
-  // length, as a function or as a variable, doesn't change what all and any
-  // do, though both call length.
+  // length, as a function or as a variable, can't change what they do. (No
+  // body calls length since all and any use return, so this guards the
+  // scope for the functions to come.)
   [Theory]
   [InlineData("fn length(x: int): int { 99 }")]
   [InlineData("99 -> length")]

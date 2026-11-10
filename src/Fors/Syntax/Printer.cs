@@ -50,6 +50,7 @@ public static class Printer
       WhileStatement st => Node("while", Print(st.Condition), Print(st.Body)),
       ContinueStatement => Node("continue"),
       BreakStatement st => st.Value is { } value ? Node("break", Print(value)) : Node("break"),
+      ReturnStatement st => st.Value is { } returned ? Node("return", Print(returned)) : Node("return"),
       _ => throw new Exception($"unknown statement: {statement.GetType().Name}")
     };
   }

@@ -42,7 +42,7 @@
       "patterns": [
         {
           "name": "keyword.control.fors",
-          "match": "\\b(if|else|while|for|then|break|continue)\\b"
+          "match": "\\b(if|else|while|for|then|break|continue|return)\\b"
         },
         {
           "name": "storage.type.function.fors",

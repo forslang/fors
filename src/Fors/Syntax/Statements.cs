@@ -14,3 +14,5 @@ public sealed record WhileStatement(Expression Condition, BlockExpression Body, 
 public sealed record ContinueStatement(Span Span) : Statement(Span);
 
 public sealed record BreakStatement(Expression? Value, Span Span) : Statement(Span);
+
+public sealed record ReturnStatement(Expression? Value, Span Span) : Statement(Span);
