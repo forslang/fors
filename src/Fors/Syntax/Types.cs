@@ -11,3 +11,7 @@ public sealed record MapType(TypeNode Key, TypeNode Value, Span Span) : TypeNode
 public sealed record FunctionType(IReadOnlyList<TypeNode> Parameters, TypeNode? ReturnType, Span Span) : TypeNode(Span);
 
 public sealed record ErrorType(Span Span) : TypeNode(Span);
+
+// A type a lambda leaves out (`fn(x) { … }`), for the type checker to work
+// out from where the lambda is used; an empty span right after the name.
+public sealed record InferredType(Span Span) : TypeNode(Span);

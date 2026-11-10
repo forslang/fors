@@ -28,7 +28,7 @@ public static class Printer
       LambdaExpression ex => Node(
         "lambda",
         $"({string.Join(" ", ex.Parameters.Select(Print))})",
-        ReturnTypeOrNone(ex.ReturnType),
+        ex.ReturnType is { } returnType ? Print(returnType) : "_",
         Print(ex.Body)
       ),
       ThenExpression ex => Node("then", NameOrMissing(ex.Variable), Print(ex.Value), Print(ex.Body)),
@@ -64,6 +64,7 @@ public static class Printer
       MapType tn => $"[{Print(tn.Key)}: {Print(tn.Value)}]",
       FunctionType tn => Print(tn),
       ErrorType => "(error)",
+      InferredType => "_",
       _ => throw new Exception($"unknown type node: {typeNode.GetType().Name}")
     };
   }

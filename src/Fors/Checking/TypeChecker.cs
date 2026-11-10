@@ -22,6 +22,8 @@ internal class TypeChecker(
 
   private static readonly IReadOnlyDictionary<string, TypeSymbol> NoBindings = new Dictionary<string, TypeSymbol>();
 
+  private static readonly IReadOnlySet<string> NoTypeParameters = new HashSet<string>();
+
   // Every declaration of a program's own name and every use the checker
   // resolved, for hover (and later go-to-definition).
   private readonly List<CheckedSymbol> _symbols = [];
@@ -77,6 +79,10 @@ internal class TypeChecker(
   // The return type of the function whose body is being checked, for
   // `return x`; null at the top level, where the compiler reports it.
   private TypeSymbol? _returnType;
+
+  // While checking a lambda that leaves its return type out: the type and
+  // span of each `return` value, which decide the type with the body's.
+  private List<(TypeSymbol Type, Span Span)>? _inferredReturns;
 
   public void Check()
   {
@@ -150,8 +156,9 @@ internal class TypeChecker(
       }
       case AssignStatement s:
       {
-        var valueType = CheckExpression(s.Value);
-        if (Lookup(s.Name) is { } variable)
+        var target = Lookup(s.Name);
+        var valueType = CheckExpression(s.Value, target?.Type);
+        if (target is { } variable)
         {
           Record(s.NameSpan, s.Name, variable);
           Expect(variable.Type, valueType, s.Value.Span);
@@ -174,10 +181,14 @@ internal class TypeChecker(
         break;
       case ReturnStatement s:
       {
-        var valueType = s.Value is null ? TypeSymbol.None : CheckExpression(s.Value);
+        var valueType = s.Value is null ? TypeSymbol.None : CheckExpression(s.Value, _returnType);
         if (_returnType is not null)
         {
           Expect(_returnType, valueType, s.Value?.Span ?? s.Span);
+        }
+        else
+        {
+          _inferredReturns?.Add((valueType, s.Value?.Span ?? s.Span));
         }
 
         break;
@@ -263,19 +274,134 @@ internal class TypeChecker(
         return thenType;
       }
       case LambdaExpression e:
-        var type = FunctionType(e.Parameters, e.ReturnType, new HashSet<string>(), _diagnostics);
-        CheckFunctionBody(e.Parameters, type, e.Body);
-        return type;
+        return CheckLambda(e, null);
       default:
         return TypeSymbol.Unknown;
     }
   }
 
+  // Checks an expression whose type the context already knows, which a
+  // lambda (also in parentheses or at the end of a block) uses for what it
+  // leaves out. Anything else is checked as usual.
+  private TypeSymbol CheckExpression(Expression expression, TypeSymbol? expected)
+  {
+    return expression switch
+    {
+      _ when expected is null => CheckExpression(expression),
+      LambdaExpression e => CheckLambda(e, expected as FunctionTypeSymbol),
+      ParenthesizedExpression e => CheckExpression(e.Inner, expected),
+      BlockExpression e => CheckBlock(e, expected),
+      _ => CheckExpression(expression),
+    };
+  }
+
+  // A lambda's parameter types come from where it is used (`xs >> map(fn(x)
+  // { … })` takes x's type from map's parameter), and its return type, when
+  // left out, from its body and its returns.
+  private FunctionTypeSymbol CheckLambda(LambdaExpression e, FunctionTypeSymbol? expected)
+  {
+    if (expected is not null && expected.Parameters.Count != e.Parameters.Count)
+    {
+      expected = null;
+    }
+
+    var parameterTypes = new List<TypeSymbol>();
+    for (var i = 0; i < e.Parameters.Count; i++)
+    {
+      var parameter = e.Parameters[i];
+      if (parameter.Type is not InferredType)
+      {
+        parameterTypes.Add(TypeSymbol.FromNode(parameter.Type, NoTypeParameters, _diagnostics));
+        continue;
+      }
+
+      var fromContext = expected?.Parameters[i];
+      if (fromContext is null || fromContext == TypeSymbol.Unknown)
+      {
+        _diagnostics.Report($"can't infer the type of '{parameter.Name}'; write it as '{parameter.Name}: type'",
+          ParameterNameSpan(parameter));
+        fromContext = TypeSymbol.Unknown;
+      }
+
+      parameterTypes.Add(fromContext);
+    }
+
+    var declared = e.ReturnType is null ? null : TypeSymbol.FromNode(e.ReturnType, NoTypeParameters, _diagnostics);
+    var returnType = CheckFunctionBody(e.Parameters, parameterTypes, declared, e.Body);
+    return new FunctionTypeSymbol(parameterTypes, returnType);
+  }
+
+  // The type the argument at `index` is expected to have, from the shape
+  // or signature the call uses, with what the arguments before it give its
+  // type parameters; null when it isn't known yet.
+  private static TypeSymbol? ExpectedArgument(Variable? callee, TypeSymbol calleeType,
+    IReadOnlyList<TypeSymbol> before, int index, int count)
+  {
+    FunctionTypeSymbol? signature = null;
+    if (callee is { Shapes: { Count: > 0 } shapes })
+    {
+      var shape = shapes.Count == 1 ? 0
+        : before.Count == 0 || before[0] == TypeSymbol.Unknown ? -1
+        : PickShape(shapes, before);
+      signature = shape < 0 ? null : shapes[shape];
+    }
+    else if (callee is { Function: not null, Signature: { } declared })
+    {
+      signature = declared;
+    }
+    else if (calleeType is FunctionTypeSymbol c)
+    {
+      signature = c;
+    }
+
+    if (signature is null || signature.Parameters.Count != count)
+    {
+      return null;
+    }
+
+    var bindings = new Dictionary<string, TypeSymbol>();
+    for (var i = 0; i < before.Count; i++)
+    {
+      Unify(signature.Parameters[i], before[i], bindings);
+    }
+
+    return TypeSymbol.Substitute(signature.Parameters[index], bindings);
+  }
+
   private TypeSymbol CheckCall(CallExpression e)
   {
+    // A lambda called on the spot (`fn(n) { … }(x)`) takes its parameter
+    // types from the arguments, so they are checked first.
+    if (Unparenthesized(e.Callee) is LambdaExpression immediate)
+    {
+      var immediateArguments = e.Arguments.Select(CheckExpression).ToList();
+      var lambdaType = CheckExpression(e.Callee,
+        new FunctionTypeSymbol(immediateArguments, TypeSymbol.Unknown));
+      return CheckCallTo(e, lambdaType, null, immediateArguments);
+    }
+
     var calleeType = CheckExpression(e.Callee);
-    var argumentTypes = e.Arguments.Select(CheckExpression).ToList();
     var callee = NativeOf(e.Callee);
+
+    // In order, so a lambda argument knows what the ones before it decided.
+    var argumentTypes = new List<TypeSymbol>();
+    foreach (var argument in e.Arguments)
+    {
+      var expected = argument is LambdaExpression
+        ? ExpectedArgument(callee, calleeType, argumentTypes, argumentTypes.Count, e.Arguments.Count)
+        : null;
+      argumentTypes.Add(CheckExpression(argument, expected));
+    }
+
+    return CheckCallTo(e, calleeType, callee, argumentTypes);
+  }
+
+  private static Expression Unparenthesized(Expression expression) =>
+    expression is ParenthesizedExpression p ? Unparenthesized(p.Inner) : expression;
+
+  private TypeSymbol CheckCallTo(CallExpression e, TypeSymbol calleeType, Variable? callee,
+    List<TypeSymbol> argumentTypes)
+  {
     if (callee is { Shapes: { Count: > 0 } siteShapes, Declarations: { } siteDeclarations }
         && CalleeNameSpan(e.Callee) is { } siteSpan)
     {
@@ -661,7 +787,7 @@ internal class TypeChecker(
     return TypeSymbol.Unknown;
   }
 
-  private TypeSymbol CheckBlock(BlockExpression block)
+  private TypeSymbol CheckBlock(BlockExpression block, TypeSymbol? expected = null)
   {
     _scopes.Add([]);
     var type = TypeSymbol.None;
@@ -669,7 +795,9 @@ internal class TypeChecker(
     {
       if (statement is ExpressionStatement s)
       {
-        type = CheckExpression(s.Expression);
+        type = ReferenceEquals(statement, block.Statements[^1])
+          ? CheckExpression(s.Expression, expected)
+          : CheckExpression(s.Expression);
       }
       else
       {
@@ -697,22 +825,66 @@ internal class TypeChecker(
   private void CheckFunctionBody(IReadOnlyList<ParameterDeclaration> parameters, FunctionTypeSymbol type,
     BlockExpression body)
   {
+    CheckFunctionBody(parameters, type.Parameters, type.ReturnType, body);
+  }
+
+  // Checks a body against its return type, or, when there is none (a lambda
+  // that leaves it out), works it out and gives it.
+  private TypeSymbol CheckFunctionBody(IReadOnlyList<ParameterDeclaration> parameters,
+    IReadOnlyList<TypeSymbol> parameterTypes, TypeSymbol? returnType, BlockExpression body)
+  {
     var scope = new Dictionary<string, Variable>();
     for (var i = 0; i < parameters.Count; i++)
     {
       var parameter = parameters[i];
       var nameSpan = ParameterNameSpan(parameter);
-      var variable = new Variable(type.Parameters[i], false, SymbolKind.Parameter, nameSpan);
+      var variable = new Variable(parameterTypes[i], false, SymbolKind.Parameter, nameSpan);
       scope[parameter.Name] = variable;
       Record(nameSpan, parameter.Name, variable);
     }
 
     var outerReturnType = _returnType;
-    _returnType = type.ReturnType;
+    var outerReturns = _inferredReturns;
+    _returnType = returnType;
+    _inferredReturns = returnType is null ? [] : null;
     _scopes.Add(scope);
-    CheckExpression(body);
+    var bodyType = CheckExpression(body, returnType);
     _scopes.RemoveAt(_scopes.Count - 1);
+    var result = returnType ?? InferReturnType(bodyType, body, _inferredReturns!);
     _returnType = outerReturnType;
+    _inferredReturns = outerReturns;
+    return result;
+  }
+
+  // The first known type among the returns and the body's value, in source
+  // order; the others must fit it. Only returns, or a body that never
+  // finishes, give never.
+  private TypeSymbol InferReturnType(TypeSymbol bodyType, BlockExpression body,
+    List<(TypeSymbol Type, Span Span)> returns)
+  {
+    var candidates = new List<(TypeSymbol Type, Span Span)>(returns);
+    if (bodyType != TypeSymbol.Never)
+    {
+      candidates.Add((bodyType, ValueSpan(body)));
+    }
+
+    if (candidates.Count == 0)
+    {
+      return TypeSymbol.Never;
+    }
+
+    var known = candidates.FirstOrDefault(c => c.Type != TypeSymbol.Unknown && c.Type != TypeSymbol.Never);
+    if (known.Type is null)
+    {
+      return TypeSymbol.Unknown;
+    }
+
+    foreach (var (type, span) in candidates)
+    {
+      Expect(known.Type, type, span);
+    }
+
+    return known.Type;
   }
 
   private static FunctionTypeSymbol FunctionType(IReadOnlyList<ParameterDeclaration> parameters, TypeNode? returnType,

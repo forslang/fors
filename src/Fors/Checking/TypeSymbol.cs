@@ -33,6 +33,9 @@ internal abstract record TypeSymbol
         [.. func.Parameters.Select(n => FromNode(n, typeParameters, diagnostics))],
         func.ReturnType is null ? None : FromNode(func.ReturnType, typeParameters, diagnostics)),
       ErrorType => Unknown,
+      // Only a lambda leaves a type out, and the checker works it out from
+      // the context before it gets here.
+      InferredType => Unknown,
       _ => throw new UnreachableException("unhandled node type"),
     };
   }

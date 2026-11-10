@@ -596,10 +596,12 @@ internal class Compiler
     CompileFunction(e.Parameters, e.ReturnType, e.Body, e.Span);
   }
 
+  // A declared function without a return type returns none; a lambda
+  // without one returns its body's value, whose type the checker infers.
   private void CompileFunction(IReadOnlyList<ParameterDeclaration> parameters, TypeNode? returnType,
-    BlockExpression body, Span span)
+    BlockExpression body, Span span, bool inferReturn = false)
   {
-    _returnsNone = returnType is null or NamedType { Name: "none" };
+    _returnsNone = returnType is NamedType { Name: "none" } || (returnType is null && !inferReturn);
     _stackHeight = 1 + parameters.Count;
     for (var i = 0; i < parameters.Count; i++)
     {
@@ -634,7 +636,7 @@ internal class Compiler
   {
     var function = new FunctionObject("lambda", e.Parameters.Count, new Chunk());
     var compiler = new Compiler(_globals, _modules, _diagnostics, function.Chunk, _hideSpans, this);
-    compiler.CompileFunction(e.Parameters, e.ReturnType, e.Body, e.Span);
+    compiler.CompileFunction(e.Parameters, e.ReturnType, e.Body, e.Span, inferReturn: true);
 
     if (_program is null)
     {

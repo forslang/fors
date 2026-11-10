@@ -35,7 +35,8 @@ public class LambdaTests
   [InlineData("[1, 2, 3] >> std.lists.map(fn(x: int): int { x * x })", "[1, 4, 9]")]
   [InlineData("[1, 2, 3, 4] >> std.lists.filter(fn(x: int): bool { x > 2 })", "[3, 4]")]
   [InlineData("[\"a\", \"\"] >> std.lists.any(fn(s: string): bool { s == \"\" })", "true")]
-  [InlineData("fn(x: int) { x }(1)", "none")]
+  [InlineData("fn(x: int) { x }(1)", "1")]
+  [InlineData("fn(x: int): none { x }(1)", "none")]
   public void ALambda_RunsLikeAFunction(string expression, string expected)
   {
     Assert.Equal($"{expected}\n", Run($"{expression} >> print"));

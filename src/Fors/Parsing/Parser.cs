@@ -115,7 +115,7 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
   private Expression ParseLambda()
   {
     var fnToken = Expect(TokenKind.Fn, "expected 'fn'");
-    var (parameters, returnType, body) = ParseFunctionRest();
+    var (parameters, returnType, body) = ParseFunctionRest(lambda: true);
     return new LambdaExpression(parameters, returnType, body, Span.Join(fnToken.Span, body.Span));
   }
 
@@ -470,22 +470,30 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
     return new TypeParameter(name.Text, name.Span);
   }
 
-  private ParameterDeclaration ParseParameter()
+  // A lambda may leave a parameter's type out, for the type checker to work
+  // out; a declared function always writes it.
+  private ParameterDeclaration ParseParameter(bool lambda)
   {
     var name = Expect(TokenKind.Identifier, "expected a parameter name");
+    if (lambda && !IsMissing(name) && !Check(TokenKind.Colon))
+    {
+      return new ParameterDeclaration(name.Text, new InferredType(Span.Empty(name.Span.End)), name.Span);
+    }
+
     _ = Expect(TokenKind.Colon, "expected ':' after parameter name");
     var type = ParseType();
     return new ParameterDeclaration(name.Text, type, Span.Join(name.Span, type.Span));
   }
 
-  private (IReadOnlyList<ParameterDeclaration> Parameters, TypeNode? ReturnType) ParseParametersAndReturnType()
+  private (IReadOnlyList<ParameterDeclaration> Parameters, TypeNode? ReturnType) ParseParametersAndReturnType(
+    bool lambda = false)
   {
     var open = Expect(TokenKind.LeftParen, "expected '('");
     IReadOnlyList<ParameterDeclaration> parameters = [];
     if (!IsMissing(open))
     {
       _openBrackets++;
-      parameters = ParseCommaList(TokenKind.RightParen, ParseParameter);
+      parameters = ParseCommaList(TokenKind.RightParen, () => ParseParameter(lambda));
       _ = Expect(TokenKind.RightParen, "expected ')'");
       _openBrackets--;
     }
@@ -500,9 +508,9 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
   }
 
   private (IReadOnlyList<ParameterDeclaration> Parameters, TypeNode? ReturnType, BlockExpression Body)
-    ParseFunctionRest()
+    ParseFunctionRest(bool lambda = false)
   {
-    var (parameters, returnType) = ParseParametersAndReturnType();
+    var (parameters, returnType) = ParseParametersAndReturnType(lambda);
     var body = ParseBlock();
     return (parameters, returnType, body);
   }
