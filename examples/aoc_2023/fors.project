@@ -1,0 +1,4 @@
+Project(
+  name: "aoc_2023",
+  version: "0.1.0"
+)
