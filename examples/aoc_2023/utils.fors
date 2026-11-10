@@ -1,0 +1,17 @@
+use std.io.read_file
+use std.strings
+
+# Report the result to stdout for `part` with the `actual` and `expected` values
+pub fn report(actual: int, part: int, expected: int): none {
+  "\n######## Part {part} ########\n" >> print
+  "Expected: {expected}" >> print
+  "Actual:   {actual}" >> print
+  "Status:   {if actual == expected { "Correct" } else { "Wrong" }}" >> print
+}
+
+# Reads the file at the specified `path` and returns a list of lines as `[string]`
+pub fn read_input_lines(path: string): [string] {
+  path
+    >> read_file
+    >> strings.lines
+}

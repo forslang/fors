@@ -1,11 +1,10 @@
-use std.io.read_file
 use std.strings
 use std.lists
 
+use utils.{ read_input_lines, report }
+
 "./examples/aoc_2023/day9.input"
-  >> read_file
-  -> raw_input
-  >> strings.lines
+  >> read_input_lines
   -> input
 
 1798691765 -> part1_expected
@@ -43,11 +42,4 @@ fn predict(row: [int]): int {
 
     (row >> last >> expect("last item not found")) + (diffs >> predict)
   }
-}
-
-fn report(actual: int, part: int, expected: int): none {
-  "\n######## Part {part} ########\n" >> print
-  "Expected: {expected}" >> print
-  "Actual:   {actual}" >> print
-  "Status:   {if actual == expected { "Correct" } else { "Wrong" }}" >> print
 }

@@ -1,10 +1,10 @@
-use std.io.read_file
 use std.strings
 use std.lists
 
+use utils.{ read_input_lines, report }
+
 "./examples/aoc_2023/day1.input"
-  >> read_file
-  >> strings.lines
+  >> read_input_lines
   -> lines
 
 55123 -> part1_expected
@@ -58,11 +58,4 @@ fn matches_at(cs: [string], i: int, word: string): bool {
 
 fn is_digit(c: string): bool {
   "1234567890" >> strings.chars >> has(c)
-}
-
-fn report(actual: int, part: int, expected: int): none {
-  "\n######## Part {part} ########\n" >> print
-  "Expected: {expected}" >> print
-  "Actual:   {actual}" >> print
-  "Status:   {if actual == expected { "Correct" } else { "Wrong" }}" >> print
 }
