@@ -331,9 +331,32 @@ public class StructTests
   [Fact]
   public void HoverOnAGenericStruct_ShowsItsDeclaration()
   {
-    var symbol = Pipeline.Analyze(LogLine + "LogLine(value: 1) -> _l").Symbols.Last(s => s.Name == "LogLine");
+    var symbol = Pipeline.Analyze(LogLine + "LogLine(value: 1) -> _l").Symbols
+      .First(s => s.Name == "LogLine" && s.Span == s.Definition);
 
     Assert.Equal(LogLine.TrimEnd(), symbol.Detail);
     Assert.Equal("LogLine[T]", symbol.Type);
+  }
+
+  // At a creation, a generic struct shows the type arguments it got.
+  [Fact]
+  public void HoverAtAGenericCreation_ShowsItsTypeArguments()
+  {
+    const string source = "struct LogLine[T] {\n  value: T?\n  log_level: string = \"info\"\n}\n"
+                          + "fn double(n: int): int { n * 2 }\n"
+                          + "2 >> double >> LogLine(value: _, log_level: \"info\") -> _line";
+    var symbol = Pipeline.Analyze(source).Symbols.Last(s => s.Name == "LogLine");
+
+    Assert.Equal("LogLine[int] {\n  value: int?\n  log_level: string = \"info\"\n}", symbol.Detail);
+    Assert.Equal("LogLine[int]", symbol.Type);
+  }
+
+  // A plain struct, and a generic one nothing decides, show the declaration.
+  [Theory]
+  [InlineData("struct P { x: int }\nP(x: 1) -> _p", "struct P { x: int }")]
+  [InlineData("struct B[T] { v: [T] }\nB(v: []) -> _b", "struct B[T] { v: [T] }")]
+  public void HoverAtACreation_OtherwiseShowsTheDeclaration(string source, string detail)
+  {
+    Assert.Equal(detail, Pipeline.Analyze(source).Symbols.Last(s => s.Kind == SymbolKind.Struct).Detail);
   }
 }

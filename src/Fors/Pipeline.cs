@@ -231,10 +231,24 @@ public static class Pipeline
   // else its name and type, with mut for a variable that can change.
   private static string Detail(CheckedSymbol symbol, string source, ProgramNode program)
   {
-    // A struct shows its declaration, a field `x: int` as any name does.
+    // A struct shows its declaration, a field `x: int` as any name does. A
+    // generic one where its type arguments are known (a creation) shows them
+    // put in: `LogLine[int] { value: int, … }`, defaults as written.
     if (symbol.Kind == SymbolKind.Struct
         && program.Structs.FirstOrDefault(s => s.NameSpan == symbol.Definition) is { } declaration)
     {
+      if (symbol.Type is StructTypeSymbol { TypeArguments.Count: > 0 } instance
+          && instance.TypeArguments.Any(a => a is not TypeParameterSymbol && a != TypeSymbol.Unknown))
+      {
+        var fields = declaration.Fields.Select(f =>
+        {
+          var type = instance.Field(f.Name)?.Type.ToString() ?? "unknown";
+          var fallback = f.Default is { } value ? $" = {source[value.Span.Start.Index..value.Span.End.Index]}" : "";
+          return $"  {f.Name}: {type}{fallback}";
+        });
+        return $"{instance} {{\n{string.Join("\n", fields)}\n}}";
+      }
+
       return source[declaration.Span.Start.Index..declaration.Span.End.Index];
     }
 

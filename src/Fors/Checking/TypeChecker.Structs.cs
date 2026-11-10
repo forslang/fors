@@ -102,7 +102,6 @@ internal partial class TypeChecker
 
   private TypeSymbol CheckStructCreation(CallExpression e, StructDefinition structType)
   {
-    Record(e.Callee.Span, structType.Name, StructVariable(structType));
     var bindings = new Dictionary<string, TypeSymbol>();
     var given = CheckFieldArguments(structType.Generic, e.Arguments, bindings);
 
@@ -117,8 +116,13 @@ internal partial class TypeChecker
         related: [new DiagnosticLabel(structType.Declaration.NameSpan, $"{structType.Name} is declared here")]);
     }
 
-    return new StructTypeSymbol(structType,
+    // Recorded with the type this creation gives it, so hover can show
+    // `LogLine[int]` with its fields' types rather than the declaration's T.
+    var created = new StructTypeSymbol(structType,
       [.. structType.TypeParameters.Select(p => bindings.GetValueOrDefault(p, TypeSymbol.Unknown))]);
+    Record(e.Callee.Span, structType.Name,
+      new Variable(created, false, SymbolKind.Struct, structType.Declaration.NameSpan));
+    return created;
   }
 
   // `name: value` arguments for a struct's fields: each a field of it, once,
