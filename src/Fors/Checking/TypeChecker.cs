@@ -362,14 +362,21 @@ internal partial class TypeChecker(
         CheckLoopBody(s, s.Body.Span.End, () =>
         {
           Expect(TypeSymbol.Bool, CheckExpression(s.Condition), s.Condition.Span);
-          return CheckNarrowed(Narrowings(s.Condition, whenTrue: true), s.Body.Span.End,
+          _loopBreaks.Push(null);
+          var type = CheckNarrowed(Narrowings(s.Condition, whenTrue: true), s.Body.Span.End,
             () => CheckBlock(s.Body, valueUsed: false));
+          _loopBreaks.Pop();
+          return type;
         });
         break;
       case BreakStatement s:
         if (s.Value is not null)
         {
-          CheckExpression(s.Value);
+          var valueType = CheckExpression(s.Value);
+          if (_loopBreaks.TryPeek(out var breaks))
+          {
+            breaks?.Add((valueType, s.Value.Span));
+          }
         }
 
         break;
@@ -475,11 +482,12 @@ internal partial class TypeChecker(
       {
         var iterableType = CheckExpression(e.Iterable);
         var itemType = ItemType(iterableType, e.Iterable.Span);
+        var breaks = new List<(TypeSymbol Type, Span Span)>();
+        _loopBreaks.Push(breaks);
         var bodyType = CheckLoopBody(e.Body, e.Body.Span.End,
           () => CheckInScope(e.Variable, e.VariableSpan, itemType, e.Body));
-        var forType = bodyType == TypeSymbol.None || bodyType == TypeSymbol.Never || bodyType == TypeSymbol.Unknown
-          ? new ListTypeSymbol(TypeSymbol.Unknown)
-          : new ListTypeSymbol(bodyType);
+        _loopBreaks.Pop();
+        var forType = new ListTypeSymbol(ForItemType(bodyType, ValueSpan(e.Body), breaks));
         RecordStage(e.Span, forType);
         return forType;
       }
@@ -925,6 +933,31 @@ internal partial class TypeChecker(
     return new ListTypeSymbol(elementType);
   }
 
+  // The value of each `break x` in the for being checked, innermost loop
+  // last; null for a while or a function body, which a break inside doesn't
+  // add to.
+  private readonly Stack<List<(TypeSymbol Type, Span Span)>?> _loopBreaks = new();
+
+  // A for collects its body's values and its `break x` values, leaving out
+  // none (so an `int?` body gives an `[int]`, the for being map and filter
+  // at once); with nothing known, the items are unknown.
+  private TypeSymbol ForItemType(TypeSymbol bodyType, Span bodySpan, List<(TypeSymbol Type, Span Span)> breaks)
+  {
+    var item = TypeSymbol.Unknown;
+    foreach (var (type, span) in breaks.Prepend((bodyType, bodySpan)))
+    {
+      var collected = type is OptionalTypeSymbol optional ? optional.Inner : type;
+      if (collected == TypeSymbol.None || collected == TypeSymbol.Never || collected == TypeSymbol.Unknown)
+      {
+        continue;
+      }
+
+      item = JoinOrReport(item, collected, span);
+    }
+
+    return item;
+  }
+
   private TypeSymbol ItemType(TypeSymbol iterable, Span span)
   {
     switch (iterable)
@@ -1194,6 +1227,7 @@ internal partial class TypeChecker(
       }
     }
 
+    _loopBreaks.Push(null);
     var outerReturnType = _returnType;
     var outerReturns = _inferredReturns;
     _returnType = returnType;
@@ -1206,6 +1240,7 @@ internal partial class TypeChecker(
     var result = returnType ?? InferReturnType(bodyType, body, _inferredReturns!);
     _returnType = outerReturnType;
     _inferredReturns = outerReturns;
+    _loopBreaks.Pop();
     return result;
   }
 
