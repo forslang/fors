@@ -7,4 +7,7 @@ struct Project {
   name: string
   # The project's version, such as "1.2.0".
   version: string = "0.1.0"
+  # The file `fors run` and `fors build` start from when given no file,
+  # relative to the project file.
+  main: string = "main.fors"
 }

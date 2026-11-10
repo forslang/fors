@@ -7,7 +7,10 @@ namespace Fors.Cli.Commands;
 public class BuildCommand : Command
 {
   private readonly Argument<string> _file = new("file")
-    { Description = $"the {FileExtensions.Source} file to build" };
+  {
+    Description = $"the {FileExtensions.Source} file to build (the project's main file if left out)",
+    Arity = ArgumentArity.ZeroOrOne,
+  };
 
   private readonly Option<string> _output = new("--out", "-o")
   {
@@ -29,19 +32,34 @@ public class BuildCommand : Command
   private int Run(ParseResult result)
   {
     var timer = Stopwatch.StartNew();
-    var path = result.GetRequiredValue(_file);
+    var format = ErrorFormatOption.Parse(result.GetValue(_errorFormat));
+
+    // Without a file, the project's main file, built to a file named after
+    // the project.
+    var path = result.GetValue(_file);
+    string? defaultOutput = null;
+    if (path is null)
+    {
+      if (ProjectCheck.FindMain(format) is not { } main)
+      {
+        return ExitCode.Failure;
+      }
+
+      path = main.Path;
+      defaultOutput = Path.Combine(Path.GetDirectoryName(path) ?? "", main.Name + FileExtensions.Compiled);
+    }
+
     if (!Source.TryRead(path, out var source, out var error))
     {
       return ConsoleWriter.Fail(error);
     }
 
-    var output = result.GetValue(_output) ?? Path.ChangeExtension(path, FileExtensions.Compiled);
+    var output = result.GetValue(_output) ?? defaultOutput ?? Path.ChangeExtension(path, FileExtensions.Compiled);
     if (Directory.Exists(output))
     {
       return ConsoleWriter.Fail($"'{output}' is a directory, not a file");
     }
 
-    var format = ErrorFormatOption.Parse(result.GetValue(_errorFormat));
     if (!ProjectCheck.IsValid(path, format))
     {
       return ExitCode.Failure;

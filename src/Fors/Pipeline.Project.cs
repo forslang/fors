@@ -64,7 +64,10 @@ public static partial class Pipeline
     }
 
     var fields = (Dictionary<string, object?>)Evaluate(project)!;
-    return new ProjectFile(fields.GetValueOrDefault("name") as string, fields.GetValueOrDefault("version") as string, []);
+    return new ProjectFile(fields.GetValueOrDefault("name") as string, fields.GetValueOrDefault("version") as string, [])
+    {
+      Main = fields.GetValueOrDefault("main") as string,
+    };
   }
 
   // The file's one statement, a `Project(…)`.

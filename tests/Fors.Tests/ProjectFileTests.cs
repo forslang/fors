@@ -24,6 +24,14 @@ public class ProjectFileTests
   }
 
   [Theory]
+  [InlineData("Project(name: \"a\")", "main.fors")]
+  [InlineData("Project(name: \"a\", main: \"src/start.fors\")", "src/start.fors")]
+  public void AProjectFile_NamesItsMainFile(string source, string main)
+  {
+    Assert.Equal(main, Pipeline.ReadProject(source).Main);
+  }
+
+  [Theory]
   [InlineData("Project(nam: \"x\")", "Project has no field 'nam'", "nam")]
   [InlineData("Project(name: 5)", "expected string, found int", "5")]
   [InlineData("Project(version: \"1\")", "Project is missing field 'name'", "Project(version: \"1\")")]

@@ -7,7 +7,11 @@ namespace Fors.Cli.Commands;
 public class RunCommand : Command
 {
   private readonly Argument<string> _file = new("file")
-    { Description = $"the {FileExtensions.Source} or {FileExtensions.Compiled} file to run" };
+  {
+    Description = $"the {FileExtensions.Source} or {FileExtensions.Compiled} file to run "
+                  + "(the project's main file if left out)",
+    Arity = ArgumentArity.ZeroOrOne,
+  };
 
   private readonly Option<bool> _tokens = new("--tokens")
   {
@@ -46,10 +50,22 @@ public class RunCommand : Command
 
   private int Run(ParseResult result)
   {
-    var path = result.GetRequiredValue(_file);
+    _format = ErrorFormatOption.Parse(result.GetValue(_errorFormat));
+
+    // Without a file, the project's main file.
+    var path = result.GetValue(_file);
+    if (path is null)
+    {
+      if (ProjectCheck.FindMain(_format) is not { } main)
+      {
+        return ExitCode.Failure;
+      }
+
+      path = main.Path;
+    }
+
     var isCompiled = path.EndsWith(FileExtensions.Compiled, StringComparison.OrdinalIgnoreCase);
     var dumpKind = _dumps.SingleOrDefault(dump => result.GetValue(dump.Option)).Kind;
-    _format = ErrorFormatOption.Parse(result.GetValue(_errorFormat));
 
     if (isCompiled)
     {
@@ -150,15 +166,15 @@ public class RunCommand : Command
 
   private void FlagValidator(CommandResult result)
   {
-    var path = result.GetValue(_file);
-    if (path is null)
-    {
-      return;
-    }
-
     if (_dumps.Count(dump => result.GetValue(dump.Option)) > 1)
     {
       result.AddError("use only one of --tokens, --ast and --bytecode");
+      return;
+    }
+
+    var path = result.GetValue(_file);
+    if (path is null)
+    {
       return;
     }
 

@@ -57,7 +57,7 @@ public class StandardLibraryTests
 
     Assert.Empty(result.Diagnostics);
     Assert.Equal("Project", project.Name);
-    Assert.Equal(["name", "version"], project.Fields.Select(f => f.Name));
+    Assert.Equal(["name", "version", "main"], project.Fields.Select(f => f.Name));
     Assert.Empty(Pipeline.Compile(File.ReadAllText(Path.Combine(StdDirectory, ProjectFile)), SourceKind.StandardLibrary)
       .Diagnostics);
   }

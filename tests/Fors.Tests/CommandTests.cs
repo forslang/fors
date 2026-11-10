@@ -89,18 +89,21 @@ public class CommandTests
     Valid("run", "notes.txt", "--ast");
   }
 
-  [Fact]
-  public void Run_WithoutAFile_IsAnError()
+  // Without a file, run starts from the project's main file.
+  [Theory]
+  [InlineData("run")]
+  [InlineData("run", "--tokens")]
+  [InlineData("build")]
+  [InlineData("build", "-o", "out.istapp")]
+  public void WithoutAFile_TheProjectsMainFileIsUsed(params string[] args)
   {
-    Assert.NotEmpty(Errors("run"));
+    Valid(args);
   }
 
-  [Theory]
-  [InlineData("--tokens")]
-  [InlineData("--ast", "--bytecode")]
-  public void Run_WithOnlyFlags_IsAnError(params string[] flags)
+  [Fact]
+  public void Run_WithTwoDumpFlagsAndNoFile_IsAnError()
   {
-    Assert.NotEmpty(Errors(["run", .. flags]));
+    Assert.NotEmpty(Errors("run", "--ast", "--bytecode"));
   }
 
   [Fact]
@@ -146,12 +149,6 @@ public class CommandTests
   public void Build_OfAFileThatIsNotSource_IsAnError(string file)
   {
     Assert.Equal([$"'{file}' is not a .fors file"], Errors("build", file));
-  }
-
-  [Fact]
-  public void Build_WithoutAFile_IsAnError()
-  {
-    Assert.NotEmpty(Errors("build"));
   }
 
   [Fact]
