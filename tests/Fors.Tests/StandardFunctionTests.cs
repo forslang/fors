@@ -30,7 +30,7 @@ public class StandardFunctionTests
   private static (string Message, string Covered) Error(string source)
   {
     var error = Assert.Single(RunWithDiagnostics(source).Diagnostics);
-    return (error.Message, source[error.Span.Start.Index..error.Span.End.Index]);
+    return (error.MessageWithHint, source[error.Span.Start.Index..error.Span.End.Index]);
   }
 
   [Theory]
@@ -173,7 +173,7 @@ public class StandardFunctionTests
   {
     const string source = "use std.lists\nfn add(n: int): int { n + limit }\n[1] >> lists.map(add)\n1 -> limit";
 
-    Assert.Equal(("'add' uses 'limit', which is bound on line 4", "add"), Error(source));
+    Assert.Equal(("'add' uses 'limit' before it is bound", "add"), Error(source));
   }
 
   // Only a program that names one of them gets them compiled in.

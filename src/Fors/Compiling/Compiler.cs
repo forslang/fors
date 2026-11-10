@@ -9,13 +9,22 @@ namespace Fors.Compiling;
 
 internal class Compiler
 {
-  private sealed record Global(int Slot, bool Mutable, bool IsFunction, bool IsBuiltin);
+  // Declared is where the name was given, and What how, for errors that
+  // point back at it (`'x' is bound here`); natives have neither.
+  private sealed record Global(
+    int Slot,
+    bool Mutable,
+    bool IsFunction,
+    bool IsBuiltin,
+    Span? Declared = null,
+    string? What = null);
 
-  private sealed record Local(string Name, int Slot, bool Mutable, int Depth);
+  private sealed record Local(string Name, int Slot, bool Mutable, int Depth, Span? Declared = null,
+    string? What = null);
 
   private sealed record Loop(int Height, List<int> Breaks, List<int> Continues, int? BufferSlot);
 
-  private sealed record Binding(string Name, int Statement, int Line);
+  private sealed record Binding(string Name, int Statement, Span Declared);
 
   private sealed record FunctionUse(string Name, int Slot, int Statement, Span Span);
 
@@ -148,7 +157,8 @@ internal class Compiler
     {
       if (_globals.TryGetValue(func.Name, out var f) && !f.IsBuiltin)
       {
-        _diagnostics.Report($"'{func.Name}' is already defined", func.Span);
+        _diagnostics.Report($"'{func.Name}' is already defined", func.NameSpan,
+          related: FirstDefined(func.Name, f));
       }
       else
       {
@@ -156,7 +166,7 @@ internal class Compiler
         var fnObj = new FunctionObject(func.Name, func.Parameters.Count, chunk);
         var slot = _globalCount;
         _globalCount++;
-        _globals[func.Name] = new Global(slot, false, true, false);
+        _globals[func.Name] = new Global(slot, false, true, false, func.NameSpan, "declared");
         EmitConstant(Value.Function(fnObj), func.Span);
         Emit(OpCode.SetGlobal, func.Span, slot);
         globalFuncs.Add(fnObj);
@@ -228,7 +238,8 @@ internal class Compiler
       {
         if (_bindings.TryGetValue(globalSlot, out var binding) && binding.Statement >= use.Statement)
         {
-          _diagnostics.Report($"'{use.Name}' uses '{binding.Name}', which is bound on line {binding.Line}", use.Span);
+          _diagnostics.Report($"'{use.Name}' uses '{binding.Name}' before it is bound", use.Span,
+            related: [new DiagnosticLabel(binding.Declared, $"'{binding.Name}' is bound here")]);
         }
       }
     }
@@ -275,22 +286,23 @@ internal class Compiler
         if (_blockDepth > 0)
         {
           ReportIfModule(s.Name, s.Span);
-          _locals.Add(new Local(s.Name, _stackHeight - 1, s.Mutable, _blockDepth));
+          _locals.Add(new Local(s.Name, _stackHeight - 1, s.Mutable, _blockDepth, s.NameSpan, "bound"));
         }
         else
         {
           if ((_globals.TryGetValue(s.Name, out var existing) && existing is { IsFunction: true, IsBuiltin: false }) ||
               _modules.ContainsKey(s.Name))
           {
-            _diagnostics.Report($"'{s.Name}' is already defined", s.Span);
+            _diagnostics.Report($"'{s.Name}' is already defined", s.Span,
+              related: existing is null ? null : FirstDefined(s.Name, existing));
             Emit(OpCode.Pop, s.Span);
           }
           else
           {
             var slot = _globalCount;
-            _bindings[slot] = new Binding(s.Name, _statementIndex, s.Span.Start.Line);
+            _bindings[slot] = new Binding(s.Name, _statementIndex, s.NameSpan);
             _globalCount++;
-            _globals[s.Name] = new Global(slot, s.Mutable, false, false);
+            _globals[s.Name] = new Global(slot, s.Mutable, false, false, s.NameSpan, "bound");
             Emit(OpCode.SetGlobal, s.Span, slot);
           }
         }
@@ -311,7 +323,7 @@ internal class Compiler
         {
           if (!local.Mutable)
           {
-            _diagnostics.Report($"'{s.Name}' is not mutable", s.Span);
+            ReportNotMutable(s.Name, s.Span, local.Declared, local.What);
             Emit(OpCode.Pop, s.Span);
           }
           else
@@ -329,7 +341,7 @@ internal class Compiler
         }
         else if (!global.Mutable)
         {
-          _diagnostics.Report($"'{s.Name}' is not mutable", s.Span);
+          ReportNotMutable(s.Name, s.Span, global.Declared, global.What);
           Emit(OpCode.Pop, s.Span);
         }
         else
@@ -464,12 +476,13 @@ internal class Compiler
       }
       case MapLiteralExpression e:
       {
-        var keys = new HashSet<Value>();
+        var keys = new Dictionary<Value, Span>();
         foreach (var mapEntry in e.Entries)
         {
-          if (TryGetLiteral(mapEntry.Key, out var key) && !keys.Add(key))
+          if (TryGetLiteral(mapEntry.Key, out var key) && !keys.TryAdd(key, mapEntry.Key.Span))
           {
-            _diagnostics.Report($"duplicate key {Value.QuotedIfString(key)} in map literal", mapEntry.Key.Span);
+            _diagnostics.Report($"duplicate key {Value.QuotedIfString(key)} in map literal", mapEntry.Key.Span,
+              related: [new DiagnosticLabel(keys[key], "first used here")]);
           }
 
           CompileExpression(mapEntry.Key);
@@ -500,9 +513,9 @@ internal class Compiler
         {
           if (outer.Mutable)
           {
-            _diagnostics.Report(
-              $"a lambda can't use the mutable '{e.Name}' (it copies the values it uses, so it wouldn't see changes)",
-              e.Span);
+            _diagnostics.Report($"a lambda can't use the mutable '{e.Name}'", e.Span,
+              related: outer.Declared is null ? null : [new DiagnosticLabel(outer.Declared, $"'{e.Name}' is bound here")],
+              notes: [$"a lambda copies the values it uses when it is created, so it wouldn't see '{e.Name}' change"]);
             EmitConstant(Value.None, e.Span);
             break;
           }
@@ -526,7 +539,7 @@ internal class Compiler
           }
           else
           {
-            _diagnostics.Report(NotDefined(e.Name), e.Span);
+            ReportNotDefined(e.Name, e.Span);
           }
 
           EmitConstant(Value.None, e.Span);
@@ -607,7 +620,12 @@ internal class Compiler
     {
       var parameter = parameters[i];
       ReportIfModule(parameter.Name, parameter.Span);
-      _locals.Add(new Local(parameter.Name, i + 1, false, 0));
+      var nameEnd = parameter.Span.Start with
+      {
+        Index = parameter.Span.Start.Index + parameter.Name.Length,
+        Column = parameter.Span.Start.Column + parameter.Name.Length,
+      };
+      _locals.Add(new Local(parameter.Name, i + 1, false, 0, new Span(parameter.Span.Start, nameEnd), "a parameter"));
     }
 
     CompileBlock(body);
@@ -700,7 +718,7 @@ internal class Compiler
     Emit(OpCode.GetItem, e.Span);
     var localIndex = _locals.Count;
     ReportIfModule(e.Variable, e.Span);
-    _locals.Add(new Local(e.Variable, _stackHeight - 1, false, _blockDepth));
+    _locals.Add(new Local(e.Variable, _stackHeight - 1, false, _blockDepth, e.VariableSpan, "bound"));
     CompileBlock(e.Body);
     Emit(OpCode.Append, e.Body.Span, bufferSlot);
     Emit(OpCode.Pop, e.Span);
@@ -734,7 +752,7 @@ internal class Compiler
     CompileExpression(e.Value);
     var localIndex = _locals.Count;
     ReportIfModule(e.Variable, e.Span);
-    _locals.Add(new Local(e.Variable, _stackHeight - 1, false, _blockDepth));
+    _locals.Add(new Local(e.Variable, _stackHeight - 1, false, _blockDepth, e.VariableSpan, "bound"));
     CompileBlock(e.Body);
     _locals.RemoveAt(localIndex);
     Emit(OpCode.PopUnder, e.Span, 1);
@@ -778,7 +796,7 @@ internal class Compiler
         && !_globals.ContainsKey(root.Name)
         && !_modules.ContainsKey(root.Name))
     {
-      _diagnostics.Report(NotDefined(root.Name), root.Span);
+      ReportNotDefined(root.Name, root.Span);
       EmitConstant(Value.None, e.Span);
       return;
     }
@@ -968,7 +986,7 @@ internal class Compiler
       return;
     }
 
-    _globals[used.Text] = foundMember with { IsBuiltin = false };
+    _globals[used.Text] = foundMember with { IsBuiltin = false, Declared = used.Span, What = "brought in" };
   }
 
   private static NameExpression? RootName(Expression expression)
@@ -1038,7 +1056,7 @@ internal class Compiler
     }
   }
 
-  private string NotDefined(string name)
+  private void ReportNotDefined(string name, Span span)
   {
     var suggestions = _modules
       .Where(x => x.Key.StartsWith($"{Modules.Root}.", StringComparison.Ordinal) && x.Value.ContainsKey(name))
@@ -1046,9 +1064,26 @@ internal class Compiler
       .Order(StringComparer.Ordinal)
       .ToList();
 
-    return suggestions.Count == 0
-      ? $"'{name}' is not defined"
-      : $"'{name}' is not defined (did you mean {string.Join(" or ", suggestions)}?)";
+    _diagnostics.Report($"'{name}' is not defined", span,
+      hint: suggestions.Count == 0 ? null : $"did you mean {string.Join(" or ", suggestions)}?");
+  }
+
+  // Points at where the name was declared, and for a plain bind says how to
+  // make it changeable.
+  private void ReportNotMutable(string name, Span span, Span? declared, string? what)
+  {
+    _diagnostics.Report($"'{name}' is not mutable", span,
+      related: declared is null ? null : [new DiagnosticLabel(declared, $"'{name}' is {what} here")],
+      notes: what == "bound" ? [$"bind it with '-> mut {name}' to change it"] : null);
+  }
+
+  // The first declaration of a name being defined again: a global's, or for
+  // a function declared twice, the first of the program's functions.
+  private List<DiagnosticLabel>? FirstDefined(string name, Global existing)
+  {
+    var first = existing.Declared
+                ?? _program?.Functions.FirstOrDefault(f => f.Name == name)?.NameSpan;
+    return first is null ? null : [new DiagnosticLabel(first, "first defined here")];
   }
 
   private void ReportIfModule(string name, Span span)

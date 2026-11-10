@@ -642,6 +642,30 @@ public class LanguageServerTests
     Assert.Equal("fors", diagnostic.GetProperty("source").GetString());
   }
 
+  // A hint goes into the squiggle's text, notes onto lines of their own,
+  // and other places into related information in the same document.
+  [Fact]
+  public void AHint_IsPartOfTheMessage()
+  {
+    var diagnostic = SingleDiagnostic(Initialize, DidOpen("\"a\" >> lines"));
+
+    Assert.Equal("'lines' is not defined (did you mean 'std.strings.lines'?)", Message(diagnostic));
+    Assert.False(diagnostic.TryGetProperty("relatedInformation", out _));
+  }
+
+  [Fact]
+  public void RelatedPlacesAndNotes_AreSent()
+  {
+    var diagnostic = SingleDiagnostic(Initialize, DidOpen("0 -> count\ncount + 1 => count"));
+    var related = Assert.Single(diagnostic.GetProperty("relatedInformation").EnumerateArray());
+    var location = related.GetProperty("location");
+
+    Assert.Equal("'count' is not mutable\nnote: bind it with '-> mut count' to change it", Message(diagnostic));
+    Assert.Equal("'count' is bound here", related.GetProperty("message").GetString());
+    Assert.Equal(Uri, location.GetProperty("uri").GetString());
+    Assert.Equal((0, 5, 0, 10), Range(location));
+  }
+
   [Fact]
   public void PublishDiagnostics_IsANotificationForTheDocument()
   {

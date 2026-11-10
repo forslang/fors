@@ -161,7 +161,10 @@ internal class TypeChecker(
         if (target is { } variable)
         {
           Record(s.NameSpan, s.Name, variable);
-          Expect(variable.Type, valueType, s.Value.Span);
+          Expect(variable.Type, valueType, s.Value.Span,
+            variable.Definition is { } declared
+              ? new DiagnosticLabel(declared, $"'{s.Name}' is {variable.Type} from here")
+              : null);
         }
 
         break;
@@ -318,8 +321,8 @@ internal class TypeChecker(
       var fromContext = expected?.Parameters[i];
       if (fromContext is null || fromContext == TypeSymbol.Unknown)
       {
-        _diagnostics.Report($"can't infer the type of '{parameter.Name}'; write it as '{parameter.Name}: type'",
-          ParameterNameSpan(parameter));
+        _diagnostics.Report($"can't infer the type of '{parameter.Name}'", ParameterNameSpan(parameter),
+          hint: $"write it as '{parameter.Name}: type'");
         fromContext = TypeSymbol.Unknown;
       }
 
@@ -467,7 +470,8 @@ internal class TypeChecker(
     {
       var argText = signature.Parameters.Count == 1 ? "argument" : "arguments";
       _diagnostics.Report(
-        $"'{CalleeName(e.Callee)}' takes {signature.Parameters.Count} {argText}, got {e.Arguments.Count}", e.Span);
+        $"'{CalleeName(e.Callee)}' takes {signature.Parameters.Count} {argText}, got {e.Arguments.Count}", e.Span,
+        related: [new DiagnosticLabel(function.NameSpan, $"'{function.Name}' is declared here")]);
       return TypeSymbol.Substitute(signature.ReturnType, NoBindings);
     }
 
@@ -479,7 +483,8 @@ internal class TypeChecker(
 
     for (var i = 0; i < argumentTypes.Count; i++)
     {
-      Expect(TypeSymbol.Substitute(signature.Parameters[i], bindings), argumentTypes[i], e.Arguments[i].Span);
+      Expect(TypeSymbol.Substitute(signature.Parameters[i], bindings), argumentTypes[i], e.Arguments[i].Span,
+        new DiagnosticLabel(ParameterNameSpan(function.Parameters[i]), $"'{function.Parameters[i].Name}' is declared here"));
     }
 
     if (CalleeNameSpan(e.Callee) is { } span)
@@ -703,7 +708,8 @@ internal class TypeChecker(
       return thenType == TypeSymbol.Unknown ? elseType : thenType;
     }
 
-    _diagnostics.Report($"'if' and 'else' have different types: {thenType} and {elseType}", ValueSpan(e.Else));
+    _diagnostics.Report($"'if' and 'else' have different types: {thenType} and {elseType}", ValueSpan(e.Else),
+      related: [new DiagnosticLabel(ValueSpan(e.Then), $"this is {thenType}")]);
     return TypeSymbol.Unknown;
   }
 
@@ -1079,14 +1085,14 @@ internal class TypeChecker(
     return new Span(start, new Position(start.Index + length, start.Line, start.Column + length));
   }
 
-  private void Expect(TypeSymbol expected, TypeSymbol actual, Span span)
+  private void Expect(TypeSymbol expected, TypeSymbol actual, Span span, DiagnosticLabel? related = null)
   {
     if (TypeSymbol.IsAssignable(expected, actual))
     {
       return;
     }
 
-    _diagnostics.Report($"expected {expected}, found {actual}", span);
+    _diagnostics.Report($"expected {expected}, found {actual}", span, related: related is null ? null : [related]);
   }
 
   private Variable? Lookup(string name)

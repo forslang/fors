@@ -2,14 +2,35 @@ namespace Fors.Cli;
 
 public static class DiagnosticsReporter
 {
-  public static void Report(IReadOnlyList<Diagnostic> diagnostics, string filepath)
+  // Every diagnostic in a frame around its source (or in the one-line form
+  // with `--error-format short`), with a blank line between frames. Colour
+  // only when stderr is a terminal.
+  public static void Report(IReadOnlyList<Diagnostic> diagnostics, string filepath, string? source,
+    ErrorFormat format)
   {
-    Console.ForegroundColor = ConsoleColor.Red;
-    foreach (var d in diagnostics)
+    var color = !Console.IsErrorRedirected;
+    var first = true;
+    foreach (var diagnostic in diagnostics)
     {
-      Console.Error.WriteLine($"{filepath}:{d.Span.Start.Line}:{d.Span.Start.Column}: error: {d.Message}");
-    }
+      if (format == ErrorFormat.Short)
+      {
+        Console.Error.Write(DiagnosticRenderer.RenderShort(diagnostic, filepath));
+        continue;
+      }
 
-    Console.ResetColor();
+      if (!first)
+      {
+        Console.Error.Write('\n');
+      }
+
+      first = false;
+      Console.Error.Write(DiagnosticRenderer.Render(diagnostic, filepath, source, color));
+    }
   }
+}
+
+public enum ErrorFormat
+{
+  Frame,
+  Short,
 }

@@ -25,13 +25,13 @@ public class ModuleTests
   {
     var error = Assert.Single(RunWithDiagnostics(source).Diagnostics);
 
-    Assert.Equal(message, error.Message);
+    Assert.Equal(message, error.MessageWithHint);
     Assert.Equal(covered, source[error.Span.Start.Index..error.Span.End.Index]);
   }
 
   private static void AssertErrorMessage(string source, string message)
   {
-    Assert.Equal(message, Assert.Single(RunWithDiagnostics(source).Diagnostics).Message);
+    Assert.Equal(message, Assert.Single(RunWithDiagnostics(source).Diagnostics).MessageWithHint);
   }
 
   // Full paths

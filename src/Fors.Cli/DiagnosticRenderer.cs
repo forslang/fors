@@ -1,0 +1,162 @@
+using System.Globalization;
+using System.Text;
+
+namespace Fors.Cli;
+
+// Draws a diagnostic as a frame around the source it is about, as Rust's
+// and Gleam's compilers do:
+//
+//   error: 'lines' is not defined
+//     ┌─ day1.fors:3:9
+//     │
+//   3 │ text >> lines >> for l { l >> print }
+//     │         ^^^^^ did you mean 'std.strings.lines'?
+//
+// The primary span is marked with ^ and the hint, related places with - and
+// their text, and notes follow as `= note:` lines. The location line keeps
+// `file:line:col`, so terminals can still open it. Without the source (a
+// built file whose source is gone), the places are listed as text instead.
+public static class DiagnosticRenderer
+{
+  private const int TabWidth = 4;
+
+  private const string Red = "\e[31m";
+  private const string Blue = "\e[34m";
+  private const string Bold = "\e[1m";
+  private const string Reset = "\e[0m";
+
+  public static string Render(Diagnostic diagnostic, string path, string? source, bool color)
+  {
+    var output = new StringBuilder();
+    output.Append($"{Paint("error", Red + Bold, color)}{Paint($": {diagnostic.Message}", Bold, color)}\n");
+
+    var start = diagnostic.Span.Start;
+    if (source is null)
+    {
+      RenderWithoutSource(output, diagnostic, path, color);
+      return output.ToString();
+    }
+
+    var lines = source.Split('\n').Select(l => l.TrimEnd('\r')).ToArray();
+    var labels = new List<Label> { new(diagnostic.Span, diagnostic.Hint, Primary: true) };
+    labels.AddRange(diagnostic.RelatedLabels.Select(l => new Label(l.Span, l.Text, Primary: false)));
+
+    var lineNumbers = labels.Select(l => l.Span.Start.Line).Distinct().Order().ToList();
+    var gutter = lineNumbers.Max().ToString(CultureInfo.InvariantCulture).Length;
+    var blank = new string(' ', gutter);
+    var bar = Paint("│", Blue, color);
+
+    output.Append($"{blank} {Paint("┌─", Blue, color)} {path}:{start.Line}:{start.Column}\n");
+    output.Append($"{blank} {bar}\n");
+
+    int? previous = null;
+    foreach (var lineNumber in lineNumbers)
+    {
+      if (previous is { } p && lineNumber > p + 1)
+      {
+        output.Append($"{blank} {Paint("·", Blue, color)}\n");
+      }
+
+      previous = lineNumber;
+      var text = lineNumber - 1 < lines.Length ? lines[lineNumber - 1] : "";
+      var number = Paint(lineNumber.ToString(CultureInfo.InvariantCulture).PadLeft(gutter), Blue, color);
+      output.Append($"{number} {bar} {ExpandTabs(text)}".TrimEnd()).Append('\n');
+
+      foreach (var label in labels.Where(l => l.Span.Start.Line == lineNumber).OrderBy(l => !l.Primary)
+                 .ThenBy(l => l.Span.Start.Column))
+      {
+        var from = Width(Prefix(text, label.Span.Start.Column));
+        var to = label.Span.End.Line == lineNumber ? Width(Prefix(text, label.Span.End.Column)) : Width(text);
+        var marks = new string(label.Primary ? '^' : '-', Math.Max(1, to - from));
+        var mark = Paint(label.Text is null ? marks : $"{marks} {label.Text}", label.Primary ? Red : Blue, color);
+        output.Append($"{blank} {bar} {new string(' ', from)}{mark}\n");
+      }
+    }
+
+    foreach (var note in diagnostic.NoteLines)
+    {
+      output.Append($"{blank} {Paint("=", Blue, color)} {Paint("note", Bold, color)}: {note}\n");
+    }
+
+    return output.ToString();
+  }
+
+  // The one-line form, `file:line:col: error: message (hint)`, for scripts.
+  public static string RenderShort(Diagnostic diagnostic, string path)
+  {
+    var start = diagnostic.Span.Start;
+    return $"{path}:{start.Line}:{start.Column}: error: {diagnostic.MessageWithHint}\n";
+  }
+
+  private static void RenderWithoutSource(StringBuilder output, Diagnostic diagnostic, string path, bool color)
+  {
+    var start = diagnostic.Span.Start;
+    var hint = diagnostic.Hint is null ? "" : $": {diagnostic.Hint}";
+    output.Append($"  {Paint("┌─", Blue, color)} {path}:{start.Line}:{start.Column}{hint}\n");
+    foreach (var label in diagnostic.RelatedLabels)
+    {
+      output.Append($"  {Paint("·", Blue, color)} {path}:{label.Span.Start.Line}:{label.Span.Start.Column}: {label.Text}\n");
+    }
+
+    foreach (var note in diagnostic.NoteLines)
+    {
+      output.Append($"  {Paint("=", Blue, color)} {Paint("note", Bold, color)}: {note}\n");
+    }
+  }
+
+  // The text before a 1-based column, which counts UTF-16 units as Fors's
+  // positions do; a column past the end gives the whole line.
+  private static string Prefix(string line, int column) => line[..Math.Clamp(column - 1, 0, line.Length)];
+
+  private static string ExpandTabs(string text) => text.Replace("\t", new string(' ', TabWidth));
+
+  // How many terminal cells the text takes: wide East Asian characters and
+  // emoji take two, combining marks and joiners none, a tab TabWidth.
+  public static int Width(string text)
+  {
+    var width = 0;
+    foreach (var rune in text.EnumerateRunes())
+    {
+      width += rune.Value == '\t' ? TabWidth : RuneWidth(rune);
+    }
+
+    return width;
+  }
+
+  private static int RuneWidth(Rune rune)
+  {
+    switch (Rune.GetUnicodeCategory(rune))
+    {
+      case UnicodeCategory.NonSpacingMark or UnicodeCategory.EnclosingMark or UnicodeCategory.Format:
+        return 0;
+    }
+
+    if (rune.Value == 0xFE0F)
+    {
+      return 0;
+    }
+
+    return rune.Value switch
+    {
+      >= 0x1100 and <= 0x115F => 2,
+      >= 0x2E80 and <= 0x303E => 2,
+      >= 0x3041 and <= 0x33FF => 2,
+      >= 0x3400 and <= 0x4DBF => 2,
+      >= 0x4E00 and <= 0x9FFF => 2,
+      >= 0xA000 and <= 0xA4CF => 2,
+      >= 0xAC00 and <= 0xD7A3 => 2,
+      >= 0xF900 and <= 0xFAFF => 2,
+      >= 0xFE30 and <= 0xFE4F => 2,
+      >= 0xFF00 and <= 0xFF60 => 2,
+      >= 0xFFE0 and <= 0xFFE6 => 2,
+      >= 0x1F300 and <= 0x1F64F => 2,
+      >= 0x1F900 and <= 0x1FAFF => 2,
+      >= 0x20000 and <= 0x3FFFD => 2,
+      _ => 1,
+    };
+  }
+
+  private static string Paint(string text, string style, bool color) => color ? $"{style}{text}{Reset}" : text;
+
+  private sealed record Label(Span Span, string? Text, bool Primary);
+}

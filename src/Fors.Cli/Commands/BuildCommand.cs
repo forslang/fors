@@ -14,10 +14,13 @@ public class BuildCommand : Command
     Description = $"output path for the {FileExtensions.Compiled} file",
   };
 
+  private readonly Option<string> _errorFormat = ErrorFormatOption.Create();
+
   public BuildCommand() : base("build", $"builds a {FileExtensions.Source} file")
   {
     Add(_file);
     Add(_output);
+    Add(_errorFormat);
     SetAction(Run);
 
     Validators.Add(FileValidator);
@@ -41,7 +44,8 @@ public class BuildCommand : Command
     var build = Pipeline.Build(source, path);
     if (build.Diagnostics.Any())
     {
-      DiagnosticsReporter.Report(build.Diagnostics, path);
+      DiagnosticsReporter.Report(build.Diagnostics, path, source,
+        ErrorFormatOption.Parse(result.GetValue(_errorFormat)));
       return ExitCode.Failure;
     }
 

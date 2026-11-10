@@ -173,7 +173,7 @@ public class MathBuiltinsTests
   {
     Assert.Equal(
       $"'{name}' is not defined (did you mean 'std.lists.{name}' or 'std.math.{name}'?)",
-      RunError(source).Message);
+      RunError(source).MessageWithHint);
   }
 
   [Theory]
@@ -295,7 +295,7 @@ public class MathBuiltinsTests
   {
     Assert.Equal(
       "'clamp' is not defined (did you mean 'std.math.clamp'?)",
-      RunError("5 >> clamp(0, 10)").Message);
+      RunError("5 >> clamp(0, 10)").MessageWithHint);
   }
 
   [Fact]

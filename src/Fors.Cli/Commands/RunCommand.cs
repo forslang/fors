@@ -24,7 +24,11 @@ public class RunCommand : Command
     Description = "print the bytecode instead of running"
   };
 
+  private readonly Option<string> _errorFormat = ErrorFormatOption.Create();
+
   private readonly (Option<bool> Option, DumpKind Kind)[] _dumps;
+
+  private ErrorFormat _format;
 
   public RunCommand() : base("run", $"runs a {FileExtensions.Source} or {FileExtensions.Compiled} file")
   {
@@ -32,6 +36,7 @@ public class RunCommand : Command
     Add(_tokens);
     Add(_ast);
     Add(_bytecode);
+    Add(_errorFormat);
     SetAction(Run);
 
     _dumps = [(_tokens, DumpKind.Tokens), (_ast, DumpKind.Ast), (_bytecode, DumpKind.Bytecode)];
@@ -44,6 +49,7 @@ public class RunCommand : Command
     var path = result.GetRequiredValue(_file);
     var isCompiled = path.EndsWith(FileExtensions.Compiled, StringComparison.OrdinalIgnoreCase);
     var dumpKind = _dumps.SingleOrDefault(dump => result.GetValue(dump.Option)).Kind;
+    _format = ErrorFormatOption.Parse(result.GetValue(_errorFormat));
 
     if (isCompiled)
     {
@@ -59,13 +65,13 @@ public class RunCommand : Command
     {
       DumpKind.None => RunSource(source, path),
       DumpKind.Bytecode => DumpBytecode(source, path),
-      DumpKind.Tokens => DumpTokens(Pipeline.Parse(source), path),
-      DumpKind.Ast => DumpAst(Pipeline.Parse(source), path),
+      DumpKind.Tokens => DumpTokens(Pipeline.Parse(source), path, source),
+      DumpKind.Ast => DumpAst(Pipeline.Parse(source), path, source),
       _ => throw new UnreachableException($"unhandled dump kind: {dumpKind}")
     };
   }
 
-  private static int RunCompiled(string path)
+  private int RunCompiled(string path)
   {
     if (!Source.TryReadBytes(path, out var bytes, out var error))
     {
@@ -74,44 +80,58 @@ public class RunCommand : Command
 
     var result = Pipeline.RunBytecode(bytes, Console.Out, Console.Error);
     return result is { FileError: null, SourceName: { } sourceName }
-      ? Finish(result.Diagnostics, sourceName)
+      ? Finish(result.Diagnostics, sourceName, ReadSourceIfThere(sourceName))
       : ConsoleWriter.Fail($"{path}: {result.FileError}");
   }
 
-  private static int RunSource(string source, string path)
+  private int RunSource(string source, string path)
   {
     var diagnostics = Pipeline.Run(source, Console.Out, Console.Error);
-    return Finish(diagnostics, path);
+    return Finish(diagnostics, path, source);
   }
 
-  private static int DumpBytecode(string source, string path)
+  private int DumpBytecode(string source, string path)
   {
     var compiled = Pipeline.Compile(source);
     Dump.Bytecode(compiled.Disassembly);
-    return Finish(compiled.Diagnostics, path);
+    return Finish(compiled.Diagnostics, path, source);
   }
 
-  private static int DumpTokens(Fors.Parsing.ParseResult parseResult, string path)
+  private int DumpTokens(Fors.Parsing.ParseResult parseResult, string path, string source)
   {
     Dump.Tokens(parseResult.Tokens);
-    return Finish(parseResult.Diagnostics, path);
+    return Finish(parseResult.Diagnostics, path, source);
   }
 
-  private static int DumpAst(Fors.Parsing.ParseResult parseResult, string path)
+  private int DumpAst(Fors.Parsing.ParseResult parseResult, string path, string source)
   {
     Dump.Ast(parseResult.Program);
-    return Finish(parseResult.Diagnostics, path);
+    return Finish(parseResult.Diagnostics, path, source);
   }
 
-  private static int Finish(IReadOnlyList<Diagnostic> diagnostics, string path)
+  private int Finish(IReadOnlyList<Diagnostic> diagnostics, string path, string? source)
   {
     if (!diagnostics.Any())
     {
       return ExitCode.Success;
     }
 
-    DiagnosticsReporter.Report(diagnostics, path);
+    DiagnosticsReporter.Report(diagnostics, path, source, _format);
     return ExitCode.Failure;
+  }
+
+  // A built file only records its source's name; the frame shows the source
+  // if it is still there (it may have changed since the build).
+  private static string? ReadSourceIfThere(string path)
+  {
+    try
+    {
+      return File.Exists(path) ? File.ReadAllText(path) : null;
+    }
+    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+    {
+      return null;
+    }
   }
 
   private void FlagValidator(CommandResult result)

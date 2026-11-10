@@ -232,7 +232,7 @@ public class LambdaTests
   public void UsingAMutableLocal_IsAnError(string source, string covered)
   {
     Assert.Equal(
-      ($"a lambda can't use the mutable 'n' (it copies the values it uses, so it wouldn't see changes)", covered),
+      ("a lambda can't use the mutable 'n'", covered),
       Error(source));
   }
 
@@ -281,7 +281,7 @@ public class LambdaTests
   {
     const string source = "fn later(): int { limit }\nfn(): int { later() } -> f\n1 -> limit";
 
-    Assert.Equal(("'later' uses 'limit', which is bound on line 3", "fn(): int { later() }"), Error(source));
+    Assert.Equal(("'later' uses 'limit' before it is bound", "fn(): int { later() }"), Error(source));
   }
 
   [Fact]

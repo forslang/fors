@@ -1526,7 +1526,7 @@ public class VirtualMachineTests
       "\"first\" >> print\nsmall(5) >> print\n10 -> limit\nfn small(x: int): bool { x < limit }");
 
     Assert.Equal("", output);
-    Assert.Equal("'small' uses 'limit', which is bound on line 3", Assert.Single(diagnostics).Message);
+    Assert.Equal("'small' uses 'limit' before it is bound", Assert.Single(diagnostics).Message);
   }
 
   [Fact]

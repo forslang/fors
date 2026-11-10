@@ -2,9 +2,22 @@ namespace Fors.LanguageServer.Lsp;
 
 internal static class DiagnosticsMapper
 {
-  public static Diagnostic Map(Fors.Diagnostic diagnostic)
+  // The squiggle's text is the message with its hint in parentheses and
+  // each note on a line of its own; related places become related
+  // information in the same document.
+  public static Diagnostic Map(Fors.Diagnostic diagnostic, string uri)
   {
-    return new Diagnostic(Map(diagnostic.Span), DiagnosticSeverity.Error, "fors", diagnostic.Message);
+    var message = diagnostic.MessageWithHint;
+    foreach (var note in diagnostic.NoteLines)
+    {
+      message += $"\nnote: {note}";
+    }
+
+    DiagnosticRelatedInformation[]? related = diagnostic.RelatedLabels.Count == 0
+      ? null
+      : [.. diagnostic.RelatedLabels.Select(l => new DiagnosticRelatedInformation(new Location(uri, Map(l.Span)), l.Text))];
+
+    return new Diagnostic(Map(diagnostic.Span), DiagnosticSeverity.Error, "fors", message, related);
   }
 
   private static Position Map(Fors.Position position)

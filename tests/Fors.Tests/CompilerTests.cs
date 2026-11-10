@@ -1644,7 +1644,7 @@ public class CompilerTests
     const string source = "small(5) >> print\n10 -> limit\n" + Small;
     var error = CompileError(source);
 
-    Assert.Equal("'small' uses 'limit', which is bound on line 2", error.Message);
+    Assert.Equal("'small' uses 'limit' before it is bound", error.Message);
     Assert.Equal("small", Covered(source, error.Span));
     Assert.Equal(1, error.Span.Start.Line);
   }
@@ -1669,7 +1669,7 @@ public class CompilerTests
   public void GlobalReadThroughAnotherFunction_IsChecked()
   {
     Assert.Equal(
-      ["'check' uses 'limit', which is bound on line 4"],
+      ["'check' uses 'limit' before it is bound"],
       Messages(Small + "fn check(): bool { small(5) }\ncheck() >> print\n10 -> limit"));
   }
 
@@ -1677,7 +1677,7 @@ public class CompilerTests
   public void GlobalReadThroughSeveralFunctions_IsChecked()
   {
     Assert.Equal(
-      ["'a' uses 'x', which is bound on line 5"],
+      ["'a' uses 'x' before it is bound"],
       Messages("fn a(): int { b() }\nfn b(): int { c() }\nfn c(): int { x }\na() >> print\n1 -> x"));
   }
 
@@ -1687,7 +1687,7 @@ public class CompilerTests
   public void MutualRecursion_IsFollowedWithoutLoopingForever()
   {
     Assert.Equal(
-      ["'is_even' uses 'flag', which is bound on line 4"],
+      ["'is_even' uses 'flag' before it is bound"],
       Messages(
         "fn is_even(n: int): bool { if n == 0 { true } else { n - 1 >> is_odd } }\n" +
         "fn is_odd(n: int): bool { if n == 0 { flag } else { n - 1 >> is_even } }\n" +
@@ -1705,9 +1705,11 @@ public class CompilerTests
   [Fact]
   public void CallBetweenTwoBindings_IsReportedAgainstTheLastOne()
   {
-    Assert.Equal(
-      ["'f' uses 'x', which is bound on line 4"],
-      Messages("1 -> x\nfn f(): int { x }\nf() >> print\n2 -> x"));
+    var error = Assert.Single(CompileWithDiagnostics("1 -> x\nfn f(): int { x }\nf() >> print\n2 -> x").Diagnostics);
+    var bound = Assert.Single(error.RelatedLabels);
+
+    Assert.Equal("'f' uses 'x' before it is bound", error.Message);
+    Assert.Equal((4, "'x' is bound here"), (bound.Span.Start.Line, bound.Text));
   }
 
   [Fact]
@@ -1721,7 +1723,7 @@ public class CompilerTests
   [Fact]
   public void FunctionInTheValueOfItsOwnGlobal_IsReported()
   {
-    Assert.Equal(["'f' uses 'x', which is bound on line 2"], Messages("fn f(): int { x }\nf() -> x"));
+    Assert.Equal(["'f' uses 'x' before it is bound"], Messages("fn f(): int { x }\nf() -> x"));
   }
 
   // Any use of a function's name counts, since the function may be called
@@ -1730,7 +1732,7 @@ public class CompilerTests
   public void UseWithoutACall_IsCheckedToo()
   {
     Assert.Equal(
-      ["'f' uses 'x', which is bound on line 3"],
+      ["'f' uses 'x' before it is bound"],
       Messages("fn f(): int { x }\nf -> g\n1 -> x\ng() >> print"));
   }
 
@@ -1738,7 +1740,7 @@ public class CompilerTests
   public void AssignmentInAFunction_CountsAsAUse()
   {
     Assert.Equal(
-      ["'bump' uses 'count', which is bound on line 3"],
+      ["'bump' uses 'count' before it is bound"],
       Messages("fn bump() { 1 => count }\nbump()\n0 -> mut count"));
   }
 
@@ -1746,7 +1748,7 @@ public class CompilerTests
   public void SeveralLateGlobals_AreEachReported()
   {
     Assert.Equal(
-      ["'f' uses 'a', which is bound on line 3", "'f' uses 'b', which is bound on line 4"],
+      ["'f' uses 'a' before it is bound", "'f' uses 'b' before it is bound"],
       Messages("fn f(): int { a + b }\nf() >> print\n1 -> a\n2 -> b"));
   }
 
@@ -1757,7 +1759,7 @@ public class CompilerTests
   [InlineData("{ f() }\n1 -> x")]
   public void UseThatNeverRuns_IsStillReported(string program)
   {
-    Assert.Equal(["'f' uses 'x', which is bound on line 3"], Messages("fn f(): int { x }\n" + program));
+    Assert.Equal(["'f' uses 'x' before it is bound"], Messages("fn f(): int { x }\n" + program));
   }
 
   // Only top-level variables count: a body's own locals and parameters with
@@ -1844,7 +1846,7 @@ public class CompilerTests
   public void FunctionUsingAVariableThatShadowsABuiltin_IsChecked()
   {
     Assert.Equal(
-      ["'f' uses 'length', which is bound on line 3"],
+      ["'f' uses 'length' before it is bound"],
       Messages("fn f(): int { length }\nf() >> print\n5 -> length"));
   }
 }

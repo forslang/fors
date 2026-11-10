@@ -413,7 +413,7 @@ public class ThenTests
   {
     var error = Assert.Single(CompileErrors("fn f(): int { limit }\n5 >> then n { f() }\n1 -> limit"));
 
-    Assert.Equal("'f' uses 'limit', which is bound on line 3", error.Message);
+    Assert.Equal("'f' uses 'limit' before it is bound", error.Message);
   }
 
   [Fact]

@@ -260,7 +260,7 @@ public class FlowBindTests
 
     var error = Assert.Single(RunWithDiagnostics(source).Diagnostics);
 
-    Assert.Equal("'read_x' uses 'x', which is bound on line 2", error.Message);
+    Assert.Equal("'read_x' uses 'x' before it is bound", error.Message);
   }
 
   [Fact]

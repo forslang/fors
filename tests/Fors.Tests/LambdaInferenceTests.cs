@@ -185,7 +185,10 @@ public class LambdaInferenceTests
   [InlineData("none -> mut g\ng(fn(x) { x })", "x")]
   public void WithNothingToGoOn_ALeftOutTypeIsAnError(string source, string name)
   {
-    AssertError(source, $"can't infer the type of '{name}'; write it as '{name}: type'", name);
+    var error = Assert.Single(Check(source));
+
+    Assert.Equal(($"can't infer the type of '{name}'", name), (error.Message, source[error.Span.Start.Index..error.Span.End.Index]));
+    Assert.Equal($"write it as '{name}: type'", error.Hint);
   }
 
   [Fact]
@@ -193,8 +196,8 @@ public class LambdaInferenceTests
   {
     var errors = Check(Lists + "[1] >> lists.map(fn(a, b) { a })");
 
-    Assert.Contains(errors, e => e.Message == "can't infer the type of 'a'; write it as 'a: type'");
-    Assert.Contains(errors, e => e.Message == "can't infer the type of 'b'; write it as 'b: type'");
+    Assert.Contains(errors, e => e.Message == "can't infer the type of 'a'");
+    Assert.Contains(errors, e => e.Message == "can't infer the type of 'b'");
   }
 
   // The editor's type hints see the inferred types.

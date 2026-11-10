@@ -201,7 +201,7 @@ internal class LanguageServer(MessageTransport transport, TextWriter logger)
   private void Publish(string uri, string text)
   {
     var compileResult = Pipeline.Compile(text, SourceKindOf(uri));
-    var diagnostics = compileResult.Diagnostics.Select(DiagnosticsMapper.Map).ToArray();
+    var diagnostics = compileResult.Diagnostics.Select(d => DiagnosticsMapper.Map(d, uri)).ToArray();
     PublishDiagnostics(uri, diagnostics);
   }
 
