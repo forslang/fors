@@ -7,17 +7,20 @@ use std.lists
   >> strings.lines
   -> lines
 
+55123 -> part1_expected
+55260 -> part2_expected
+
 # Part 1
 lines
   >> lists.map(extract_code)
   >> lists.sum
-  >> report(1, 55123)
+  >> report(1, part1_expected)
 
 # Part 2
 lines
   >> lists.map(extract_code_2)
   >> lists.sum
-  >> report(2, 55260)
+  >> report(2, part2_expected)
 
 fn extract_code(line: string): int {
   line >> strings.chars 
