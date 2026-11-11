@@ -101,6 +101,10 @@ public sealed record PipedValueExpression(Span Span) : Expression(Span);
 
 public sealed record ErrorExpression(Span Span) : Expression(Span);
 
+// `x?`: the value inside an Ok (or a value that isn't none), or else the
+// Err (or none) returned from the function at once.
+public sealed record TryExpression(Expression Operand, Span Span) : Expression(Span);
+
 // `value >> match { pattern { … } … }`: the first arm whose pattern fits the
 // value runs, and its block gives the match's value.
 // KeywordSpan is the word `match`, where an arm that is missing is reported.

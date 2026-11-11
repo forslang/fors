@@ -142,6 +142,42 @@ internal partial class Compiler
     EmitConstant(Value.Function(function), span);
   }
 
+  // `x?` on a Result: an Err is returned from the function as it is, an Ok
+  // replaced by its value. On anything else (an optional, as the checker
+  // found): none is returned, any other value kept. Return drops the whole
+  // frame, as for `return`.
+  private void CompileTry(TryExpression e)
+  {
+    if (_program is not null)
+    {
+      _diagnostics.Report("'?' must be inside a function", e.Span,
+        hint: "it returns a failure from the function it is in");
+      CompileExpression(e.Operand);
+      return;
+    }
+
+    CompileExpression(e.Operand);
+    if (ResultOperators.ContainsKey(e))
+    {
+      var slot = _stackHeight - 1;
+      Emit(OpCode.GetLocal, e.Span, slot);
+      Emit(OpCode.IsCase, e.Span, _chunk.AddConstant(Value.EnumCase(Results.ErrShape)));
+      var toOk = Emit(OpCode.JumpIfFalse, e.Span);
+      Emit(OpCode.GetLocal, e.Span, slot);
+      Emit(OpCode.Return, e.Span);
+      _chunk.Patch(toOk, _chunk.Count);
+      Emit(OpCode.GetCaseValue, e.Span, 0);
+      return;
+    }
+
+    // JumpIfNotNone keeps the value when it jumps; on none it pops it.
+    var toValue = Emit(OpCode.JumpIfNotNone, e.Span);
+    EmitConstant(Value.None, e.Span);
+    Emit(OpCode.Return, e.Span);
+    _chunk.Patch(toValue, _chunk.Count);
+    _stackHeight++;
+  }
+
   // `result ?? fallback`: an Ok is replaced by its value; an Err is dropped
   // and the fallback runs instead, only then.
   private void CompileResultFallback(BinaryExpression e)

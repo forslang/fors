@@ -780,6 +780,9 @@ internal partial class Compiler
 
         break;
       }
+      case TryExpression e:
+        CompileTry(e);
+        break;
       case JumpExpression e:
         // The jump leaves the height as it was before it; an expression
         // leaves one value, which this dead code only pretends to.

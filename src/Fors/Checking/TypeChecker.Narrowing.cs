@@ -311,6 +311,8 @@ internal partial class TypeChecker
         return [e.Jump];
       case MatchExpression e:
         return [e.Value, .. e.Arms.Select(arm => arm.Body)];
+      case TryExpression e:
+        return [e.Operand];
       default:
         return [];
     }

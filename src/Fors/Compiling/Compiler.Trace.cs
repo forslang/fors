@@ -101,6 +101,11 @@ internal partial class Compiler
 
   private static bool IsStage(Expression expression)
   {
+    if (expression is TryExpression t)
+    {
+      return IsStage(Unparenthesized(t.Operand));
+    }
+
     return expression is CallExpression { IsPiped: true } or ForExpression or ThenExpression or OptionalPipeExpression
       or PlaceholderPipeExpression or PipedValueExpression or MatchExpression or BinaryExpression { Operator: BinaryOperator.Fallback };
   }

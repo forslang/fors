@@ -366,6 +366,14 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
         continue;
       }
 
+      // `x >> f?`: the stage's value, passed on unless it is an Err or none.
+      if (Check(TokenKind.Question))
+      {
+        var question = Advance();
+        left = new TryExpression(left, Span.Join(left.Span, question.Span));
+        continue;
+      }
+
       // `?>>`: the stage gets a stand-in for the value, and the whole is
       // none when the value is.
       if (Match(TokenKind.QuestionPipe))
@@ -409,7 +417,7 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
     }
     else
     {
-      var right = ParseCall();
+      var right = ParseCall(pipeTarget: true);
 
       // `_` among the arguments says where the value goes, instead of first.
       if (right is CallExpression { Arguments: var arguments } withHoles && arguments.Any(IsPlaceholder))
@@ -482,13 +490,20 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
     return left;
   }
 
-  private Expression ParseCall()
+  // pipeTarget: the target of a pipe stage, where a `?` belongs to the
+  // whole stage (`x >> f(1)?`), so the pipe takes it after the rewrite.
+  private Expression ParseCall(bool pipeTarget = false)
   {
     var exp = ParsePrimary();
-    while (Check(TokenKind.LeftParen, TokenKind.Dot) || (Check(TokenKind.With) && Peek(1).Kind == TokenKind.LeftParen))
+    while (Check(TokenKind.LeftParen, TokenKind.Dot) || (Check(TokenKind.With) && Peek(1).Kind == TokenKind.LeftParen)
+           || (!pipeTarget && Check(TokenKind.Question)))
     {
       var t = Advance();
-      if (t.Kind == TokenKind.With)
+      if (t.Kind == TokenKind.Question)
+      {
+        exp = new TryExpression(exp, Span.Join(exp.Span, t.Span));
+      }
+      else if (t.Kind == TokenKind.With)
       {
         exp = ParseWith(exp);
       }

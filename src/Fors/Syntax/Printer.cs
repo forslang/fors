@@ -42,6 +42,7 @@ public static class Printer
       ThenExpression ex => Node("then", NameOrMissing(ex.Variable), Print(ex.Value), Print(ex.Body)),
       FieldExpression ex => Node(".", Print(ex.Target), NameOrMissing(ex.Name)),
       ErrorExpression => Node("error"),
+      TryExpression ex => Node("?", Print(ex.Operand)),
       MatchExpression ex => Node("match", [Print(ex.Value), .. ex.Arms.Select(Print)]),
       _ => throw new Exception($"unknown expression: {expression.GetType().Name}")
     };

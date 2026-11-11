@@ -243,6 +243,66 @@ internal partial class TypeChecker
     }
   }
 
+  // `x?`: an Ok's value, the Err returned from the function at once; or a
+  // value that isn't none, none returned. So the function must return a
+  // Result whose errors fit (or an optional); a lambda that infers its
+  // return type counts the early return, as for `return`. At the top level
+  // the compiler reports it.
+  private TypeSymbol CheckTry(TryExpression e)
+  {
+    var operandType = CheckExpression(e.Operand);
+    var question = new Span(e.Span.End with { Index = e.Span.End.Index - 1, Column = e.Span.End.Column - 1 },
+      e.Span.End);
+    if (operandType == TypeSymbol.Unknown || operandType == TypeSymbol.Never)
+    {
+      return operandType;
+    }
+
+    if (IsPreludeResult(operandType) && operandType is EnumTypeSymbol result)
+    {
+      _resultOperators[e] = false;
+      var error = result.TypeArguments[1];
+      if (_returnType is null)
+      {
+        _inferredReturns?.Add((new EnumTypeSymbol(result.Definition, [TypeSymbol.Unknown, error]), e.Span));
+      }
+      else if (IsPreludeResult(_returnType) && _returnType is EnumTypeSymbol returns)
+      {
+        if (!TypeSymbol.IsAssignable(returns.TypeArguments[1], error))
+        {
+          _diagnostics.Report($"'?' passes on an Err of {error}, but the function's errors are {returns.TypeArguments[1]}",
+            question);
+        }
+      }
+      else if (_returnType != TypeSymbol.Unknown)
+      {
+        _diagnostics.Report($"'?' passes an Err on, so the function must return a Result, not {_returnType}",
+          question);
+      }
+
+      return result.TypeArguments[0];
+    }
+
+    if (operandType is OptionalTypeSymbol || operandType == TypeSymbol.None)
+    {
+      if (_returnType is null)
+      {
+        _inferredReturns?.Add((TypeSymbol.None, e.Span));
+      }
+      else if (_returnType is not OptionalTypeSymbol && _returnType != TypeSymbol.None
+               && _returnType != TypeSymbol.Unknown)
+      {
+        _diagnostics.Report($"'?' passes none on, so the function must return an optional, not {_returnType}",
+          question);
+      }
+
+      return operandType is OptionalTypeSymbol optional ? optional.Inner : TypeSymbol.Never;
+    }
+
+    _diagnostics.Report($"'?' needs a Result or an optional, found {operandType}", question);
+    return TypeSymbol.Unknown;
+  }
+
   private static string Capitalized(string name) => $"{char.ToUpperInvariant(name[0])}{name[1..]}";
 
   private static Variable EnumVariable(EnumDefinition definition) =>

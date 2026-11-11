@@ -595,6 +595,8 @@ internal partial class TypeChecker(
       case JumpExpression e:
         CheckStatement(e.Jump);
         return TypeSymbol.Never;
+      case TryExpression e:
+        return CheckTry(e);
       case PipedValueExpression:
         return _pipedValueTypes.TryPeek(out var piped) ? piped : TypeSymbol.Unknown;
       default:
@@ -1440,12 +1442,22 @@ internal partial class TypeChecker(
       return TypeSymbol.Unknown;
     }
 
+    // Joined, so a `none` (from a `?` or `return none`) next to an int makes
+    // an int?, and an Ok and an Err make one Result.
+    var result = known.Type;
     foreach (var (type, span) in candidates)
     {
-      Expect(known.Type, type, span);
+      if (TypeSymbol.Join(result, type) is { } joined)
+      {
+        result = joined;
+      }
+      else
+      {
+        Expect(result, type, span);
+      }
     }
 
-    return known.Type;
+    return result;
   }
 
   private static FunctionTypeSymbol FunctionType(IReadOnlyList<ParameterDeclaration> parameters, TypeNode? returnType,
