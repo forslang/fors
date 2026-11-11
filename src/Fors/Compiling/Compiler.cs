@@ -170,6 +170,7 @@ internal partial class Compiler
 
     _globalCount = Math.Max(Builtins.Functions.Count, _firstSlot);
     RegisterEnums(_program.Enums);
+    RegisterEnums(PreludeEnums);
 
     // The standard library's own functions are compiled into the program like
     // its own, but under their module only, and their bodies see only the
@@ -269,7 +270,10 @@ internal partial class Compiler
         }
       }
 
-      var compiler = new Compiler(scope, _modules, _diagnostics, fnObj.Chunk, [], hideSpans: true);
+      var compiler = new Compiler(scope, _modules, _diagnostics, fnObj.Chunk, [], hideSpans: true)
+      {
+        _cases = PreludeCases(),
+      };
       compiler.CompileFunction(standard.Declaration);
       bodyUses[scope[standard.Declaration.Name].Slot] = compiler._usedGlobals;
     }

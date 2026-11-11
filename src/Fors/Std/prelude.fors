@@ -1,4 +1,14 @@
-﻿# Functions visible everywhere, without a `use`.
+﻿# Functions and types visible everywhere, without a `use`.
+
+# What something gives when it may fail: `Ok(value)` when it worked, or
+# `Err(error)` saying why not. Take it apart with `>> match`; throwing one
+# away is an error, so a failure is never lost without a trace.
+enum Result[T, E] {
+  # The value, when it worked.
+  Ok(T)
+  # Why it didn't work.
+  Err(E)
+}
 
 # Writes the value followed by a line break.
 native fn print[T](value: T): none

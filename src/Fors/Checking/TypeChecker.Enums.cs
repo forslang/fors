@@ -13,6 +13,10 @@ internal partial class TypeChecker
 {
   private readonly Dictionary<string, EnumDefinition> _enumTable = [];
 
+  // The prelude's enums (Result), after the program's own, which replace
+  // one of the same name, as a program's `fn` replaces a built-in.
+  private readonly IReadOnlyList<EnumDeclaration> _preludeEnums = preludeEnums ?? [];
+
   private IReadOnlyDictionary<string, EnumDefinition> _enumTypes => _enumTable;
 
   // Every case by the name the file uses it by.
@@ -23,6 +27,15 @@ internal partial class TypeChecker
   // Before the structs register their fields, so a field may hold an enum.
   private void RegisterEnumNames()
   {
+    foreach (var declaration in _preludeEnums)
+    {
+      if (_program.Enums.All(e => e.Name != declaration.Name) && _program.Structs.All(s => s.Name != declaration.Name))
+      {
+        _enumTable[declaration.Name] = new EnumDefinition(declaration.Name, declaration,
+          [.. declaration.TypeParameters.Select(p => p.Name)]);
+      }
+    }
+
     foreach (var declaration in _program.Enums.Where(e => e.Name != ""))
     {
       if (!char.IsUpper(declaration.Name[0]))
@@ -32,7 +45,9 @@ internal partial class TypeChecker
       }
 
       var first = _program.Structs.FirstOrDefault(s => s.Name == declaration.Name)?.NameSpan
-                  ?? (_enumTable.TryGetValue(declaration.Name, out var earlier) ? earlier.Declaration.NameSpan : null);
+                  ?? (_enumTable.TryGetValue(declaration.Name, out var earlier) && _program.Enums.Contains(earlier.Declaration)
+                    ? earlier.Declaration.NameSpan
+                    : null);
       if (first is not null)
       {
         _diagnostics.Report($"'{declaration.Name}' is already defined", declaration.NameSpan,
@@ -47,49 +62,85 @@ internal partial class TypeChecker
     }
   }
 
-  // After every type is registered, so a case may hold any of them.
+  // After every type is registered, so a case may hold any of them; the
+  // program's own first, so a prelude case of the same name gives way.
   private void RegisterEnumCases()
   {
     foreach (var definition in _enumTable.Values.Where(d => _program.Enums.Contains(d.Declaration)))
     {
-      var typeParameters = definition.TypeParameters.ToHashSet();
-      var declaration = definition.Declaration;
-      for (var i = 0; i < declaration.Cases.Count; i++)
+      RegisterCases(definition, inPrelude: false);
+    }
+
+    foreach (var definition in _enumTable.Values.Where(d => _preludeEnums.Contains(d.Declaration)))
+    {
+      RegisterCases(definition, inPrelude: true);
+    }
+  }
+
+  // A prelude case gives way to a program's name; a mistake in the prelude
+  // never shows up in a program, as with natives.
+  private void RegisterCases(EnumDefinition definition, bool inPrelude)
+  {
+    var typeParameters = definition.TypeParameters.ToHashSet();
+    var declaration = definition.Declaration;
+    for (var i = 0; i < declaration.Cases.Count; i++)
+    {
+      var enumCase = declaration.Cases[i];
+      var types = enumCase.Types
+        .Select(t => TypeSymbol.FromNode(t, typeParameters, inPrelude ? new DiagnosticBag() : _diagnostics, _structs,
+          _enumTypes))
+        .ToList();
+      var info = new EnumCaseInfo(enumCase.Name, i, types, enumCase, definition);
+      definition.Cases.Add(info);
+      if (enumCase.Name == "")
       {
-        var enumCase = declaration.Cases[i];
-        var types = enumCase.Types
-          .Select(t => TypeSymbol.FromNode(t, typeParameters, _diagnostics, _structs, _enumTypes)).ToList();
-        foreach (var type in enumCase.Types)
-        {
-          MarkTypeNames(type);
-        }
-
-        var info = new EnumCaseInfo(enumCase.Name, i, types, enumCase, definition);
-        definition.Cases.Add(info);
-        if (enumCase.Name == "")
-        {
-          continue;
-        }
-
-        if (!char.IsUpper(enumCase.Name[0]))
-        {
-          _diagnostics.Report($"a case's name starts with a capital letter: '{enumCase.Name}'", enumCase.NameSpan,
-            hint: $"write '{Capitalized(enumCase.Name)}'");
-        }
-
-        var first = _caseTable.TryGetValue(enumCase.Name, out var earlier)
-          ? earlier.Declaration.NameSpan
-          : _program.Structs.FirstOrDefault(s => s.Name == enumCase.Name)?.NameSpan;
-        if (first is not null)
-        {
-          _diagnostics.Report($"'{enumCase.Name}' is already defined", enumCase.NameSpan,
-            related: [new DiagnosticLabel(first, "first defined here")]);
-          continue;
-        }
-
-        _caseTable[enumCase.Name] = info;
-        Record(enumCase.NameSpan, enumCase.Name, CaseVariable(info, definition.Generic));
+        continue;
       }
+
+      if (inPrelude)
+      {
+        if (!_caseTable.ContainsKey(enumCase.Name) && _program.Structs.All(s => s.Name != enumCase.Name))
+        {
+          _caseTable[enumCase.Name] = info;
+        }
+
+        continue;
+      }
+
+      foreach (var type in enumCase.Types)
+      {
+        MarkTypeNames(type);
+      }
+
+      if (!char.IsUpper(enumCase.Name[0]))
+      {
+        _diagnostics.Report($"a case's name starts with a capital letter: '{enumCase.Name}'", enumCase.NameSpan,
+          hint: $"write '{Capitalized(enumCase.Name)}'");
+      }
+
+      var first = _caseTable.TryGetValue(enumCase.Name, out var earlier)
+        ? earlier.Declaration.NameSpan
+        : _program.Structs.FirstOrDefault(s => s.Name == enumCase.Name)?.NameSpan;
+      if (first is not null)
+      {
+        _diagnostics.Report($"'{enumCase.Name}' is already defined", enumCase.NameSpan,
+          related: [new DiagnosticLabel(first, "first defined here")]);
+        continue;
+      }
+
+      _caseTable[enumCase.Name] = info;
+      Record(enumCase.NameSpan, enumCase.Name, CaseVariable(info, definition.Generic));
+    }
+  }
+
+  // A Result says whether something worked; dropping one loses a failure
+  // without a trace, so it is an error, as Rust's must_use is a lint.
+  private void ReportIfResultThrownAway(Expression expression, TypeSymbol type)
+  {
+    if (type is EnumTypeSymbol { Name: "Result" } result && _preludeEnums.Contains(result.Definition.Declaration))
+    {
+      _diagnostics.Report($"this {result} is thrown away", expression.Span,
+        hint: "handle it with '>> match { … }', or bind it with '-> _' to drop it on purpose");
     }
   }
 

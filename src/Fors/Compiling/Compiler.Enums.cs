@@ -21,6 +21,28 @@ internal partial class Compiler
   // The program's enums by name, for names declared twice.
   private readonly Dictionary<string, EnumDeclaration> _enums = [];
 
+  // The prelude's enums (Result), registered after the program's own, which
+  // replace one of the same name.
+  internal IReadOnlyList<EnumDeclaration> PreludeEnums { get; init; } = [];
+
+  // The prelude's cases alone, for the standard library's own functions,
+  // which nothing in the program can change.
+  private Dictionary<string, CompiledCase> PreludeCases()
+  {
+    var cases = new Dictionary<string, CompiledCase>();
+    foreach (var declaration in PreludeEnums)
+    {
+      for (var i = 0; i < declaration.Cases.Count; i++)
+      {
+        var enumCase = declaration.Cases[i];
+        cases.TryAdd(enumCase.Name,
+          new CompiledCase(new EnumCaseShape(declaration.Name, enumCase.Name, i, enumCase.Types.Count), enumCase));
+      }
+    }
+
+    return cases;
+  }
+
   // The type checker reports names declared twice; the first one wins here.
   private void RegisterEnums(IEnumerable<EnumDeclaration> enums)
   {

@@ -12,4 +12,8 @@ internal record StandardLibrary(
   // The standard library's structs by name, such as Project.
   public IReadOnlyDictionary<string, StructDeclaration> Structs { get; init; } =
     new Dictionary<string, StructDeclaration>();
+
+  // The prelude's enums, such as Result, visible in every program; parsed
+  // with their file, so their spans point into it.
+  public IReadOnlyList<EnumDeclaration> Enums { get; init; } = [];
 }

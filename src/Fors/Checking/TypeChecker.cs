@@ -12,7 +12,8 @@ internal partial class TypeChecker(
   IReadOnlyDictionary<(string? Module, string Name), IReadOnlyList<NativeFunctionDeclaration>> natives,
   DiagnosticBag diagnostics,
   bool library = false,
-  IReadOnlyDictionary<string, ModuleTypes>? imports = null)
+  IReadOnlyDictionary<string, ModuleTypes>? imports = null,
+  IReadOnlyList<EnumDeclaration>? preludeEnums = null)
 {
   // Definition is where the name was declared, null for natives, which
   // the editor describes from the standard library's files instead.
@@ -342,8 +343,12 @@ internal partial class TypeChecker(
       case ExpressionStatement s:
         // Only top-level statements get here (a block checks its own), and
         // their values are thrown away.
-        WarnIfBoolThrownAway(s.Expression, CheckExpression(s.Expression));
+      {
+        var type = CheckExpression(s.Expression);
+        WarnIfBoolThrownAway(s.Expression, type);
+        ReportIfResultThrownAway(s.Expression, type);
         break;
+      }
       case BindStatement s:
       {
         // With an annotation, the value must fit it and the name has its type;
@@ -1280,6 +1285,7 @@ internal partial class TypeChecker(
         if (!isLast || !valueUsed)
         {
           WarnIfBoolThrownAway(s.Expression, type);
+          ReportIfResultThrownAway(s.Expression, type);
         }
 
         ApplyGuard(statement);

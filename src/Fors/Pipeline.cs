@@ -54,6 +54,8 @@ public static partial class Pipeline
   internal static IReadOnlyDictionary<(string? Module, string Name), IReadOnlyList<NativeFunctionDeclaration>>
     NativeDeclarations => StandardLibrary.NativeDeclarations;
 
+  internal static IReadOnlyList<EnumDeclaration> PreludeEnums => StandardLibrary.Enums;
+
   // file is the module file the source comes from, stamped into every
   // position; null for the file being compiled.
   public static ParseResult Parse(string source, string? file = null)
@@ -84,7 +86,7 @@ public static partial class Pipeline
     foreach (var module in loaded.Modules)
     {
       var moduleChecker = new TypeChecker(module.Parsed.Program, NativeDeclarations, new DiagnosticBag(),
-        imports: types);
+        imports: types, preludeEnums: PreludeEnums);
       moduleChecker.Check();
       types[module.Path] = moduleChecker.Exports();
     }
@@ -95,7 +97,8 @@ public static partial class Pipeline
     LoadedModule FileOf(Span span) =>
       span.Start.File is { } file && files.TryGetValue(file, out var found) ? found : mainFile;
 
-    var checker = new TypeChecker(parsed.Program, NativeDeclarations, new DiagnosticBag(), imports: types);
+    var checker = new TypeChecker(parsed.Program, NativeDeclarations, new DiagnosticBag(), imports: types,
+      preludeEnums: PreludeEnums);
     checker.Check();
 
     // At a call to a generic function, hover shows the types this call gave
@@ -403,14 +406,15 @@ public static partial class Pipeline
     var types = new Dictionary<string, ModuleTypes>();
     foreach (var module in loaded.Modules)
     {
-      var moduleChecker = new TypeChecker(module.Parsed.Program, NativeDeclarations, bag, imports: types);
+      var moduleChecker = new TypeChecker(module.Parsed.Program, NativeDeclarations, bag, imports: types,
+        preludeEnums: PreludeEnums);
       moduleChecker.Check();
       types[module.Path] = moduleChecker.Exports();
       found.AddRange(moduleChecker.Warnings);
     }
 
     var checker = new TypeChecker(parsed.Program, NativeDeclarations, bag, library: kind == SourceKind.StandardLibrary,
-      imports: types);
+      imports: types, preludeEnums: PreludeEnums);
     checker.Check();
     found.AddRange(checker.Warnings);
     warnings = Sorted(found);
@@ -424,6 +428,7 @@ public static partial class Pipeline
         StandardFunctionsFor(module.Parsed, kind), modules, shared, slot, loaded.Root)
       {
         TraceSource = trace ? module.Source : null,
+        PreludeEnums = PreludeEnums,
       };
       moduleCompiler.Compile();
       modules[module.Path] = moduleCompiler.Exports();
@@ -434,6 +439,7 @@ public static partial class Pipeline
       loaded.Root ?? (path is null ? null : ModuleRoot(path)))
     {
       TraceSource = trace ? source : null,
+      PreludeEnums = PreludeEnums,
     };
     var compiled = compiler.Compile();
     if (bag.Any())
@@ -480,6 +486,7 @@ public static partial class Pipeline
     var nativeDocumentation = new Dictionary<NativeFunctionDeclaration, string>(ReferenceEqualityComparer.Instance);
     var functions = new List<StandardFunction>();
     var structs = new Dictionary<string, StructDeclaration>();
+    var enums = new List<EnumDeclaration>();
     var folder = StandardLibraryFolder;
 
     if (Directory.Exists(folder))
@@ -524,6 +531,11 @@ public static partial class Pipeline
         foreach (var declaration in result.Program.Structs)
         {
           structs.TryAdd(declaration.Name, declaration);
+        }
+
+        if (module is null)
+        {
+          enums.AddRange(Parse(source, path).Program.Enums);
         }
 
         // A function with a body is described like a native with one shape:
@@ -595,7 +607,7 @@ public static partial class Pipeline
 
     return new StandardLibrary(builtins, modules,
       nativeDeclarations.ToDictionary(e => e.Key, IReadOnlyList<NativeFunctionDeclaration> (e) => e.Value),
-      nativeDocumentation, functions) { Structs = structs };
+      nativeDocumentation, functions) { Structs = structs, Enums = enums };
   }
 
   // The position of a character index, counting lines and UTF-16 columns
