@@ -405,7 +405,7 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
     }
     else if (Match(TokenKind.Match))
     {
-      left = ParseMatch(left);
+      left = ParseMatch(left, Previous().Span);
     }
     else
     {
@@ -652,7 +652,7 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
 
   // After `>> match`: `{`, then arms, each a pattern and a block, on lines of
   // their own or one after another.
-  private MatchExpression ParseMatch(Expression value)
+  private MatchExpression ParseMatch(Expression value, Span keyword)
   {
     var open = Expect(TokenKind.LeftBrace, "expected '{' after 'match'");
     var arms = new List<MatchArm>();
@@ -682,7 +682,7 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
     }
 
     _ = Expect(TokenKind.RightBrace, "expected '}' to end the match");
-    return new MatchExpression(value, arms, Span.Join(value.Span, Previous().Span));
+    return new MatchExpression(value, keyword, arms, Span.Join(value.Span, Previous().Span));
   }
 
   // `_`, a name, a literal (a negative int too), or a case with patterns for

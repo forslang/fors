@@ -92,6 +92,13 @@ public class BytecodeFileTests
         Assert.Equal(want.AsFunction.Arity, got.AsFunction.Arity);
         AssertSameChunk(want.AsFunction.Chunk, got.AsFunction.Chunk);
       }
+      else if (want.Kind == ValueKind.EnumCase)
+      {
+        Assert.Equal(ValueKind.EnumCase, got.Kind);
+        var (wantCase, gotCase) = (want.AsEnumCase, got.AsEnumCase);
+        Assert.Equal((wantCase.EnumName, wantCase.Name, wantCase.Index, wantCase.Arity),
+          (gotCase.EnumName, gotCase.Name, gotCase.Index, gotCase.Arity));
+      }
       else
       {
         Assert.Equal(want, got);
@@ -220,9 +227,10 @@ public class BytecodeFileTests
     var chunk = EmptyChunk();
     chunk.AddConstant(Value.Int(0));
     chunk.AddConstant(Value.String("field"));
+    chunk.AddConstant(Value.EnumCase(new EnumCaseShape("Shape", "Circle", 0, 1)));
     foreach (var op in Enum.GetValues<OpCode>())
     {
-      chunk.Add(op, Nowhere, 1);
+      chunk.Add(op, Nowhere, op == OpCode.IsCase ? 2 : 1);
     }
 
     AssertSameChunk(chunk, RoundTrip(chunk));

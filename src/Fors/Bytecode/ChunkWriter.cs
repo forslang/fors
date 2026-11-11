@@ -141,6 +141,16 @@ internal static class ChunkWriter
 
         break;
       }
+      case ValueKind.EnumCase:
+      {
+        var shape = constant.AsEnumCase;
+        writer.Write((byte)BytecodeFormat.ConstantTag.EnumCase);
+        writer.Write(shape.EnumName);
+        writer.Write(shape.Name);
+        writer.Write(shape.Index);
+        writer.Write(shape.Arity);
+        break;
+      }
       default:
         throw new UnreachableException($"unhandled constant kind {constant.Kind.Name()}");
     }

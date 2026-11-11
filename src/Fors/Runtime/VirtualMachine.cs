@@ -367,6 +367,34 @@ internal class VirtualMachine
             Push(Value.Struct(creation.Shape, fields));
             break;
           }
+          case OpCode.MakeVariant:
+          {
+            var values = new Value[instruction.Operand];
+            for (var i = values.Length - 1; i >= 0; i--)
+            {
+              values[i] = Pop();
+            }
+
+            Push(Value.Variant(Pop().AsEnumCase, values));
+            break;
+          }
+          case OpCode.IsCase:
+          {
+            var value = Pop();
+            var shape = _chunk.Constants[instruction.Operand].AsEnumCase;
+            Push(Value.Bool(value.IsVariant && value.AsVariant.Shape.IsSameCase(shape)));
+            break;
+          }
+          case OpCode.GetCaseValue:
+          {
+            var values = Pop().AsVariant.Values;
+            Push((uint)instruction.Operand < (uint)values.Count
+              ? values[instruction.Operand]
+              : throw new UnreachableException($"case value {instruction.Operand} is out of range"));
+            break;
+          }
+          case OpCode.NoMatch:
+            throw new RuntimeError($"no arm of the match fits {Value.QuotedIfString(Pop())}");
           case OpCode.Trace:
           {
             _traceLayout ??= TraceLayout.Measure(_program);

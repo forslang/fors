@@ -183,7 +183,9 @@ internal partial class TypeChecker(
       FunctionType(native.Parameters, native.ReturnType, TypeParameterNames(native.TypeParameters), _diagnostics);
     }
 
+    RegisterEnumNames();
     RegisterStructs();
+    RegisterEnumCases();
 
     // A function keeps its type parameters in its signature, which its body
     // and its calls are checked against; used as a value, it has them erased,
@@ -194,7 +196,7 @@ internal partial class TypeChecker(
     foreach (var function in _program.Functions)
     {
       var signature = FunctionType(function.Parameters, function.ReturnType,
-        TypeParameterNames(function.TypeParameters), _diagnostics, _structs);
+        TypeParameterNames(function.TypeParameters), _diagnostics, _structs, _enumTypes);
       signatures.Add(signature);
       var type = (FunctionTypeSymbol)TypeSymbol.Substitute(signature, NoBindings);
       var variable = new Variable(type, false, SymbolKind.Function, function.NameSpan, function,
@@ -347,7 +349,7 @@ internal partial class TypeChecker(
         // With an annotation, the value must fit it and the name has its type;
         // without one, a mut variable starting as none is meant to be filled
         // in later, so it is unknown rather than none.
-        var annotated = s.Type is null ? null : TypeSymbol.FromNode(s.Type, NoTypeParameters, _diagnostics, _structs);
+        var annotated = s.Type is null ? null : TypeSymbol.FromNode(s.Type, NoTypeParameters, _diagnostics, _structs, _enumTypes);
         var valueType = CheckExpression(s.Value, annotated);
         if (annotated is not null)
         {
@@ -479,7 +481,7 @@ internal partial class TypeChecker(
       {
         if (Lookup(e.Name) is not { } variable)
         {
-          return TypeSymbol.Unknown;
+          return _caseTable.TryGetValue(e.Name, out var info) ? CheckCaseName(info, e.Span, null) : TypeSymbol.Unknown;
         }
 
         _reads.Add(variable.NarrowedFrom ?? variable);
@@ -520,6 +522,10 @@ internal partial class TypeChecker(
 
         return callType;
       }
+      case FieldExpression e when CaseNamed(e) is { } info:
+        return CheckCaseName(info, CalleeNameSpan(e) ?? e.Span, null);
+      case MatchExpression e:
+        return CheckMatch(e, null);
       case FieldExpression e:
       {
         if (CalleeName(e) is { } name && _moduleNatives.TryGetValue(ResolveAlias(name), out var found))
@@ -595,6 +601,9 @@ internal partial class TypeChecker(
     {
       _ when expected is null => CheckExpression(expression),
       LambdaExpression e => CheckLambda(e, expected as FunctionTypeSymbol),
+      MatchExpression e => CheckMatch(e, expected),
+      CallExpression e when CaseCreatedBy(e) is { } info => CaseCreationStage(e, info, expected),
+      NameExpression e when CaseNamed(e) is { } info => CheckCaseName(info, e.Span, expected),
       ParenthesizedExpression e => CheckExpression(e.Inner, expected),
       BlockExpression e => CheckBlock(e, expected),
       _ => CheckExpression(expression),
@@ -617,7 +626,7 @@ internal partial class TypeChecker(
       var parameter = e.Parameters[i];
       if (parameter.Type is not InferredType)
       {
-        parameterTypes.Add(TypeSymbol.FromNode(parameter.Type, NoTypeParameters, _diagnostics, _structs));
+        parameterTypes.Add(TypeSymbol.FromNode(parameter.Type, NoTypeParameters, _diagnostics, _structs, _enumTypes));
         continue;
       }
 
@@ -634,7 +643,7 @@ internal partial class TypeChecker(
 
     var declared = e.ReturnType is null
       ? null
-      : TypeSymbol.FromNode(e.ReturnType, NoTypeParameters, _diagnostics, _structs);
+      : TypeSymbol.FromNode(e.ReturnType, NoTypeParameters, _diagnostics, _structs, _enumTypes);
     var returnType = CheckFunctionBody(e.Parameters, parameterTypes, declared, e.Body);
     return new FunctionTypeSymbol(parameterTypes, returnType);
   }
@@ -676,8 +685,24 @@ internal partial class TypeChecker(
     return TypeSymbol.Substitute(signature.Parameters[index], bindings);
   }
 
+  private TypeSymbol CaseCreationStage(CallExpression e, EnumCaseInfo info, TypeSymbol? expected)
+  {
+    var type = CheckCaseCreation(e, info, expected);
+    if (e.IsPiped)
+    {
+      RecordStage(e.Span, type);
+    }
+
+    return type;
+  }
+
   private TypeSymbol CheckCall(CallExpression e)
   {
+    if (CaseCreatedBy(e) is { } info)
+    {
+      return CheckCaseCreation(e, info, null);
+    }
+
     if (StructCreatedBy(e) is { } structType)
     {
       return CheckStructCreation(e, structType);
@@ -1359,11 +1384,12 @@ internal partial class TypeChecker(
 
   private static FunctionTypeSymbol FunctionType(IReadOnlyList<ParameterDeclaration> parameters, TypeNode? returnType,
     IReadOnlySet<string> typeParameters, DiagnosticBag diagnostics,
-    IReadOnlyDictionary<string, StructDefinition>? structs = null)
+    IReadOnlyDictionary<string, StructDefinition>? structs = null,
+    IReadOnlyDictionary<string, EnumDefinition>? enums = null)
   {
     return new FunctionTypeSymbol(
-      [.. parameters.Select(p => TypeSymbol.FromNode(p.Type, typeParameters, diagnostics, structs))],
-      returnType is null ? TypeSymbol.None : TypeSymbol.FromNode(returnType, typeParameters, diagnostics, structs));
+      [.. parameters.Select(p => TypeSymbol.FromNode(p.Type, typeParameters, diagnostics, structs, enums))],
+      returnType is null ? TypeSymbol.None : TypeSymbol.FromNode(returnType, typeParameters, diagnostics, structs, enums));
   }
 
   private static HashSet<string> TypeParameterNames(IReadOnlyList<TypeParameter> typeParameters)
@@ -1625,6 +1651,13 @@ internal partial class TypeChecker(
         break;
       case (OptionalTypeSymbol p, _):
         Unify(p.Inner, argument, bindings);
+        break;
+      case (EnumTypeSymbol p, EnumTypeSymbol a) when ReferenceEquals(p.Definition, a.Definition):
+        foreach (var (pArgument, aArgument) in p.TypeArguments.Zip(a.TypeArguments))
+        {
+          Unify(pArgument, aArgument, bindings);
+        }
+
         break;
       case (StructTypeSymbol p, StructTypeSymbol a) when ReferenceEquals(p.Definition, a.Definition):
         foreach (var (pArgument, aArgument) in p.TypeArguments.Zip(a.TypeArguments))

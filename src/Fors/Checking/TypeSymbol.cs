@@ -21,24 +21,25 @@ internal abstract record TypeSymbol
   // The type of code that never finishes, such as break and continue.
   public static readonly TypeSymbol Never = new PrimitiveTypeSymbol("never");
 
-  // structs are the program's own struct types, by name.
+  // structs and enums are the program's own types, by name.
   public static TypeSymbol FromNode(TypeNode node, IReadOnlySet<string> typeParameters, DiagnosticBag diagnostics,
-    IReadOnlyDictionary<string, StructDefinition>? structs = null)
+    IReadOnlyDictionary<string, StructDefinition>? structs = null,
+    IReadOnlyDictionary<string, EnumDefinition>? enums = null)
   {
     return node switch
     {
-      NamedType named => FromName(named, typeParameters, diagnostics, structs),
-      ListType list => new ListTypeSymbol(FromNode(list.Element, typeParameters, diagnostics, structs)),
-      MapType map => new MapTypeSymbol(FromNode(map.Key, typeParameters, diagnostics, structs),
-        FromNode(map.Value, typeParameters, diagnostics, structs)),
+      NamedType named => FromName(named, typeParameters, diagnostics, structs, enums),
+      ListType list => new ListTypeSymbol(FromNode(list.Element, typeParameters, diagnostics, structs, enums)),
+      MapType map => new MapTypeSymbol(FromNode(map.Key, typeParameters, diagnostics, structs, enums),
+        FromNode(map.Value, typeParameters, diagnostics, structs, enums)),
       FunctionType func => new FunctionTypeSymbol(
-        [.. func.Parameters.Select(n => FromNode(n, typeParameters, diagnostics, structs))],
-        func.ReturnType is null ? None : FromNode(func.ReturnType, typeParameters, diagnostics, structs)),
+        [.. func.Parameters.Select(n => FromNode(n, typeParameters, diagnostics, structs, enums))],
+        func.ReturnType is null ? None : FromNode(func.ReturnType, typeParameters, diagnostics, structs, enums)),
       ErrorType => Unknown,
       // Only a lambda leaves a type out, and the checker works it out from
       // the context before it gets here.
       InferredType => Unknown,
-      OptionalType optional => Optional(FromNode(optional.Inner, typeParameters, diagnostics, structs)),
+      OptionalType optional => Optional(FromNode(optional.Inner, typeParameters, diagnostics, structs, enums)),
       _ => throw new UnreachableException("unhandled node type"),
     };
   }
@@ -61,6 +62,25 @@ internal abstract record TypeSymbol
   {
     if (a == Never) return b;
     if (b == Never) return a;
+
+    // `Ok(1)` and `Err("x")` are a Result[int, unknown] and a
+    // Result[unknown, string], which together are a Result[int, string].
+    if (a is EnumTypeSymbol ea && b is EnumTypeSymbol eb && ReferenceEquals(ea.Definition, eb.Definition))
+    {
+      var arguments = new TypeSymbol[ea.TypeArguments.Count];
+      for (var i = 0; i < arguments.Length; i++)
+      {
+        if (Join(ea.TypeArguments[i], eb.TypeArguments[i]) is not { } argument)
+        {
+          return null;
+        }
+
+        arguments[i] = argument;
+      }
+
+      return new EnumTypeSymbol(ea.Definition, arguments);
+    }
+
     if (IsAssignable(a, b) && IsAssignable(b, a)) return a == Unknown ? b : a;
     if (a == None) return Optional(b);
     if (b == None) return Optional(a);
@@ -96,6 +116,9 @@ internal abstract record TypeSymbol
       case (StructTypeSymbol e, StructTypeSymbol a):
         return ReferenceEquals(e.Definition, a.Definition) && e.TypeArguments.Count == a.TypeArguments.Count
                && e.TypeArguments.Zip(a.TypeArguments).All(p => IsAssignable(p.First, p.Second));
+      case (EnumTypeSymbol e, EnumTypeSymbol a):
+        return ReferenceEquals(e.Definition, a.Definition) && e.TypeArguments.Count == a.TypeArguments.Count
+               && e.TypeArguments.Zip(a.TypeArguments).All(p => IsAssignable(p.First, p.Second));
       case (FunctionTypeSymbol e, FunctionTypeSymbol a):
       {
         if (e.Parameters.Count != a.Parameters.Count) return false;
@@ -123,12 +146,14 @@ internal abstract record TypeSymbol
       OptionalTypeSymbol t => Optional(Substitute(t.Inner, bindings)),
       StructTypeSymbol { TypeArguments.Count: > 0 } t =>
         new StructTypeSymbol(t.Definition, [.. t.TypeArguments.Select(a => Substitute(a, bindings))]),
+      EnumTypeSymbol { TypeArguments.Count: > 0 } t =>
+        new EnumTypeSymbol(t.Definition, [.. t.TypeArguments.Select(a => Substitute(a, bindings))]),
       _ => type
     };
   }
 
   private static TypeSymbol FromName(NamedType named, IReadOnlySet<string> typeParameters, DiagnosticBag diagnostics,
-    IReadOnlyDictionary<string, StructDefinition>? structs)
+    IReadOnlyDictionary<string, StructDefinition>? structs, IReadOnlyDictionary<string, EnumDefinition>? enums)
   {
     switch (named.Name)
     {
@@ -155,7 +180,16 @@ internal abstract record TypeSymbol
 
         if (structs is not null && structs.TryGetValue(named.Name, out var definition))
         {
-          return StructType(named, definition, typeParameters, diagnostics, structs);
+          var arguments = TypeArguments(named, definition.Name, definition.TypeParameters, typeParameters, diagnostics,
+            structs, enums);
+          return new StructTypeSymbol(definition, arguments);
+        }
+
+        if (enums is not null && enums.TryGetValue(named.Name, out var enumDefinition))
+        {
+          var arguments = TypeArguments(named, enumDefinition.Name, enumDefinition.TypeParameters, typeParameters,
+            diagnostics, structs, enums);
+          return new EnumTypeSymbol(enumDefinition, arguments);
         }
 
         diagnostics.Report($"unknown type '{named.Name}'", named.Span);
@@ -164,24 +198,24 @@ internal abstract record TypeSymbol
     }
   }
 
-  // `LogLine[int]`: a type argument for each of the struct's type
+  // `LogLine[int]`: a type argument for each of a struct's or enum's type
   // parameters; a wrong count is reported, and missing ones are unknown.
-  private static TypeSymbol StructType(NamedType named, StructDefinition definition,
-    IReadOnlySet<string> typeParameters, DiagnosticBag diagnostics, IReadOnlyDictionary<string, StructDefinition> structs)
+  private static TypeSymbol[] TypeArguments(NamedType named, string name, IReadOnlyList<string> declared,
+    IReadOnlySet<string> typeParameters, DiagnosticBag diagnostics,
+    IReadOnlyDictionary<string, StructDefinition>? structs, IReadOnlyDictionary<string, EnumDefinition>? enums)
   {
-    var arguments = (named.Arguments ?? []).Select(a => FromNode(a, typeParameters, diagnostics, structs)).ToList();
-    var expected = definition.TypeParameters.Count;
+    var arguments = (named.Arguments ?? []).Select(a => FromNode(a, typeParameters, diagnostics, structs, enums)).ToList();
+    var expected = declared.Count;
     if (arguments.Count != expected)
     {
       diagnostics.Report(expected == 0
-          ? $"'{definition.Name}' takes no type arguments"
-          : $"'{definition.Name}' takes {expected} type argument{(expected == 1 ? "" : "s")}: "
-            + $"{definition.Name}[{string.Join(", ", definition.TypeParameters)}]",
+          ? $"'{name}' takes no type arguments"
+          : $"'{name}' takes {expected} type argument{(expected == 1 ? "" : "s")}: "
+            + $"{name}[{string.Join(", ", declared)}]",
         named.Span);
     }
 
-    return new StructTypeSymbol(definition,
-      [.. Enumerable.Range(0, expected).Select(i => i < arguments.Count ? arguments[i] : Unknown)]);
+    return [.. Enumerable.Range(0, expected).Select(i => i < arguments.Count ? arguments[i] : Unknown)];
   }
 
   private static bool IsUnknown(TypeSymbol symbol)

@@ -53,4 +53,14 @@ internal enum OpCode
   // Writes the top value, keeping it, to the debug writer with the label
   // in the string constant: a pipe stage, for `fors run --trace`.
   Trace,
+  // Pops n values and the EnumCase constant pushed before them, and pushes
+  // a value of that case.
+  MakeVariant,
+  // Replaces the value on top with whether it is of the case in the
+  // EnumCase constant.
+  IsCase,
+  // Replaces the enum value on top with its value at the operand's place.
+  GetCaseValue,
+  // Stops the program: no arm of a match fits the value on top.
+  NoMatch,
 }

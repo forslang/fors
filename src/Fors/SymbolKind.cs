@@ -7,4 +7,6 @@ public enum SymbolKind
   Function,
   Struct,
   Field,
+  Enum,
+  Case,
 }

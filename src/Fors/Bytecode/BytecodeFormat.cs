@@ -10,6 +10,7 @@ internal static class BytecodeFormat
     String = 3,
     Function = 4,
     StructCreation = 5,
+    EnumCase = 6,
   }
 
   public static ReadOnlySpan<byte> MagicBytes => "FORS"u8;

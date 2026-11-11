@@ -61,7 +61,7 @@ internal partial class TypeChecker
           continue;
         }
 
-        var type = TypeSymbol.FromNode(field.Type, typeParameters, _diagnostics, _structs);
+        var type = TypeSymbol.FromNode(field.Type, typeParameters, _diagnostics, _structs, _enumTypes);
         MarkTypeNames(field.Type);
         if (structType.Fields.FirstOrDefault(f => f.Name == field.Name) is { } earlier)
         {

@@ -103,6 +103,8 @@ public sealed record ErrorExpression(Span Span) : Expression(Span);
 
 // `value >> match { pattern { … } … }`: the first arm whose pattern fits the
 // value runs, and its block gives the match's value.
-public sealed record MatchExpression(Expression Value, IReadOnlyList<MatchArm> Arms, Span Span) : Expression(Span);
+// KeywordSpan is the word `match`, where an arm that is missing is reported.
+public sealed record MatchExpression(Expression Value, Span KeywordSpan, IReadOnlyList<MatchArm> Arms, Span Span)
+  : Expression(Span);
 
 public sealed record MatchArm(Pattern Pattern, BlockExpression Body, Span Span);

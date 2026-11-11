@@ -53,6 +53,15 @@ internal readonly struct Value : IEquatable<Value>
   public StructObject AsStruct =>
     IsStruct ? (StructObject)_ref! : throw new RuntimeError($"expected struct, found {_kind.Name()}");
 
+  public bool IsVariant => _kind is ValueKind.Variant;
+
+  public VariantObject AsVariant =>
+    IsVariant ? (VariantObject)_ref! : throw new RuntimeError($"expected enum, found {_kind.Name()}");
+
+  public EnumCaseShape AsEnumCase => _kind is ValueKind.EnumCase
+    ? (EnumCaseShape)_ref!
+    : throw new UnreachableException($"expected enum case, found {_kind.Name()}");
+
   public StructCreation AsStructCreation => _kind is ValueKind.StructCreation
     ? (StructCreation)_ref!
     : throw new UnreachableException($"expected struct creation, found {_kind.Name()}");
@@ -117,6 +126,11 @@ internal readonly struct Value : IEquatable<Value>
 
   public static Value StructCreation(StructCreation creation) => new(ValueKind.StructCreation, 0, creation);
 
+  public static Value Variant(EnumCaseShape shape, Value[] values) =>
+    new(ValueKind.Variant, 0, new VariantObject(shape, values));
+
+  public static Value EnumCase(EnumCaseShape shape) => new(ValueKind.EnumCase, 0, shape);
+
   public bool Equals(Value other)
   {
     if (_kind != other._kind)
@@ -135,6 +149,9 @@ internal readonly struct Value : IEquatable<Value>
       ValueKind.Struct => AsStruct.Shape.Name == other.AsStruct.Shape.Name
                           && AsStruct.Fields.SequenceEqual(other.AsStruct.Fields),
       ValueKind.StructCreation => ReferenceEquals(_ref, other._ref),
+      ValueKind.Variant => AsVariant.Shape.IsSameCase(other.AsVariant.Shape)
+                           && AsVariant.Values.SequenceEqual(other.AsVariant.Values),
+      ValueKind.EnumCase => ReferenceEquals(_ref, other._ref),
       ValueKind.None => true,
       _ => throw new UnreachableException($"unhandled value kind: '{_kind.Name()}'")
     };
@@ -219,6 +236,18 @@ internal readonly struct Value : IEquatable<Value>
 
         return hash.ToHashCode();
       }
+      case ValueKind.Variant:
+      {
+        var hash = new HashCode();
+        hash.Add(AsVariant.Shape.EnumName);
+        hash.Add(AsVariant.Shape.Name);
+        foreach (var value in AsVariant.Values)
+        {
+          hash.Add(value);
+        }
+
+        return hash.ToHashCode();
+      }
       default:
         return HashCode.Combine(_kind, _number, _ref);
     }
@@ -242,6 +271,8 @@ internal readonly struct Value : IEquatable<Value>
       // As it is written, so it can be pasted back as code.
       ValueKind.Struct => StructText(AsStruct),
       ValueKind.StructCreation => $"<struct {AsStructCreation.Shape.Name}>",
+      ValueKind.Variant => VariantText(AsVariant),
+      ValueKind.EnumCase => $"<case {AsEnumCase.EnumName}.{AsEnumCase.Name}>",
       ValueKind.None => "none",
       _ => throw new UnreachableException($"unhandled value kind: '{_kind.Name()}'")
     };
@@ -250,6 +281,10 @@ internal readonly struct Value : IEquatable<Value>
   private static string StructText(StructObject value) =>
     $"{value.Shape.Name}({string.Join(", ",
       value.Shape.FieldNames.Select((name, i) => $"{name}: {QuotedIfString(value.Fields[i])}"))})";
+
+  private static string VariantText(VariantObject value) => value.Values.Count == 0
+    ? value.Shape.Name
+    : $"{value.Shape.Name}({string.Join(", ", value.Values.Select(QuotedIfString))})";
 
   internal static string QuotedIfString(Value value)
   {

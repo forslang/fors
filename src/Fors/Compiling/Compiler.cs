@@ -169,6 +169,7 @@ internal partial class Compiler
     }
 
     _globalCount = Math.Max(Builtins.Functions.Count, _firstSlot);
+    RegisterEnums(_program.Enums);
 
     // The standard library's own functions are compiled into the program like
     // its own, but under their module only, and their bodies see only the
@@ -205,12 +206,13 @@ internal partial class Compiler
     var globalFuncDeclarations = new List<FunctionDeclaration>();
     foreach (var func in _program.Functions)
     {
-      if ((_globals.TryGetValue(func.Name, out var f) && !f.IsBuiltin) || _structs.ContainsKey(func.Name))
+      if ((_globals.TryGetValue(func.Name, out var f) && !f.IsBuiltin) || _structs.ContainsKey(func.Name)
+          || _cases.ContainsKey(func.Name))
       {
         _diagnostics.Report($"'{func.Name}' is already defined", func.NameSpan,
           related: _structs.TryGetValue(func.Name, out var clash)
             ? [new DiagnosticLabel(clash.Declaration.NameSpan, "first defined here")]
-            : FirstDefined(func.Name, f!));
+            : CaseDefined(func.Name) ?? FirstDefined(func.Name, f!));
       }
       else
       {
@@ -277,7 +279,7 @@ internal partial class Compiler
       var func = globalFuncs[i];
       var funcDecl = globalFuncDeclarations[i];
       var compiler = new Compiler(_globals, _modules, _diagnostics, func.Chunk, _structs,
-        usedModules: _usedModules, imports: _imports) { TraceSource = TraceSource };
+        usedModules: _usedModules, imports: _imports) { TraceSource = TraceSource, _cases = _cases };
       compiler.CompileFunction(funcDecl);
       bodyUses[_globals[funcDecl.Name].Slot] = compiler._usedGlobals;
     }
@@ -344,10 +346,10 @@ internal partial class Compiler
         else
         {
           if ((_globals.TryGetValue(s.Name, out var existing) && existing is { IsFunction: true, IsBuiltin: false }) ||
-              _modules.ContainsKey(s.Name))
+              _modules.ContainsKey(s.Name) || _cases.ContainsKey(s.Name))
           {
             _diagnostics.Report($"'{s.Name}' is already defined", s.Span,
-              related: existing is null ? null : FirstDefined(s.Name, existing));
+              related: CaseDefined(s.Name) ?? (existing is null ? null : FirstDefined(s.Name, existing)));
             Emit(OpCode.Pop, s.Span);
           }
           else
@@ -595,6 +597,12 @@ internal partial class Compiler
         Emit(OpCode.MakeMap, e.Span, e.Entries.Count);
         break;
       }
+      case CallExpression e when CaseCreatedBy(e) is { } created:
+        CompileCaseCreation(e, created);
+        break;
+      case MatchExpression e:
+        CompileMatch(e);
+        break;
       case CallExpression e when StructCreatedBy(e) is { } created:
         CompileStructCreation(e, created);
         break;
@@ -661,6 +669,11 @@ internal partial class Compiler
           if (_modules.ContainsKey(e.Name) || e.Name == Modules.Root)
           {
             _diagnostics.Report($"'{e.Name}' is a module, not a value", e.Span);
+          }
+          else if (_cases.TryGetValue(e.Name, out var compiled))
+          {
+            CompileCaseName(compiled, e.Name, e.Span);
+            break;
           }
           else if (_structs.ContainsKey(e.Name))
           {
@@ -841,7 +854,7 @@ internal partial class Compiler
   {
     var function = new FunctionObject("lambda", e.Parameters.Count, new Chunk());
     var compiler = new Compiler(_globals, _modules, _diagnostics, function.Chunk, _structs, _hideSpans, this,
-      _usedModules, _imports) { TraceSource = TraceSource };
+      _usedModules, _imports) { TraceSource = TraceSource, _cases = _cases };
     compiler.CompileFunction(e.Parameters, e.ReturnType, e.Body, e.Span, inferReturn: true);
 
     if (_program is null)
@@ -968,6 +981,12 @@ internal partial class Compiler
 
   private void CompileField(FieldExpression e)
   {
+    if (TryGetPath(e, out var casePath) && _cases.TryGetValue(casePath, out var compiled))
+    {
+      CompileCaseName(compiled, casePath, e.Span);
+      return;
+    }
+
     if (TryGetPath(e, out var path) && _modules.ContainsKey(path))
     {
       _diagnostics.Report($"'{path}' is a module, not a value", e.Span);
@@ -1649,6 +1668,8 @@ internal partial class Compiler
     OpCode.GetField => 0,
     OpCode.SetField => -1,
     OpCode.Trace => 0,
+    OpCode.MakeVariant => -operand,
+    OpCode.IsCase or OpCode.GetCaseValue or OpCode.NoMatch => 0,
     _ => throw new UnreachableException($"unhandled opcode: {opCode}")
   };
 

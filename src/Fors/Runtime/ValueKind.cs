@@ -15,6 +15,10 @@ internal enum ValueKind
   Struct,
   // The constant describing a struct to make; never a program's value.
   StructCreation,
+  // A value of an enum: one of its cases.
+  Variant,
+  // The constant describing a case, to make or match; never a program's value.
+  EnumCase,
 }
 
 internal static class ValueKindExtensions
@@ -34,6 +38,8 @@ internal static class ValueKindExtensions
       ValueKind.Buffer => "buffer",
       ValueKind.Struct => "struct",
       ValueKind.StructCreation => "struct creation",
+      ValueKind.Variant => "enum",
+      ValueKind.EnumCase => "enum case",
       _ => kind.ToString(),
     };
   }

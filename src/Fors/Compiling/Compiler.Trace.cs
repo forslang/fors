@@ -57,6 +57,8 @@ internal partial class Compiler
     {
       case CallExpression e:
         return e.Callee.Span.Start;
+      case MatchExpression e:
+        return e.KeywordSpan.Start;
       case ForExpression or ThenExpression:
       {
         var name = stage is ForExpression f ? f.VariableSpan.Start : ((ThenExpression)stage).VariableSpan.Start;
@@ -82,6 +84,7 @@ internal partial class Compiler
   {
     return stage switch
     {
+      MatchExpression e => e.KeywordSpan.End,
       ForExpression e => e.VariableSpan.End,
       ThenExpression e => e.VariableSpan.End,
       _ => stage.Span.End,
@@ -99,7 +102,7 @@ internal partial class Compiler
   private static bool IsStage(Expression expression)
   {
     return expression is CallExpression { IsPiped: true } or ForExpression or ThenExpression or OptionalPipeExpression
-      or PlaceholderPipeExpression or PipedValueExpression or BinaryExpression { Operator: BinaryOperator.Fallback };
+      or PlaceholderPipeExpression or PipedValueExpression or MatchExpression or BinaryExpression { Operator: BinaryOperator.Fallback };
   }
 
   private static Expression Unparenthesized(Expression expression)

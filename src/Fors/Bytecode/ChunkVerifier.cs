@@ -27,7 +27,7 @@ internal static class ChunkVerifier
           ThrowIf(OutsideJumpTarget(instruction.Operand, chunk));
           break;
         case OpCode.Call or OpCode.MakeList or OpCode.MakeMap or OpCode.PopUnder or OpCode.MakeClosure
-          or OpCode.Interpolate or OpCode.MakeStruct:
+          or OpCode.Interpolate or OpCode.MakeStruct or OpCode.MakeVariant or OpCode.GetCaseValue:
           ThrowIfNegative(instruction.Operand);
           break;
         case OpCode.MakeRange:
@@ -53,6 +53,13 @@ internal static class ChunkVerifier
         case OpCode.Not or OpCode.Negate:
           break;
         case OpCode.Pop or OpCode.Return or OpCode.NewBuffer or OpCode.FinishList or OpCode.Length or OpCode.GetItem:
+          break;
+
+        case OpCode.IsCase:
+          ThrowIf(OutsideCount(instruction.Operand, chunk.Constants.Count)
+                  || chunk.Constants[instruction.Operand].Kind != ValueKind.EnumCase);
+          break;
+        case OpCode.NoMatch:
           break;
 
         // the field's name, or the trace's label, is a string constant

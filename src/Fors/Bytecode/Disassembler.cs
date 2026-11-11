@@ -44,10 +44,13 @@ internal static class Disassembler
         case OpCode.GetCapture:
           builder.Append($"capture {instruction.Operand}");
           break;
-        case OpCode.MakeStruct:
+        case OpCode.MakeStruct or OpCode.MakeVariant:
           builder.Append($"size {instruction.Operand}");
           break;
-        case OpCode.GetField or OpCode.SetField or OpCode.Trace:
+        case OpCode.GetCaseValue:
+          builder.Append($"value {instruction.Operand}");
+          break;
+        case OpCode.GetField or OpCode.SetField or OpCode.Trace or OpCode.IsCase:
           builder.Append($"{instruction.Operand,-4} ({chunk.Constants[instruction.Operand]})");
           break;
         case OpCode.MakeClosure:
