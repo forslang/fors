@@ -101,6 +101,13 @@
         }
       ]
     },
+    "keybindings": [
+      {
+        "command": "fors.runFile",
+        "key": "f5",
+        "when": "editorLangId == fors && !inDebugMode"
+      }
+    ],
     "taskDefinitions": [
       {
         "type": "fors",
