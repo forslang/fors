@@ -21,6 +21,36 @@ internal partial class TypeChecker
   // one of the same name, as a program's `fn` replaces a built-in.
   private readonly IReadOnlyList<EnumDeclaration> _preludeEnums = preludeEnums ?? [];
 
+  // The prelude's enums by name, with their cases, made before anything else
+  // so the natives' types can name them.
+  private readonly Dictionary<string, EnumDefinition> _preludeEnumTable = [];
+
+  private void RegisterPreludeEnums()
+  {
+    foreach (var declaration in _preludeEnums.Where(e => e.Name != ""))
+    {
+      _preludeEnumTable.TryAdd(declaration.Name, new EnumDefinition(declaration.Name, declaration,
+        [.. declaration.TypeParameters.Select(p => p.Name)]));
+    }
+
+    foreach (var definition in _preludeEnumTable.Values)
+    {
+      var typeParameters = definition.TypeParameters.ToHashSet();
+      for (var i = 0; i < definition.Declaration.Cases.Count; i++)
+      {
+        var enumCase = definition.Declaration.Cases[i];
+        var types = enumCase.Types
+          .Select(t => TypeSymbol.FromNode(t, typeParameters, new DiagnosticBag(), null, _preludeEnumTable)).ToList();
+        definition.Cases.Add(new EnumCaseInfo(enumCase.Name, i, types, enumCase, definition));
+      }
+    }
+  }
+
+  // The prelude's Result, as a type with these arguments, when nothing
+  // replaced it.
+  private bool IsPreludeResult(TypeSymbol type) =>
+    type is EnumTypeSymbol { Name: "Result" } result && _preludeEnums.Contains(result.Definition.Declaration);
+
   private IReadOnlyDictionary<string, EnumDefinition> _enumTypes => _enumTable;
 
   // Every case by the name the file uses it by (`Circle`, `shapes.Circle`).
@@ -78,12 +108,11 @@ internal partial class TypeChecker
   // Before the structs register their fields, so a field may hold an enum.
   private void RegisterEnumNames()
   {
-    foreach (var declaration in _preludeEnums)
+    foreach (var (name, definition) in _preludeEnumTable)
     {
-      if (_program.Enums.All(e => e.Name != declaration.Name) && _program.Structs.All(s => s.Name != declaration.Name))
+      if (_program.Enums.All(e => e.Name != name) && _program.Structs.All(s => s.Name != name))
       {
-        _enumTable.TryAdd(declaration.Name, new EnumDefinition(declaration.Name, declaration,
-          [.. declaration.TypeParameters.Select(p => p.Name)]));
+        _enumTable.TryAdd(name, definition);
       }
     }
 
@@ -128,33 +157,35 @@ internal partial class TypeChecker
     }
   }
 
-  // A prelude case gives way to a program's name; a mistake in the prelude
-  // never shows up in a program, as with natives.
+  // A prelude case gives way to a program's name.
   private void RegisterCases(EnumDefinition definition, bool inPrelude)
   {
+    // The prelude's cases were made with it; they only need their names.
+    if (inPrelude)
+    {
+      foreach (var info in definition.Cases.Where(c => c.Name != ""))
+      {
+        if (!_caseTable.ContainsKey(info.Name) && _program.Structs.All(s => s.Name != info.Name))
+        {
+          _caseTable[info.Name] = info;
+        }
+      }
+
+      return;
+    }
+
     var typeParameters = definition.TypeParameters.ToHashSet();
     var declaration = definition.Declaration;
     for (var i = 0; i < declaration.Cases.Count; i++)
     {
       var enumCase = declaration.Cases[i];
       var types = enumCase.Types
-        .Select(t => TypeSymbol.FromNode(t, typeParameters, inPrelude ? new DiagnosticBag() : _diagnostics, _structs,
-          _enumTypes))
+        .Select(t => TypeSymbol.FromNode(t, typeParameters, _diagnostics, _structs, _enumTypes))
         .ToList();
       var info = new EnumCaseInfo(enumCase.Name, i, types, enumCase, definition);
       definition.Cases.Add(info);
       if (enumCase.Name == "")
       {
-        continue;
-      }
-
-      if (inPrelude)
-      {
-        if (!_caseTable.ContainsKey(enumCase.Name) && _program.Structs.All(s => s.Name != enumCase.Name))
-        {
-          _caseTable[enumCase.Name] = info;
-        }
-
         continue;
       }
 
@@ -188,9 +219,9 @@ internal partial class TypeChecker
   // without a trace, so it is an error, as Rust's must_use is a lint.
   private void ReportIfResultThrownAway(Expression expression, TypeSymbol type)
   {
-    if (type is EnumTypeSymbol { Name: "Result" } result && _preludeEnums.Contains(result.Definition.Declaration))
+    if (IsPreludeResult(type))
     {
-      _diagnostics.Report($"this {result} is thrown away", expression.Span,
+      _diagnostics.Report($"this {type} is thrown away", expression.Span,
         hint: "handle it with '>> match { … }', or bind it with '-> _' to drop it on purpose");
     }
   }
@@ -294,13 +325,76 @@ internal partial class TypeChecker
     return created;
   }
 
-  // A case named on its own: `Red`, a value of its enum. A case holding
-  // values needs them (the compiler says so).
+  // A case named on its own: `Red` is a value of its enum, and a case
+  // holding values is a function that makes one (`xs >> lists.map(Ok)`),
+  // whose types come from where it is used, as a lambda's do.
   private TypeSymbol CheckCaseName(EnumCaseInfo info, Span nameSpan, TypeSymbol? expected)
   {
-    var created = Instantiated(info.Enum, ExpectedArguments(info.Enum, expected));
-    Record(nameSpan, info.Name, CaseVariable(info, created));
-    return info.Types.Count == 0 ? created : TypeSymbol.Unknown;
+    if (info.Types.Count == 0)
+    {
+      var created = Instantiated(info.Enum, ExpectedArguments(info.Enum, expected));
+      Record(nameSpan, info.Name, CaseVariable(info, created));
+      return created;
+    }
+
+    var expectedFunction = expected as FunctionTypeSymbol;
+    var bindings = ExpectedArguments(info.Enum, expectedFunction?.ReturnType);
+    if (expectedFunction is not null && expectedFunction.Parameters.Count == info.Types.Count)
+    {
+      for (var i = 0; i < info.Types.Count; i++)
+      {
+        Unify(info.Types[i], expectedFunction.Parameters[i], bindings);
+      }
+    }
+
+    var function = new FunctionTypeSymbol([.. info.Types.Select(t => TypeSymbol.Substitute(t, bindings))],
+      Instantiated(info.Enum, bindings));
+    Record(nameSpan, info.Name, CaseVariable(info, function));
+    return function;
+  }
+
+  // Each `?>>` over a Result, and whether the stage's value is wrapped in Ok
+  // (false when the stage gives a Result itself), for the compiler.
+  private readonly Dictionary<OptionalPipeExpression, bool> _resultPipes = new(ReferenceEqualityComparer.Instance);
+
+  internal IReadOnlyDictionary<OptionalPipeExpression, bool> ResultPipes => _resultPipes;
+
+  // `value ?>> stage` on a Result: the stage gets the Ok's value, and Err
+  // passes on as it is; the whole is a Result with the stage's value, or the
+  // stage's own Result (as `T??` is `T?`), whose error type must agree.
+  private TypeSymbol CheckResultPipe(OptionalPipeExpression e, EnumTypeSymbol valueType)
+  {
+    _pipedValueTypes.Push(valueType.TypeArguments[0]);
+    var stageType = CheckExpression(e.Stage);
+    _pipedValueTypes.Pop();
+
+    var error = valueType.TypeArguments[1];
+    TypeSymbol result;
+    if (IsPreludeResult(stageType) && stageType is EnumTypeSymbol stageResult)
+    {
+      _resultPipes[e] = false;
+      var stageError = stageResult.TypeArguments[1];
+      if (TypeSymbol.Join(error, stageError) is not { } joined)
+      {
+        _diagnostics.Report($"expected a Result whose error is {error}, found {stageType}",
+          e.Stage is CallExpression call ? call.Callee.Span : e.Stage.Span);
+        joined = error;
+      }
+
+      result = new EnumTypeSymbol(valueType.Definition, [stageResult.TypeArguments[0], joined]);
+    }
+    else
+    {
+      _resultPipes[e] = true;
+      result = new EnumTypeSymbol(valueType.Definition, [stageType, error]);
+    }
+
+    if (_stages.Count > 0 && _stages[^1].End == e.Stage.Span.End)
+    {
+      _stages[^1] = _stages[^1] with { Type = result };
+    }
+
+    return result;
   }
 
   private EnumCaseInfo? CaseNamed(Expression expression) => expression switch

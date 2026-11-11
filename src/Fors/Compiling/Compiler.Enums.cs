@@ -18,6 +18,15 @@ internal partial class Compiler
   // through a whole module), shared with the function and lambda compilers.
   private Dictionary<string, CompiledCase> _cases = [];
 
+  // A function per case that holds values, made the first time the case is
+  // used as a value (`xs >> lists.map(Ok)`), shared by every compiler.
+  private Dictionary<EnumCaseShape, FunctionObject> _caseFunctions = new(ReferenceEqualityComparer.Instance);
+
+  // Each `?>>` over a Result, as the type checker found them, and whether
+  // the stage's value is wrapped in Ok.
+  internal IReadOnlyDictionary<OptionalPipeExpression, bool> ResultPipes { get; init; } =
+    new Dictionary<OptionalPipeExpression, bool>();
+
   // The program's enums by name, for names declared twice.
   private readonly Dictionary<string, EnumDeclaration> _enums = [];
 
@@ -102,19 +111,77 @@ internal partial class Compiler
     }
   }
 
-  // A case named on its own: `Red` is a value, while a case holding values
-  // needs them.
+  // A case named on its own: `Red` is a value, and a case holding values a
+  // function that makes one: its parameters, in slots 1 to n, become the
+  // values.
   private void CompileCaseName(CompiledCase compiled, string name, Span span)
   {
-    if (compiled.Shape.Arity > 0)
+    var shape = compiled.Shape;
+    if (shape.Arity == 0)
     {
-      _diagnostics.Report($"'{name}' holds values: create one with {name}(…)", span);
-      EmitConstant(Value.None, span);
+      EmitConstant(Value.EnumCase(shape), span);
+      Emit(OpCode.MakeVariant, span, 0);
       return;
     }
 
-    EmitConstant(Value.EnumCase(compiled.Shape), span);
-    Emit(OpCode.MakeVariant, span, 0);
+    if (!_caseFunctions.TryGetValue(shape, out var function))
+    {
+      var chunk = new Chunk();
+      function = new FunctionObject(name, shape.Arity, chunk);
+      chunk.Add(OpCode.Constant, Span.Hidden, chunk.AddConstant(Value.EnumCase(shape)));
+      for (var slot = 1; slot <= shape.Arity; slot++)
+      {
+        chunk.Add(OpCode.GetLocal, Span.Hidden, slot);
+      }
+
+      chunk.Add(OpCode.MakeVariant, Span.Hidden, shape.Arity);
+      chunk.Add(OpCode.Return, Span.Hidden);
+      _caseFunctions[shape] = function;
+    }
+
+    EmitConstant(Value.Function(function), span);
+  }
+
+  // `value ?>> stage` on a Result: an Err is the result as it is; otherwise
+  // the Ok's value becomes the stage's input, a hidden local as for `?>>` on
+  // an optional, and the stage's value is wrapped in Ok unless it is a
+  // Result itself.
+  private void CompileResultPipe(OptionalPipeExpression e, bool wrap)
+  {
+    var traced = IsTraced(e);
+    CompileExpression(e.Value);
+    if (traced)
+    {
+      TraceHead(e.Value);
+      _untracedStages.Add(e.Stage);
+    }
+
+    var slot = _stackHeight - 1;
+    Emit(OpCode.GetLocal, e.Span, slot);
+    Emit(OpCode.IsCase, e.Span, _chunk.AddConstant(Value.EnumCase(Results.ErrShape)));
+    Emit(OpCode.Not, e.Span);
+    var toEnd = Emit(OpCode.JumpIfFalse, e.Span);
+
+    Emit(OpCode.GetLocal, e.Span, slot);
+    Emit(OpCode.GetCaseValue, e.Span, 0);
+    _pipedValueSlots.Push(_stackHeight - 1);
+    CompileExpression(e.Stage);
+    _pipedValueSlots.Pop();
+    if (wrap)
+    {
+      var result = _stackHeight - 1;
+      EmitConstant(Value.EnumCase(Results.OkShape), e.Span);
+      Emit(OpCode.GetLocal, e.Span, result);
+      Emit(OpCode.MakeVariant, e.Span, 1);
+      Emit(OpCode.PopUnder, e.Span, 1);
+    }
+
+    Emit(OpCode.PopUnder, e.Span, 2);
+    _chunk.Patch(toEnd, _chunk.Count);
+    if (traced)
+    {
+      TraceStage("?>>", e.Stage);
+    }
   }
 
   // The value is a hidden local the arms test. Each arm's tests jump to the

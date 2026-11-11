@@ -35,6 +35,10 @@ native fn int(text: string): int
 # Gives the number back unchanged.
 native fn int(number: int): int
 
+# Parses a whole number as `int` does, giving `Ok(number)`, or `Err` with a
+# message saying why not instead of stopping the program.
+native fn parse_int(text: string): Result[int, string]
+
 # Gives the item at `index`, counting from 0, or `none` when the index is
 # outside the list: `xs >> get(i) ?? 0` gives a fallback.
 native fn get[T](items: [T], index: int): T?
@@ -99,3 +103,7 @@ native fn expect[T](value: T?, message: string): T
 # `"part 2" >> todo` stops with `not implemented yet: part 2`. It fits wherever
 # a value is expected, so it can stand in for an unfinished body or branch.
 native fn todo(message: string): never
+
+# Stops the program at once with the exit code: 0 says it worked, anything
+# else that it failed. It fits wherever a value is expected, as `todo` does.
+native fn exit(code: int): never

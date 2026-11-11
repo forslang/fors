@@ -148,17 +148,21 @@ internal partial class TypeChecker(
 
   public void Check()
   {
+    // The prelude's enums first, so a native may give a Result.
+    RegisterPreludeEnums();
     foreach (var ((module, name), shapes) in _natives)
     {
       if (module is not null)
       {
         var key = $"{module}.{name}";
-        _moduleNatives[key] = new Variable(NativeType(shapes), false, Shapes: NativeShapes(shapes),
+        _moduleNatives[key] = new Variable(NativeType(shapes, _preludeEnumTable), false,
+          Shapes: NativeShapes(shapes, _preludeEnumTable),
           Declarations: shapes);
         continue;
       }
 
-      Globals[name] = new Variable(NativeType(shapes), false, Shapes: NativeShapes(shapes), Declarations: shapes);
+      Globals[name] = new Variable(NativeType(shapes, _preludeEnumTable), false,
+        Shapes: NativeShapes(shapes, _preludeEnumTable), Declarations: shapes);
     }
 
     _todo = Globals.GetValueOrDefault("todo");
@@ -176,17 +180,18 @@ internal partial class TypeChecker(
 
     RegisterUses();
 
+    RegisterEnumNames();
+    RegisterStructs();
+    RegisterEnumCases();
+
     // The file's own native declarations only have their signatures checked
     // (an unknown type name): what they mean comes from the loaded standard
     // library, and a program can't declare them anyway (the compiler says so).
     foreach (var native in _program.NativeFunctions)
     {
-      FunctionType(native.Parameters, native.ReturnType, TypeParameterNames(native.TypeParameters), _diagnostics);
+      FunctionType(native.Parameters, native.ReturnType, TypeParameterNames(native.TypeParameters), _diagnostics,
+        _structs, _enumTypes);
     }
-
-    RegisterEnumNames();
-    RegisterStructs();
-    RegisterEnumCases();
 
     // A function keeps its type parameters in its signature, which its body
     // and its calls are checked against; used as a value, it has them erased,
@@ -730,7 +735,8 @@ internal partial class TypeChecker(
     var argumentTypes = new List<TypeSymbol>();
     foreach (var argument in e.Arguments)
     {
-      var expected = argument is LambdaExpression
+      // A lambda, or a case used as a function, takes its types from here.
+      var expected = argument is LambdaExpression || CaseNamed(argument) is { Types.Count: > 0 }
         ? ExpectedArgument(callee, calleeType, argumentTypes, argumentTypes.Count, e.Arguments.Count)
         : null;
       argumentTypes.Add(CheckExpression(argument, expected));
@@ -747,6 +753,11 @@ internal partial class TypeChecker(
   private TypeSymbol CheckOptionalPipe(OptionalPipeExpression e)
   {
     var valueType = CheckExpression(e.Value);
+    if (IsPreludeResult(valueType))
+    {
+      return CheckResultPipe(e, (EnumTypeSymbol)valueType);
+    }
+
     var inner = valueType switch
     {
       OptionalTypeSymbol optional => optional.Inner,
@@ -1618,21 +1629,24 @@ internal partial class TypeChecker(
     return full + path[first.Length..];
   }
 
-  private static FunctionTypeSymbol NativeType(IReadOnlyList<NativeFunctionDeclaration> shapes)
+  // enums are the prelude's, which a native's types may name (Result).
+  private static FunctionTypeSymbol NativeType(IReadOnlyList<NativeFunctionDeclaration> shapes,
+    IReadOnlyDictionary<string, EnumDefinition>? enums = null)
   {
     var ignored = new DiagnosticBag();
     if (shapes.Count == 1)
     {
       var shape = shapes[0];
       return (FunctionTypeSymbol)TypeSymbol.Substitute(
-        FunctionType(shape.Parameters, shape.ReturnType, TypeParameterNames(shape.TypeParameters), ignored),
+        FunctionType(shape.Parameters, shape.ReturnType, TypeParameterNames(shape.TypeParameters), ignored, null,
+          enums),
         NoBindings);
     }
 
     var returnTypes = shapes.Select(s =>
         s.ReturnType is null
           ? TypeSymbol.None
-          : TypeSymbol.FromNode(s.ReturnType, TypeParameterNames(s.TypeParameters), ignored))
+          : TypeSymbol.FromNode(s.ReturnType, TypeParameterNames(s.TypeParameters), ignored, null, enums))
       .ToList();
 
     var returnType = returnTypes.All(t => t == returnTypes[0]) ? returnTypes[0] : TypeSymbol.Unknown;
@@ -1642,12 +1656,14 @@ internal partial class TypeChecker(
       NoBindings);
   }
 
-  private static IReadOnlyList<FunctionTypeSymbol> NativeShapes(IReadOnlyList<NativeFunctionDeclaration> shapes)
+  private static IReadOnlyList<FunctionTypeSymbol> NativeShapes(IReadOnlyList<NativeFunctionDeclaration> shapes,
+    IReadOnlyDictionary<string, EnumDefinition>? enums = null)
   {
     var ignored = new DiagnosticBag();
     return
     [
-      .. shapes.Select(s => FunctionType(s.Parameters, s.ReturnType, TypeParameterNames(s.TypeParameters), ignored))
+      .. shapes.Select(s =>
+        FunctionType(s.Parameters, s.ReturnType, TypeParameterNames(s.TypeParameters), ignored, null, enums))
     ];
   }
 

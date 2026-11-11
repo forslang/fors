@@ -53,6 +53,15 @@ internal static class Prelude
         : throw new RuntimeError($"can't convert \"{value.AsString}\" to int");
     }),
 
+    // `int` without the error: Ok(number), or Err saying why not.
+    new("parse_int", 1, (_, arguments) =>
+    {
+      var text = arguments[0].AsString;
+      return int.TryParse(text, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var number)
+        ? Results.Ok(Value.Int(number))
+        : Results.Err(Value.String($"can't convert \"{text}\" to int"));
+    }),
+
     new("get", 2, (_, arguments) =>
     {
       var value = arguments[0];
@@ -325,6 +334,8 @@ internal static class Prelude
       arguments[0].IsNone ? throw new RuntimeError(arguments[1].AsString) : arguments[0]),
 
     new("todo", 1, (_, arguments) =>
-      throw new RuntimeError($"not implemented yet: {arguments[0].AsString}"))
+      throw new RuntimeError($"not implemented yet: {arguments[0].AsString}")),
+
+    new("exit", 1, (_, arguments) => throw new ProgramExit(arguments[0].AsInt)),
   ];
 }

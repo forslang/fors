@@ -125,4 +125,138 @@ public class ResultTests
 
     Assert.Equal("[Err(\"empty\"), Ok(2)]\n", output.ToString());
   }
+
+  // parse_int: int's twin that gives a Result instead of stopping the program.
+
+  [Theory]
+  [InlineData("\"42\"", "Ok(42)")]
+  [InlineData("\"-7\"", "Ok(-7)")]
+  [InlineData("\"+3\"", "Ok(3)")]
+  [InlineData("\"abc\"", "Err(\"can't convert \\\"abc\\\" to int\")")]
+  [InlineData("\" 1\"", "Err(\"can't convert \\\" 1\\\" to int\")")]
+  [InlineData("\"99999999999\"", "Err(\"can't convert \\\"99999999999\\\" to int\")")]
+  public void ParseInt_GivesAResult(string text, string expected)
+  {
+    Assert.Equal(expected + "\n", Run($"{text} >> parse_int >> print"));
+  }
+
+  [Fact]
+  public void ParseInt_IsTypedAsAResult()
+  {
+    Assert.Equal("Result[int, string]",
+      Pipeline.Analyze("\"1\" >> parse_int -> r").Symbols.Last(s => s.Name == "r").Type);
+    Assert.Contains(Errors("\"1\" >> parse_int"), e => e.Message.StartsWith("this Result[int, string] is thrown away"));
+  }
+
+  [Fact]
+  public void TheNativesResult_IsThePreludes()
+  {
+    const string source = """
+      "5" >> parse_int >> match { Ok(n) { n } Err(_) { 0 } } >> print
+      ("5" >> parse_int == Ok(5)) >> print
+      """;
+
+    Assert.Equal("5\ntrue\n", Run(source));
+    var prelude = Pipeline.Parse(File.ReadAllText(Path.Combine(Pipeline.StandardLibraryFolder, "prelude.fors")))
+      .Program.Enums.Single(e => e.Name == "Result");
+    Assert.Equal(["Ok", "Err"], prelude.Cases.Select(c => c.Name));
+  }
+
+  // `?>>` on a Result: the stage gets the Ok's value, an Err passes on as it
+  // is, and a stage giving a Result itself isn't wrapped again.
+
+  private const string Half = """
+    fn half(n: int): Result[int, string] {
+      if n % 2 != 0 { return Err("{n} is odd") }
+      Ok(n / 2)
+    }
+
+    """;
+
+  [Fact]
+  public void AnOptionalPipe_MapsOverOk_AndPassesErrOn()
+  {
+    Assert.Equal("[Ok(\"12\"), Err(\"can't convert \\\"x\\\" to int\")]\n",
+      Run("[\"12\", \"x\"] >> for t { t >> parse_int ?>> string } >> print"));
+  }
+
+  [Fact]
+  public void AStageGivingAResult_IsNotWrappedAgain()
+  {
+    const string source = Half + "[\"12\", \"x\", \"6\"] >> for t { t >> parse_int ?>> half ?>> half } >> print";
+
+    Assert.Equal("[Ok(3), Err(\"can't convert \\\"x\\\" to int\"), Err(\"3 is odd\")]\n", Run(source));
+  }
+
+  [Theory]
+  [InlineData("\"1\" >> parse_int ?>> string -> r", "Result[string, string]")]
+  [InlineData("\"1\" >> parse_int ?>> half -> r", "Result[int, string]")]
+  [InlineData("\"1\" >> parse_int ?>> half ?>> then x { [x] } -> r", "Result[[int], string]")]
+  public void AnOptionalPipesType_IsAResult(string line, string type)
+  {
+    Assert.Equal(type, Pipeline.Analyze(Half + line).Symbols.Last(s => s.Name == "r").Type);
+  }
+
+  [Fact]
+  public void AnOptionalPipeOverAResult_NeedsNoWarning()
+  {
+    Assert.Empty(Pipeline.Compile("\"1\" >> parse_int ?>> string -> r\nr >> print").Warnings);
+  }
+
+  [Fact]
+  public void AStageGivingAnotherError_IsAnError()
+  {
+    const string source = "fn f(n: int): Result[int, int] { Ok(n) }\n\"1\" >> parse_int ?>> f -> r\nr >> print";
+
+    Assert.Equal([("expected a Result whose error is string, found Result[int, int]", "f")], Errors(source));
+  }
+
+  [Fact]
+  public void AResultPipe_RunsFromABuiltFile()
+  {
+    const string source = Half + "[\"8\", \"x\"] >> for t { t >> parse_int ?>> half } >> print";
+    var built = Pipeline.Build(source, "pipes.fors");
+    var output = new StringWriter { NewLine = "\n" };
+
+    Pipeline.RunBytecode(built.Bytes, output);
+
+    Assert.Equal(Run(source), output.ToString());
+  }
+
+  // A case holding values is a function that makes one.
+
+  [Fact]
+  public void ACase_IsAFunctionValue()
+  {
+    const string source = """
+      use std.lists
+      [1, 2] >> lists.map(Ok) >> print
+      Err -> fail
+      "no" >> fail >> print
+      Ok >> print
+      (Ok == Ok) >> print
+      """;
+
+    Assert.Equal("[Ok(1), Ok(2)]\nErr(\"no\")\n<fn Ok>\ntrue\n", Run(source));
+  }
+
+  [Fact]
+  public void ACaseAsAFunction_TakesItsTypesFromWhereItIsUsed()
+  {
+    var analysis = Pipeline.Analyze("use std.lists\n[1, 2] >> lists.map(Ok) -> results");
+
+    Assert.Equal("[Result[int, unknown]]", analysis.Symbols.Last(s => s.Name == "results").Type);
+  }
+
+  [Fact]
+  public void ACaseAsAFunction_ChecksItsArguments()
+  {
+    const string source = """
+      enum Shape { Rect(int, int) }
+      Rect -> make
+      make(1) >> print
+      """;
+
+    Assert.Equal([("'make' takes 2 arguments, got 1", "make(1)")], Errors(source));
+  }
 }

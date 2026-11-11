@@ -277,7 +277,7 @@ internal partial class Compiler
 
       var compiler = new Compiler(scope, _modules, _diagnostics, fnObj.Chunk, [], hideSpans: true)
       {
-        _cases = PreludeCases(),
+        _cases = PreludeCases(), _caseFunctions = _caseFunctions,
       };
       compiler.CompileFunction(standard.Declaration);
       bodyUses[scope[standard.Declaration.Name].Slot] = compiler._usedGlobals;
@@ -288,7 +288,10 @@ internal partial class Compiler
       var func = globalFuncs[i];
       var funcDecl = globalFuncDeclarations[i];
       var compiler = new Compiler(_globals, _modules, _diagnostics, func.Chunk, _structs,
-        usedModules: _usedModules, imports: _imports) { TraceSource = TraceSource, _cases = _cases };
+        usedModules: _usedModules, imports: _imports)
+      {
+        TraceSource = TraceSource, _cases = _cases, _caseFunctions = _caseFunctions, ResultPipes = ResultPipes,
+      };
       compiler.CompileFunction(funcDecl);
       bodyUses[_globals[funcDecl.Name].Slot] = compiler._usedGlobals;
     }
@@ -719,6 +722,9 @@ internal partial class Compiler
       case LambdaExpression e:
         CompileLambda(e);
         break;
+      case OptionalPipeExpression e when ResultPipes.TryGetValue(e, out var wrap):
+        CompileResultPipe(e, wrap);
+        break;
       case OptionalPipeExpression e:
       {
         // The value is a hidden local the stage reads; a none skips the stage
@@ -867,7 +873,10 @@ internal partial class Compiler
   {
     var function = new FunctionObject("lambda", e.Parameters.Count, new Chunk());
     var compiler = new Compiler(_globals, _modules, _diagnostics, function.Chunk, _structs, _hideSpans, this,
-      _usedModules, _imports) { TraceSource = TraceSource, _cases = _cases };
+      _usedModules, _imports)
+    {
+      TraceSource = TraceSource, _cases = _cases, _caseFunctions = _caseFunctions, ResultPipes = ResultPipes,
+    };
     compiler.CompileFunction(e.Parameters, e.ReturnType, e.Body, e.Span, inferReturn: true);
 
     if (_program is null)

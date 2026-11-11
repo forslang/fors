@@ -391,7 +391,10 @@ public static partial class Pipeline
       return EnumText(enumDeclaration, source);
     }
 
-    if (symbol.Kind == SymbolKind.Case && symbol.Type is EnumTypeSymbol caseType
+    // A case used as a value is a function that makes one: described the same.
+    if (symbol.Kind == SymbolKind.Case
+        && (symbol.Type as EnumTypeSymbol ?? (symbol.Type as FunctionTypeSymbol)?.ReturnType as EnumTypeSymbol) is
+          { } caseType
         && caseType.Definition.Cases.FirstOrDefault(c => c.Name == symbol.Name) is { } caseInfo)
     {
       return CaseDetail(caseInfo, caseType);
@@ -411,8 +414,10 @@ public static partial class Pipeline
   // to `warnings`, before the program runs, so they can be shown first.
   // path is the source's file, where its own modules are found from. With
   // trace, every pipe stage writes its value to debug as it runs.
+  // exited gets the code when the program stops with `exit`.
   public static IReadOnlyList<Diagnostic> Run(string source, TextWriter output, TextWriter? debug = null,
-    Action<IReadOnlyList<Diagnostic>>? warnings = null, string? path = null, bool trace = false)
+    Action<IReadOnlyList<Diagnostic>>? warnings = null, string? path = null, bool trace = false,
+    Action<int>? exited = null)
   {
     var compiled = TryCompile(source, SourceKind.Program, path, null, out var chunk, out var diagnostics,
       out var found, trace);
@@ -421,17 +426,18 @@ public static partial class Pipeline
       warnings?.Invoke(found);
     }
 
-    return compiled ? RunChunk(chunk!, output, debug) : diagnostics!;
+    return compiled ? RunChunk(chunk!, output, debug, exited) : diagnostics!;
   }
 
-  public static BytecodeRunResult RunBytecode(byte[] bytecode, TextWriter output, TextWriter? debug = null)
+  public static BytecodeRunResult RunBytecode(byte[] bytecode, TextWriter output, TextWriter? debug = null,
+    Action<int>? exited = null)
   {
     if (!ChunkReader.TryRead(bytecode, out var chunk, out var sourceName, out var error))
     {
       return new BytecodeRunResult(error, sourceName, []);
     }
 
-    var diagnostics = RunChunk(chunk, output, debug);
+    var diagnostics = RunChunk(chunk, output, debug, exited);
     return new BytecodeRunResult(null, sourceName, diagnostics);
   }
 
@@ -481,11 +487,13 @@ public static partial class Pipeline
     var bag = new DiagnosticBag();
     var found = new List<Diagnostic>();
     var types = new Dictionary<string, ModuleTypes>();
+    var resultPipes = new Dictionary<string, IReadOnlyDictionary<OptionalPipeExpression, bool>>();
     foreach (var module in loaded.Modules)
     {
       var moduleChecker = new TypeChecker(module.Parsed.Program, NativeDeclarations, bag, imports: types,
         preludeEnums: PreludeEnums);
       moduleChecker.Check();
+      resultPipes[module.Path] = moduleChecker.ResultPipes;
       types[module.Path] = moduleChecker.Exports();
       found.AddRange(moduleChecker.Warnings);
     }
@@ -506,6 +514,7 @@ public static partial class Pipeline
       {
         TraceSource = trace ? module.Source : null,
         PreludeEnums = PreludeEnums,
+        ResultPipes = resultPipes[module.Path],
       };
       moduleCompiler.Compile();
       modules[module.Path] = moduleCompiler.Exports();
@@ -517,6 +526,7 @@ public static partial class Pipeline
     {
       TraceSource = trace ? source : null,
       PreludeEnums = PreludeEnums,
+      ResultPipes = checker.ResultPipes,
     };
     var compiled = compiler.Compile();
     if (bag.Any())
@@ -547,10 +557,16 @@ public static partial class Pipeline
     return parsed.Tokens.Any(t => t.Kind == TokenKind.Identifier && names.Contains(t.Text)) ? functions : [];
   }
 
-  private static IReadOnlyList<Diagnostic> RunChunk(Chunk chunk, TextWriter output, TextWriter? debug)
+  private static IReadOnlyList<Diagnostic> RunChunk(Chunk chunk, TextWriter output, TextWriter? debug,
+    Action<int>? exited)
   {
     var vm = new VirtualMachine(chunk, output, debug);
     var diagnostic = vm.Run();
+    if (vm.ExitCode is { } code)
+    {
+      exited?.Invoke(code);
+    }
+
     return diagnostic is not null ? [diagnostic] : [];
   }
 

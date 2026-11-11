@@ -37,6 +37,18 @@ public sealed class CommandRunTests : IDisposable
     return result.Invoke();
   }
 
+  // A program that stops with `exit` makes run exit with its code, from
+  // source and from a built file alike.
+  [Fact]
+  public void Run_ExitsWithTheCodeTheProgramGaveExit()
+  {
+    var source = WriteSource("prog.fors", "5 >> exit");
+
+    Assert.Equal(5, Invoke("run", source));
+    Assert.Equal(ExitCode.Success, Invoke("build", source));
+    Assert.Equal(5, Invoke("run", InFolder("prog.istapp")));
+  }
+
   [Fact]
   public void Build_WritesTheCompiledFileNextToTheSource()
   {

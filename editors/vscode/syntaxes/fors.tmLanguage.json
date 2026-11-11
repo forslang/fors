@@ -134,7 +134,7 @@
       "patterns": [
         {
           "name": "support.function.builtin.fors",
-          "match": "\\b(print|write|length|chars|get|get_or|last|read_file|lines|split|trim|words|push|has|set|remove|keys|values|entries|sort|sum|min|max|abs|clamp|dbg|todo|expect|reverse|slice|starts_with|ends_with|contains|map|filter|all|any|path)\\b"
+          "match": "\\b(print|write|length|chars|get|get_or|last|read_file|lines|split|trim|words|push|has|set|remove|keys|values|entries|sort|sum|min|max|abs|clamp|dbg|todo|exit|expect|parse_int|reverse|slice|starts_with|ends_with|contains|map|filter|all|any|path)\\b"
         }
       ]
     },

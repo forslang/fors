@@ -113,9 +113,10 @@ public class RunCommand : Command
       return ConsoleWriter.Fail(error);
     }
 
-    var result = Pipeline.RunBytecode(bytes, Console.Out, Console.Error);
+    var exitCode = ExitCode.Success;
+    var result = Pipeline.RunBytecode(bytes, Console.Out, Console.Error, code => exitCode = code);
     return result is { FileError: null, SourceName: { } sourceName }
-      ? Finish(result.Diagnostics, sourceName, ReadSourceIfThere(sourceName))
+      ? Exited(Finish(result.Diagnostics, sourceName, ReadSourceIfThere(sourceName)), exitCode)
       : ConsoleWriter.Fail($"{path}: {result.FileError}");
   }
 
@@ -123,6 +124,7 @@ public class RunCommand : Command
   // doesn't compile; they never make it fail.
   private int RunSource(string source, string path)
   {
+    var exitCode = ExitCode.Success;
     var errors = Pipeline.Run(source, Console.Out, Console.Error, warnings =>
     {
       DiagnosticsReporter.Report(warnings, path, source, _format);
@@ -130,9 +132,12 @@ public class RunCommand : Command
       {
         Console.Error.Write('\n');
       }
-    }, path, _tracing);
-    return Finish(errors, path, source);
+    }, path, _tracing, code => exitCode = code);
+    return Exited(Finish(errors, path, source), exitCode);
   }
+
+  // A program that ran without errors exits with the code it gave `exit`.
+  private static int Exited(int finished, int exitCode) => finished == ExitCode.Success ? exitCode : finished;
 
   private int DumpBytecode(string source, string path)
   {

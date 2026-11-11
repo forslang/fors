@@ -50,6 +50,9 @@ internal class VirtualMachine
     }
   }
 
+  // The code `exit` stopped the program with; null when it ran to its end.
+  public int? ExitCode { get; private set; }
+
   public Diagnostic? Run()
   {
     try
@@ -472,6 +475,12 @@ internal class VirtualMachine
     catch (RuntimeError ex)
     {
       return new Diagnostic(ex.Message, ErrorSpan());
+    }
+
+    catch (ProgramExit exit)
+    {
+      ExitCode = exit.Code;
+      return null;
     }
 
     catch (OverflowException)

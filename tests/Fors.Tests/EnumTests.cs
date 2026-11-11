@@ -374,7 +374,6 @@ public class EnumTests
   [InlineData("Rect(1) -> c", "'Rect' takes 2 values, got 1", "Rect(1)")]
   [InlineData("Circle(1, 2) -> c", "'Circle' takes 1 value, got 2", "Circle(1, 2)")]
   [InlineData("Empty(1) -> c", "'Empty' holds no values: write 'Empty'", "Empty(1)")]
-  [InlineData("Circle -> c", "'Circle' holds values: create one with Circle(…)", "Circle")]
   [InlineData("Circle(r: 1) -> c", "a case's values have no names: write Circle(value)", "r")]
   [InlineData("Circl(1) -> c", "'Circl' is not defined", "Circl")]
   public void CreatingACase_IsChecked(string line, string message, string covered)
