@@ -95,7 +95,9 @@ public static partial class Pipeline
     var files = loaded.Modules.ToDictionary(m => m.File, m => m);
     var mainFile = new LoadedModule("", "", source, parsed);
     LoadedModule FileOf(Span span) =>
-      span.Start.File is { } file && files.TryGetValue(file, out var found) ? found : mainFile;
+      span.Start.File is { } file && files.TryGetValue(file, out var found) ? found
+      : span.Start.File is not null && span.Start.File == StandardLibrary.Prelude?.File ? StandardLibrary.Prelude
+      : mainFile;
 
     var checker = new TypeChecker(parsed.Program, NativeDeclarations, new DiagnosticBag(), imports: types,
       preludeEnums: PreludeEnums);
@@ -120,9 +122,7 @@ public static partial class Pipeline
           ? InstantiatedSignature(call.Function.Name, call.Function.TypeParameters, call.Function.Parameters,
             call.Signature, call.Bindings).Label
           : Detail(s, FileOf(s.Definition).Source, FileOf(s.Definition).Parsed.Program),
-        s.Function is null
-          ? ""
-          : DocumentationComments.Above(FileOf(s.Function.Span).Parsed.Comments, s.Function.Span.Start.Line)))
+        SymbolDocumentation(s, FileOf(s.Definition).Parsed)))
     ],
     [
       .. checker.NativeCalls.Select(c => new NativeCallInfo(
@@ -151,8 +151,60 @@ public static partial class Pipeline
           [.. st.Fields.Select(f => new FieldInfo(f.Name, f.Type.ToString(), $"{f.Name}: {f.Type}"))]))
       ],
       ModuleMembers = [.. ModuleMembers(parsed.Program, types, FileOf)],
+      Cases =
+      [
+        .. checker.CaseNames.Select(c => new CaseInfo(c.Name, CaseDetail(c.Info, c.Info.Enum.Generic),
+          CaseDocumentation(c.Info, FileOf(c.Info.Declaration.Span).Parsed)))
+      ],
+      Enums =
+      [
+        .. checker.EnumNames.Select(e => new EnumInfo(e.Name,
+          EnumText(e.Definition.Declaration, FileOf(e.Definition.Declaration.Span).Source),
+          DocumentationComments.Above(FileOf(e.Definition.Declaration.Span).Parsed.Comments,
+            e.Definition.Declaration.Span.Start.Line)))
+      ],
     };
   }
+
+  // A function's or enum's comments above it; a case's above its own line,
+  // when it has one.
+  private static string SymbolDocumentation(CheckedSymbol symbol, ParseResult file)
+  {
+    if (symbol.Function is { } function)
+    {
+      return DocumentationComments.Above(file.Comments, function.Span.Start.Line);
+    }
+
+    if (symbol.Kind == SymbolKind.Enum
+        && file.Program.Enums.FirstOrDefault(e => e.NameSpan == symbol.Definition) is { } declaration)
+    {
+      return DocumentationComments.Above(file.Comments, declaration.Span.Start.Line);
+    }
+
+    if (symbol.Kind == SymbolKind.Case && symbol.Type is EnumTypeSymbol enumType
+        && enumType.Definition.Cases.FirstOrDefault(c => c.Name == symbol.Name) is { } info)
+    {
+      return CaseDocumentation(info, file);
+    }
+
+    return "";
+  }
+
+  private static string CaseDocumentation(EnumCaseInfo info, ParseResult file) =>
+    info.Declaration.NameSpan.Start.Line == info.Enum.Declaration.Span.Start.Line
+      ? ""
+      : DocumentationComments.AboveAlone(file.Comments, file.Tokens, info.Declaration.NameSpan.Start.Line);
+
+  // `Circle(int): Shape`, `Ok(int): Result[int, string]`, `Red: Color`: the
+  // case's values' types and the type it gives.
+  private static string CaseDetail(EnumCaseInfo info, EnumTypeSymbol type)
+  {
+    var values = type.ValueTypes(info);
+    return values.Count == 0 ? $"{info.Name}: {type}" : $"{info.Name}({string.Join(", ", values)}): {type}";
+  }
+
+  private static string EnumText(EnumDeclaration declaration, string source) =>
+    source[declaration.Span.Start.Index..declaration.Span.End.Index];
 
   // The pub names of each module the file uses whole, under the name it
   // uses for it.
@@ -191,6 +243,19 @@ public static partial class Pipeline
         yield return new ModuleMemberInfo(prefix, name, SymbolKind.Struct,
           file.Source[span.Start.Index..span.End.Index],
           DocumentationComments.Above(file.Parsed.Comments, span.Start.Line));
+      }
+
+      foreach (var (name, definition) in module.Enums)
+      {
+        var file = fileOf(definition.Declaration.Span);
+        var span = definition.Declaration.Span;
+        yield return new ModuleMemberInfo(prefix, name, SymbolKind.Enum, EnumText(definition.Declaration, file.Source),
+          DocumentationComments.Above(file.Parsed.Comments, span.Start.Line));
+        foreach (var info in definition.Cases.Where(c => c.Name != ""))
+        {
+          yield return new ModuleMemberInfo(prefix, info.Name, SymbolKind.Case, CaseDetail(info, definition.Generic),
+            CaseDocumentation(info, file.Parsed));
+        }
       }
     }
   }
@@ -318,6 +383,18 @@ public static partial class Pipeline
       }
 
       return source[declaration.Span.Start.Index..declaration.Span.End.Index];
+    }
+
+    if (symbol.Kind == SymbolKind.Enum
+        && program.Enums.FirstOrDefault(e => e.NameSpan == symbol.Definition) is { } enumDeclaration)
+    {
+      return EnumText(enumDeclaration, source);
+    }
+
+    if (symbol.Kind == SymbolKind.Case && symbol.Type is EnumTypeSymbol caseType
+        && caseType.Definition.Cases.FirstOrDefault(c => c.Name == symbol.Name) is { } caseInfo)
+    {
+      return CaseDetail(caseInfo, caseType);
     }
 
     if (symbol.Function is { } function)
@@ -487,6 +564,7 @@ public static partial class Pipeline
     var functions = new List<StandardFunction>();
     var structs = new Dictionary<string, StructDeclaration>();
     var enums = new List<EnumDeclaration>();
+    LoadedModule? prelude = null;
     var folder = StandardLibraryFolder;
 
     if (Directory.Exists(folder))
@@ -535,7 +613,8 @@ public static partial class Pipeline
 
         if (module is null)
         {
-          enums.AddRange(Parse(source, path).Program.Enums);
+          prelude = new LoadedModule("", path, source, Parse(source, path));
+          enums.AddRange(prelude.Parsed.Program.Enums);
         }
 
         // A function with a body is described like a native with one shape:
@@ -607,7 +686,7 @@ public static partial class Pipeline
 
     return new StandardLibrary(builtins, modules,
       nativeDeclarations.ToDictionary(e => e.Key, IReadOnlyList<NativeFunctionDeclaration> (e) => e.Value),
-      nativeDocumentation, functions) { Structs = structs, Enums = enums };
+      nativeDocumentation, functions) { Structs = structs, Enums = enums, Prelude = prelude };
   }
 
   // The position of a character index, counting lines and UTF-16 columns

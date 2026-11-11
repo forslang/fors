@@ -16,4 +16,7 @@ internal record StandardLibrary(
   // The prelude's enums, such as Result, visible in every program; parsed
   // with their file, so their spans point into it.
   public IReadOnlyList<EnumDeclaration> Enums { get; init; } = [];
+
+  // The prelude's file, so the editor can describe its enums from its text.
+  public Pipeline.LoadedModule? Prelude { get; init; }
 }

@@ -68,6 +68,13 @@ internal partial class TypeChecker
 
   internal IReadOnlyCollection<EnumDefinition> Enums => _enumTable.Values;
 
+  // The cases and enums the file can use without a module's name.
+  internal IEnumerable<(string Name, EnumCaseInfo Info)> CaseNames =>
+    _caseTable.Where(c => !c.Key.Contains('.')).Select(c => (c.Key, c.Value));
+
+  internal IEnumerable<(string Name, EnumDefinition Definition)> EnumNames =>
+    _enumTable.Where(e => !e.Key.Contains('.')).Select(e => (e.Key, e.Value));
+
   // Before the structs register their fields, so a field may hold an enum.
   private void RegisterEnumNames()
   {

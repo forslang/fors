@@ -662,6 +662,10 @@ internal class LanguageServer(MessageTransport transport, TextWriter logger)
       [
         .. LocalNames(analysis, offset),
         .. FileNames(program, analysis),
+        .. analysis.Enums.Select(e => new CompletionItem(e.Name, CompletionItemKind.Enum, e.Detail,
+          e.Documentation == "" ? null : new MarkupContent(e.Documentation))),
+        .. analysis.Cases.Select(c => new CompletionItem(c.Name, CompletionItemKind.EnumMember, c.Detail,
+          c.Documentation == "" ? null : new MarkupContent(c.Documentation))),
         new("std", CompletionItemKind.Module),
         .. Pipeline.Builtins.Where(b => b.Module == null)
           .Select(BuiltinItem),
@@ -695,6 +699,8 @@ internal class LanguageServer(MessageTransport transport, TextWriter logger)
           {
             SymbolKind.Function => CompletionItemKind.Function,
             SymbolKind.Struct => CompletionItemKind.Struct,
+            SymbolKind.Enum => CompletionItemKind.Enum,
+            SymbolKind.Case => CompletionItemKind.EnumMember,
             _ => CompletionItemKind.Variable,
           }, m.Detail,
           m.Documentation == "" ? null : new MarkupContent(m.Documentation)))

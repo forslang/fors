@@ -6,7 +6,9 @@ internal enum CompletionItemKind
   Field = 5,
   Variable = 6,
   Module = 9,
+  Enum = 13,
   Keyword = 14,
   Snippet = 15,
+  EnumMember = 20,
   Struct = 22
 }

@@ -2862,4 +2862,76 @@ public class LanguageServerTests
     var function = items.Single(i => i.GetProperty("label").GetString() == "double");
     Assert.Equal("pub fn double(n: int): int", function.GetProperty("detail").GetString());
   }
+
+  // Enums: hover shows an enum's declaration and a case's values with the
+  // type it gives, with the comments above them; completion offers enums
+  // and cases; go-to-definition reaches them, the prelude's Result too.
+
+  private const string ShapeEnum = "enum Shape { Circle(int), Rect(int, int), Empty }\n";
+
+  [Theory]
+  [InlineData(ShapeEnum + "Ci^rcle(2) -> c", "Circle(int): Shape")]
+  [InlineData(ShapeEnum + "Emp^ty -> c", "Empty: Shape")]
+  [InlineData("enum Shape { Ci^rcle(int), Empty }", "Circle(int): Shape")]
+  [InlineData(ShapeEnum + "Empty >> match { Re^ct(w, h) { w } _ { 0 } } -> x", "Rect(int, int): Shape")]
+  [InlineData(ShapeEnum + "Empty >> match { Rect(^w, h) { w } _ { 0 } } -> x", "w: int")]
+  [InlineData("enum Sh^ape { Circle(int), Empty }", "enum Shape { Circle(int), Empty }")]
+  [InlineData("O^k(5) -> r", "Ok(int): Result[int, unknown]")]
+  public void Hover_DescribesEnumsAndCases(string marked, string detail)
+  {
+    Assert.StartsWith($"```fors\n{detail}\n```", HoverMarkdown(HoverAt(marked)));
+  }
+
+  [Fact]
+  public void Hover_ShowsTheCommentsAboveAnEnumAndItsCases()
+  {
+    const string source = """
+      # A shape to draw.
+      enum Shape {
+        # A circle by its radius.
+        Circle(int)
+        Empty
+      }
+      Circle(1) -> c
+      Empty -> e
+      """;
+
+    Assert.EndsWith("A shape to draw.", HoverMarkdown(HoverAt(source.Replace("enum Shape", "enum Sha^pe"))));
+    Assert.EndsWith("A circle by its radius.", HoverMarkdown(HoverAt(source.Replace("Circle(1)", "Circ^le(1)"))));
+    Assert.EndsWith("```", HoverMarkdown(HoverAt(source.Replace("Empty ->", "Emp^ty ->"))));
+  }
+
+  [Fact]
+  public void Hover_OnThePreludesResult_ShowsItsDocumentation()
+  {
+    Assert.Contains("The value, when it worked.", HoverMarkdown(HoverAt("O^k(5) -> r")));
+  }
+
+  [Fact]
+  public void Completion_OffersEnumsAndCases()
+  {
+    var items = Complete(ShapeEnum + "x", 1, 1);
+
+    Assert.Equal(13, KindOf(items, "Shape"));
+    Assert.Equal(20, KindOf(items, "Circle"));
+    Assert.Equal(20, KindOf(items, "Ok"));
+    Assert.Equal("Circle(int): Shape",
+      items.Single(i => i.GetProperty("label").GetString() == "Circle").GetProperty("detail").GetString());
+  }
+
+  [Fact]
+  public void GoToDefinition_ReachesACase()
+  {
+    var locations = Locations(DefinitionAt(ShapeEnum + "Ci^rcle(2) -> c"));
+
+    Assert.Equal([(Uri, (0, 13, 0, 19))], locations);
+  }
+
+  [Fact]
+  public void GoToDefinition_ReachesThePreludesResult()
+  {
+    var (uri, _) = Assert.Single(Locations(DefinitionAt("O^k(5) -> r")));
+
+    Assert.EndsWith("/Std/prelude.fors", uri);
+  }
 }

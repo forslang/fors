@@ -15,7 +15,20 @@ public sealed record AnalysisResult(
   // The pub names of each module the file uses whole, for completion after
   // `common.`: Prefix is the name the file uses for the module.
   public IReadOnlyList<ModuleMemberInfo> ModuleMembers { get; init; } = [];
+
+  // The cases the file can use bare (its own, the prelude's and those a
+  // `use` brought in), for completion.
+  public IReadOnlyList<CaseInfo> Cases { get; init; } = [];
+
+  // The enums the file can name bare, for completion.
+  public IReadOnlyList<EnumInfo> Enums { get; init; } = [];
 }
+
+// A case by the name the file uses, Detail as hover shows it: `Circle(int): Shape`.
+public sealed record CaseInfo(string Name, string Detail, string Documentation);
+
+// An enum by the name the file uses, Detail its declaration.
+public sealed record EnumInfo(string Name, string Detail, string Documentation);
 
 // A module's pub function, value or struct, with what hover shows for it.
 public sealed record ModuleMemberInfo(string Prefix, string Name, SymbolKind Kind, string Detail,
