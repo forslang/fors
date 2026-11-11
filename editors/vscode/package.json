@@ -26,7 +26,7 @@
         "fors.server.path": {
           "type": "string",
           "default": "",
-          "description": "Path to Fors.LanguageServer.dll. Leave empty to use the build in this repository."
+          "description": "The Fors language server: Fors.LanguageServer.dll (run through dotnet), its apphost or a native build, or a command on the PATH. Leave empty to use the build in this repository."
         },
         "fors.cli.path": {
           "type": "string",

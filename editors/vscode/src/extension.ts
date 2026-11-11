@@ -25,20 +25,22 @@ export async function activate(context: ExtensionContext) {
       ),
     );
 
-  if (!existsSync(serverPath)) {
+  // A bare command name (fors-language-server) is found on the PATH when
+  // started; only a path can be checked here.
+  const isPath = serverPath.includes("/") || serverPath.includes("\\");
+  if (isPath && !existsSync(serverPath)) {
     window.showErrorMessage(
       `server not found at ${serverPath} (build it with 'dotnet build src/Fors.LanguageServer')`,
     );
     return;
   }
 
+  // A .dll runs through dotnet; anything else (the apphost next to it, a
+  // native AOT build, a command on the PATH) runs directly.
   client = new LanguageClient(
     "fors",
     "Fors",
-    {
-      command: "dotnet",
-      args: [serverPath],
-    },
+    serverPath.endsWith(".dll") ? { command: "dotnet", args: [serverPath] } : { command: serverPath },
     {
       documentSelector: [{ scheme: "file", language: "fors" }],
     },
