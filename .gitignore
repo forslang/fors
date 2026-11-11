@@ -489,5 +489,6 @@ editors/vscode/out/
 
 # Local scratch files
 examples/scratch.fors
+/scratch/
 /out.txt
 /tokens.txt
