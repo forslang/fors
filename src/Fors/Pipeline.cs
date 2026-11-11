@@ -487,13 +487,13 @@ public static partial class Pipeline
     var bag = new DiagnosticBag();
     var found = new List<Diagnostic>();
     var types = new Dictionary<string, ModuleTypes>();
-    var resultPipes = new Dictionary<string, IReadOnlyDictionary<OptionalPipeExpression, bool>>();
+    var resultOperators = new Dictionary<string, IReadOnlyDictionary<Expression, bool>>();
     foreach (var module in loaded.Modules)
     {
       var moduleChecker = new TypeChecker(module.Parsed.Program, NativeDeclarations, bag, imports: types,
         preludeEnums: PreludeEnums);
       moduleChecker.Check();
-      resultPipes[module.Path] = moduleChecker.ResultPipes;
+      resultOperators[module.Path] = moduleChecker.ResultOperators;
       types[module.Path] = moduleChecker.Exports();
       found.AddRange(moduleChecker.Warnings);
     }
@@ -514,7 +514,7 @@ public static partial class Pipeline
       {
         TraceSource = trace ? module.Source : null,
         PreludeEnums = PreludeEnums,
-        ResultPipes = resultPipes[module.Path],
+        ResultOperators = resultOperators[module.Path],
       };
       moduleCompiler.Compile();
       modules[module.Path] = moduleCompiler.Exports();
@@ -526,7 +526,7 @@ public static partial class Pipeline
     {
       TraceSource = trace ? source : null,
       PreludeEnums = PreludeEnums,
-      ResultPipes = checker.ResultPipes,
+      ResultOperators = checker.ResultOperators,
     };
     var compiled = compiler.Compile();
     if (bag.Any())

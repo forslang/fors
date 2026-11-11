@@ -290,7 +290,7 @@ internal partial class Compiler
       var compiler = new Compiler(_globals, _modules, _diagnostics, func.Chunk, _structs,
         usedModules: _usedModules, imports: _imports)
       {
-        TraceSource = TraceSource, _cases = _cases, _caseFunctions = _caseFunctions, ResultPipes = ResultPipes,
+        TraceSource = TraceSource, _cases = _cases, _caseFunctions = _caseFunctions, ResultOperators = ResultOperators,
       };
       compiler.CompileFunction(funcDecl);
       bodyUses[_globals[funcDecl.Name].Slot] = compiler._usedGlobals;
@@ -543,6 +543,10 @@ internal partial class Compiler
         {
           CompileAndOr(e);
         }
+        else if (e.Operator is BinaryOperator.Fallback && ResultOperators.ContainsKey(e))
+        {
+          CompileResultFallback(e);
+        }
         else if (e.Operator is BinaryOperator.Fallback)
         {
           // The left value stays when it isn't none (the jump keeps it);
@@ -722,7 +726,7 @@ internal partial class Compiler
       case LambdaExpression e:
         CompileLambda(e);
         break;
-      case OptionalPipeExpression e when ResultPipes.TryGetValue(e, out var wrap):
+      case OptionalPipeExpression e when ResultOperators.TryGetValue(e, out var wrap):
         CompileResultPipe(e, wrap);
         break;
       case OptionalPipeExpression e:
@@ -875,7 +879,7 @@ internal partial class Compiler
     var compiler = new Compiler(_globals, _modules, _diagnostics, function.Chunk, _structs, _hideSpans, this,
       _usedModules, _imports)
     {
-      TraceSource = TraceSource, _cases = _cases, _caseFunctions = _caseFunctions, ResultPipes = ResultPipes,
+      TraceSource = TraceSource, _cases = _cases, _caseFunctions = _caseFunctions, ResultOperators = ResultOperators,
     };
     compiler.CompileFunction(e.Parameters, e.ReturnType, e.Body, e.Span, inferReturn: true);
 

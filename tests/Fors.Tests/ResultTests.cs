@@ -259,4 +259,86 @@ public class ResultTests
 
     Assert.Equal([("'make' takes 2 arguments, got 1", "make(1)")], Errors(source));
   }
+
+  // `??` on a Result: the Ok's value, or the fallback for an Err, which only
+  // runs then; a jump as the fallback leaves the loop or function.
+
+  [Theory]
+  [InlineData("\"42\" >> parse_int ?? 0 >> print", "42")]
+  [InlineData("\"x\" >> parse_int ?? 0 >> print", "0")]
+  [InlineData("\"x\" >> parse_int ?? (\"7\" >> parse_int ?? 0) >> print", "7")]
+  [InlineData("[\"1\", \"x\", \"3\"] >> for t { t >> parse_int ?? continue } >> print", "[1, 3]")]
+  [InlineData("[\"1\", \"x\", \"3\"] >> for t { t >> parse_int ?? break } >> print", "[1]")]
+  public void AFallback_GivesTheOksValueOrTheFallback(string line, string expected)
+  {
+    Assert.Equal(expected + "\n", Run(line));
+  }
+
+  [Fact]
+  public void AFallback_RunsOnlyForAnErr()
+  {
+    const string source = """
+      fn noisy(): int {
+        "fallback ran" >> print
+        0
+      }
+      "5" >> parse_int ?? noisy() >> print
+      "x" >> parse_int ?? noisy() >> print
+      """;
+
+    Assert.Equal("5\nfallback ran\n0\n", Run(source));
+  }
+
+  [Fact]
+  public void AReturnAsTheFallback_LeavesTheFunction()
+  {
+    const string source = """
+      fn doubled(text: string): int {
+        text >> parse_int ?? return -1 -> n
+        n * 2
+      }
+      ["4", "x"] >> for t { t >> doubled } >> print
+      """;
+
+    Assert.Equal("[8, -1]\n", Run(source));
+  }
+
+  [Theory]
+  [InlineData("\"1\" >> parse_int ?? 0 -> n", "int")]
+  [InlineData("\"1\" >> parse_int ?? none -> n", "int?")]
+  [InlineData("\"1\" >> parse_int ?? continue -> n", "int")]
+  [InlineData("Ok([1]) ?? [] -> n", "[int]")]
+  public void AFallbacksType_IsTheValuesJoinedWithTheFallback(string line, string type)
+  {
+    var source = line.Contains("continue") ? $"[1] >> for i {{ {line}\n n }} -> xs" : line;
+
+    Assert.Equal(type, Pipeline.Analyze(source).Symbols.Last(s => s.Name == "n").Type);
+  }
+
+  [Fact]
+  public void AFallbackOfAnotherType_IsAnError()
+  {
+    Assert.Equal([("expected int, found string", "\"no\"")], Errors("\"5\" >> parse_int ?? \"no\" -> n\nn >> print"));
+  }
+
+  [Fact]
+  public void AFallbackOverAResult_IsNoWarning_AndKeepsNoResultToThrowAway()
+  {
+    var compiled = Pipeline.Compile("\"5\" >> parse_int ?? 0 -> n\nn >> print");
+
+    Assert.Empty(compiled.Diagnostics);
+    Assert.Empty(compiled.Warnings);
+  }
+
+  [Fact]
+  public void AResultFallback_RunsFromABuiltFile()
+  {
+    const string source = "[\"8\", \"x\"] >> for t { t >> parse_int ?? 0 } >> print";
+    var built = Pipeline.Build(source, "fallback.fors");
+    var output = new StringWriter { NewLine = "\n" };
+
+    Pipeline.RunBytecode(built.Bytes, output);
+
+    Assert.Equal("[8, 0]\n", output.ToString());
+  }
 }

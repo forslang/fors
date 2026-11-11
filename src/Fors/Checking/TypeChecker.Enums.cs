@@ -353,11 +353,12 @@ internal partial class TypeChecker
     return function;
   }
 
-  // Each `?>>` over a Result, and whether the stage's value is wrapped in Ok
-  // (false when the stage gives a Result itself), for the compiler.
-  private readonly Dictionary<OptionalPipeExpression, bool> _resultPipes = new(ReferenceEqualityComparer.Instance);
+  // Each `?>>` and `??` over a Result, for the compiler: for a `?>>`,
+  // whether the stage's value is wrapped in Ok (false when the stage gives a
+  // Result itself).
+  private readonly Dictionary<Expression, bool> _resultOperators = new(ReferenceEqualityComparer.Instance);
 
-  internal IReadOnlyDictionary<OptionalPipeExpression, bool> ResultPipes => _resultPipes;
+  internal IReadOnlyDictionary<Expression, bool> ResultOperators => _resultOperators;
 
   // `value ?>> stage` on a Result: the stage gets the Ok's value, and Err
   // passes on as it is; the whole is a Result with the stage's value, or the
@@ -372,7 +373,7 @@ internal partial class TypeChecker
     TypeSymbol result;
     if (IsPreludeResult(stageType) && stageType is EnumTypeSymbol stageResult)
     {
-      _resultPipes[e] = false;
+      _resultOperators[e] = false;
       var stageError = stageResult.TypeArguments[1];
       if (TypeSymbol.Join(error, stageError) is not { } joined)
       {
@@ -385,7 +386,7 @@ internal partial class TypeChecker
     }
     else
     {
-      _resultPipes[e] = true;
+      _resultOperators[e] = true;
       result = new EnumTypeSymbol(valueType.Definition, [stageType, error]);
     }
 

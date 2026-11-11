@@ -22,10 +22,10 @@ internal partial class Compiler
   // used as a value (`xs >> lists.map(Ok)`), shared by every compiler.
   private Dictionary<EnumCaseShape, FunctionObject> _caseFunctions = new(ReferenceEqualityComparer.Instance);
 
-  // Each `?>>` over a Result, as the type checker found them, and whether
-  // the stage's value is wrapped in Ok.
-  internal IReadOnlyDictionary<OptionalPipeExpression, bool> ResultPipes { get; init; } =
-    new Dictionary<OptionalPipeExpression, bool>();
+  // Each `?>>` and `??` over a Result, as the type checker found them; for a
+  // `?>>`, whether the stage's value is wrapped in Ok.
+  internal IReadOnlyDictionary<Expression, bool> ResultOperators { get; init; } =
+    new Dictionary<Expression, bool>();
 
   // The program's enums by name, for names declared twice.
   private readonly Dictionary<string, EnumDeclaration> _enums = [];
@@ -140,6 +140,32 @@ internal partial class Compiler
     }
 
     EmitConstant(Value.Function(function), span);
+  }
+
+  // `result ?? fallback`: an Ok is replaced by its value; an Err is dropped
+  // and the fallback runs instead, only then.
+  private void CompileResultFallback(BinaryExpression e)
+  {
+    var traced = IsTraced(e);
+    CompileExpression(e.Left);
+    if (traced)
+    {
+      TraceHead(e.Left);
+    }
+
+    Emit(OpCode.GetLocal, e.Span, _stackHeight - 1);
+    Emit(OpCode.IsCase, e.Span, _chunk.AddConstant(Value.EnumCase(Results.OkShape)));
+    var toFallback = Emit(OpCode.JumpIfFalse, e.Span);
+    Emit(OpCode.GetCaseValue, e.Span, 0);
+    var toEnd = Emit(OpCode.Jump, e.Span);
+    _chunk.Patch(toFallback, _chunk.Count);
+    Emit(OpCode.Pop, e.Span);
+    CompileExpression(e.Right);
+    _chunk.Patch(toEnd, _chunk.Count);
+    if (traced)
+    {
+      TraceStage("??", e.Right);
+    }
   }
 
   // `value ?>> stage` on a Result: an Err is the result as it is; otherwise

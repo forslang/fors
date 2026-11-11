@@ -1180,6 +1180,20 @@ internal partial class TypeChecker(
       return TypeSymbol.Unknown;
     }
 
+    // `result ?? x`: the Ok's value, or x for an Err.
+    if (IsPreludeResult(left) && left is EnumTypeSymbol result)
+    {
+      _resultOperators[e] = false;
+      var value = result.TypeArguments[0];
+      if (TypeSymbol.Join(value, right) is { } joinedValue)
+      {
+        return joinedValue;
+      }
+
+      Expect(value, right, e.Right.Span);
+      return value;
+    }
+
     if (left == TypeSymbol.None)
     {
       return right;
