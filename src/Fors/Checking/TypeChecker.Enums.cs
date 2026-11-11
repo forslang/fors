@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using Fors.Syntax;
 
 namespace Fors.Checking;
@@ -23,27 +24,43 @@ internal partial class TypeChecker
 
   // The prelude's enums by name, with their cases, made before anything else
   // so the natives' types can name them.
-  private readonly Dictionary<string, EnumDefinition> _preludeEnumTable = [];
+  private Dictionary<string, EnumDefinition> _preludeEnumTable = [];
+
+  // The prelude's enums are made once and shared by every checker, since an
+  // enum type is only the same with the same definition: otherwise a Result
+  // a module gives and one the program expects would be two types. Keyed by
+  // the prelude's list of declarations, which the standard library loads
+  // once.
+  private static readonly ConditionalWeakTable<IReadOnlyList<EnumDeclaration>, Dictionary<string, EnumDefinition>>
+    PreludeTables = new();
 
   private void RegisterPreludeEnums()
   {
-    foreach (var declaration in _preludeEnums.Where(e => e.Name != ""))
+    _preludeEnumTable = PreludeTables.GetValue(_preludeEnums, MakePreludeTable);
+  }
+
+  private static Dictionary<string, EnumDefinition> MakePreludeTable(IReadOnlyList<EnumDeclaration> declarations)
+  {
+    var table = new Dictionary<string, EnumDefinition>();
+    foreach (var declaration in declarations.Where(e => e.Name != ""))
     {
-      _preludeEnumTable.TryAdd(declaration.Name, new EnumDefinition(declaration.Name, declaration,
+      table.TryAdd(declaration.Name, new EnumDefinition(declaration.Name, declaration,
         [.. declaration.TypeParameters.Select(p => p.Name)]));
     }
 
-    foreach (var definition in _preludeEnumTable.Values)
+    foreach (var definition in table.Values)
     {
       var typeParameters = definition.TypeParameters.ToHashSet();
       for (var i = 0; i < definition.Declaration.Cases.Count; i++)
       {
         var enumCase = definition.Declaration.Cases[i];
         var types = enumCase.Types
-          .Select(t => TypeSymbol.FromNode(t, typeParameters, new DiagnosticBag(), null, _preludeEnumTable)).ToList();
+          .Select(t => TypeSymbol.FromNode(t, typeParameters, new DiagnosticBag(), null, table)).ToList();
         definition.Cases.Add(new EnumCaseInfo(enumCase.Name, i, types, enumCase, definition));
       }
     }
+
+    return table;
   }
 
   // The prelude's Result, as a type with these arguments, when nothing

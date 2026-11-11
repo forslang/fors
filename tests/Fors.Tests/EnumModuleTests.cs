@@ -151,4 +151,35 @@ public sealed class EnumModuleTests : IDisposable
 
     Assert.Equal("[3, 4]\n", output.ToString());
   }
+
+  // The prelude's Result is one type in every file, so a Result from a
+  // module fits one the program declares (each file's checker used to make
+  // its own copy, giving "expected Result[int, string], found Result[int,
+  // string]").
+  [Fact]
+  public void APreludeResultFromAModule_IsTheSameTypeAsTheProgramsOwn()
+  {
+    Write("lexer.fors", """
+      pub fn count(text: string): Result[int, string] {
+        if text == "" { return Err("empty") }
+        Ok(text >> length)
+      }
+      """);
+    Write("main.fors", """
+      use lexer.count
+
+      fn doubled(text: string): Result[int, string] {
+        text >> count ?>> then n { n * 2 }
+      }
+
+      fn passed_on(text: string): Result[int, string] { text >> count }
+
+      ["abc", ""] >> for t {
+        t >> doubled >> match { Ok(n) { n >> string } Err(message) { message } }
+      } >> print
+      "ab" >> passed_on >> match { Ok(n) { n } Err(_) { 0 } } >> print
+      """);
+
+    Assert.Equal("[\"6\", \"empty\"]\n2\n", Runs("main.fors"));
+  }
 }
