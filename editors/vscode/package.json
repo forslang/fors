@@ -1,7 +1,7 @@
 {
   "name": "fors",
   "displayName": "Fors",
-  "description": "Syntax highlighting for the Fors programming language",
+  "description": "Fors language support: highlighting, the language server, and tasks to run and build",
   "version": "0.0.1",
   "main": "./out/extension.js",
   "scripts": {
@@ -11,6 +11,11 @@
   "engines": {
     "vscode": "^1.91.0"
   },
+  "activationEvents": [
+    "onCommand:workbench.action.tasks.runTask",
+    "onCommand:workbench.action.tasks.build",
+    "workspaceContains:**/fors.project"
+  ],
   "categories": [
     "Programming Languages"
   ],
@@ -22,6 +27,11 @@
           "type": "string",
           "default": "",
           "description": "Path to Fors.LanguageServer.dll. Leave empty to use the build in this repository."
+        },
+        "fors.cli.path": {
+          "type": "string",
+          "default": "",
+          "description": "Path to the Fors CLI (Fors.Cli.dll, run through dotnet, or an executable), for running and building. Leave empty to use the build in this repository."
         },
         "fors.trace.server": {
           "type": "string",
@@ -55,6 +65,80 @@
         "language": "fors",
         "scopeName": "source.fors",
         "path": "./syntaxes/fors.tmLanguage.json"
+      }
+    ],
+    "commands": [
+      {
+        "command": "fors.runFile",
+        "title": "Run File",
+        "category": "Fors",
+        "icon": "$(play)"
+      },
+      {
+        "command": "fors.runProject",
+        "title": "Run Project",
+        "category": "Fors"
+      },
+      {
+        "command": "fors.buildProject",
+        "title": "Build Project",
+        "category": "Fors"
+      }
+    ],
+    "menus": {
+      "editor/title/run": [
+        {
+          "command": "fors.runFile",
+          "when": "resourceLangId == fors",
+          "group": "navigation"
+        }
+      ],
+      "commandPalette": [
+        {
+          "command": "fors.runFile",
+          "when": "editorLangId == fors"
+        }
+      ]
+    },
+    "taskDefinitions": [
+      {
+        "type": "fors",
+        "required": [
+          "command"
+        ],
+        "properties": {
+          "command": {
+            "type": "string",
+            "enum": [
+              "run",
+              "build"
+            ],
+            "description": "Run or build a Fors file."
+          },
+          "file": {
+            "type": "string",
+            "description": "The file, relative to the workspace folder. Left out, the main file of the project around the open file, or of the workspace folder."
+          }
+        }
+      }
+    ],
+    "problemMatchers": [
+      {
+        "name": "fors",
+        "owner": "fors",
+        "source": "fors",
+        "fileLocation": [
+          "autoDetect",
+          "${workspaceFolder}"
+        ],
+        "pattern": {
+          "regexp": "^(.+?):(\\d+):(\\d+): (error|warning): (.*)$",
+          "file": 1,
+          "line": 2,
+          "column": 3,
+          "severity": 4,
+          "message": 5
+        }
       }
     ]
   },

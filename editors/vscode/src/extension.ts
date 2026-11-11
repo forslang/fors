@@ -2,10 +2,14 @@ import { existsSync } from "node:fs";
 import path from "node:path";
 import { workspace, ExtensionContext, window } from "vscode";
 import { LanguageClient } from "vscode-languageclient/node";
+import { registerTasks } from "./tasks";
 
 let client: LanguageClient | null = null;
 
 export async function activate(context: ExtensionContext) {
+  // Before the server, so running and building work even without it.
+  registerTasks(context);
+
   const serverPath =
     workspace.getConfiguration("fors").get<string>("server.path") ||
     context.asAbsolutePath(
