@@ -5,8 +5,14 @@ namespace Fors.Cli;
 // Without a file, `run` and `build` start from the project's main file.
 public static class ProjectCheck
 {
-  public static bool IsValid(string sourcePath, ErrorFormat format)
+  public static bool IsValid(string sourcePath, ErrorFormat format) => TryRead(sourcePath, format, out _);
+
+  // The project around a source file, read and checked: its root folder and
+  // its file, or null outside a project. False (after showing the errors)
+  // when the project file is broken.
+  public static bool TryRead(string sourcePath, ErrorFormat format, out (string Root, ProjectFile File)? project)
   {
+    project = null;
     if (Pipeline.FindProject(sourcePath) is not { } projectPath)
     {
       return true;
@@ -15,7 +21,13 @@ public static class ProjectCheck
     // Shown like the source path was given: absolute, or from the folder
     // fors runs in.
     var shown = Path.IsPathFullyQualified(sourcePath) ? projectPath : Relative(projectPath);
-    return Read(projectPath, shown, format) is not null;
+    if (Read(projectPath, shown, format) is not { } file)
+    {
+      return false;
+    }
+
+    project = (Path.GetDirectoryName(projectPath)!, file);
+    return true;
   }
 
   // The main file of the project around the current folder, as a path

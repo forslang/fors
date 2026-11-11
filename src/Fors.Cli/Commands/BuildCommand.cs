@@ -29,15 +29,17 @@ public class BuildCommand : Command
     Validators.Add(FileValidator);
   }
 
+  // Inside a project, built files go into its build folder: the main file
+  // as `build/<project name>.istapp`, any other at its path inside the
+  // project, so two files of one name can't clash. Outside a project, next
+  // to the source. `-o` writes exactly where it says and creates no folder.
   private int Run(ParseResult result)
   {
     var timer = Stopwatch.StartNew();
     var format = ErrorFormatOption.Parse(result.GetValue(_errorFormat));
 
-    // Without a file, the project's main file, built to a file named after
-    // the project.
+    // Without a file, the project's main file.
     var path = result.GetValue(_file);
-    string? defaultOutput = null;
     if (path is null)
     {
       if (ProjectCheck.FindMain(format) is not { } main)
@@ -46,7 +48,6 @@ public class BuildCommand : Command
       }
 
       path = main.Path;
-      defaultOutput = Path.Combine(Path.GetDirectoryName(path) ?? "", main.Name + FileExtensions.Compiled);
     }
 
     if (!Source.TryRead(path, out var source, out var error))
@@ -54,15 +55,23 @@ public class BuildCommand : Command
       return ConsoleWriter.Fail(error);
     }
 
-    var output = result.GetValue(_output) ?? defaultOutput ?? Path.ChangeExtension(path, FileExtensions.Compiled);
+    if (!ProjectCheck.TryRead(path, format, out var project))
+    {
+      return ExitCode.Failure;
+    }
+
+    var output = result.GetValue(_output);
+    var createFolder = false;
+    if (output is null && project is { } found)
+    {
+      output = InBuildFolder(path, found.Root, found.File);
+      createFolder = true;
+    }
+
+    output ??= Path.ChangeExtension(path, FileExtensions.Compiled);
     if (Directory.Exists(output))
     {
       return ConsoleWriter.Fail($"'{output}' is a directory, not a file");
-    }
-
-    if (!ProjectCheck.IsValid(path, format))
-    {
-      return ExitCode.Failure;
     }
 
     var build = Pipeline.Build(source, path);
@@ -79,6 +88,11 @@ public class BuildCommand : Command
 
     try
     {
+      if (createFolder)
+      {
+        Directory.CreateDirectory(Path.GetDirectoryName(output)!);
+      }
+
       File.WriteAllBytes(output, build.Bytes);
       timer.Stop();
       ConsoleWriter.WriteBuildSuccess(path, output, timer.Elapsed);
@@ -97,6 +111,23 @@ public class BuildCommand : Command
       return ConsoleWriter.Fail($"can't write to '{output}': {ex.Message}");
     }
   }
+
+  // Where a project's file is built to, as a path from the current folder.
+  private static string InBuildFolder(string path, string root, ProjectFile project)
+  {
+    var full = Path.GetFullPath(path);
+    var buildFolder = Path.Combine(root, BuildFolder);
+    var isMain = project.Main is { } main && project.Name is not null
+                 && string.Equals(full, Path.GetFullPath(Path.Combine(root, main)),
+                   OperatingSystem.IsLinux() ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase);
+    var built = isMain
+      ? Path.Combine(buildFolder, project.Name + FileExtensions.Compiled)
+      : Path.Combine(buildFolder, Path.ChangeExtension(Path.GetRelativePath(root, full), FileExtensions.Compiled));
+    return Path.GetRelativePath(Directory.GetCurrentDirectory(), built);
+  }
+
+  // The folder at a project's root that its built files go into.
+  public const string BuildFolder = "build";
 
   private void FileValidator(CommandResult result)
   {

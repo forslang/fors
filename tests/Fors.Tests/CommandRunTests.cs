@@ -37,6 +37,82 @@ public sealed class CommandRunTests : IDisposable
     return result.Invoke();
   }
 
+  // Inside a project, built files go into its build folder: the main file
+  // as build/<project name>.istapp, any other at its path inside the project.
+
+  private string WriteProject(string name)
+  {
+    File.WriteAllText(InFolder("fors.project"), $"Project(name: \"{name}\")");
+    WriteSource("main.fors", "1 -> x");
+    return InFolder("main.fors");
+  }
+
+  [Fact]
+  public void Build_InAProject_WritesTheMainFileAsTheProjectsName()
+  {
+    var main = WriteProject("demo");
+
+    Assert.Equal(ExitCode.Success, Invoke("build", main));
+    Assert.True(File.Exists(InFolder(Path.Combine("build", "demo.istapp"))));
+    Assert.False(File.Exists(InFolder("main.istapp")));
+  }
+
+  [Fact]
+  public void Build_InAProject_WritesAnotherFileAtItsPathInsideTheBuildFolder()
+  {
+    WriteProject("demo");
+    Directory.CreateDirectory(InFolder("tools"));
+    var tool = WriteSource(Path.Combine("tools", "gen.fors"), "2 -> y");
+    var day = WriteSource("day1.fors", "3 -> z");
+
+    Assert.Equal(ExitCode.Success, Invoke("build", tool));
+    Assert.Equal(ExitCode.Success, Invoke("build", day));
+    Assert.True(File.Exists(InFolder(Path.Combine("build", "tools", "gen.istapp"))));
+    Assert.True(File.Exists(InFolder(Path.Combine("build", "day1.istapp"))));
+  }
+
+  [Fact]
+  public void Build_InAProject_WritesWhatPipelineBuildGives()
+  {
+    var main = WriteProject("demo");
+
+    Invoke("build", main);
+
+    Assert.Equal(Pipeline.Build(File.ReadAllText(main), main).Bytes,
+      File.ReadAllBytes(InFolder(Path.Combine("build", "demo.istapp"))));
+  }
+
+  [Fact]
+  public void Build_InAProject_WithAnOutputPath_WritesThere()
+  {
+    var main = WriteProject("demo");
+
+    Assert.Equal(ExitCode.Success, Invoke("build", main, "-o", InFolder("elsewhere.istapp")));
+    Assert.True(File.Exists(InFolder("elsewhere.istapp")));
+    Assert.False(Directory.Exists(InFolder("build")));
+  }
+
+  [Fact]
+  public void Build_InAProject_WithErrors_MakesNoBuildFolder()
+  {
+    WriteProject("demo");
+    var broken = WriteSource("broken.fors", "1 +");
+
+    Assert.Equal(ExitCode.Failure, Invoke("build", broken));
+    Assert.False(Directory.Exists(InFolder("build")));
+  }
+
+  [Fact]
+  public void Build_InAProject_RunsFromTheBuildFolder()
+  {
+    var main = WriteProject("demo");
+    File.WriteAllText(main, "fn f(): int { 3 }\nf() >> exit");
+
+    Invoke("build", main);
+
+    Assert.Equal(3, Invoke("run", InFolder(Path.Combine("build", "demo.istapp"))));
+  }
+
   // `fors new`: a project file, a main file and a .gitignore, ready to run.
   [Fact]
   public void New_MakesAProjectThatRuns()
@@ -55,7 +131,7 @@ public sealed class CommandRunTests : IDisposable
     var main = Path.Combine(folder, "main.fors");
     Assert.Empty(Pipeline.Run(File.ReadAllText(main), output, path: main));
     Assert.Equal("Hello from demo!\n", output.ToString());
-    Assert.Contains("*.istapp", File.ReadAllText(Path.Combine(folder, ".gitignore")));
+    Assert.Equal("# Built programs\n/build/\n*.istapp\n", File.ReadAllText(Path.Combine(folder, ".gitignore")));
   }
 
   [Fact]
