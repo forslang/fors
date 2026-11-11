@@ -24,10 +24,12 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
 
   private readonly List<StructDeclaration> _structs = [];
 
+  private readonly List<EnumDeclaration> _enums = [];
+
   public ProgramNode Parse()
   {
     var statements = ParseStatements(TokenKind.EOF, topLevel: true);
-    return new ProgramNode([.. _uses], [.. _functions], [.. _nativeFunctions], statements) { Structs = [.. _structs] };
+    return new ProgramNode([.. _uses], [.. _functions], [.. _nativeFunctions], statements) { Structs = [.. _structs], Enums = [.. _enums] };
   }
 
   private Expression ParsePrimary()
@@ -106,6 +108,12 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
     if (Match(TokenKind.Then))
     {
       ReportError("`then` follows a pipe: write `x >> then n { ... }`", t.Span);
+      return new ErrorExpression(t.Span);
+    }
+
+    if (Match(TokenKind.Match))
+    {
+      ReportError("`match` follows a pipe: write `x >> match { … }`", t.Span);
       return new ErrorExpression(t.Span);
     }
 
@@ -395,6 +403,10 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
       var body = ParseBlock();
       left = new ThenExpression(left, name.Text, name.Span, body, Span.Join(left.Span, body.Span));
     }
+    else if (Match(TokenKind.Match))
+    {
+      left = ParseMatch(left);
+    }
     else
     {
       var right = ParseCall();
@@ -574,6 +586,200 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
     {
       TypeParameters = typeParameters,
     };
+  }
+
+  // `enum Shape { Circle(int), Rect(int, int), Empty }`, cases separated by
+  // commas or line breaks; a case without values has no parentheses.
+  private EnumDeclaration ParseEnum()
+  {
+    var enumToken = Expect(TokenKind.Enum, "expected 'enum'");
+    var name = Expect(TokenKind.Identifier, "expected an enum name");
+    var typeParameters = ParseTypeParameters();
+    var cases = new List<EnumCase>();
+    var open = Expect(TokenKind.LeftBrace, "expected '{' after the enum's name");
+    if (!IsMissing(open))
+    {
+      while (true)
+      {
+        while (Match(TokenKind.Terminator) || Match(TokenKind.Comma))
+        {
+        }
+
+        if (Check(TokenKind.RightBrace) || IsAtEnd())
+        {
+          break;
+        }
+
+        var caseName = Expect(TokenKind.Identifier, "expected a case name");
+        if (IsMissing(caseName))
+        {
+          break;
+        }
+
+        var types = new List<TypeNode>();
+        if (Match(TokenKind.LeftParen))
+        {
+          _openBrackets++;
+          if (Check(TokenKind.RightParen))
+          {
+            ReportError($"a case without values has no parentheses: write '{caseName.Text}'",
+              Span.Join(Previous().Span, Peek().Span));
+          }
+          else
+          {
+            types.AddRange(ParseCommaList(TokenKind.RightParen, ParseType));
+          }
+
+          _ = Expect(TokenKind.RightParen, "expected ')'");
+          _openBrackets--;
+        }
+
+        cases.Add(new EnumCase(caseName.Text, caseName.Span, types, Span.Join(caseName.Span, Previous().Span)));
+        if (!Check(TokenKind.Comma, TokenKind.Terminator, TokenKind.RightBrace))
+        {
+          ReportError("expected ',' or a new line after a case", Peek().Span);
+          break;
+        }
+      }
+    }
+
+    _ = Expect(TokenKind.RightBrace, "expected '}'");
+    return new EnumDeclaration(name.Text, name.Span, cases, Span.Join(enumToken.Span, Previous().Span))
+    {
+      TypeParameters = typeParameters,
+    };
+  }
+
+  // After `>> match`: `{`, then arms, each a pattern and a block, on lines of
+  // their own or one after another.
+  private MatchExpression ParseMatch(Expression value)
+  {
+    var open = Expect(TokenKind.LeftBrace, "expected '{' after 'match'");
+    var arms = new List<MatchArm>();
+    if (!IsMissing(open))
+    {
+      while (true)
+      {
+        while (Match(TokenKind.Terminator))
+        {
+        }
+
+        if (Check(TokenKind.RightBrace) || IsAtEnd())
+        {
+          break;
+        }
+
+        // Every round consumes a pattern or stops.
+        if (ParsePattern() is not { } pattern)
+        {
+          SkipToClosingBrace();
+          break;
+        }
+
+        var body = ParseBlock();
+        arms.Add(new MatchArm(pattern, body, Span.Join(pattern.Span, body.Span)));
+      }
+    }
+
+    _ = Expect(TokenKind.RightBrace, "expected '}' to end the match");
+    return new MatchExpression(value, arms, Span.Join(value.Span, Previous().Span));
+  }
+
+  // `_`, a name, a literal (a negative int too), or a case with patterns for
+  // its values; null, reported, when none starts here.
+  private Pattern? ParsePattern()
+  {
+    var t = Peek();
+    if (Match(TokenKind.Identifier))
+    {
+      if (t.Text == "_")
+      {
+        return new WildcardPattern(t.Span);
+      }
+
+      var name = t.Text;
+      var nameSpan = t.Span;
+      while (Check(TokenKind.Dot) && Peek(1).Kind == TokenKind.Identifier)
+      {
+        _ = Advance();
+        var part = Advance();
+        name += "." + part.Text;
+        nameSpan = Span.Join(nameSpan, part.Span);
+      }
+
+      var last = name[(name.LastIndexOf('.') + 1)..];
+      if (!char.IsAsciiLetterUpper(last[0]))
+      {
+        if (name.Contains('.'))
+        {
+          ReportError($"'{last}' isn't a case: cases start with a capital letter", nameSpan);
+        }
+
+        return new BindingPattern(name, nameSpan);
+      }
+
+      IReadOnlyList<Pattern>? arguments = null;
+      if (Match(TokenKind.LeftParen))
+      {
+        _openBrackets++;
+        arguments = ParseCommaList(TokenKind.RightParen,
+          () => ParsePattern() ?? new WildcardPattern(Span.Empty(Previous().Span.End)));
+        _ = Expect(TokenKind.RightParen, "expected ')'");
+        _openBrackets--;
+      }
+
+      return new CasePattern(name, nameSpan, arguments, Span.Join(nameSpan, Previous().Span));
+    }
+
+    if (Match(TokenKind.Int))
+    {
+      return new LiteralPattern(new IntLiteralExpression((int)t.Value!, t.Span), t.Span);
+    }
+
+    if (Check(TokenKind.Minus) && Peek(1).Kind == TokenKind.Int)
+    {
+      _ = Advance();
+      var number = Advance();
+      var span = Span.Join(t.Span, number.Span);
+      return new LiteralPattern(new IntLiteralExpression(-(int)number.Value!, span), span);
+    }
+
+    if (Match(TokenKind.String))
+    {
+      return new LiteralPattern(new StringLiteralExpression((string)t.Value!, t.Span), t.Span);
+    }
+
+    if (Match(TokenKind.True, TokenKind.False))
+    {
+      return new LiteralPattern(new BoolLiteralExpression(t.Kind == TokenKind.True, t.Span), t.Span);
+    }
+
+    if (Match(TokenKind.NoneKeyword))
+    {
+      return new LiteralPattern(new NoneLiteralExpression(t.Span), t.Span);
+    }
+
+    ReportError("expected a pattern: a case, a literal, a name or '_'", MissingSpan(t.Span));
+    return null;
+  }
+
+  // Skips the rest of a broken match up to its `}`, which is left for the
+  // caller, counting the blocks inside.
+  private void SkipToClosingBrace()
+  {
+    var depth = 0;
+    while (!IsAtEnd() && !(depth == 0 && Check(TokenKind.RightBrace)))
+    {
+      var t = Advance();
+      if (t.Kind == TokenKind.LeftBrace)
+      {
+        depth++;
+      }
+      else if (t.Kind == TokenKind.RightBrace)
+      {
+        depth--;
+      }
+    }
   }
 
   // A `?` after a type makes it optional, binding to the nearest type, so
@@ -898,26 +1104,31 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
 
       if (Check(TokenKind.Pub))
       {
-        // `pub fn` and `pub struct`: what other files may use.
+        // `pub fn`, `pub struct` and `pub enum`: what other files may use.
         var pub = Advance();
-        if (!Check(TokenKind.Fn, TokenKind.Struct))
+        if (!Check(TokenKind.Fn, TokenKind.Struct, TokenKind.Enum))
         {
-          ReportError("'pub' goes before 'fn' or 'struct', or after '->' in a bind", pub.Span);
+          ReportError("'pub' goes before 'fn', 'struct' or 'enum', or after '->' in a bind", pub.Span);
         }
         else if (!topLevel)
         {
           ReportError("'pub' only goes on a module's top-level names", pub.Span);
-          _ = Check(TokenKind.Fn) ? ParseFunction() : (object)ParseStruct();
+          _ = Check(TokenKind.Fn) ? ParseFunction() : Check(TokenKind.Struct) ? ParseStruct() : (object)ParseEnum();
         }
         else if (Check(TokenKind.Fn))
         {
           var function = ParseFunction();
           _functions.Add(function with { IsPublic = true, Span = Span.Join(pub.Span, function.Span) });
         }
-        else
+        else if (Check(TokenKind.Struct))
         {
           var declaration = ParseStruct();
           _structs.Add(declaration with { IsPublic = true, Span = Span.Join(pub.Span, declaration.Span) });
+        }
+        else
+        {
+          var declaration = ParseEnum();
+          _enums.Add(declaration with { IsPublic = true, Span = Span.Join(pub.Span, declaration.Span) });
         }
       }
       else if (Check(TokenKind.Fn) && Peek(1).Kind == TokenKind.Identifier)
@@ -954,6 +1165,18 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
         {
           ReportError("structs can only be declared at the top level", Peek().Span);
           _ = ParseStruct();
+        }
+      }
+      else if (Check(TokenKind.Enum))
+      {
+        if (topLevel)
+        {
+          _enums.Add(ParseEnum());
+        }
+        else
+        {
+          ReportError("enums can only be declared at the top level", Peek().Span);
+          _ = ParseEnum();
         }
       }
       else if (Check(TokenKind.Use))

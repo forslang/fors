@@ -41,7 +41,27 @@ public sealed record ProgramNode(
   IReadOnlyList<Statement> Statements)
 {
   public IReadOnlyList<StructDeclaration> Structs { get; init; } = [];
+
+  public IReadOnlyList<EnumDeclaration> Enums { get; init; } = [];
 }
+
+// `enum Shape { Circle(int), Rect(int, int) }`: a value that is one of its
+// cases, each holding values of its own types (or none: `Red`). Cases are
+// separated by commas or line breaks, and used by their bare names.
+public sealed record EnumDeclaration(
+  string Name,
+  Span NameSpan,
+  IReadOnlyList<EnumCase> Cases,
+  Span Span)
+{
+  // `enum Result[T, E] { … }`: the names its cases' types may use.
+  public IReadOnlyList<TypeParameter> TypeParameters { get; init; } = [];
+
+  // `pub enum`: other files that use the module can use it and its cases.
+  public bool IsPublic { get; init; }
+}
+
+public sealed record EnumCase(string Name, Span NameSpan, IReadOnlyList<TypeNode> Types, Span Span);
 
 // `struct Point { x: int, y: int = 0 }`: a record of named fields, each
 // with a type and maybe a default (a literal, or a list or map of them).

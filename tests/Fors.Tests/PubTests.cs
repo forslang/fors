@@ -40,7 +40,7 @@ public class PubTests
   [Theory]
   [InlineData("5 -> pub mut x", "a pub value can't be mut")]
   [InlineData("5 -> mut pub x", "a pub value can't be mut")]
-  [InlineData("pub 5", "'pub' goes before 'fn' or 'struct', or after '->' in a bind")]
+  [InlineData("pub 5", "'pub' goes before 'fn', 'struct' or 'enum', or after '->' in a bind")]
   [InlineData("{ pub fn h() { } }", "'pub' only goes on a module's top-level names")]
   public void PubInTheWrongPlace_IsOneError(string source, string message)
   {

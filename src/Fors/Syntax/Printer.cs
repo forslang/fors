@@ -42,6 +42,7 @@ public static class Printer
       ThenExpression ex => Node("then", NameOrMissing(ex.Variable), Print(ex.Value), Print(ex.Body)),
       FieldExpression ex => Node(".", Print(ex.Target), NameOrMissing(ex.Name)),
       ErrorExpression => Node("error"),
+      MatchExpression ex => Node("match", [Print(ex.Value), .. ex.Arms.Select(Print)]),
       _ => throw new Exception($"unknown expression: {expression.GetType().Name}")
     };
   }
@@ -97,6 +98,35 @@ public static class Printer
   public static string Print(TypeParameter typeParameter)
   {
     return NameOrMissing(typeParameter.Name);
+  }
+
+  public static string Print(MatchArm arm)
+  {
+    return Node(Print(arm.Pattern), Print(arm.Body));
+  }
+
+  public static string Print(Pattern pattern)
+  {
+    return pattern switch
+    {
+      WildcardPattern => "_",
+      BindingPattern p => p.Name,
+      LiteralPattern p => Print(p.Value),
+      CasePattern { Arguments: null } p => p.Name,
+      CasePattern p => Node(p.Name, p.Arguments.Select(Print)),
+      _ => throw new Exception($"unknown pattern: {pattern.GetType().Name}")
+    };
+  }
+
+  public static string Print(EnumDeclaration declaration)
+  {
+    var name = declaration.TypeParameters.Count > 0
+      ? $"{NameOrMissing(declaration.Name)} [{string.Join(" ", declaration.TypeParameters.Select(Print))}]"
+      : NameOrMissing(declaration.Name);
+    return Node(declaration.IsPublic ? "pub enum" : "enum", name,
+      $"({string.Join(" ", declaration.Cases.Select(c => c.Types.Count == 0
+        ? NameOrMissing(c.Name)
+        : Node(NameOrMissing(c.Name), c.Types.Select(Print))))})");
   }
 
   public static string Print(MapEntry mapEntry)
@@ -186,9 +216,10 @@ public static class Printer
     var uses = programNode.Uses.Select(Print);
     var functions = programNode.Functions.Select(Print);
     var structs = programNode.Structs.Select(Print);
+    var enums = programNode.Enums.Select(Print);
     var nativeFunctions = programNode.NativeFunctions.Select(Print);
     var statements = programNode.Statements.Select(Print);
-    return string.Join("\n", [.. uses, .. structs, .. functions, .. nativeFunctions, .. statements]);
+    return string.Join("\n", [.. uses, .. structs, .. enums, .. functions, .. nativeFunctions, .. statements]);
   }
 
   public static string Print(StructDeclaration declaration)
