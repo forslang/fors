@@ -45,7 +45,7 @@ public class GenericFunctionTests
   // a generic call is checked.
 
   [Theory]
-  [InlineData("fn first[T](xs: [T]): T { xs >> get(0) }\n([1] >> first) ++ \"a\"",
+  [InlineData("fn first[T](xs: [T]): T { xs >> get(0) >> expect(\"empty\") }\n([1] >> first) ++ \"a\"",
     "expected string or list, found int", "([1] >> first)")]
   [InlineData("fn wrap[T](x: T): [T] { [x] }\n(5 >> wrap) ++ [\"a\"]", "expected [int], found [string]", "[\"a\"]")]
   [InlineData(Map + "fn double(n: int): int { n * 2 }\n([1, 2] >> map(double)) ++ [\"a\"]",
@@ -99,7 +99,7 @@ public class GenericFunctionTests
   // what works for every type.
 
   [Theory]
-  [InlineData("fn f[T](x: T): T { x + 1 }", "expected int, found T", "x")]
+  [InlineData("fn f[T](x: T): int { x + 1 }", "expected int, found T", "x")]
   [InlineData("fn f[T](x: T): T { x ++ x }", "expected string or list, found T", "x")]
   [InlineData("fn f[T](x: T): bool { x == 1 }", "expected T, found int", "1")]
   [InlineData("fn f[T](x: T): bool { !x }", "expected bool, found T", "x")]
@@ -149,7 +149,7 @@ public class GenericFunctionTests
   [Theory]
   [InlineData(Map + "fn id[T](x: T): T { x }\n([1, 2] >> map(id)) ++ [\"a\"]")]
   [InlineData("fn id[T](x: T): T { x }\nid -> f\nf(1) ++ \"a\"")]
-  [InlineData("fn id[T](x: T): T { x }\nfn first[T](xs: [T]): T { xs >> get(0) }\n[id, first]")]
+  [InlineData("fn id[T](x: T): T { x }\nfn first[T](xs: [T]): T { xs >> get(0) >> expect(\"empty\") }\n[id, first]")]
   public void AGenericFunctionAsAValue_HasItsTypeParametersErased(string source)
   {
     AssertClean(source);
@@ -169,7 +169,7 @@ public class GenericFunctionTests
   public void GenericFunctions_Run()
   {
     const string source = Map + """
-      fn first[T](xs: [T]): T { xs >> get(0) }
+      fn first[T](xs: [T]): T { xs >> get(0) >> expect("empty") }
       fn double(n: int): int { n * 2 }
       [1, 2, 3] >> map(double) >> print
       ["7", "8"] >> map(int) >> std.lists.sum >> print

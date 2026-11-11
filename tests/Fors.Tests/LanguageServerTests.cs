@@ -2237,12 +2237,12 @@ public class LanguageServerTests
   // native does; a type parameter nothing pinned down keeps its name. Its
   // declaration, and the function used as a value, show it as written.
   [Theory]
-  [InlineData("fn first[T](xs: [T]): T { xs >> get(0) }\n[1] >> fir^st", "fn first(xs: [int]): int")]
+  [InlineData("fn first[T](xs: [T]): T { xs >> get(0) >> expect(\"empty\") }\n[1] >> fir^st", "fn first(xs: [int]): int")]
   [InlineData("fn pair[T](a: T, b: T): [T] { [a, b] }\npa^ir(\"a\", \"b\")", "fn pair(a: string, b: string): [string]")]
-  [InlineData("fn first[T](xs: [T]): T { xs >> get(0) }\nfir^st([])", "fn first[T](xs: [T]): T")]
+  [InlineData("fn first[T](xs: [T]): T { xs >> get(0) >> expect(\"empty\") }\nfir^st([])", "fn first[T](xs: [T]): T")]
   [InlineData("fn swap[K, V](m: [K: V]): [V: K] { [:] }\n[1: \"a\"] >> sw^ap",
     "fn swap(m: [int: string]): [string: int]")]
-  [InlineData("fn fir^st[T](xs: [T]): T { xs >> get(0) }\n[1] >> first", "fn first[T](xs: [T]): T")]
+  [InlineData("fn fir^st[T](xs: [T]): T { xs >> get(0) >> expect(\"empty\") }\n[1] >> first", "fn first[T](xs: [T]): T")]
   [InlineData("fn id[T](x: T): T { x }\ni^d -> f", "fn id[T](x: T): T")]
   public void AGenericFunction_ShowsTheTypesOfItsCall(string marked, string detail)
   {
@@ -2253,7 +2253,7 @@ public class LanguageServerTests
   public void AGenericFunctionsCall_KeepsItsDocumentation()
   {
     Assert.Equal("```fors\nfn first(xs: [int]): int\n```\n\nThe first item.",
-      HoverMarkdown(HoverAt("# The first item.\nfn first[T](xs: [T]): T { xs >> get(0) }\n[1] >> fir^st")));
+      HoverMarkdown(HoverAt("# The first item.\nfn first[T](xs: [T]): T { xs >> get(0) >> expect(\"empty\") }\n[1] >> fir^st")));
   }
 
   // A function shows the comments directly above it, as built-ins do.
@@ -2662,7 +2662,7 @@ public class LanguageServerTests
   }
 
   [Theory]
-  [InlineData("fn first[T](xs: [T]): T { xs >> get(0) }\nfirst(^", "fn first[T](xs: [T]): T")]
+  [InlineData("fn first[T](xs: [T]): T { xs >> get(0) >> expect(\"empty\") }\nfirst(^", "fn first[T](xs: [T]): T")]
   [InlineData("fn print(n: int): int { n }\nprint(^", "fn print(n: int): int")]
   [InlineData("fn show(\n  name: string,\n  age: int,\n): none { }\nshow(^", "fn show(\n  name: string,\n  age: int,\n): none")]
   public void AProgramsOwnFunction_ShowsItsDeclarationAsWritten(string marked, string label)
@@ -2673,7 +2673,7 @@ public class LanguageServerTests
   // A generic function is written out with what the arguments so far give
   // its type parameters, as a native is.
   [Theory]
-  [InlineData("fn first[T](xs: [T]): T { xs >> get(0) }\n[\"a\"] >> first(^", "fn first(xs: [string]): string",
+  [InlineData("fn first[T](xs: [T]): T { xs >> get(0) >> expect(\"empty\") }\n[\"a\"] >> first(^", "fn first(xs: [string]): string",
     new[] { "xs: [string]" }, 1)]
   [InlineData(
     "fn map[T, U](items: [T], run: fn(T): U): [U] { items >> for item { item >> run } }\n[1] >> map(^",

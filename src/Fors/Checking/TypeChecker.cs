@@ -226,7 +226,7 @@ internal partial class TypeChecker(
     {
       var function = _program.Functions[i];
       _currentFunction = functionVariables[i];
-      CheckFunctionBody(function.Parameters, signatures[i], function.Body);
+      CheckFunctionBody(function.Parameters, signatures[i], function.Body, function.ReturnType, $"'{function.Name}'");
       _currentFunction = null;
     }
 
@@ -654,7 +654,7 @@ internal partial class TypeChecker(
     var declared = e.ReturnType is null
       ? null
       : TypeSymbol.FromNode(e.ReturnType, NoTypeParameters, _diagnostics, _structs, _enumTypes);
-    var returnType = CheckFunctionBody(e.Parameters, parameterTypes, declared, e.Body);
+    var returnType = CheckFunctionBody(e.Parameters, parameterTypes, declared, e.Body, e.ReturnType, "the lambda");
     return new FunctionTypeSymbol(parameterTypes, returnType);
   }
 
@@ -1339,15 +1339,18 @@ internal partial class TypeChecker(
   }
 
   private void CheckFunctionBody(IReadOnlyList<ParameterDeclaration> parameters, FunctionTypeSymbol type,
-    BlockExpression body)
+    BlockExpression body, TypeNode? returnTypeNode, string name)
   {
-    CheckFunctionBody(parameters, type.Parameters, type.ReturnType, body);
+    CheckFunctionBody(parameters, type.Parameters, type.ReturnType, body, returnTypeNode, name);
   }
 
   // Checks a body against its return type, or, when there is none (a lambda
   // that leaves it out), works it out and gives it.
+  // name is how the messages call the function (`'double'`, `the lambda`),
+  // and returnTypeNode where its return type is written.
   private TypeSymbol CheckFunctionBody(IReadOnlyList<ParameterDeclaration> parameters,
-    IReadOnlyList<TypeSymbol> parameterTypes, TypeSymbol? returnType, BlockExpression body)
+    IReadOnlyList<TypeSymbol> parameterTypes, TypeSymbol? returnType, BlockExpression body,
+    TypeNode? returnTypeNode, string name)
   {
     var scope = new Dictionary<string, Variable>();
     for (var i = 0; i < parameters.Count; i++)
@@ -1375,11 +1378,43 @@ internal partial class TypeChecker(
       ? CheckBlock(body, valueUsed: false)
       : CheckExpression(body, returnType);
     PopScope();
+    if (returnType is not null && returnType != TypeSymbol.None)
+    {
+      CheckBodyValue(returnType, bodyType, body, returnTypeNode, name);
+    }
+
     var result = returnType ?? InferReturnType(bodyType, body, _inferredReturns!);
     _returnType = outerReturnType;
     _inferredReturns = outerReturns;
     _loopBreaks.Pop();
     return result;
+  }
+
+  // A body's value is what the function returns, so it must fit the declared
+  // return type, as a `return`'s value must: reported at the value, or at
+  // the closing brace when the body ends without one (in a statement, or
+  // empty), with the declared type as a related place.
+  private void CheckBodyValue(TypeSymbol returnType, TypeSymbol bodyType, BlockExpression body,
+    TypeNode? returnTypeNode, string name)
+  {
+    if (TypeSymbol.IsAssignable(returnType, bodyType))
+    {
+      return;
+    }
+
+    List<DiagnosticLabel>? related = returnTypeNode is null
+      ? null
+      : [new DiagnosticLabel(returnTypeNode.Span, $"{name} returns {returnType}")];
+    if (body.Statements is [.., ExpressionStatement])
+    {
+      _diagnostics.Report($"expected {returnType}, found {bodyType}", ValueSpan(body), related: related);
+      return;
+    }
+
+    var end = body.Span.End;
+    var brace = new Span(end with { Index = end.Index - 1, Column = end.Column - 1 }, end);
+    _diagnostics.Report($"{name} returns {returnType}, but its body ends without a value", brace,
+      hint: "end it with a value, or 'return' one", related: related);
   }
 
   // The first known type among the returns and the body's value, in source

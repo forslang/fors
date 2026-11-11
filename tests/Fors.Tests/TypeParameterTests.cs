@@ -284,7 +284,7 @@ public class TypeParameterTests
   [Fact]
   public void AGenericFunction_RunsFromABuiltFile()
   {
-    const string source = "fn first[T](items: [T]): T { items >> get(0) }\n[7, 8] >> first >> print";
+    const string source = "fn first[T](items: [T]): T { items >> get(0) ?? todo(\"empty\") }\n[7, 8] >> first >> print";
     var built = Pipeline.Build(source, "prog.fors");
     Assert.Empty(built.Diagnostics);
     var output = new StringWriter { NewLine = "\n" };
