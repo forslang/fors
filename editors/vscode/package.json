@@ -31,7 +31,8 @@
         "fors.cli.path": {
           "type": "string",
           "default": "",
-          "description": "Path to the Fors CLI (Fors.Cli.dll, run through dotnet, or an executable), for running and building. Leave empty to use the build in this repository."
+          "description": "Path to the Fors CLI (Fors.Cli.dll, run through dotnet, or an executable), for running and building. Leave empty to use the build in this repository.",
+          "scope": "resource"
         },
         "fors.trace.server": {
           "type": "string",

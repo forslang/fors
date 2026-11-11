@@ -39,9 +39,10 @@ export function registerTasks(context: ExtensionContext) {
 }
 
 // The CLI, run through dotnet when it is a .dll (the repository's own Debug
-// build by default), or directly otherwise.
-function cliCommand(context: ExtensionContext): { command: string; args: string[] } {
-  const configured = workspace.getConfiguration("fors").get<string>("cli.path");
+// build by default), or directly otherwise. Read for the task's folder, so a
+// folder's own settings count in a workspace of several folders.
+function cliCommand(context: ExtensionContext, folder: WorkspaceFolder): { command: string; args: string[] } {
+  const configured = workspace.getConfiguration("fors", folder.uri).get<string>("cli.path")?.trim();
   const cliPath =
     configured ||
     context.asAbsolutePath(
@@ -88,7 +89,7 @@ function forsTask(
   definition?: ForsTaskDefinition,
 ): Task {
   const relative = path.relative(folder.uri.fsPath, file);
-  const cli = cliCommand(context);
+  const cli = cliCommand(context, folder);
   const execution = new ProcessExecution(
     cli.command,
     [...cli.args, command, relative, "--error-format", "short"],
