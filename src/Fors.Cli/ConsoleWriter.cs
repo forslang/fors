@@ -34,6 +34,18 @@ public static class ConsoleWriter
     Console.Out.WriteLine($"{sourcePath} → {outputPath}");
   }
 
+  // `created project demo in demo`, then how to run it.
+  public static void WriteCreated(string name, string folder)
+  {
+    var isRedirected = Console.IsOutputRedirected;
+    var shown = FormatPath(folder);
+    Console.ForegroundColor = ConsoleColor.Green;
+    Console.Out.Write(isRedirected ? "created" : "\e[1mcreated\e[22m");
+    Console.ResetColor();
+    Console.Out.WriteLine($" project {name} in {shown}");
+    Console.Out.WriteLine($"run it with: cd {shown} && fors run");
+  }
+
   private static void WriteError(string message)
   {
     Console.ForegroundColor = ConsoleColor.Red;

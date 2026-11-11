@@ -37,6 +37,66 @@ public sealed class CommandRunTests : IDisposable
     return result.Invoke();
   }
 
+  // `fors new`: a project file, a main file and a .gitignore, ready to run.
+  [Fact]
+  public void New_MakesAProjectThatRuns()
+  {
+    var folder = InFolder("demo");
+
+    Assert.Equal(ExitCode.Success, Invoke("new", "demo", "-o", folder));
+
+    Assert.Equal([".gitignore", "fors.project", "main.fors"],
+      Directory.EnumerateFileSystemEntries(folder).Select(Path.GetFileName).Order(StringComparer.Ordinal));
+    var project = Pipeline.ReadProject(File.ReadAllText(Path.Combine(folder, "fors.project")));
+    Assert.Empty(project.Diagnostics);
+    Assert.Equal("demo", project.Name);
+    Assert.Equal("main.fors", project.Main);
+    var output = new StringWriter { NewLine = "\n" };
+    var main = Path.Combine(folder, "main.fors");
+    Assert.Empty(Pipeline.Run(File.ReadAllText(main), output, path: main));
+    Assert.Equal("Hello from demo!\n", output.ToString());
+    Assert.Contains("*.istapp", File.ReadAllText(Path.Combine(folder, ".gitignore")));
+  }
+
+  [Fact]
+  public void New_MakesTheFolderAndItsParents()
+  {
+    var folder = InFolder(Path.Combine("tools", "calc"));
+
+    Assert.Equal(ExitCode.Success, Invoke("new", "calc", "-o", folder));
+    Assert.True(File.Exists(Path.Combine(folder, "main.fors")));
+  }
+
+  [Fact]
+  public void New_UsesAnEmptyFolderThatExists()
+  {
+    var folder = InFolder("empty");
+    Directory.CreateDirectory(folder);
+
+    Assert.Equal(ExitCode.Success, Invoke("new", "empty", "-o", folder));
+    Assert.True(File.Exists(Path.Combine(folder, "fors.project")));
+  }
+
+  [Fact]
+  public void New_NeverWritesIntoAFolderWithFiles()
+  {
+    var folder = InFolder("taken");
+    Directory.CreateDirectory(folder);
+    File.WriteAllText(Path.Combine(folder, "main.fors"), "mine");
+
+    Assert.Equal(ExitCode.Failure, Invoke("new", "taken", "-o", folder));
+    Assert.Equal("mine", File.ReadAllText(Path.Combine(folder, "main.fors")));
+    Assert.False(File.Exists(Path.Combine(folder, "fors.project")));
+  }
+
+  [Fact]
+  public void New_RefusesAFile()
+  {
+    var file = WriteSource("taken.fors", "1 -> x");
+
+    Assert.Equal(ExitCode.Failure, Invoke("new", "taken", "-o", file));
+  }
+
   // A program that stops with `exit` makes run exit with its code, from
   // source and from a built file alike.
   [Fact]

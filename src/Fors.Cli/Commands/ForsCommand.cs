@@ -8,5 +8,6 @@ public class ForsCommand : RootCommand
   {
     Add(new RunCommand());
     Add(new BuildCommand());
+    Add(new NewCommand());
   }
 }

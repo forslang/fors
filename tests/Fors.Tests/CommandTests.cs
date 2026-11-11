@@ -112,6 +112,41 @@ public class CommandTests
     Assert.NotEmpty(Errors("build", "a.fors", "--trace"));
   }
 
+  [Theory]
+  [InlineData("demo")]
+  [InlineData("my_app")]
+  [InlineData("calc-2")]
+  [InlineData("A")]
+  public void New_TakesAPlainName(string name)
+  {
+    Assert.Equal(name, Valid("new", name).GetValue<string>("name"));
+  }
+
+  [Fact]
+  public void New_TakesAFolder()
+  {
+    Assert.Equal("tools/calc", Valid("new", "calc", "-o", "tools/calc").GetValue<string>("--output"));
+  }
+
+  [Theory]
+  [InlineData("my app")]
+  [InlineData("2fast")]
+  [InlineData("_hidden")]
+  [InlineData("a/b")]
+  [InlineData("a.b")]
+  public void New_RefusesANameThatIsntAPlainWord(string name)
+  {
+    Assert.Equal(
+      [$"'{name}' can't be a project's name: use letters, digits, '_' and '-', starting with a letter"],
+      Errors("new", name));
+  }
+
+  [Fact]
+  public void New_NeedsAName()
+  {
+    Assert.NotEmpty(Errors("new"));
+  }
+
   // Any file that isn't compiled is read as source, so a dump of it is fine.
   [Fact]
   public void Run_ADumpOfAnyOtherFile_IsFine()
