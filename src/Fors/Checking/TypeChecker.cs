@@ -486,7 +486,7 @@ internal partial class TypeChecker(
       {
         if (Lookup(e.Name) is not { } variable)
         {
-          return _caseTable.TryGetValue(e.Name, out var info) ? CheckCaseName(info, e.Span, null) : TypeSymbol.Unknown;
+          return FindCase(e.Name) is { } info ? CheckCaseName(info, e.Span, null) : TypeSymbol.Unknown;
         }
 
         _reads.Add(variable.NarrowedFrom ?? variable);
@@ -1480,6 +1480,11 @@ internal partial class TypeChecker(
         _structUseNames[$"{alias}.{name}"] = alias;
       }
 
+      foreach (var (name, definition) in whole.Enums)
+      {
+        UseEnum(definition, $"{alias}.{name}", $"{alias}.", alias);
+      }
+
       return;
     }
 
@@ -1492,6 +1497,13 @@ internal partial class TypeChecker(
 
   private void UseStruct(ModuleTypes module, string name, UseName used)
   {
+    if (used.Text != "" && module.Enums.TryGetValue(name, out var enumDefinition))
+    {
+      UseEnum(enumDefinition, used.Text, "", used.Text);
+      _useNames.TryAdd(used.Text, used.Span);
+      return;
+    }
+
     if (used.Text == "" || !module.Structs.TryGetValue(name, out var definition))
     {
       return;
@@ -1570,7 +1582,10 @@ internal partial class TypeChecker(
     var structs = _program.Structs
       .Where(s => s.IsPublic && s.Name != "" && _structs.ContainsKey(s.Name))
       .ToDictionary(s => s.Name, s => _structs[s.Name]);
-    return new ModuleTypes(members, structs);
+    var enums = _program.Enums
+      .Where(e => e.IsPublic && e.Name != "" && _enumTable.TryGetValue(e.Name, out var d) && d.Declaration == e)
+      .ToDictionary(e => e.Name, e => _enumTable[e.Name]);
+    return new ModuleTypes(members, structs) { Enums = enums };
   }
 
   private void AddUsedNative(string fullPath, UseName name)

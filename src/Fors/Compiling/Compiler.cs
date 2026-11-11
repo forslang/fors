@@ -127,7 +127,12 @@ internal partial class Compiler
   internal sealed record CompiledModule(
     Dictionary<string, Global> Members,
     IReadOnlyDictionary<string, CompiledStruct> Structs,
-    IReadOnlyDictionary<string, Span> Private);
+    IReadOnlyDictionary<string, Span> Private)
+  {
+    // Its pub enums' cases, by the enum's name.
+    public IReadOnlyDictionary<string, IReadOnlyList<CompiledCase>> Enums { get; init; } =
+      new Dictionary<string, IReadOnlyList<CompiledCase>>();
+  }
 
   private readonly IReadOnlyDictionary<string, CompiledModule> _imports = new Dictionary<string, CompiledModule>();
 
@@ -678,6 +683,10 @@ internal partial class Compiler
           {
             CompileCaseName(compiled, e.Name, e.Span);
             break;
+          }
+          else if (_enums.ContainsKey(e.Name))
+          {
+            _diagnostics.Report($"'{e.Name}' is an enum, not a value", e.Span, hint: "use one of its cases");
           }
           else if (_structs.ContainsKey(e.Name))
           {
@@ -1389,6 +1398,14 @@ internal partial class Compiler
     {
       _structs.TryAdd($"{used.Text}.{name}", compiled);
     }
+
+    foreach (var cases in module.Enums.Values)
+    {
+      foreach (var compiled in cases)
+      {
+        _cases.TryAdd($"{used.Text}.{compiled.Shape.Name}", compiled);
+      }
+    }
   }
 
   // `use common.report` or one item of `use common.{…}`: a pub member or
@@ -1396,6 +1413,17 @@ internal partial class Compiler
   private void UseModuleMember(string path, CompiledModule module, UseName member, UseName? alias)
   {
     var used = alias ?? member;
+    if (module.Enums.TryGetValue(member.Text, out var cases))
+    {
+      // The checker reports a case clashing with a name of this file's.
+      foreach (var enumCase in cases)
+      {
+        _cases.TryAdd(enumCase.Shape.Name, enumCase);
+      }
+
+      return;
+    }
+
     if (module.Structs.TryGetValue(member.Text, out var compiled))
     {
       if (used.Text != "" && !_structs.TryAdd(used.Text, compiled))
@@ -1461,10 +1489,20 @@ internal partial class Compiler
       hidden[declaration.Name] = declaration.NameSpan;
     }
 
+    foreach (var declaration in _program.Enums.Where(e => e.Name != "" && !e.IsPublic))
+    {
+      hidden[declaration.Name] = declaration.NameSpan;
+    }
+
+    var enums = _program.Enums
+      .Where(e => e.IsPublic && _enums.TryGetValue(e.Name, out var registered) && registered == e)
+      .ToDictionary(e => e.Name, IReadOnlyList<CompiledCase> (e) =>
+        [.. _cases.Values.Where(c => e.Cases.Contains(c.Declaration))]);
+
     var structs = _program.Structs
       .Where(s => s.IsPublic && _structs.TryGetValue(s.Name, out var c) && c.Declaration == s)
       .ToDictionary(s => s.Name, s => _structs[s.Name]);
-    return new CompiledModule(members, structs, hidden);
+    return new CompiledModule(members, structs, hidden) { Enums = enums };
   }
 
   private void UseMember(string modulePath, Dictionary<string, Global> module, UseName member, UseName? alias)

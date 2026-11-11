@@ -11,7 +11,11 @@ namespace Fors.Checking;
 // else needs a `_` or a name, which fits every value.
 internal partial class TypeChecker
 {
-  private readonly Dictionary<string, EnumDefinition> _enumTable = [];
+  private TypeTable<EnumDefinition>? _enumTableField;
+
+  // Every enum by the name the file uses it by (`Shape`, or `shapes.Shape`
+  // through a whole module).
+  private TypeTable<EnumDefinition> _enumTable => _enumTableField ??= new TypeTable<EnumDefinition>(StructFound);
 
   // The prelude's enums (Result), after the program's own, which replace
   // one of the same name, as a program's `fn` replaces a built-in.
@@ -19,8 +23,48 @@ internal partial class TypeChecker
 
   private IReadOnlyDictionary<string, EnumDefinition> _enumTypes => _enumTable;
 
-  // Every case by the name the file uses it by.
+  // Every case by the name the file uses it by (`Circle`, `shapes.Circle`).
   private readonly Dictionary<string, EnumCaseInfo> _caseTable = [];
+
+  // The cases a `use` brought in, mapped to the name the `use` gave (the
+  // module's alias, or the enum's own name), for unused warnings.
+  private readonly Dictionary<string, string> _caseUseNames = [];
+
+  // A case by the name the file uses, marking the `use` it came through.
+  private EnumCaseInfo? FindCase(string name)
+  {
+    if (!_caseTable.TryGetValue(name, out var info))
+    {
+      return null;
+    }
+
+    if (_caseUseNames.TryGetValue(name, out var useName))
+    {
+      _usedUseNames.Add(useName);
+    }
+
+    return info;
+  }
+
+  // The pub enums a `use` brings in: each under the module's name, with its
+  // cases as `shapes.Circle` (`prefix` is "shapes."), or one by itself with
+  // its cases bare (`prefix` is ""), under its own name or a rename.
+  private void UseEnum(EnumDefinition definition, string name, string prefix, string useName)
+  {
+    if (!_enumTable.TryAdd(name, definition))
+    {
+      return;
+    }
+
+    _structUseNames[name] = useName;
+    foreach (var info in definition.Cases.Where(c => c.Name != ""))
+    {
+      if (_caseTable.TryAdd(prefix + info.Name, info))
+      {
+        _caseUseNames[prefix + info.Name] = useName;
+      }
+    }
+  }
 
   internal IReadOnlyCollection<EnumDefinition> Enums => _enumTable.Values;
 
@@ -31,8 +75,8 @@ internal partial class TypeChecker
     {
       if (_program.Enums.All(e => e.Name != declaration.Name) && _program.Structs.All(s => s.Name != declaration.Name))
       {
-        _enumTable[declaration.Name] = new EnumDefinition(declaration.Name, declaration,
-          [.. declaration.TypeParameters.Select(p => p.Name)]);
+        _enumTable.TryAdd(declaration.Name, new EnumDefinition(declaration.Name, declaration,
+          [.. declaration.TypeParameters.Select(p => p.Name)]));
       }
     }
 
@@ -45,8 +89,8 @@ internal partial class TypeChecker
       }
 
       var first = _program.Structs.FirstOrDefault(s => s.Name == declaration.Name)?.NameSpan
-                  ?? (_enumTable.TryGetValue(declaration.Name, out var earlier) && _program.Enums.Contains(earlier.Declaration)
-                    ? earlier.Declaration.NameSpan
+                  ?? (_enumTable.TryGetValue(declaration.Name, out var earlier) && !_preludeEnums.Contains(earlier.Declaration)
+                    ? _structUseNames.ContainsKey(declaration.Name) ? UseSpanOf(declaration.Name) : earlier.Declaration.NameSpan
                     : null);
       if (first is not null)
       {
@@ -156,9 +200,9 @@ internal partial class TypeChecker
   // name hides it.
   private EnumCaseInfo? CaseCreatedBy(CallExpression e) => e.Callee switch
   {
-    NameExpression name when Lookup(name.Name) is null => _caseTable.GetValueOrDefault(name.Name),
+    NameExpression name when Lookup(name.Name) is null => FindCase(name.Name),
     FieldExpression field when CalleeName(field) is { } path && Lookup(path[..path.IndexOf('.')]) is null
-      => _caseTable.GetValueOrDefault(path),
+      => FindCase(path),
     _ => null,
   };
 
@@ -254,9 +298,9 @@ internal partial class TypeChecker
 
   private EnumCaseInfo? CaseNamed(Expression expression) => expression switch
   {
-    NameExpression name when Lookup(name.Name) is null => _caseTable.GetValueOrDefault(name.Name),
+    NameExpression name when Lookup(name.Name) is null => FindCase(name.Name),
     FieldExpression field when CalleeName(field) is { } path && Lookup(path[..path.IndexOf('.')]) is null
-      => _caseTable.GetValueOrDefault(path),
+      => FindCase(path),
     _ => null,
   };
 
@@ -341,7 +385,7 @@ internal partial class TypeChecker
       case CasePattern p:
       {
         var arguments = p.Arguments ?? [];
-        if (!_caseTable.TryGetValue(p.Name, out var info))
+        if (FindCase(p.Name) is not { } info)
         {
           // The compiler reports it; the names inside still exist.
           foreach (var argument in arguments)

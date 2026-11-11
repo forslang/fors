@@ -10,9 +10,9 @@ namespace Fors.Checking;
 // arguments from the fields it is created with, as a generic call does.
 internal partial class TypeChecker
 {
-  private StructTable? _structTable;
+  private TypeTable<StructDefinition>? _structTable;
 
-  private StructTable _structs => _structTable ??= new StructTable(StructFound);
+  private TypeTable<StructDefinition> _structs => _structTable ??= new TypeTable<StructDefinition>(StructFound);
 
   // The struct names a `use` brought in, mapped to the name the `use` gave
   // (the module's alias, or the struct's own name), for unused warnings.
