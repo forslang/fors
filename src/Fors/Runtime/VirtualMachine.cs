@@ -30,9 +30,15 @@ internal class VirtualMachine
   // The top-level chunk's, kept since _chunk changes with every call.
   private readonly string? _projectFolder;
 
+  // The top-level chunk, where the trace's column widths are measured from.
+  private readonly Chunk _program;
+
+  private TraceLayout? _traceLayout;
+
   public VirtualMachine(Chunk chunk, TextWriter writer, TextWriter? debug = null)
   {
     _chunk = chunk;
+    _program = chunk;
     _projectFolder = chunk.ProjectFolder;
     _writer = writer;
     _debug = debug ?? writer;
@@ -359,6 +365,13 @@ internal class VirtualMachine
             }
 
             Push(Value.Struct(creation.Shape, fields));
+            break;
+          }
+          case OpCode.Trace:
+          {
+            _traceLayout ??= TraceLayout.Measure(_program);
+            _debug.Write(_traceLayout.Line(_chunk.Spans[_ip].Start, _chunk.Constants[instruction.Operand].AsString,
+              _stack[_top - 1]));
             break;
           }
           case OpCode.GetField:

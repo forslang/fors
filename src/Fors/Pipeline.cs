@@ -329,12 +329,13 @@ public static partial class Pipeline
 
   // Gives the errors: the compile errors, or the runtime error. Warnings go
   // to `warnings`, before the program runs, so they can be shown first.
-  // path is the source's file, where its own modules are found from.
+  // path is the source's file, where its own modules are found from. With
+  // trace, every pipe stage writes its value to debug as it runs.
   public static IReadOnlyList<Diagnostic> Run(string source, TextWriter output, TextWriter? debug = null,
-    Action<IReadOnlyList<Diagnostic>>? warnings = null, string? path = null)
+    Action<IReadOnlyList<Diagnostic>>? warnings = null, string? path = null, bool trace = false)
   {
     var compiled = TryCompile(source, SourceKind.Program, path, null, out var chunk, out var diagnostics,
-      out var found);
+      out var found, trace);
     if (found.Count > 0)
     {
       warnings?.Invoke(found);
@@ -357,9 +358,9 @@ public static partial class Pipeline
   // readFile may give a module's text instead of the disk's (an editor's
   // unsaved file), or null to read the disk.
   public static CompileResult Compile(string source, SourceKind kind = SourceKind.Program, string? path = null,
-    Func<string, string?>? readFile = null)
+    Func<string, string?>? readFile = null, bool trace = false)
   {
-    return TryCompile(source, kind, path, readFile, out var chunk, out var diagnostics, out var warnings)
+    return TryCompile(source, kind, path, readFile, out var chunk, out var diagnostics, out var warnings, trace)
       ? new CompileResult(Disassembler.Disassemble(chunk), [], warnings)
       : new CompileResult("", diagnostics, warnings);
   }
@@ -385,7 +386,7 @@ public static partial class Pipeline
   // the files that use it, into the same chunk.
   private static bool TryCompile(string source, SourceKind kind, string? path, Func<string, string?>? readFile,
     [NotNullWhen(true)] out Chunk? chunk, [NotNullWhen(false)] out IReadOnlyList<Diagnostic>? diagnostics,
-    out IReadOnlyList<Diagnostic> warnings)
+    out IReadOnlyList<Diagnostic> warnings, bool trace = false)
   {
     var parsed = Parse(source);
     warnings = [];
@@ -420,14 +421,20 @@ public static partial class Pipeline
     foreach (var module in loaded.Modules)
     {
       var moduleCompiler = new Compiler(module.Parsed.Program, bag, SourceKind.Program,
-        StandardFunctionsFor(module.Parsed, kind), modules, shared, slot, loaded.Root);
+        StandardFunctionsFor(module.Parsed, kind), modules, shared, slot, loaded.Root)
+      {
+        TraceSource = trace ? module.Source : null,
+      };
       moduleCompiler.Compile();
       modules[module.Path] = moduleCompiler.Exports();
       slot = moduleCompiler.GlobalCount;
     }
 
     var compiler = new Compiler(parsed.Program, bag, kind, StandardFunctionsFor(parsed, kind), modules, shared, slot,
-      loaded.Root ?? (path is null ? null : ModuleRoot(path)));
+      loaded.Root ?? (path is null ? null : ModuleRoot(path)))
+    {
+      TraceSource = trace ? source : null,
+    };
     var compiled = compiler.Compile();
     if (bag.Any())
     {

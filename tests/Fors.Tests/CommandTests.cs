@@ -82,6 +82,36 @@ public class CommandTests
     Assert.Equal([$"{flag} is not supported for .istapp files"], Errors("run", file, flag));
   }
 
+  [Theory]
+  [InlineData("run", "a.fors", "--trace")]
+  [InlineData("run", "a.fors", "--trace", "--bytecode")]
+  [InlineData("run", "--trace")]
+  public void Run_WithTrace_IsFine(params string[] args)
+  {
+    Assert.True(Valid(args).GetValue<bool>("--trace"));
+  }
+
+  [Theory]
+  [InlineData("--tokens")]
+  [InlineData("--ast")]
+  public void Run_TraceWithATokenOrAstDump_IsAnError(string flag)
+  {
+    Assert.Equal(["--trace can't be used with --tokens or --ast"], Errors("run", "a.fors", "--trace", flag));
+  }
+
+  // A built file has no source to label the stages with.
+  [Fact]
+  public void Run_TraceOfACompiledFile_IsAnError()
+  {
+    Assert.Equal(["--trace is not supported for .istapp files"], Errors("run", "a.istapp", "--trace"));
+  }
+
+  [Fact]
+  public void Build_HasNoTrace()
+  {
+    Assert.NotEmpty(Errors("build", "a.fors", "--trace"));
+  }
+
   // Any file that isn't compiled is read as source, so a dump of it is fine.
   [Fact]
   public void Run_ADumpOfAnyOtherFile_IsFine()

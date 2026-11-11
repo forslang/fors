@@ -7,7 +7,7 @@ using Fors.Syntax;
 
 namespace Fors.Compiling;
 
-internal class Compiler
+internal partial class Compiler
 {
   // Declared is where the name was given, and What how, for errors that
   // point back at it (`'x' is bound here`); natives have neither.
@@ -277,7 +277,7 @@ internal class Compiler
       var func = globalFuncs[i];
       var funcDecl = globalFuncDeclarations[i];
       var compiler = new Compiler(_globals, _modules, _diagnostics, func.Chunk, _structs,
-        usedModules: _usedModules, imports: _imports);
+        usedModules: _usedModules, imports: _imports) { TraceSource = TraceSource };
       compiler.CompileFunction(funcDecl);
       bodyUses[_globals[funcDecl.Name].Slot] = compiler._usedGlobals;
     }
@@ -533,10 +533,20 @@ internal class Compiler
         {
           // The left value stays when it isn't none (the jump keeps it);
           // otherwise it is dropped and the right side runs instead.
+          var traced = IsTraced(e);
           CompileExpression(e.Left);
+          if (traced)
+          {
+            TraceHead(e.Left);
+          }
+
           var toEnd = Emit(OpCode.JumpIfNotNone, e.Span);
           CompileExpression(e.Right);
           _chunk.Patch(toEnd, _chunk.Count);
+          if (traced)
+          {
+            TraceStage("??", e.Right);
+          }
         }
         else
         {
@@ -596,14 +606,26 @@ internal class Compiler
         CompileExpression(e.Value);
         break;
       case CallExpression e:
+      {
+        var traced = e.IsPiped && IsTraced(e);
         CompileExpression(e.Callee);
-        foreach (var arg in e.Arguments)
+        for (var i = 0; i < e.Arguments.Count; i++)
         {
-          CompileExpression(arg);
+          CompileExpression(e.Arguments[i]);
+          if (i == 0 && traced)
+          {
+            TraceHead(e.Arguments[0]);
+          }
         }
 
         Emit(OpCode.Call, e.Span, e.Arguments.Count);
+        if (traced)
+        {
+          TraceStage(">>", e);
+        }
+
         break;
+      }
       case NameExpression e:
       {
         if (_locals.LastOrDefault(l => l.Name == e.Name) is { } local)
@@ -675,7 +697,14 @@ internal class Compiler
       {
         // The value is a hidden local the stage reads; a none skips the stage
         // and is the result.
+        var traced = IsTraced(e);
         CompileExpression(e.Value);
+        if (traced)
+        {
+          TraceHead(e.Value);
+          _untracedStages.Add(e.Stage);
+        }
+
         var slot = _stackHeight - 1;
         var toEnd = Emit(OpCode.JumpIfNone, e.Span);
         _pipedValueSlots.Push(slot);
@@ -683,6 +712,11 @@ internal class Compiler
         _pipedValueSlots.Pop();
         Emit(OpCode.PopUnder, e.Span, 1);
         _chunk.Patch(toEnd, _chunk.Count);
+        if (traced)
+        {
+          TraceStage("?>>", e.Stage);
+        }
+
         break;
       }
       case PipedValueExpression e:
@@ -691,11 +725,23 @@ internal class Compiler
       case PlaceholderPipeExpression e:
       {
         // The value is a hidden local each `_` in the stage reads.
+        var traced = IsTraced(e);
         CompileExpression(e.Value);
+        if (traced)
+        {
+          TraceHead(e.Value);
+          _untracedStages.Add(e.Stage);
+        }
+
         _pipedValueSlots.Push(_stackHeight - 1);
         CompileExpression(e.Stage);
         _pipedValueSlots.Pop();
         Emit(OpCode.PopUnder, e.Span, 1);
+        if (traced)
+        {
+          TraceStage(">>", e.Stage);
+        }
+
         break;
       }
       case JumpExpression e:
@@ -795,7 +841,7 @@ internal class Compiler
   {
     var function = new FunctionObject("lambda", e.Parameters.Count, new Chunk());
     var compiler = new Compiler(_globals, _modules, _diagnostics, function.Chunk, _structs, _hideSpans, this,
-      _usedModules, _imports);
+      _usedModules, _imports) { TraceSource = TraceSource };
     compiler.CompileFunction(e.Parameters, e.ReturnType, e.Body, e.Span, inferReturn: true);
 
     if (_program is null)
@@ -835,7 +881,13 @@ internal class Compiler
 
   private void CompileFor(ForExpression e)
   {
+    var traced = IsTraced(e);
     CompileExpression(e.Iterable); // <iterable>
+    if (traced)
+    {
+      TraceHead(e.Iterable);
+    }
+
     var listSlot = _stackHeight - 1;
 
     EmitConstant(Value.Int(0), e.Span); // Constant 0
@@ -887,17 +939,31 @@ internal class Compiler
     _loops.Pop();
     Emit(OpCode.FinishList, e.Span);
     Emit(OpCode.PopUnder, e.Span, 2);
+    if (traced)
+    {
+      TraceStage(">>", e);
+    }
   }
 
   private void CompileThen(ThenExpression e)
   {
+    var traced = IsTraced(e);
     CompileExpression(e.Value);
+    if (traced)
+    {
+      TraceHead(e.Value);
+    }
+
     var localIndex = _locals.Count;
     ReportIfModule(e.Variable, e.Span);
     _locals.Add(new Local(e.Variable, _stackHeight - 1, false, _blockDepth, e.VariableSpan, "bound"));
     CompileBlock(e.Body);
     _locals.RemoveAt(localIndex);
     Emit(OpCode.PopUnder, e.Span, 1);
+    if (traced)
+    {
+      TraceStage(">>", e);
+    }
   }
 
   private void CompileField(FieldExpression e)
@@ -1582,6 +1648,7 @@ internal class Compiler
     OpCode.MakeStruct => -operand,
     OpCode.GetField => 0,
     OpCode.SetField => -1,
+    OpCode.Trace => 0,
     _ => throw new UnreachableException($"unhandled opcode: {opCode}")
   };
 

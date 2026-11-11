@@ -55,8 +55,8 @@ internal static class ChunkVerifier
         case OpCode.Pop or OpCode.Return or OpCode.NewBuffer or OpCode.FinishList or OpCode.Length or OpCode.GetItem:
           break;
 
-        // the field's name is a string constant
-        case OpCode.GetField or OpCode.SetField:
+        // the field's name, or the trace's label, is a string constant
+        case OpCode.GetField or OpCode.SetField or OpCode.Trace:
           ThrowIf(OutsideCount(instruction.Operand, chunk.Constants.Count)
                   || !chunk.Constants[instruction.Operand].IsString);
           break;

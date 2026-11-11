@@ -28,7 +28,14 @@ public class RunCommand : Command
     Description = "print the bytecode instead of running"
   };
 
+  private readonly Option<bool> _trace = new("--trace")
+  {
+    Description = "print every pipe stage's value as it runs (to stderr)"
+  };
+
   private readonly Option<string> _errorFormat = ErrorFormatOption.Create();
+
+  private bool _tracing;
 
   private readonly (Option<bool> Option, DumpKind Kind)[] _dumps;
 
@@ -40,6 +47,7 @@ public class RunCommand : Command
     Add(_tokens);
     Add(_ast);
     Add(_bytecode);
+    Add(_trace);
     Add(_errorFormat);
     SetAction(Run);
 
@@ -51,6 +59,7 @@ public class RunCommand : Command
   private int Run(ParseResult result)
   {
     _format = ErrorFormatOption.Parse(result.GetValue(_errorFormat));
+    _tracing = result.GetValue(_trace);
 
     // Without a file, the project's main file.
     var path = result.GetValue(_file);
@@ -69,6 +78,11 @@ public class RunCommand : Command
 
     if (isCompiled)
     {
+      if (_tracing)
+      {
+        return ConsoleWriter.Fail($"--trace is not supported for {FileExtensions.Compiled} files: run the source");
+      }
+
       return RunCompiled(path);
     }
 
@@ -116,13 +130,13 @@ public class RunCommand : Command
       {
         Console.Error.Write('\n');
       }
-    }, path);
+    }, path, _tracing);
     return Finish(errors, path, source);
   }
 
   private int DumpBytecode(string source, string path)
   {
-    var compiled = Pipeline.Compile(source, path: path);
+    var compiled = Pipeline.Compile(source, path: path, trace: _tracing);
     Dump.Bytecode(compiled.Disassembly);
     return Finish([.. compiled.Diagnostics, .. compiled.Warnings], path, source);
   }
@@ -172,6 +186,12 @@ public class RunCommand : Command
       return;
     }
 
+    if (result.GetValue(_trace) && (result.GetValue(_tokens) || result.GetValue(_ast)))
+    {
+      result.AddError("--trace can't be used with --tokens or --ast");
+      return;
+    }
+
     var path = result.GetValue(_file);
     if (path is null)
     {
@@ -183,6 +203,12 @@ public class RunCommand : Command
     if (dump.Kind != DumpKind.None && isCompiled)
     {
       result.AddError($"{dump.Option.Name} is not supported for {FileExtensions.Compiled} files");
+      return;
+    }
+
+    if (result.GetValue(_trace) && isCompiled)
+    {
+      result.AddError($"--trace is not supported for {FileExtensions.Compiled} files");
     }
   }
 }

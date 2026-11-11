@@ -50,4 +50,7 @@ internal enum OpCode
   GetField,
   // Pops a value and a struct, and pushes a copy with the named field set.
   SetField,
+  // Writes the top value, keeping it, to the debug writer with the label
+  // in the string constant: a pipe stage, for `fors run --trace`.
+  Trace,
 }
