@@ -68,6 +68,22 @@
         "path": "./syntaxes/fors.tmLanguage.json"
       }
     ],
+    "semanticTokenModifiers": [
+      {
+        "id": "mutable",
+        "description": "A variable that can change (bound with -> mut)"
+      }
+    ],
+    "semanticTokenScopes": [
+      {
+        "language": "fors",
+        "scopes": {
+          "*.mutable": [
+            "markup.underline"
+          ]
+        }
+      }
+    ],
     "commands": [
       {
         "command": "fors.runFile",
