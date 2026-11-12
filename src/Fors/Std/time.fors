@@ -4,7 +4,7 @@
 # A moment, independent of any calendar or time zone: nanoseconds since
 # 1970-01-01 00:00 UTC (negative before it), which reaches from about 1677
 # to 2262; a `Date` has no such limit.
-pub struct Instant {
+pub struct Timestamp {
   nanoseconds: int
 }
 
@@ -48,24 +48,24 @@ pub enum Month {
 86400 -> seconds_per_day
 
 # The current moment.
-pub fn now(): Instant {
-  Instant(nanoseconds: std.system.clock_nanoseconds())
+pub fn now(): Timestamp {
+  Timestamp(nanoseconds: std.system.clock_nanoseconds())
 }
 
 # How long ago `start` was: `time.now() -> start`, then later
 # `time.since(start) >> time.to_milliseconds`.
-pub fn since(start: Instant): Duration {
+pub fn since(start: Timestamp): Duration {
   between(start, now())
 }
 
 # The time from `start` to `end`, negative when `end` comes first.
-pub fn between(start: Instant, end: Instant): Duration {
+pub fn between(start: Timestamp, end: Timestamp): Duration {
   Duration(nanoseconds: end.nanoseconds - start.nanoseconds)
 }
 
-# The moment `duration` after `instant`.
-pub fn later(instant: Instant, duration: Duration): Instant {
-  Instant(nanoseconds: instant.nanoseconds + duration.nanoseconds)
+# The moment `duration` after `timestamp`.
+pub fn later(timestamp: Timestamp, duration: Duration): Timestamp {
+  Timestamp(nanoseconds: timestamp.nanoseconds + duration.nanoseconds)
 }
 
 # A duration of `n` nanoseconds.
@@ -214,10 +214,10 @@ pub fn parse_date_time(text: string): Result[DateTime, string] {
 
 # A moment in ISO 8601 with its time zone, `2026-11-12T14:30:00Z` (UTC) or
 # `2026-11-12T15:30:00+01:00`, or an error saying what is wrong.
-pub fn parse_instant(text: string): Result[Instant, string] {
+pub fn parse_timestamp(text: string): Result[Timestamp, string] {
   if text >> std.strings.ends_with("Z") {
     text >> slice(0..(text >> length) - 1) >> parse_date_time? -> utc
-    return Ok(utc >> instant_of)
+    return Ok(utc >> timestamp_of)
   }
 
   (text >> length) - 6 -> at
@@ -230,8 +230,8 @@ pub fn parse_instant(text: string): Result[Instant, string] {
   text >> slice(at + 1..at + 3) >> parse_int? -> hours
   text >> slice(at + 4..at + 6) >> parse_int? -> minutes
   (hours * 3600 + minutes * 60) * nanoseconds_per_second -> offset
-  local >> instant_of -> instant
-  Ok(Instant(nanoseconds: if sign == "+" { instant.nanoseconds - offset } else { instant.nanoseconds + offset }))
+  local >> timestamp_of -> timestamp
+  Ok(Timestamp(nanoseconds: if sign == "+" { timestamp.nanoseconds - offset } else { timestamp.nanoseconds + offset }))
 }
 
 # The digits after a decimal point as nanoseconds: `25` is 250000000.
@@ -267,37 +267,37 @@ pub fn format_date_time(date_time: DateTime): string {
   "{format_date(date_time.date)}T{format_time(date_time.time)}"
 }
 
-# A moment in ISO 8601 in UTC: `2026-11-12T14:30:00Z`. `parse_instant`
+# A moment in ISO 8601 in UTC: `2026-11-12T14:30:00Z`. `parse_timestamp`
 # reads it back.
-pub fn format_instant(instant: Instant): string {
-  "{instant >> utc_date_time >> format_date_time}Z"
+pub fn format_timestamp(timestamp: Timestamp): string {
+  "{timestamp >> utc_date_time >> format_date_time}Z"
 }
 
 # A moment in ISO 8601 in the machine's local time, with its offset from
-# UTC: `2026-11-12T15:30:00+01:00`. `parse_instant` reads it back.
-pub fn format_local_instant(instant: Instant): string {
+# UTC: `2026-11-12T15:30:00+01:00`. `parse_timestamp` reads it back.
+pub fn format_local_timestamp(timestamp: Timestamp): string {
   std.system.utc_offset_seconds() -> offset
   if offset < 0 { "-" } else { "+" } -> sign
   if offset < 0 { -offset } else { offset } / 60 -> minutes
-  "{instant >> local_date_time >> format_date_time}{sign}{two_digits(minutes / 60)}:{two_digits(minutes % 60)}"
+  "{timestamp >> local_date_time >> format_date_time}{sign}{two_digits(minutes / 60)}:{two_digits(minutes % 60)}"
 }
 
 # The date and time of a moment in UTC.
-pub fn utc_date_time(instant: Instant): DateTime {
-  date_time_at(instant.nanoseconds)
+pub fn utc_date_time(timestamp: Timestamp): DateTime {
+  date_time_at(timestamp.nanoseconds)
 }
 
 # The date and time of a moment in the machine's local time zone, with the
 # offset it has now.
-pub fn local_date_time(instant: Instant): DateTime {
-  date_time_at(instant.nanoseconds + std.system.utc_offset_seconds() * nanoseconds_per_second)
+pub fn local_date_time(timestamp: Timestamp): DateTime {
+  date_time_at(timestamp.nanoseconds + std.system.utc_offset_seconds() * nanoseconds_per_second)
 }
 
 # The moment a date and time is in UTC.
-pub fn instant_of(date_time: DateTime): Instant {
+pub fn timestamp_of(date_time: DateTime): Timestamp {
   date_time.time -> t
   days_since_1970(date_time.date) * seconds_per_day + t.hour * 3600 + t.minute * 60 + t.second -> seconds
-  Instant(nanoseconds: seconds * nanoseconds_per_second + t.nanosecond)
+  Timestamp(nanoseconds: seconds * nanoseconds_per_second + t.nanosecond)
 }
 
 fn date_time_at(nanoseconds: int): DateTime {

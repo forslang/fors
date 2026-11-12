@@ -107,7 +107,7 @@ public class TimeTests
     var nanoseconds = (expected.UtcTicks - DateTime.UnixEpoch.Ticks) * 100;
 
     Assert.Equal($"Ok({nanoseconds})\n",
-      Run($"use std.time\n\"{text}\" >> time.parse_instant ?>> then i {{ i.nanoseconds }} >> print"));
+      Run($"use std.time\n\"{text}\" >> time.parse_timestamp ?>> then i {{ i.nanoseconds }} >> print"));
   }
 
   [Theory]
@@ -115,19 +115,19 @@ public class TimeTests
   [InlineData(1_762_957_800_000_000_000L, "2025-11-12T14:30:00Z")]
   [InlineData(1_762_957_800_250_000_000L, "2025-11-12T14:30:00.25Z")]
   [InlineData(-1L, "1969-12-31T23:59:59.999999999Z")]
-  public void AnInstant_FormatsInUtc(long nanoseconds, string formatted)
+  public void ATimestamp_FormatsInUtc(long nanoseconds, string formatted)
   {
-    Assert.Equal($"{formatted}\n", Run($"std.time.Instant(nanoseconds: {nanoseconds}) >> std.time.format_instant >> print"));
+    Assert.Equal($"{formatted}\n", Run($"std.time.Timestamp(nanoseconds: {nanoseconds}) >> std.time.format_timestamp >> print"));
   }
 
   [Fact]
-  public void AnInstant_FormatsInLocalTime_WithTheMachinesOffset()
+  public void ATimestamp_FormatsInLocalTime_WithTheMachinesOffset()
   {
     var offset = TimeZoneInfo.Local.GetUtcOffset(DateTime.UtcNow);
     var sign = offset < TimeSpan.Zero ? "-" : "+";
     var expected = $"{sign}{offset.Duration():hh\\:mm}";
 
-    Assert.EndsWith($"{expected}\n", Run("std.time.now() >> std.time.format_local_instant >> print"));
+    Assert.EndsWith($"{expected}\n", Run("std.time.now() >> std.time.format_local_timestamp >> print"));
   }
 
   [Fact]
@@ -136,8 +136,8 @@ public class TimeTests
     const string source = """
       use std.time
       time.now() -> now
-      ((now >> time.format_instant >> time.parse_instant) == Ok(now)) >> print
-      ((now >> time.format_local_instant >> time.parse_instant) == Ok(now)) >> print
+      ((now >> time.format_timestamp >> time.parse_timestamp) == Ok(now)) >> print
+      ((now >> time.format_local_timestamp >> time.parse_timestamp) == Ok(now)) >> print
       """;
 
     Assert.Equal(["true", "true"], Lines(source));
@@ -146,11 +146,11 @@ public class TimeTests
   [Theory]
   [InlineData("2026-11-12T14:30:00")]
   [InlineData("2026-11-12T14:30:00+0100")]
-  public void AnInstantWithoutATimeZone_IsAnError(string text)
+  public void ATimestampWithoutATimeZone_IsAnError(string text)
   {
     Assert.Equal(
       $"Err(\"\\\"{text}\\\" has no time zone: end it with Z for UTC, or an offset such as +01:00\")\n",
-      Run($"use std.time\n\"{text}\" >> time.parse_instant >> print"));
+      Run($"use std.time\n\"{text}\" >> time.parse_timestamp >> print"));
   }
 
   [Theory]
@@ -174,8 +174,8 @@ public class TimeTests
   [InlineData(951_782_400_000_000_000L)]
   public void UtcDateTimes_MatchDotNet(long nanoseconds)
   {
-    var source = $"use std.time\ntime.Instant(nanoseconds: {nanoseconds}) >> time.utc_date_time -> dt\n"
-                 + "dt >> time.format_date_time >> print\ndt >> time.instant_of >> then i { i.nanoseconds } >> print";
+    var source = $"use std.time\ntime.Timestamp(nanoseconds: {nanoseconds}) >> time.utc_date_time -> dt\n"
+                 + "dt >> time.format_date_time >> print\ndt >> time.timestamp_of >> then i { i.nanoseconds } >> print";
     var ticks = Math.DivRem(nanoseconds, 100, out var rest);
     var expected = DateTime.UnixEpoch.AddTicks(ticks - (rest < 0 ? 1 : 0));
     var whole = expected.ToString("yyyy-MM-ddTHH:mm:ss", CultureInfo.InvariantCulture);
@@ -193,7 +193,7 @@ public class TimeTests
       time.minutes(2) >> time.plus(time.seconds(30)) >> time.to_seconds >> print
       time.days(1) >> time.to_seconds >> print
       time.hours(-1) >> time.to_seconds >> print
-      time.Instant(nanoseconds: 0) >> time.later(time.milliseconds(5)) >> then i { i.nanoseconds } >> print
+      time.Timestamp(nanoseconds: 0) >> time.later(time.milliseconds(5)) >> then i { i.nanoseconds } >> print
       """;
 
     Assert.Equal(["90000", "150", "86400", "-3600", "5000000"], Lines(source));
