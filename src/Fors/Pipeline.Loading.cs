@@ -162,7 +162,10 @@ public static partial class Pipeline
     var uses = parsed.Program.Uses.SelectMany(u =>
       u.Items is not null && IsNamespacePath(u.Path, root)
         ? u.Items.Where(i => i.Name.Text != "").Select(i =>
-          new UseDeclaration([.. u.Path, i.Name], i.Alias, null, i.Span) { IsPublic = u.IsPublic })
+          // The whole line's span, since each stands for that line (a fix
+          // adding a `use` goes before the first one); the names keep
+          // theirs, so errors still point at the name.
+          new UseDeclaration([.. u.Path, i.Name], i.Alias, null, u.Span) { IsPublic = u.IsPublic })
         : [u]);
     return parsed with { Program = parsed.Program with { Uses = [.. uses] } };
   }

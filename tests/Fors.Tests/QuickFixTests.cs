@@ -33,6 +33,17 @@ public class QuickFixTests
     return text;
   }
 
+  // A use listing several modules of a namespace is one line: a new use goes
+  // before it, never inside its braces.
+  [Fact]
+  public void AModulesUse_GoesBeforeAUseListingSeveralModules()
+  {
+    const string source = "use std.time.{date_times, timestamps}\n\nio.read_line() -> _line\ntimestamps.now() >> timestamps.to_local >> date_times.format >> print";
+
+    Assert.Equal("use std.io\nuse std.time.{date_times, timestamps}\n\nio.read_line() -> _line\ntimestamps.now() >> timestamps.to_local >> date_times.format >> print",
+      Fixed(source, "'io' is not defined", "Add 'use std.io'"));
+  }
+
   [Fact]
   public void ANameFromAModule_CanBeWrittenInFull()
   {
