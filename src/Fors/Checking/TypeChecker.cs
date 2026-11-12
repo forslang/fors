@@ -1588,6 +1588,12 @@ internal partial class TypeChecker(
 
       UseStructs(use, path);
       RecordUseNames(use, path);
+
+      // A name passed on is there for other files, so it is never unused.
+      foreach (var (_, _, name) in use.IsPublic ? use.Members() : [])
+      {
+        _usedUseNames.Add(name);
+      }
     }
   }
 
@@ -1767,6 +1773,27 @@ internal partial class TypeChecker(
     var enums = _program.Enums
       .Where(e => e.IsPublic && e.Name != "" && _enumTable.TryGetValue(e.Name, out var d) && d.Declaration == e)
       .ToDictionary(e => e.Name, e => _enumTable[e.Name]);
+
+    // `pub use common.report`: what it brings in, under the name it has here.
+    foreach (var (module, member, name) in _program.Uses.Where(u => u.IsPublic).SelectMany(u => u.Members()))
+    {
+      if (_moduleNatives.TryGetValue($"{module}.{member.Text}", out var variable))
+      {
+        members.TryAdd(name, variable);
+      }
+      else if (_imports.TryGetValue(module, out var types))
+      {
+        if (types.Structs.TryGetValue(member.Text, out var structType))
+        {
+          structs.TryAdd(name, structType);
+        }
+        else if (types.Enums.TryGetValue(member.Text, out var enumType))
+        {
+          enums.TryAdd(name, enumType);
+        }
+      }
+    }
+
     return new ModuleTypes(members, structs) { Enums = enums };
   }
 

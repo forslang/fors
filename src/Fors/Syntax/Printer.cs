@@ -193,6 +193,12 @@ public static class Printer
 
   public static string Print(UseDeclaration use)
   {
+    var printed = PrintUse(use);
+    return use.IsPublic ? $"(pub {printed[1..]}" : printed;
+  }
+
+  private static string PrintUse(UseDeclaration use)
+  {
     var path = string.Join('.', use.Path.Select(Print));
     if (use.Alias is not null)
     {

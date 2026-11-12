@@ -1,0 +1,150 @@
+using Fors.Syntax;
+
+namespace Fors.Tests;
+
+// `pub use`: a module passes on names it brings in, so the files that use
+// it get them as its own: functions, values, structs, enums and the
+// standard library's functions, under their own names or their renames.
+public sealed class PubUseTests : IDisposable
+{
+  private readonly string _folder = Path.Combine(Path.GetTempPath(), $"fors-pub-use-{Guid.NewGuid():N}");
+
+  public PubUseTests()
+  {
+    Directory.CreateDirectory(_folder);
+    Write("shared/text.fors", """
+      pub fn shout(t: string): string { t ++ "!" }
+      pub struct Note { text: string }
+      pub enum Mood { Happy, Sad }
+      3 -> pub limit
+      fn secret(): int { 1 }
+      """);
+    Write("utils.fors", """
+      # Everything in one place.
+      pub use shared.text.{shout, Note, Mood, limit}
+      pub use shared.text.shout -> yell
+      pub use std.strings.trim
+      pub fn twice(n: int): int { n * 2 }
+      """);
+  }
+
+  public void Dispose() => Directory.Delete(_folder, recursive: true);
+
+  private void Write(string name, string source)
+  {
+    var path = Path.Combine(_folder, name);
+    Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+    File.WriteAllText(path, source);
+  }
+
+  private (string Output, IReadOnlyList<Diagnostic> Errors) Run(string source)
+  {
+    var path = Path.Combine(_folder, "main.fors");
+    File.WriteAllText(path, source);
+    var output = new StringWriter { NewLine = "\n" };
+    var errors = Pipeline.Run(source, output, path: path);
+    return (output.ToString(), errors);
+  }
+
+  private string Runs(string source)
+  {
+    var (output, errors) = Run(source);
+    Assert.Empty(errors);
+    return output;
+  }
+
+  [Theory]
+  [InlineData("pub use common.report", "(pub use common.report)")]
+  [InlineData("pub use common.{a, b -> c}", "(pub use common (a (b -> c)))")]
+  [InlineData("pub use common.report -> r", "(pub use common.report -> r)")]
+  public void PubUse_Parses(string source, string printed)
+  {
+    Assert.Equal(printed, Printer.Print(Pipeline.Parse(source).Program));
+  }
+
+  [Fact]
+  public void PubUse_InABlock_IsAnError()
+  {
+    Assert.Contains("'pub' only goes on a module's top-level names",
+      Pipeline.Parse("fn f() {\n  pub use common.report\n}").Diagnostics.Select(d => d.Message));
+  }
+
+  [Fact]
+  public void ReExportedFunctions_AreTheModulesOwn()
+  {
+    Assert.Equal("hi!\nhey!\nx\n6\n",
+      Runs("use utils\nuse utils.yell\n\"hi\" >> utils.shout >> print\n\"hey\" >> yell >> print\n\" x \" >> utils.trim >> print\n3 >> utils.twice >> print"));
+  }
+
+  [Fact]
+  public void ReExportedValuesStructsAndEnums_AreTheModulesOwn()
+  {
+    const string source = """
+      use utils
+      use utils.Note
+      utils.limit >> print
+      Note(text: "n") >> print
+      utils.Note(text: "m").text >> print
+      utils.Sad >> match { utils.Happy { "happy" } utils.Sad { "sad" } } >> print
+      """;
+
+    Assert.Equal("3\nNote(text: \"n\")\nm\nsad\n", Runs(source));
+  }
+
+  [Fact]
+  public void AReExport_CanBeReExportedAgain()
+  {
+    Write("all.fors", "pub use utils.{shout -> loud, twice}");
+
+    Assert.Equal("a!\n4\n", Runs("use all\n\"a\" >> all.loud >> print\n2 >> all.twice >> print"));
+  }
+
+  [Fact]
+  public void ANameNotPassedOn_StaysPrivate()
+  {
+    var (_, errors) = Run("use utils\nutils.secret() >> print");
+
+    Assert.Equal("'utils' has no member 'secret'", Assert.Single(errors).Message);
+  }
+
+  [Fact]
+  public void PubUseOfAWholeModule_IsAnError()
+  {
+    Write("whole.fors", "pub use shared.text");
+
+    var (_, errors) = Run("use whole\n1 >> print");
+
+    Assert.Contains(errors, e => e.MessageWithHint
+      == "'pub use' passes on names, not a whole module (list them: pub use shared.text.{…})");
+  }
+
+  [Fact]
+  public void APubUse_IsNeverUnused()
+  {
+    var path = Path.Combine(_folder, "utils.fors");
+
+    Assert.Empty(Pipeline.Compile(File.ReadAllText(path), path: path).Warnings.Where(w => w.File is null));
+  }
+
+  [Fact]
+  public void HoverAndGoToDefinition_FollowAReExport_ToItsDeclaration()
+  {
+    var path = Path.Combine(_folder, "main.fors");
+    const string source = "use utils\n\"a\" >> utils.shout >> print";
+
+    var symbol = Pipeline.Analyze(source, path).Symbols.Single(s => s.Name == "shout");
+
+    Assert.Equal(Path.Combine(_folder, "shared", "text.fors"), symbol.Definition.Start.File);
+    Assert.Equal("pub fn shout(t: string): string", symbol.Detail);
+  }
+
+  [Fact]
+  public void CompletionAfterTheModule_OffersItsReExports()
+  {
+    var path = Path.Combine(_folder, "main.fors");
+
+    var members = Pipeline.Analyze("use utils\nutils.", path).ModuleMembers.Select(m => m.Name).Order(StringComparer.Ordinal);
+
+    Assert.Equal(["Happy", "Mood", "Note", "Sad", "limit", "shout", "trim", "twice", "yell"], members);
+  }
+}

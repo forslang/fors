@@ -1476,6 +1476,14 @@ internal partial class Compiler
     {
       // The program's own modules, which the loader found as files.
       var whole = string.Join('.', use.Path.Select(p => p.Text));
+
+      // A `pub use` passes names on; a whole module has none of its own to.
+      if (use is { IsPublic: true, Items: null } && (_imports.ContainsKey(whole) || _modules.ContainsKey(whole)))
+      {
+        _diagnostics.Report("'pub use' passes on names, not a whole module", Span.Join(use.Path[0].Span, use.Path[^1].Span),
+          hint: $"list them: pub use {whole}.{{…}}");
+      }
+
       if (use.Items is not null && _imports.TryGetValue(whole, out var listed))
       {
         foreach (var item in use.Items)
@@ -1674,6 +1682,31 @@ internal partial class Compiler
     var structs = _program.Structs
       .Where(s => s.IsPublic && _structs.TryGetValue(s.Name, out var c) && c.Declaration == s)
       .ToDictionary(s => s.Name, s => _structs[s.Name]);
+
+    // `pub use common.report`: what it brings in, under the name it has here.
+    foreach (var (module, member, name) in _program.Uses.Where(u => u.IsPublic).SelectMany(u => u.Members()))
+    {
+      if (_imports.TryGetValue(module, out var imported))
+      {
+        if (imported.Members.TryGetValue(member.Text, out var global))
+        {
+          members.TryAdd(name, global);
+        }
+        else if (imported.Structs.TryGetValue(member.Text, out var compiled))
+        {
+          structs.TryAdd(name, compiled);
+        }
+        else if (imported.Enums.TryGetValue(member.Text, out var cases))
+        {
+          enums.TryAdd(name, cases);
+        }
+      }
+      else if (_modules.TryGetValue(module, out var standard) && standard.TryGetValue(member.Text, out var native))
+      {
+        members.TryAdd(name, native);
+      }
+    }
+
     return new CompiledModule(members, structs, hidden) { Enums = enums };
   }
 

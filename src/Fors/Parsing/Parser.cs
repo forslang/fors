@@ -1293,14 +1293,21 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
       {
         // `pub fn`, `pub struct` and `pub enum`: what other files may use.
         var pub = Advance();
-        if (!Check(TokenKind.Fn, TokenKind.Struct, TokenKind.Enum))
+        if (!Check(TokenKind.Fn, TokenKind.Struct, TokenKind.Enum, TokenKind.Use))
         {
-          ReportError("'pub' goes before 'fn', 'struct' or 'enum', or after '->' in a bind", pub.Span);
+          ReportError("'pub' goes before 'fn', 'struct', 'enum' or 'use', or after '->' in a bind", pub.Span);
         }
         else if (!topLevel)
         {
           ReportError("'pub' only goes on a module's top-level names", pub.Span);
-          _ = Check(TokenKind.Fn) ? ParseFunction() : Check(TokenKind.Struct) ? ParseStruct() : (object)ParseEnum();
+          _ = Check(TokenKind.Fn) ? ParseFunction() : Check(TokenKind.Struct) ? ParseStruct()
+            : Check(TokenKind.Use) ? ParseUse() : (object)ParseEnum();
+        }
+        else if (Check(TokenKind.Use))
+        {
+          // `pub use common.report`: passes the names on.
+          var use = ParseUse();
+          _uses.Add(use with { IsPublic = true, Span = Span.Join(pub.Span, use.Span) });
         }
         else if (Check(TokenKind.Fn))
         {

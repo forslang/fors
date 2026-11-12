@@ -32,7 +32,31 @@ public sealed record UseDeclaration(
   IReadOnlyList<UseName> Path,
   UseName? Alias,
   IReadOnlyList<UseItem>? Items,
-  Span Span);
+  Span Span)
+{
+  // `pub use common.report`: the names it brings in are also the module's
+  // own, for the files that use it.
+  public bool IsPublic { get; init; }
+
+  // The names a `pub use` passes on: each member's module, its name there
+  // and the name it is given here (its rename, or itself). A whole module
+  // (`pub use common`) gives none, and is reported.
+  public IEnumerable<(string Module, UseName Member, string Name)> Members()
+  {
+    var path = string.Join('.', Path.Select(p => p.Text));
+    if (Items is not null)
+    {
+      foreach (var item in Items.Where(i => i.Name.Text != ""))
+      {
+        yield return (path, item.Name, (item.Alias ?? item.Name).Text);
+      }
+    }
+    else if (Path.Count > 1 && Path[^1].Text != "")
+    {
+      yield return (path[..path.LastIndexOf('.')], Path[^1], (Alias ?? Path[^1]).Text);
+    }
+  }
+}
 
 public sealed record ProgramNode(
   IReadOnlyList<UseDeclaration> Uses,
