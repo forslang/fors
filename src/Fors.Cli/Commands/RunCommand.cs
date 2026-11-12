@@ -13,11 +13,12 @@ public class RunCommand : Command
     Arity = ArgumentArity.ZeroOrOne,
   };
 
-  // `fors run day1.fors input.txt`: what the program gets from
-  // std.env.arguments. One starting with `-` goes after `--`.
+  // `fors run day1.fors input.txt`, or `fors run -- input.txt` for the
+  // project's main file: what the program gets from std.env.arguments. One
+  // starting with `-` goes after `--`.
   private readonly Argument<string[]> _arguments = new("arguments")
   {
-    Description = "arguments for the program, after its file (after '--' when one starts with '-')",
+    Description = "arguments for the program, after its file, or after '--' (always when one starts with '-')",
     Arity = ArgumentArity.ZeroOrMore,
   };
 
@@ -71,10 +72,11 @@ public class RunCommand : Command
   {
     _format = ErrorFormatOption.Parse(result.GetValue(_errorFormat));
     _tracing = result.GetValue(_trace);
-    _programArguments = result.GetValue(_arguments) ?? [];
+    var (file, programArguments) = FileAndArguments(result);
+    _programArguments = programArguments;
 
     // Without a file, the project's main file.
-    var path = result.GetValue(_file);
+    var path = file;
     if (path is null)
     {
       if (ProjectCheck.FindMain(_format) is not { } main)
@@ -194,6 +196,21 @@ public class RunCommand : Command
     {
       return null;
     }
+  }
+
+  // The file and the program's arguments. Everything after `--` is for the
+  // program, as with `cargo run -- …`, so `fors run -- input.txt` runs the
+  // project's main file; System.CommandLine would bind the first value after
+  // `--` to the file, so the values after it are counted from the tokens
+  // (none of them can be an option's value).
+  public (string? File, string[] Arguments) FileAndArguments(ParseResult result)
+  {
+    var file = result.GetValue(_file);
+    string[] bound = [.. file is null ? [] : new[] { file }, .. result.GetValue(_arguments) ?? []];
+    var afterDoubleDash = result.Tokens
+      .SkipWhile(t => t.Type != TokenType.DoubleDash)
+      .Count(t => t.Type == TokenType.Argument);
+    return afterDoubleDash >= bound.Length ? (null, bound) : (bound[0], bound[1..]);
   }
 
   private void FlagValidator(CommandResult result)

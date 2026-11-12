@@ -204,6 +204,26 @@ public class CommandTests
       Valid("run", "a.fors", "input.txt", "2", "--", "--verbose").GetValue<string[]>("arguments")!);
   }
 
+  // Everything after `--` is for the program, so without a file before it
+  // the project's main file runs with them.
+  [Theory]
+  [InlineData(new[] { "run" }, null, new string[0])]
+  [InlineData(new[] { "run", "--", "input.txt", "2" }, null, new[] { "input.txt", "2" })]
+  [InlineData(new[] { "run", "--", "--verbose" }, null, new[] { "--verbose" })]
+  [InlineData(new[] { "run", "--trace", "--error-format", "short", "--", "x" }, null, new[] { "x" })]
+  [InlineData(new[] { "run", "a.fors", "input.txt" }, "a.fors", new[] { "input.txt" })]
+  [InlineData(new[] { "run", "a.fors", "x", "--", "y" }, "a.fors", new[] { "x", "y" })]
+  [InlineData(new[] { "run", "a.fors", "--", "--v" }, "a.fors", new[] { "--v" })]
+  public void Run_TellsTheFileFromTheProgramsArguments(string[] args, string? file, string[] arguments)
+  {
+    var result = Valid(args);
+
+    var split = ((RunCommand)result.CommandResult.Command).FileAndArguments(result);
+
+    Assert.Equal(file, split.File);
+    Assert.Equal(arguments, split.Arguments);
+  }
+
   [Fact]
   public void Run_WithAnArgumentStartingWithADash_BeforeDoubleDash_IsAnError()
   {
