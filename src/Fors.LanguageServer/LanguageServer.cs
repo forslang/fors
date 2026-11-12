@@ -867,7 +867,8 @@ internal class LanguageServer(MessageTransport transport, TextWriter logger)
     }
 
     var program = Pipeline.Parse(text).Program;
-    if (FindPathAt(text, position, program) is not { } found || HoverMarkdown(found.Path) is not { } markdown)
+    if (FindPathAt(text, position, program) is not { } found
+        || HoverMarkdown(found.Path, analysis.FileModules) is not { } markdown)
     {
       return null;
     }
@@ -900,7 +901,8 @@ internal class LanguageServer(MessageTransport transport, TextWriter logger)
     // where each one was declared, in this same document. The URI goes back
     // as the client sent it, so the editor matches it to the open tab.
     // A name from a module goes to that module's file.
-    if (Analyze(text).Symbols.LastOrDefault(s => Contains(s.Span, position)) is { } symbol)
+    var analysis = Analyze(text);
+    if (analysis.Symbols.LastOrDefault(s => Contains(s.Span, position)) is { } symbol)
     {
       var target = symbol.Definition.Start.File is { } definitionFile ? FileUri(definitionFile) : uri;
       return [new Location(target, ToRange(symbol.Definition))];
@@ -917,7 +919,8 @@ internal class LanguageServer(MessageTransport transport, TextWriter logger)
       return [.. builtin.Declarations.Select(d => new Location(FileUri(d.File), ToRange(d.Span)))];
     }
 
-    if (Pipeline.Modules.FirstOrDefault(m => m.Path == found.Path) is { File: { } file })
+    if (Pipeline.Modules.Concat(analysis.FileModules).FirstOrDefault(m => m.Path == found.Path) is
+        { File: { } file })
     {
       var start = new Lsp.Position(0, 0);
       return [new Location(FileUri(file), new Lsp.Range(start, start))];
@@ -1146,20 +1149,17 @@ internal class LanguageServer(MessageTransport transport, TextWriter logger)
     return Pipeline.Builtins.FirstOrDefault(b => b.Module == module && b.Name == name);
   }
 
-  private static string? HoverMarkdown(string path)
+  // fileModules are the program's own, which the file loaded.
+  private static string? HoverMarkdown(string path, IReadOnlyList<ModuleInfo> fileModules)
   {
     if (FindBuiltin(path) is { } builtin)
     {
       return DeclarationsMarkdown(builtin);
     }
 
-    var info = Pipeline.Modules.FirstOrDefault(m => m.Path == path);
-    if (info is null)
-    {
-      return null;
-    }
-
-    return ModuleAndNamespaceMarkdown(info);
+    var modules = Pipeline.Modules.Concat(fileModules).ToList();
+    var info = modules.FirstOrDefault(m => m.Path == path);
+    return info is null ? null : ModuleAndNamespaceMarkdown(info, modules);
   }
 
   private static string? DeclarationsMarkdown(BuiltinInfo builtin)
@@ -1186,7 +1186,7 @@ internal class LanguageServer(MessageTransport transport, TextWriter logger)
     return markupBuilder.ToString();
   }
 
-  private static string ModuleAndNamespaceMarkdown(ModuleInfo info)
+  private static string ModuleAndNamespaceMarkdown(ModuleInfo info, IReadOnlyList<ModuleInfo> modules)
   {
     var markupBuilder = new StringBuilder();
     var keyword = info.IsNamespace ? "namespace" : "module";
@@ -1199,7 +1199,7 @@ internal class LanguageServer(MessageTransport transport, TextWriter logger)
       markupBuilder.Append('\n');
 
       var prefix = info.Path + ".";
-      foreach (var module in Pipeline.Modules)
+      foreach (var module in modules)
       {
         if (!module.Path.StartsWith(prefix, StringComparison.Ordinal) ||
             module.Path.IndexOf('.', prefix.Length) >= 0)

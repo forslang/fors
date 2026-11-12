@@ -91,14 +91,16 @@ public class HighlightTests
     {
       File.WriteAllText(Path.Combine(folder, "common.fors"), "pub fn report(n: int) { n >> print }\npub struct Pos { x: int }");
       var main = Path.Combine(folder, "main.fors");
-      const string source = "use common\nfn f(p: common.Pos) { p.x >> common.report }\ncommon.Pos(x: 1) >> f";
+      const string source =
+        "use common\nuse common.{report -> say, Pos}\nfn f(p: common.Pos) { p.x >> common.report }\ncommon.Pos(x: 1) >> f";
 
       var highlights = Pipeline.Analyze(source, main).Highlights
         .Select(h => (source[h.Span.Start.Index..h.Span.End.Index], h.Kind, h.Modifiers)).ToArray();
 
-      Assert.Equal(4, highlights.Count(h => h == ("common", HighlightKind.Namespace, None)));
-      Assert.Contains(("report", HighlightKind.Function, None), highlights);
-      Assert.Equal(2, highlights.Count(h => h == ("Pos", HighlightKind.Struct, None)));
+      Assert.Equal(5, highlights.Count(h => h == ("common", HighlightKind.Namespace, None)));
+      Assert.Equal(2, highlights.Count(h => h == ("report", HighlightKind.Function, None)));
+      Assert.Contains(("say", HighlightKind.Function, None), highlights);
+      Assert.Equal(3, highlights.Count(h => h == ("Pos", HighlightKind.Struct, None)));
     }
     finally
     {

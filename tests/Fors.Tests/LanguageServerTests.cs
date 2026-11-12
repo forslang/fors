@@ -3010,6 +3010,65 @@ public class LanguageServerTests
     Assert.Equal("pub fn double(n: int): int", function.GetProperty("detail").GetString());
   }
 
+  // A `use` line's names: hover and go-to-definition reach what they bring
+  // in from a module of the program's own, and the module's name shows its
+  // header.
+
+  private const string ShapesModule = """
+    # Shapes and their areas.
+
+    # Doubles a number.
+    pub fn double(n: int): int { n * 2 }
+    pub struct Point { x: int }
+    pub enum Shape { Circle(int), Empty }
+    """;
+
+  private static string HoverInModule(string marked)
+  {
+    using var folder = new TempFolder();
+    folder.Write("shapes.fors", ShapesModule);
+    var main = TempFolder.UriOf(folder.Write("main.fors", ""));
+    var (text, line, character) = Cursor(marked);
+    var hover = HoverIn(Run(Initialize, DidOpen(text, main), HoverRequest(line, character, main)));
+    return hover.ValueKind == JsonValueKind.Null ? "" : HoverMarkdown(hover);
+  }
+
+  [Theory]
+  [InlineData("use shapes.{dou^ble, Point}", "pub fn double(n: int): int")]
+  [InlineData("use shapes.{double -> tw^ice}", "pub fn double(n: int): int")]
+  [InlineData("use shapes.{double, Po^int}", "pub struct Point { x: int }")]
+  [InlineData("use shapes.{Point -> ^P}", "pub struct Point { x: int }")]
+  [InlineData("use shapes.Sha^pe", "pub enum Shape { Circle(int), Empty }")]
+  [InlineData("use shapes.double -> d^d", "pub fn double(n: int): int")]
+  public void HoverOnAUsedName_ShowsWhatItBringsIn(string marked, string detail)
+  {
+    Assert.StartsWith($"```fors\n{detail}\n```", HoverInModule(marked));
+  }
+
+  [Theory]
+  [InlineData("use sha^pes.{double}")]
+  [InlineData("use sha^pes")]
+  [InlineData("use shapes\n5 >> sha^pes.double -> x")]
+  public void HoverOnAModulesName_ShowsItsHeader(string marked)
+  {
+    Assert.Equal("```fors\nmodule shapes\n```\n\nShapes and their areas.", HoverInModule(marked));
+  }
+
+  [Fact]
+  public void GoToDefinition_FromAUseLine_ReachesTheDeclaration_OrTheModule()
+  {
+    using var folder = new TempFolder();
+    var shapes = TempFolder.UriOf(folder.Write("shapes.fors", ShapesModule));
+    var main = TempFolder.UriOf(folder.Write("main.fors", ""));
+    const string text = "use shapes.{double, Point}\n";
+
+    var toMember = ResultOf(Run(Initialize, DidOpen(text, main), DefinitionRequest(0, 22, main)), 11);
+    var toModule = ResultOf(Run(Initialize, DidOpen(text, main), DefinitionRequest(0, 6, main)), 11);
+
+    Assert.Equal([(shapes, (4, 11, 4, 16))], Locations(toMember));
+    Assert.Equal([(shapes, (0, 0, 0, 0))], Locations(toModule));
+  }
+
   // Enums: hover shows an enum's declaration and a case's values with the
   // type it gives, with the comments above them; completion offers enums
   // and cases; go-to-definition reaches them, the prelude's Result too.

@@ -1538,6 +1538,52 @@ internal partial class TypeChecker(
       }
 
       UseStructs(use, path);
+      RecordUseNames(use, path);
+    }
+  }
+
+  // The names on a `use` line are symbols of what they bring in, a module's
+  // function, value, struct or enum, at the name and at its `->` rename,
+  // so hover, go-to-definition and highlighting work on the line itself.
+  // (The standard library's natives have no place in the file to point at.)
+  private void RecordUseNames(UseDeclaration use, string path)
+  {
+    if (use.Items is not null)
+    {
+      foreach (var item in use.Items)
+      {
+        RecordUseName(path, item.Name, item.Alias);
+      }
+    }
+    else if (use.Path.Count > 1)
+    {
+      RecordUseName(path[..path.LastIndexOf('.')], use.Path[^1], use.Alias);
+    }
+  }
+
+  private void RecordUseName(string module, UseName name, UseName? alias)
+  {
+    Variable? variable = null;
+    if (_moduleNatives.TryGetValue($"{module}.{name.Text}", out var member))
+    {
+      variable = member;
+    }
+    else if (_imports.TryGetValue(module, out var types))
+    {
+      variable = types.Structs.TryGetValue(name.Text, out var structType) ? StructVariable(structType)
+        : types.Enums.TryGetValue(name.Text, out var enumType) ? EnumVariable(enumType)
+        : null;
+    }
+
+    if (variable is null)
+    {
+      return;
+    }
+
+    Record(name.Span, name.Text, variable);
+    if (alias is not null)
+    {
+      Record(alias.Span, alias.Text, variable);
     }
   }
 

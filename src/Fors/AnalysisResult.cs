@@ -26,6 +26,11 @@ public sealed record AnalysisResult(
   // The file's top-level names in source order, for the editor's outline.
   public IReadOnlyList<OutlineItem> Outline { get; init; } = [];
 
+  // The program's own modules the file loaded (its `use`s and theirs),
+  // documented by their files' headers, and the folders above them as
+  // namespaces, as Pipeline.Modules lists the standard library's.
+  public IReadOnlyList<ModuleInfo> FileModules { get; init; } = [];
+
   // What each name in the file is, in source order, for semantic highlighting.
   public IReadOnlyList<Highlight> Highlights { get; init; } = [];
 }

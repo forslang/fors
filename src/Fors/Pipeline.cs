@@ -165,7 +165,24 @@ public static partial class Pipeline
       ],
       Outline = Outline(source, parsed.Program, checker.Symbols),
       Highlights = Highlights(source, parsed, checker, loaded.Modules.Select(m => m.Path)),
+      FileModules = FileModules(loaded.Modules),
     };
+  }
+
+  private static IReadOnlyList<ModuleInfo> FileModules(IReadOnlyList<LoadedModule> modules)
+  {
+    var result = modules
+      .Select(m => new ModuleInfo(m.Path, false, DocumentationComments.Header(m.Parsed.Comments, m.Parsed.Tokens),
+        m.File))
+      .ToList();
+    var namespaces = modules
+      .SelectMany(m => m.Path.Split('.') is var parts ? Enumerable.Range(1, parts.Length - 1)
+        .Select(i => string.Join('.', parts[..i])) : [])
+      .Distinct()
+      .Where(path => result.All(m => m.Path != path))
+      .Select(path => new ModuleInfo(path, true, "", null))
+      .ToList();
+    return [.. result.Concat(namespaces).OrderBy(m => m.Path, StringComparer.Ordinal)];
   }
 
   // A function's or enum's comments above it; a case's above its own line,
