@@ -217,7 +217,7 @@ pub fn parse_date_time(text: string): Result[DateTime, string] {
 pub fn parse_timestamp(text: string): Result[Timestamp, string] {
   if text >> std.strings.ends_with("Z") {
     text >> slice(0..(text >> length) - 1) >> parse_date_time? -> utc
-    return Ok(utc >> timestamp_of)
+    return Ok(utc >> utc_timestamp)
   }
 
   (text >> length) - 6 -> at
@@ -230,7 +230,7 @@ pub fn parse_timestamp(text: string): Result[Timestamp, string] {
   text >> slice(at + 1..at + 3) >> parse_int? -> hours
   text >> slice(at + 4..at + 6) >> parse_int? -> minutes
   (hours * 3600 + minutes * 60) * nanoseconds_per_second -> offset
-  local >> timestamp_of -> timestamp
+  local >> utc_timestamp -> timestamp
   Ok(Timestamp(nanoseconds: if sign == "+" { timestamp.nanoseconds - offset } else { timestamp.nanoseconds + offset }))
 }
 
@@ -287,17 +287,26 @@ pub fn utc_date_time(timestamp: Timestamp): DateTime {
   date_time_at(timestamp.nanoseconds)
 }
 
-# The date and time of a moment in the machine's local time zone, with the
-# offset it has now.
+# The date and time of a moment in the machine's local time zone. It uses
+# the offset the machine has now, so a moment on the other side of a
+# daylight saving change is an hour off; named time zones will fix that.
 pub fn local_date_time(timestamp: Timestamp): DateTime {
   date_time_at(timestamp.nanoseconds + std.system.utc_offset_seconds() * nanoseconds_per_second)
 }
 
-# The moment a date and time is in UTC.
-pub fn timestamp_of(date_time: DateTime): Timestamp {
+# The moment a date and time is, taking it as UTC: the reverse of
+# `utc_date_time`.
+pub fn utc_timestamp(date_time: DateTime): Timestamp {
   date_time.time -> t
   days_since_1970(date_time.date) * seconds_per_day + t.hour * 3600 + t.minute * 60 + t.second -> seconds
   Timestamp(nanoseconds: seconds * nanoseconds_per_second + t.nanosecond)
+}
+
+# The moment a date and time is, taking it as the machine's local time: the
+# reverse of `local_date_time`, with the same offset (the machine's now).
+pub fn local_timestamp(date_time: DateTime): Timestamp {
+  date_time >> utc_timestamp -> as_utc
+  Timestamp(nanoseconds: as_utc.nanoseconds - std.system.utc_offset_seconds() * nanoseconds_per_second)
 }
 
 fn date_time_at(nanoseconds: int): DateTime {

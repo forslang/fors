@@ -175,13 +175,30 @@ public class TimeTests
   public void UtcDateTimes_MatchDotNet(long nanoseconds)
   {
     var source = $"use std.time\ntime.Timestamp(nanoseconds: {nanoseconds}) >> time.utc_date_time -> dt\n"
-                 + "dt >> time.format_date_time >> print\ndt >> time.timestamp_of >> then i { i.nanoseconds } >> print";
+                 + "dt >> time.format_date_time >> print\ndt >> time.utc_timestamp >> then i { i.nanoseconds } >> print";
     var ticks = Math.DivRem(nanoseconds, 100, out var rest);
     var expected = DateTime.UnixEpoch.AddTicks(ticks - (rest < 0 ? 1 : 0));
     var whole = expected.ToString("yyyy-MM-ddTHH:mm:ss", CultureInfo.InvariantCulture);
     var fraction = ((nanoseconds % 1_000_000_000 + 1_000_000_000) % 1_000_000_000).ToString("D9", CultureInfo.InvariantCulture);
 
     Assert.Equal([fraction == "000000000" ? whole : $"{whole}.{fraction}", $"{nanoseconds}"], Lines(source));
+  }
+
+  [Fact]
+  public void LocalDateTimes_AndTimestamps_ConvertBothWays()
+  {
+    const string source = """
+      use std.time
+      time.now() -> now
+      ((now >> time.local_date_time >> time.local_timestamp) == now) >> print
+      ((now >> time.utc_date_time >> time.utc_timestamp) == now) >> print
+      time.Timestamp(nanoseconds: 0) >> time.local_date_time >> time.format_date_time >> print
+      """;
+    var offset = TimeZoneInfo.Local.GetUtcOffset(DateTime.UtcNow);
+
+    Assert.Equal(
+      ["true", "true", DateTime.UnixEpoch.Add(offset).ToString("yyyy-MM-ddTHH:mm:ss", CultureInfo.InvariantCulture)],
+      Lines(source));
   }
 
   [Fact]
