@@ -47,17 +47,17 @@ use eval.evaluate
   "2.5 + 1",               # error: unexpected '.'
 
   # errors from the parser
-  "",                      # error: expected a number (nothing to calculate)
-  "1 +",                   # error: expected a number after '+'
-  "(1 + 2",                # error: expected ')'
-  "1 + 2)",                # error: unexpected ')' (left over after the expression)
-  "2 3",                   # error: unexpected '3' (left over)
-  "* 2",                   # error: expected a number, found '*'
-  "()",                    # error: expected a number, found ')'
+  "",                      # error: expected a number, found end
+  "1 +",                   # error: expected a number, found end
+  "(1 + 2",                # error: expected ')', found end
+  "1 + 2)",                # error: expected end, found 'RightParen'
+  "2 3",                   # error: expected end, found 'Number(3)'
+  "* 2",                   # error: expected a number, found 'Star'
+  "()",                    # error: expected a number, found 'RightParen'
 
   # errors from eval
-  "1 / 0",                 # error: division by zero
-  "5 / (2 - 2)",           # error: division by zero
+  "1 / 0",                 # error: divide by zero
+  "5 / (2 - 2)",           # error: divide by zero
   "5 % 0",                 # error: mod by zero
 ] >> for x { x >> run }
 
