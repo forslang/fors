@@ -38,6 +38,43 @@ public class OptionalToolTests
 
   // A jump as the fallback
 
+  // A jump has no value when the flow goes on after it: `>>`, `?>>`, `??`
+  // and closing brackets can't start one.
+  [Theory]
+  [InlineData("fn f() { a ?? return >> g ?? return -> x }", "(?? (call g (?? a (return))) (return))")]
+  [InlineData("fn f() { a ?? return ?>> g -> x }", "(?>> (?? a (return)) (call g _))")]
+  [InlineData("fn f() { a ?? return ?? b -> x }", "(?? (?? a (return)) b)")]
+  [InlineData("fn f() { g(a ?? return, 1) }", "(call g (?? a (return)) 1)")]
+  [InlineData("fn f() { (a ?? return) }", "(paren (?? a (return)))")]
+  [InlineData("fn f() { [a ?? return] }", "(list (?? a (return)))")]
+  [InlineData("[1] >> for n { [a ?? continue, n] }", "(list (?? a (continue)) n)")]
+  [InlineData("fn f(): int { a ?? return 1 >> g }", "(?? a (return (call g 1)))")]
+  public void AJumpFollowedByTheFlow_HasNoValue(string source, string printed)
+  {
+    Assert.Contains(printed, Printed(source));
+  }
+
+  [Theory]
+  [InlineData("42", "42\n")]
+  [InlineData("abc", "")]
+  [InlineData("", "")]
+  public void ALineReadAndParsed_GivesUpOnEitherFailure(string input, string output)
+  {
+    const string source = """
+      use std.io
+      fn f() {
+        io.read_line() ?? return >> parse_int ?? return -> amount
+        amount >> print
+      }
+      f()
+      """;
+    var written = new StringWriter { NewLine = "\n" };
+
+    Assert.Empty(Pipeline.Run(source, written, input: new StringReader(input)));
+    Assert.Equal(output, written.ToString());
+  }
+
+
   [Theory]
   [InlineData("a ?? continue", "(?? a (continue))")]
   [InlineData("a ?? break", "(?? a (break))")]

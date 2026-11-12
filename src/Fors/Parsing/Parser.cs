@@ -1243,10 +1243,15 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
 
   // The value after `break` or `return`: there is one unless the statement
   // ends there. The arrows are in the list so `break -> x` leaves the `->`
-  // over ("expected end of line") rather than asking for an expression.
+  // over ("expected end of line") rather than asking for an expression; the
+  // flow operators and closing brackets because a jump can be a fallback,
+  // `x ?? return >> f ?? return` or `(x ?? continue)`, and none of them can
+  // start a value.
   private Expression? ParseOptionalValue()
   {
-    return Check(TokenKind.Terminator, TokenKind.RightBrace, TokenKind.EOF, TokenKind.Arrow, TokenKind.FatArrow)
+    return Check(TokenKind.Terminator, TokenKind.RightBrace, TokenKind.EOF, TokenKind.Arrow, TokenKind.FatArrow,
+      TokenKind.Pipe, TokenKind.QuestionPipe, TokenKind.QuestionQuestion, TokenKind.RightParen, TokenKind.RightBracket,
+      TokenKind.Comma)
       ? null
       : ParseExpression();
   }
