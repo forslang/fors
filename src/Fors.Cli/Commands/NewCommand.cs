@@ -4,13 +4,16 @@ using System.CommandLine.Parsing;
 namespace Fors.Cli.Commands;
 
 // `fors new demo`: a folder with a project file, a main file that prints a
-// greeting and a .gitignore, so `fors run` works in it at once. It never
-// writes into a folder that already holds something.
+// greeting and a .gitignore, so `fors run` works in it at once. Given a
+// path instead of a name (`fors new .`, `fors new ../tools`), it makes that
+// folder a project named after it. In a folder that holds files already it
+// only adds the ones missing, as `cargo init` does: it never overwrites a
+// file, and a folder that is a project already is left alone.
 public class NewCommand : Command
 {
   private readonly Argument<string> _name = new("name")
   {
-    Description = "the project's name, also the folder made for it",
+    Description = "the project's name, also the folder made for it; or a folder, such as '.', named after it",
   };
 
   private readonly Option<string> _output = new("--output", "-o")
@@ -29,17 +32,17 @@ public class NewCommand : Command
 
   private int Run(ParseResult result)
   {
-    var name = result.GetRequiredValue(_name);
-    var folder = result.GetValue(_output) ?? name;
+    var argument = result.GetRequiredValue(_name);
+    var (name, folder) = IsPath(argument) ? (FolderName(argument), argument) : (argument, result.GetValue(_output) ?? argument);
 
     if (File.Exists(folder))
     {
       return ConsoleWriter.Fail($"'{folder}' is a file, not a folder");
     }
 
-    if (Directory.Exists(folder) && Directory.EnumerateFileSystemEntries(folder).Any())
+    if (File.Exists(Path.Combine(folder, Pipeline.ProjectFileName)))
     {
-      return ConsoleWriter.Fail($"'{folder}' already exists and isn't empty");
+      return ConsoleWriter.Fail($"'{folder}' is a project already: it has a {Pipeline.ProjectFileName}");
     }
 
     (string Name, string Text)[] files =
@@ -49,12 +52,20 @@ public class NewCommand : Command
       (".gitignore", $"# Built programs\n/{BuildCommand.BuildFolder}/\n*{FileExtensions.Compiled}\n"),
     ];
 
+    var kept = new List<string>();
     try
     {
       Directory.CreateDirectory(folder);
       foreach (var (file, text) in files)
       {
-        File.WriteAllText(Path.Combine(folder, file), text);
+        var path = Path.Combine(folder, file);
+        if (File.Exists(path) || Directory.Exists(path))
+        {
+          kept.Add(file);
+          continue;
+        }
+
+        File.WriteAllText(path, text);
       }
     }
     catch (UnauthorizedAccessException)
@@ -66,23 +77,53 @@ public class NewCommand : Command
       return ConsoleWriter.Fail($"can't write to '{folder}': {ex.Message}");
     }
 
-    ConsoleWriter.WriteCreated(name, folder);
+    ConsoleWriter.WriteCreated(name, folder, kept);
     return ExitCode.Success;
   }
 
-  // The name is also the built file's name, so it stays a plain word.
+  // `.`, `..` or anything with a separator is a folder, not a name.
+  private static bool IsPath(string argument) =>
+    argument is "." or ".." || argument.Contains('/') || argument.Contains('\\');
+
+  // The name of the folder a path ends in, `.` being the current one's.
+  private static string FolderName(string path) =>
+    Path.GetFileName(Path.TrimEndingDirectorySeparator(Path.GetFullPath(path)));
+
+  private static bool IsValidName(string name) =>
+    name.Length > 0 && char.IsAsciiLetter(name[0]) && name.All(c => char.IsAsciiLetterOrDigit(c) || c is '_' or '-');
+
+  // The name is also the built file's name, so it stays a plain word; a
+  // folder given instead lends its name, which must be one too.
   private void NameValidator(CommandResult result)
   {
-    var name = result.GetValue(_name);
-    if (name is null)
+    var argument = result.GetValue(_name);
+    if (argument is null)
     {
       return;
     }
 
-    if (name.Length == 0 || !char.IsAsciiLetter(name[0])
-                         || !name.All(c => char.IsAsciiLetterOrDigit(c) || c is '_' or '-'))
+    if (!IsPath(argument))
     {
-      result.AddError($"'{name}' can't be a project's name: use letters, digits, '_' and '-', starting with a letter");
+      if (!IsValidName(argument))
+      {
+        result.AddError(
+          $"'{argument}' can't be a project's name: use letters, digits, '_' and '-', starting with a letter");
+      }
+
+      return;
+    }
+
+    if (result.GetValue(_output) is not null)
+    {
+      result.AddError($"'{argument}' is a folder: with -o, give the project's name (fors new <name> -o {argument})");
+      return;
+    }
+
+    var name = FolderName(argument);
+    if (!IsValidName(name))
+    {
+      result.AddError($"the folder's name '{name}' can't be a project's name: use letters, digits, '_' and '-', "
+                      + $"starting with a letter, or name it with 'fors new <name> -o {argument}'");
     }
   }
 }

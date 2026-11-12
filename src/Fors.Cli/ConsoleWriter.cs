@@ -34,8 +34,9 @@ public static class ConsoleWriter
     Console.Out.WriteLine($"{sourcePath} → {outputPath}");
   }
 
-  // `created project demo in demo`, then how to run it.
-  public static void WriteCreated(string name, string folder)
+  // `created project demo in demo`, the files that were there already, then
+  // how to run it (no `cd` when it is the current folder).
+  public static void WriteCreated(string name, string folder, IReadOnlyList<string> kept)
   {
     var isRedirected = Console.IsOutputRedirected;
     var shown = FormatPath(folder);
@@ -43,7 +44,15 @@ public static class ConsoleWriter
     Console.Out.Write(isRedirected ? "created" : "\e[1mcreated\e[22m");
     Console.ResetColor();
     Console.Out.WriteLine($" project {name} in {shown}");
-    Console.Out.WriteLine($"run it with: cd {shown} && fors run");
+    if (kept.Count > 0)
+    {
+      var files = kept.Count == 1 ? kept[0] : $"{string.Join(", ", kept.Take(kept.Count - 1))} and {kept[^1]}";
+      Console.Out.WriteLine($"kept the {files} already there");
+    }
+
+    var here = Path.TrimEndingDirectorySeparator(Path.GetFullPath(folder))
+               == Path.TrimEndingDirectorySeparator(Environment.CurrentDirectory);
+    Console.Out.WriteLine(here ? "run it with: fors run" : $"run it with: cd {shown} && fors run");
   }
 
   private static void WriteError(string message)

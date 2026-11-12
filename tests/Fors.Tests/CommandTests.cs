@@ -132,13 +132,37 @@ public class CommandTests
   [InlineData("my app")]
   [InlineData("2fast")]
   [InlineData("_hidden")]
-  [InlineData("a/b")]
   [InlineData("a.b")]
   public void New_RefusesANameThatIsntAPlainWord(string name)
   {
     Assert.Equal(
       [$"'{name}' can't be a project's name: use letters, digits, '_' and '-', starting with a letter"],
       Errors("new", name));
+  }
+
+  // `.` is tried by hand: the tests' own folder, net10.0, isn't a valid name.
+  [Theory]
+  [InlineData("tools/calc")]
+  [InlineData("../calc")]
+  public void New_TakesAFolderInsteadOfAName(string folder)
+  {
+    Assert.Equal(folder, Valid("new", folder).GetValue<string>("name"));
+  }
+
+  [Fact]
+  public void New_RefusesAFolderWhoseNameIsntAPlainWord()
+  {
+    Assert.Equal(
+      ["the folder's name 'my app' can't be a project's name: use letters, digits, '_' and '-', starting with a "
+       + "letter, or name it with 'fors new <name> -o tools/my app'"],
+      Errors("new", "tools/my app"));
+  }
+
+  [Fact]
+  public void New_RefusesAFolderAndOutputTogether()
+  {
+    Assert.Equal(["'tools/calc' is a folder: with -o, give the project's name (fors new <name> -o tools/calc)"],
+      Errors("new", "tools/calc", "-o", "x"));
   }
 
   [Fact]

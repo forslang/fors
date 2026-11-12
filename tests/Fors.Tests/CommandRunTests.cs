@@ -154,15 +154,39 @@ public sealed class CommandRunTests : IDisposable
   }
 
   [Fact]
-  public void New_NeverWritesIntoAFolderWithFiles()
+  public void New_InAFolderWithFiles_AddsOnlyTheMissingOnes()
   {
     var folder = InFolder("taken");
     Directory.CreateDirectory(folder);
     File.WriteAllText(Path.Combine(folder, "main.fors"), "mine");
+    File.WriteAllText(Path.Combine(folder, "notes.txt"), "notes");
 
-    Assert.Equal(ExitCode.Failure, Invoke("new", "taken", "-o", folder));
+    Assert.Equal(ExitCode.Success, Invoke("new", "taken", "-o", folder));
     Assert.Equal("mine", File.ReadAllText(Path.Combine(folder, "main.fors")));
-    Assert.False(File.Exists(Path.Combine(folder, "fors.project")));
+    Assert.Equal("notes", File.ReadAllText(Path.Combine(folder, "notes.txt")));
+    Assert.Equal("Project(name: \"taken\")\n", File.ReadAllText(Path.Combine(folder, "fors.project")));
+    Assert.True(File.Exists(Path.Combine(folder, ".gitignore")));
+  }
+
+  [Fact]
+  public void New_LeavesAProjectAlone()
+  {
+    var folder = InFolder("done");
+    Directory.CreateDirectory(folder);
+    File.WriteAllText(Path.Combine(folder, "fors.project"), "Project(name: \"other\")");
+
+    Assert.Equal(ExitCode.Failure, Invoke("new", "done", "-o", folder));
+    Assert.Equal("Project(name: \"other\")", File.ReadAllText(Path.Combine(folder, "fors.project")));
+    Assert.False(File.Exists(Path.Combine(folder, "main.fors")));
+  }
+
+  [Fact]
+  public void New_WithAPath_NamesTheProjectAfterTheFolder()
+  {
+    var folder = InFolder(Path.Combine("tools", "calc"));
+
+    Assert.Equal(ExitCode.Success, Invoke("new", folder + Path.DirectorySeparatorChar));
+    Assert.Equal("Project(name: \"calc\")\n", File.ReadAllText(Path.Combine(folder, "fors.project")));
   }
 
   [Fact]
