@@ -1,0 +1,234 @@
+using System.Text;
+using System.Text.Json;
+using Fors.LanguageServer.Protocol;
+using Server = Fors.LanguageServer.LanguageServer;
+
+namespace Fors.Tests;
+
+// Find all references and rename: every place written for the same
+// declaration, in the document and in the other Fors files of its project.
+public sealed class LanguageServerReferenceTests : IDisposable
+{
+  private readonly string _folder = Path.Combine(Path.GetTempPath(), $"fors-refs-{Guid.NewGuid():N}");
+
+  public LanguageServerReferenceTests() => Directory.CreateDirectory(_folder);
+
+  public void Dispose() => Directory.Delete(_folder, recursive: true);
+
+  private string Write(string name, string text)
+  {
+    var file = Path.Combine(_folder, name);
+    File.WriteAllText(file, text);
+    return new Uri(file).AbsoluteUri;
+  }
+
+  private const string Initialize = """{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}""";
+
+  private static string Json(string text) => JsonSerializer.Serialize(text);
+
+  private static string DidOpen(string uri, string text) =>
+    "{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/didOpen\",\"params\":{\"textDocument\":{\"uri\":" + Json(uri)
+    + ",\"languageId\":\"fors\",\"version\":1,\"text\":" + Json(text) + "}}}";
+
+  private static string Request(int id, string method, string uri, int line, int character, string extra = "") =>
+    "{\"jsonrpc\":\"2.0\",\"id\":" + id + ",\"method\":\"textDocument/" + method + "\",\"params\":{\"textDocument\":{\"uri\":"
+    + Json(uri) + "},\"position\":{\"line\":" + line + ",\"character\":" + character + "}" + extra + "}}";
+
+  private static string References(string uri, int line, int character, bool includeDeclaration = true) =>
+    Request(20, "references", uri, line, character,
+      ",\"context\":{\"includeDeclaration\":" + (includeDeclaration ? "true" : "false") + "}");
+
+  private static string Rename(string uri, int line, int character, string newName) =>
+    Request(21, "rename", uri, line, character, ",\"newName\":" + Json(newName));
+
+  private static string PrepareRename(string uri, int line, int character) =>
+    Request(22, "prepareRename", uri, line, character);
+
+  // The response to the request with this id, after running the messages.
+  private static JsonElement Response(int id, params string[] messages)
+  {
+    var input = new MemoryStream(Encoding.UTF8.GetBytes(string.Concat(messages.Select(m =>
+      $"Content-Length: {Encoding.UTF8.GetByteCount(m)}\r\n\r\n{m}"))));
+    var output = new MemoryStream();
+    new Server(new MessageTransport(input, output), TextWriter.Null).Run();
+    output.Position = 0;
+    var transport = new MessageTransport(output, Stream.Null);
+    while (transport.Read() is { } body)
+    {
+      var message = JsonDocument.Parse(body).RootElement;
+      if (message.TryGetProperty("id", out var found) && found.ValueKind == JsonValueKind.Number && found.GetInt32() == id)
+      {
+        return message;
+      }
+    }
+
+    throw new InvalidOperationException($"no response {id}");
+  }
+
+  private static (string Uri, int Line, int Start, int End)[] Places(JsonElement locations) =>
+  [
+    .. locations.EnumerateArray()
+      .Select(l => (
+        l.GetProperty("uri").GetString()!,
+        l.GetProperty("range").GetProperty("start").GetProperty("line").GetInt32(),
+        l.GetProperty("range").GetProperty("start").GetProperty("character").GetInt32(),
+        l.GetProperty("range").GetProperty("end").GetProperty("character").GetInt32()))
+      .OrderBy(p => p.Item1, StringComparer.Ordinal).ThenBy(p => p.Item2).ThenBy(p => p.Item3)
+  ];
+
+  private static (string Uri, int Line, int Start, string NewText)[] Edits(JsonElement edit) =>
+  [
+    .. edit.GetProperty("changes").EnumerateObject()
+      .SelectMany(document => document.Value.EnumerateArray().Select(e => (
+        document.Name,
+        e.GetProperty("range").GetProperty("start").GetProperty("line").GetInt32(),
+        e.GetProperty("range").GetProperty("start").GetProperty("character").GetInt32(),
+        e.GetProperty("newText").GetString()!)))
+      .OrderBy(e => e.Item1, StringComparer.Ordinal).ThenBy(e => e.Item2).ThenBy(e => e.Item3)
+  ];
+
+  [Fact]
+  public void Initialize_AdvertisesReferencesAndRename()
+  {
+    var capabilities = Response(1, Initialize).GetProperty("result").GetProperty("capabilities");
+
+    Assert.True(capabilities.GetProperty("referencesProvider").GetBoolean());
+    Assert.True(capabilities.GetProperty("renameProvider").GetProperty("prepareProvider").GetBoolean());
+  }
+
+  [Fact]
+  public void References_FindEveryUseInTheDocument()
+  {
+    const string text = "0 -> mut count\ncount + 1 => count\ncount >> print";
+    var uri = Write("main.fors", text);
+
+    var all = Response(20, Initialize, DidOpen(uri, text), References(uri, 2, 1));
+    var uses = Response(20, Initialize, DidOpen(uri, text), References(uri, 2, 1, includeDeclaration: false));
+
+    Assert.Equal([(uri, 0, 9, 14), (uri, 1, 0, 5), (uri, 1, 13, 18), (uri, 2, 0, 5)], Places(all.GetProperty("result")));
+    Assert.Equal([(uri, 1, 0, 5), (uri, 1, 13, 18), (uri, 2, 0, 5)], Places(uses.GetProperty("result")));
+  }
+
+  [Fact]
+  public void References_KeepShadowedNamesApart()
+  {
+    const string text = "1 -> x\nfn f(x: int): int { x }\nx >> f -> y";
+    var uri = Write("main.fors", text);
+
+    var result = Response(20, Initialize, DidOpen(uri, text), References(uri, 1, 20));
+
+    Assert.Equal([(uri, 1, 5, 6), (uri, 1, 20, 21)], Places(result.GetProperty("result")));
+  }
+
+  private const string Common = "pub fn double(n: int): int { n * 2 }\npub struct Point { x: int }\n";
+
+  [Fact]
+  public void References_ReachTheProjectsOtherFiles()
+  {
+    var common = Write("common.fors", Common);
+    var other = Write("other.fors", "use common.double -> d\n2 >> d >> print\n");
+    const string text = "use common\n5 >> common.double >> print\n";
+    var main = Write("main.fors", text);
+
+    var result = Response(20, Initialize, DidOpen(main, text), References(main, 1, 14));
+
+    Assert.Equal(
+      new[] { (common, 0, 7, 13), (main, 1, 12, 18), (other, 0, 11, 17), (other, 0, 21, 22), (other, 1, 5, 6) }
+        .OrderBy(p => p.Item1, StringComparer.Ordinal).ThenBy(p => p.Item2).ThenBy(p => p.Item3),
+      Places(result.GetProperty("result")));
+  }
+
+  [Fact]
+  public void Rename_ChangesEveryUseInTheDocument()
+  {
+    const string text = "0 -> mut count\ncount + 1 => count\ncount >> print";
+    var uri = Write("main.fors", text);
+
+    var result = Response(21, Initialize, DidOpen(uri, text), Rename(uri, 0, 10, "total"));
+
+    Assert.Equal([(uri, 0, 9, "total"), (uri, 1, 0, "total"), (uri, 1, 13, "total"), (uri, 2, 0, "total")],
+      Edits(result.GetProperty("result")));
+  }
+
+  [Fact]
+  public void Rename_ChangesOtherFiles_ButLeavesARenameFromAUseAlone()
+  {
+    var common = Write("common.fors", Common);
+    var other = Write("other.fors", "use common.double -> d\n2 >> d >> print\n");
+    const string text = "use common\n5 >> common.double >> print\n";
+    var main = Write("main.fors", text);
+
+    var result = Response(21, Initialize, DidOpen(main, text), Rename(main, 1, 14, "twice"));
+
+    Assert.Equal(
+      new[] { (common, 0, 7, "twice"), (main, 1, 12, "twice"), (other, 0, 11, "twice") }
+        .OrderBy(e => e.Item1, StringComparer.Ordinal).ThenBy(e => e.Item2),
+      Edits(result.GetProperty("result")));
+  }
+
+  [Fact]
+  public void Rename_OfAStructCreatedThroughItsModule_ChangesOnlyTheName()
+  {
+    var common = Write("common.fors", Common);
+    const string text = "use common\ncommon.Point(x: 1) -> p\n";
+    var main = Write("main.fors", text);
+
+    var result = Response(21, Initialize, DidOpen(main, text), Rename(main, 1, 8, "Place"));
+
+    Assert.Equal(
+      new[] { (common, 1, 11, "Place"), (main, 1, 7, "Place") }.OrderBy(e => e.Item1, StringComparer.Ordinal),
+      Edits(result.GetProperty("result")));
+  }
+
+  [Theory]
+  [InlineData("1x", "'1x' isn't a name: use letters, digits and '_', not starting with a digit")]
+  [InlineData("for", "'for' is a keyword")]
+  [InlineData("Count", "'Count' must start with a small letter or '_', as a variable's name does")]
+  public void Rename_ToSomethingThatIsntAName_Fails(string newName, string message)
+  {
+    const string text = "0 -> count\ncount >> print";
+    var uri = Write("main.fors", text);
+
+    var error = Response(21, Initialize, DidOpen(uri, text), Rename(uri, 0, 6, newName)).GetProperty("error");
+
+    Assert.Equal(-32803, error.GetProperty("code").GetInt32());
+    Assert.Equal(message, error.GetProperty("message").GetString());
+  }
+
+  [Fact]
+  public void Rename_OfACase_WantsACapital()
+  {
+    const string text = "enum E { A, B }\nA -> a";
+    var uri = Write("main.fors", text);
+
+    var error = Response(21, Initialize, DidOpen(uri, text), Rename(uri, 1, 0, "c")).GetProperty("error");
+
+    Assert.Equal("'c' must start with a capital letter, as a case's name does", error.GetProperty("message").GetString());
+  }
+
+  [Fact]
+  public void PrepareRename_GivesTheNamesRange()
+  {
+    const string text = "0 -> count\ncount >> print";
+    var uri = Write("main.fors", text);
+
+    var result = Response(22, Initialize, DidOpen(uri, text), PrepareRename(uri, 1, 3)).GetProperty("result");
+
+    Assert.Equal("count", result.GetProperty("placeholder").GetString());
+    Assert.Equal(0, result.GetProperty("range").GetProperty("start").GetProperty("character").GetInt32());
+    Assert.Equal(5, result.GetProperty("range").GetProperty("end").GetProperty("character").GetInt32());
+  }
+
+  [Theory]
+  [InlineData("Ok(1) -> r", 0, 1, "'Ok' belongs to the standard library and can't be renamed")]
+  [InlineData("1 >> print", 0, 7, "there is no name of the program's own here to rename")]
+  [InlineData("1 -> x", 0, 0, "there is no name of the program's own here to rename")]
+  public void PrepareRename_RefusesWhatCantBeRenamed(string text, int line, int character, string message)
+  {
+    var uri = Write("main.fors", text);
+
+    var error = Response(22, Initialize, DidOpen(uri, text), PrepareRename(uri, line, character)).GetProperty("error");
+
+    Assert.Equal(message, error.GetProperty("message").GetString());
+  }
+}

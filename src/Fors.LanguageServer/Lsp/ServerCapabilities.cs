@@ -9,4 +9,6 @@ internal record ServerCapabilities(
   bool InlayHintProvider,
   bool DocumentSymbolProvider,
   SemanticTokensOptions SemanticTokensProvider,
-  bool DocumentFormattingProvider);
+  bool DocumentFormattingProvider,
+  bool ReferencesProvider,
+  RenameOptions RenameProvider);

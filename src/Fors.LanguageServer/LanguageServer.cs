@@ -9,7 +9,7 @@ using Fors.Syntax;
 
 namespace Fors.LanguageServer;
 
-internal class LanguageServer(MessageTransport transport, TextWriter logger)
+internal partial class LanguageServer(MessageTransport transport, TextWriter logger)
 {
   private readonly MessageTransport _transport = transport;
 
@@ -102,6 +102,15 @@ internal class LanguageServer(MessageTransport transport, TextWriter logger)
         break;
       case "textDocument/formatting":
         HandleFormatting(id, envelope);
+        break;
+      case "textDocument/references":
+        HandleReferences(id, envelope);
+        break;
+      case "textDocument/prepareRename":
+        HandlePrepareRename(id, envelope);
+        break;
+      case "textDocument/rename":
+        HandleRename(id, envelope);
         break;
       default:
         MethodNotFound(id);
@@ -355,7 +364,9 @@ internal class LanguageServer(MessageTransport transport, TextWriter logger)
       InlayHintProvider: true,
       DocumentSymbolProvider: true,
       new SemanticTokensOptions(new SemanticTokensLegend(TokenTypes, TokenModifiers), Full: true),
-      DocumentFormattingProvider: true);
+      DocumentFormattingProvider: true,
+      ReferencesProvider: true,
+      new RenameOptions(PrepareProvider: true));
     var result = new InitializeResult(capabilities);
     var response = new Response<InitializeResult>(id, result);
     Send(response, LspJsonContext.Default.ResponseInitializeResult);
