@@ -141,14 +141,14 @@
     "modules": {
       "patterns": [
         {
-          "match": "(?<=\\b(?:strings|maps|io|lists|math|project|env|system|time)\\.)([A-Za-z_][A-Za-z0-9_]*)",
+          "match": "(?<=\\b(?:strings|maps|io|lists|math|project|env|system|time|timestamps|durations|dates|times|date_times)\\.)([A-Za-z_][A-Za-z0-9_]*)",
           "captures": {
             "1": { "patterns": [{ "include": "#builtins" }] }
           }
         },
         {
           "name": "entity.name.namespace.fors",
-          "match": "\\b(strings|maps|io|lists|math|project|env|system|time)\\b"
+          "match": "\\b(strings|maps|io|lists|math|project|env|system|time|timestamps|durations|dates|times|date_times)\\b"
         },
         {
           "name": "variable.language.std.fors",

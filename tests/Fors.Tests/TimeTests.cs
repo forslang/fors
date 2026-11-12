@@ -2,11 +2,16 @@ using System.Globalization;
 
 namespace Fors.Tests;
 
-// std.time: a standard module written in Fors as a module (its types and
-// functions marked pub), over std.system's clock. Its calendar arithmetic
-// is checked against .NET's own over thousands of days.
+// std.time: standard modules written in Fors as modules (their types and
+// functions marked pub), one per type, over std.system's clock: timestamps,
+// durations, dates, times and date_times. The calendar arithmetic is
+// checked against .NET's own over thousands of days.
 public class TimeTests
 {
+  // Every module, as a program using them all would start.
+  private const string Uses =
+    "use std.time.dates\nuse std.time.date_times\nuse std.time.durations\nuse std.time.times\nuse std.time.timestamps\n";
+
   private static string Run(string source)
   {
     var output = new StringWriter { NewLine = "\n" };
@@ -28,8 +33,8 @@ public class TimeTests
   [Fact]
   public void AddingDays_MatchesDotNet()
   {
-    var source = $"use std.time\n[{string.Join(", ", Days)}] >> for n {{ time.Date(year: 1970, month: 1, day: 1) "
-                 + ">> time.add_days(n) >> time.format_date } >> for d { d >> print }";
+    var source = Uses + $"[{string.Join(", ", Days)}] >> for n {{ dates.Date(year: 1970, month: 1, day: 1) "
+                 + ">> dates.add_days(n) >> dates.format } >> for d { d >> print }";
 
     var expected = Days.Select(d => DateOnly.FromDayNumber(719162 + (int)d).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture));
 
@@ -40,8 +45,8 @@ public class TimeTests
   public void Weekdays_MatchDotNet()
   {
     var sample = Days.Where((_, i) => i % 7 == 0).ToList();
-    var source = $"use std.time\n[{string.Join(", ", sample)}] >> for n {{ time.Date(year: 1970, month: 1, day: 1) "
-                 + ">> time.add_days(n) >> time.weekday } >> for w { w >> print }";
+    var source = Uses + $"[{string.Join(", ", sample)}] >> for n {{ dates.Date(year: 1970, month: 1, day: 1) "
+                 + ">> dates.add_days(n) >> dates.weekday } >> for w { w >> print }";
 
     var expected = sample.Select(d => DateOnly.FromDayNumber(719162 + (int)d).DayOfWeek.ToString());
 
@@ -51,49 +56,48 @@ public class TimeTests
   [Fact]
   public void DaysBetween_CountsBothWays()
   {
-    const string source = """
-      use std.time
-      time.Date(year: 2026, month: 1, day: 1) -> a
-      time.Date(year: 2027, month: 1, day: 1) -> b
-      time.days_between(a, b) >> print
-      time.days_between(b, a) >> print
-      time.days_between(time.Date(year: 1600, month: 3, day: 1), time.Date(year: 2400, month: 3, day: 1)) >> print
+    const string source = Uses + """
+      dates.Date(year: 2026, month: 1, day: 1) -> a
+      dates.Date(year: 2027, month: 1, day: 1) -> b
+      dates.between(a, b) >> print
+      dates.between(b, a) >> print
+      dates.between(dates.Date(year: 1600, month: 3, day: 1), dates.Date(year: 2400, month: 3, day: 1)) >> print
       """;
 
     Assert.Equal(["365", "-365", "292194"], Lines(source));
   }
 
   [Theory]
-  [InlineData("time.date(2026, 11, 12)", "Ok(Date(year: 2026, month: 11, day: 12))")]
-  [InlineData("time.date(2024, 2, 29)", "Ok(Date(year: 2024, month: 2, day: 29))")]
-  [InlineData("time.date(2023, 2, 29)", "Err(\"2023-02-29 is not a date\")")]
-  [InlineData("time.date(1900, 2, 29)", "Err(\"1900-02-29 is not a date\")")]
-  [InlineData("time.date(2026, 13, 1)", "Err(\"2026-13-01 is not a date\")")]
-  [InlineData("\"2026-11-12\" >> time.parse_date", "Ok(Date(year: 2026, month: 11, day: 12))")]
-  [InlineData("\"2026-11\" >> time.parse_date", "Err(\"\\\"2026-11\\\" is not a date: write it as 2026-11-12\")")]
-  [InlineData("\"2026-1x-12\" >> time.parse_date", "Err(\"can't convert \\\"1x\\\" to int\")")]
-  [InlineData("\"2026-04-31\" >> time.parse_date", "Err(\"2026-04-31 is not a date\")")]
+  [InlineData("dates.new(2026, 11, 12)", "Ok(Date(year: 2026, month: 11, day: 12))")]
+  [InlineData("dates.new(2024, 2, 29)", "Ok(Date(year: 2024, month: 2, day: 29))")]
+  [InlineData("dates.new(2023, 2, 29)", "Err(\"2023-02-29 is not a date\")")]
+  [InlineData("dates.new(1900, 2, 29)", "Err(\"1900-02-29 is not a date\")")]
+  [InlineData("dates.new(2026, 13, 1)", "Err(\"2026-13-01 is not a date\")")]
+  [InlineData("\"2026-11-12\" >> dates.parse", "Ok(Date(year: 2026, month: 11, day: 12))")]
+  [InlineData("\"2026-11\" >> dates.parse", "Err(\"\\\"2026-11\\\" is not a date: write it as 2026-11-12\")")]
+  [InlineData("\"2026-1x-12\" >> dates.parse", "Err(\"can't convert \\\"1x\\\" to int\")")]
+  [InlineData("\"2026-04-31\" >> dates.parse", "Err(\"2026-04-31 is not a date\")")]
   public void Dates_AreCheckedWhenMade(string expression, string printed)
   {
-    Assert.Equal($"{printed}\n", Run($"use std.time\n{expression} >> print"));
+    Assert.Equal($"{printed}\n", Run(Uses + $"{expression} >> print"));
   }
 
   [Theory]
-  [InlineData("\"14:30\" >> time.parse_time", "Ok(TimeOfDay(hour: 14, minute: 30, second: 0, nanosecond: 0))")]
-  [InlineData("\"14:30:05.25\" >> time.parse_time ?>> time.format_time", "Ok(\"14:30:05.25\")")]
-  [InlineData("\"00:00:00.000000001\" >> time.parse_time ?>> time.format_time", "Ok(\"00:00:00.000000001\")")]
-  [InlineData("\"23:59:59\" >> time.parse_time ?>> time.format_time", "Ok(\"23:59:59\")")]
-  [InlineData("\"24:00\" >> time.parse_time", "Err(\"\\\"24:00\\\" is not a time of day\")")]
-  [InlineData("\"12:60\" >> time.parse_time", "Err(\"\\\"12:60\\\" is not a time of day\")")]
-  [InlineData("\"14\" >> time.parse_time", "Err(\"\\\"14\\\" is not a time: write it as 14:30 or 14:30:05\")")]
-  [InlineData("\"14:30:05.1234567890\" >> time.parse_time", "Err(\"\\\"1234567890\\\" is not a fraction of a second\")")]
-  [InlineData("\"2026-11-12T14:30:00\" >> time.parse_date_time ?>> time.format_date_time", "Ok(\"2026-11-12T14:30:00\")")]
-  [InlineData("\"2026-11-12 08:05\" >> time.parse_date_time ?>> time.format_date_time", "Ok(\"2026-11-12T08:05:00\")")]
-  [InlineData("\"2026-11-12\" >> time.parse_date_time", "Err(\"\\\"2026-11-12\\\" is not a date and time: write it as 2026-11-12T14:30:00\")")]
-  [InlineData("\"2026-02-30T10:00\" >> time.parse_date_time", "Err(\"2026-02-30 is not a date\")")]
+  [InlineData("\"14:30\" >> times.parse", "Ok(Time(hour: 14, minute: 30, second: 0, nanosecond: 0))")]
+  [InlineData("\"14:30:05.25\" >> times.parse ?>> times.format", "Ok(\"14:30:05.25\")")]
+  [InlineData("\"00:00:00.000000001\" >> times.parse ?>> times.format", "Ok(\"00:00:00.000000001\")")]
+  [InlineData("\"23:59:59\" >> times.parse ?>> times.format", "Ok(\"23:59:59\")")]
+  [InlineData("\"24:00\" >> times.parse", "Err(\"\\\"24:00\\\" is not a time of day\")")]
+  [InlineData("\"12:60\" >> times.parse", "Err(\"\\\"12:60\\\" is not a time of day\")")]
+  [InlineData("\"14\" >> times.parse", "Err(\"\\\"14\\\" is not a time: write it as 14:30 or 14:30:05\")")]
+  [InlineData("\"14:30:05.1234567890\" >> times.parse", "Err(\"\\\"1234567890\\\" is not a fraction of a second\")")]
+  [InlineData("\"2026-11-12T14:30:00\" >> date_times.parse ?>> date_times.format", "Ok(\"2026-11-12T14:30:00\")")]
+  [InlineData("\"2026-11-12 08:05\" >> date_times.parse ?>> date_times.format", "Ok(\"2026-11-12T08:05:00\")")]
+  [InlineData("\"2026-11-12\" >> date_times.parse", "Err(\"\\\"2026-11-12\\\" is not a date and time: write it as 2026-11-12T14:30:00\")")]
+  [InlineData("\"2026-02-30T10:00\" >> date_times.parse", "Err(\"2026-02-30 is not a date\")")]
   public void TimesAndDateTimes_Parse(string expression, string printed)
   {
-    Assert.Equal($"{printed}\n", Run($"use std.time\n{expression} >> print"));
+    Assert.Equal($"{printed}\n", Run(Uses + $"{expression} >> print"));
   }
 
   [Theory]
@@ -101,13 +105,13 @@ public class TimeTests
   [InlineData("2026-11-12T15:30:00+01:00", "2026-11-12T14:30:00Z")]
   [InlineData("2026-11-12T09:00:00.5-05:30", "2026-11-12T14:30:00.5Z")]
   [InlineData("2026-01-01T00:30:00+01:00", "2025-12-31T23:30:00Z")]
-  public void Instants_ParseWithTheirTimeZone(string text, string utc)
+  public void Timestamps_ParseWithTheirTimeZone(string text, string utc)
   {
     var expected = DateTimeOffset.Parse(utc, CultureInfo.InvariantCulture);
     var nanoseconds = (expected.UtcTicks - DateTime.UnixEpoch.Ticks) * 100;
 
     Assert.Equal($"Ok({nanoseconds})\n",
-      Run($"use std.time\n\"{text}\" >> time.parse_timestamp ?>> then i {{ i.nanoseconds }} >> print"));
+      Run(Uses + $"\"{text}\" >> timestamps.parse ?>> then i {{ i.nanoseconds }} >> print"));
   }
 
   [Theory]
@@ -117,7 +121,7 @@ public class TimeTests
   [InlineData(-1L, "1969-12-31T23:59:59.999999999Z")]
   public void ATimestamp_FormatsInUtc(long nanoseconds, string formatted)
   {
-    Assert.Equal($"{formatted}\n", Run($"std.time.Timestamp(nanoseconds: {nanoseconds}) >> std.time.format_timestamp >> print"));
+    Assert.Equal($"{formatted}\n", Run($"std.time.timestamps.Timestamp(nanoseconds: {nanoseconds}) >> std.time.timestamps.format >> print"));
   }
 
   [Fact]
@@ -127,17 +131,16 @@ public class TimeTests
     var sign = offset < TimeSpan.Zero ? "-" : "+";
     var expected = $"{sign}{offset.Duration():hh\\:mm}";
 
-    Assert.EndsWith($"{expected}\n", Run("std.time.now() >> std.time.format_local_timestamp >> print"));
+    Assert.EndsWith($"{expected}\n", Run("std.time.timestamps.now() >> std.time.timestamps.format_local >> print"));
   }
 
   [Fact]
-  public void FormattedInstants_ParseBackToTheSameMoment()
+  public void FormattedTimestamps_ParseBackToTheSameMoment()
   {
-    const string source = """
-      use std.time
-      time.now() -> now
-      ((now >> time.format_timestamp >> time.parse_timestamp) == Ok(now)) >> print
-      ((now >> time.format_local_timestamp >> time.parse_timestamp) == Ok(now)) >> print
+    const string source = Uses + """
+      timestamps.now() -> now
+      ((now >> timestamps.format >> timestamps.parse) == Ok(now)) >> print
+      ((now >> timestamps.format_local >> timestamps.parse) == Ok(now)) >> print
       """;
 
     Assert.Equal(["true", "true"], Lines(source));
@@ -150,7 +153,7 @@ public class TimeTests
   {
     Assert.Equal(
       $"Err(\"\\\"{text}\\\" has no time zone: end it with Z for UTC, or an offset such as +01:00\")\n",
-      Run($"use std.time\n\"{text}\" >> time.parse_timestamp >> print"));
+      Run(Uses + $"\"{text}\" >> timestamps.parse >> print"));
   }
 
   [Theory]
@@ -163,7 +166,7 @@ public class TimeTests
   [InlineData(2026, 13, 0)]
   public void DaysInMonth_KnowsLeapYears(int year, int month, int days)
   {
-    Assert.Equal($"{days}\n", Run($"std.time.days_in_month({year}, {month}) >> print"));
+    Assert.Equal($"{days}\n", Run($"std.time.dates.days_in_month({year}, {month}) >> print"));
   }
 
   [Theory]
@@ -174,8 +177,8 @@ public class TimeTests
   [InlineData(951_782_400_000_000_000L)]
   public void UtcDateTimes_MatchDotNet(long nanoseconds)
   {
-    var source = $"use std.time\ntime.Timestamp(nanoseconds: {nanoseconds}) >> time.utc_date_time -> dt\n"
-                 + "dt >> time.format_date_time >> print\ndt >> time.utc_timestamp >> then i { i.nanoseconds } >> print";
+    var source = Uses + $"timestamps.Timestamp(nanoseconds: {nanoseconds}) >> timestamps.to_utc -> dt\n"
+                 + "dt >> date_times.format >> print\ndt >> timestamps.from_utc >> then i { i.nanoseconds } >> print";
     var ticks = Math.DivRem(nanoseconds, 100, out var rest);
     var expected = DateTime.UnixEpoch.AddTicks(ticks - (rest < 0 ? 1 : 0));
     var whole = expected.ToString("yyyy-MM-ddTHH:mm:ss", CultureInfo.InvariantCulture);
@@ -187,12 +190,11 @@ public class TimeTests
   [Fact]
   public void LocalDateTimes_AndTimestamps_ConvertBothWays()
   {
-    const string source = """
-      use std.time
-      time.now() -> now
-      ((now >> time.local_date_time >> time.local_timestamp) == now) >> print
-      ((now >> time.utc_date_time >> time.utc_timestamp) == now) >> print
-      time.Timestamp(nanoseconds: 0) >> time.local_date_time >> time.format_date_time >> print
+    const string source = Uses + """
+      timestamps.now() -> now
+      ((now >> timestamps.to_local >> timestamps.from_local) == now) >> print
+      ((now >> timestamps.to_utc >> timestamps.from_utc) == now) >> print
+      timestamps.Timestamp(nanoseconds: 0) >> timestamps.to_local >> date_times.format >> print
       """;
     var offset = TimeZoneInfo.Local.GetUtcOffset(DateTime.UtcNow);
 
@@ -215,8 +217,8 @@ public class TimeTests
   public void AddingMonths_MatchesDotNet()
   {
     var cases = MonthDates.SelectMany(d => MonthSteps.Select(n => (d.Year, d.Month, d.Day, n))).ToList();
-    var source = "use std.time\n" + string.Join("\n", cases.Select(c =>
-      $"time.Date(year: {c.Year}, month: {c.Month}, day: {c.Day}) >> time.add_months({c.n}) >> time.format_date >> print"));
+    var source = Uses + string.Join("\n", cases.Select(c =>
+      $"dates.Date(year: {c.Year}, month: {c.Month}, day: {c.Day}) >> dates.add_months({c.n}) >> dates.format >> print"));
 
     var expected = cases.Select(c =>
       new DateOnly(c.Year, c.Month, c.Day).AddMonths(c.n).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture));
@@ -231,7 +233,7 @@ public class TimeTests
   public void AddingYears_KeepsTheDayWhenItCan(int year, int month, int day, int years, string expected)
   {
     Assert.Equal($"{expected}\n",
-      Run($"std.time.Date(year: {year}, month: {month}, day: {day}) >> std.time.add_years({years}) >> std.time.format_date >> print"));
+      Run($"std.time.dates.Date(year: {year}, month: {month}, day: {day}) >> std.time.dates.add_years({years}) >> std.time.dates.format >> print"));
   }
 
   [Theory]
@@ -242,8 +244,8 @@ public class TimeTests
   [InlineData(1_000_000_000_000_000L)]
   public void ShiftingADateTime_MatchesDotNet(long nanoseconds)
   {
-    var source = "use std.time\nstd.time.Date(year: 2026, month: 11, day: 12) >> time.at(time.TimeOfDay(hour: 23, minute: 30, second: 0))"
-                 + $" >> time.shift(time.nanoseconds({nanoseconds})) >> time.format_date_time >> print";
+    var source = Uses + "std.time.dates.Date(year: 2026, month: 11, day: 12) >> date_times.at(times.Time(hour: 23, minute: 30, second: 0))"
+                 + $" >> date_times.shift(durations.nanoseconds({nanoseconds})) >> date_times.format >> print";
 
     var expected = new DateTime(2026, 11, 12, 23, 30, 0).AddTicks(nanoseconds / 100);
     var fraction = (nanoseconds % 1_000_000_000 + 1_000_000_000) % 1_000_000_000;
@@ -256,10 +258,9 @@ public class TimeTests
   [Fact]
   public void ADateTime_TakesCalendarStepsThroughItsDate()
   {
-    const string source = """
-      use std.time
-      time.Date(year: 2026, month: 1, day: 31) >> time.at(time.TimeOfDay(hour: 9, minute: 0, second: 0)) -> dt
-      dt with(date: dt.date >> time.add_months(1)) >> time.format_date_time >> print
+    const string source = Uses + """
+      dates.Date(year: 2026, month: 1, day: 31) >> date_times.at(times.Time(hour: 9, minute: 0, second: 0)) -> dt
+      dt with(date: dt.date >> dates.add_months(1)) >> date_times.format >> print
       """;
 
     Assert.Equal(["2026-02-28T09:00:00"], Lines(source));
@@ -268,10 +269,9 @@ public class TimeTests
   [Fact]
   public void TimestampsAndDurations_AddAndTakeAway()
   {
-    const string source = """
-      use std.time
-      time.Timestamp(nanoseconds: 1000) >> time.add(time.nanoseconds(-400)) >> then t { t.nanoseconds } >> print
-      time.hours(2) >> time.minus(time.minutes(30)) >> time.to_seconds >> print
+    const string source = Uses + """
+      timestamps.Timestamp(nanoseconds: 1000) >> timestamps.add(durations.nanoseconds(-400)) >> then t { t.nanoseconds } >> print
+      durations.hours(2) >> durations.minus(durations.minutes(30)) >> durations.to_seconds >> print
       """;
 
     Assert.Equal(["600", "5400"], Lines(source));
@@ -280,13 +280,12 @@ public class TimeTests
   [Fact]
   public void Durations_ConvertBothWays()
   {
-    const string source = """
-      use std.time
-      time.seconds(90) >> time.to_milliseconds >> print
-      time.minutes(2) >> time.plus(time.seconds(30)) >> time.to_seconds >> print
-      time.days(1) >> time.to_seconds >> print
-      time.hours(-1) >> time.to_seconds >> print
-      time.Timestamp(nanoseconds: 0) >> time.add(time.milliseconds(5)) >> then i { i.nanoseconds } >> print
+    const string source = Uses + """
+      durations.seconds(90) >> durations.to_milliseconds >> print
+      durations.minutes(2) >> durations.plus(durations.seconds(30)) >> durations.to_seconds >> print
+      durations.days(1) >> durations.to_seconds >> print
+      durations.hours(-1) >> durations.to_seconds >> print
+      timestamps.Timestamp(nanoseconds: 0) >> timestamps.add(durations.milliseconds(5)) >> then i { i.nanoseconds } >> print
       """;
 
     Assert.Equal(["90000", "150", "86400", "-3600", "5000000"], Lines(source));
@@ -296,7 +295,7 @@ public class TimeTests
   public void Now_AndToday_ComeFromTheClock()
   {
     var before = (DateTime.UtcNow - DateTime.UnixEpoch).Ticks * 100;
-    var lines = Lines("use std.time\ntime.now().nanoseconds >> print\ntime.today() >> time.format_date >> print");
+    var lines = Lines(Uses + "timestamps.now().nanoseconds >> print\ndates.today() >> dates.format >> print");
     var after = (DateTime.UtcNow - DateTime.UnixEpoch).Ticks * 100;
 
     Assert.InRange(long.Parse(lines[0], CultureInfo.InvariantCulture), before, after);
@@ -306,16 +305,16 @@ public class TimeTests
   [Fact]
   public void Since_MeasuresTimePassing()
   {
-    Assert.Equal("true\n", Run("use std.time\ntime.now() -> start\ntime.sleep(time.milliseconds(5))\n"
-                               + "time.since(start) >> time.to_milliseconds >> then ms { ms >= 4 } >> print"));
+    Assert.Equal("true\n", Run(Uses + "timestamps.now() -> start\ndurations.sleep(durations.milliseconds(5))\n"
+                               + "timestamps.since(start) >> durations.to_milliseconds >> then ms { ms >= 4 } >> print"));
   }
 
   [Fact]
-  public void TheModule_IsUsedEveryWayOneOfTheProgramsOwnIs()
+  public void TheModules_AreUsedEveryWayOneOfTheProgramsOwnIs()
   {
     const string source = """
-      use std.time.{Date, weekday, Weekday}
-      use std.time -> t
+      use std.time.dates.{Date, weekday, Weekday}
+      use std.time.dates -> d
       fn kind(day: Weekday): string {
         day >> match {
           Saturday { "weekend" }
@@ -328,25 +327,63 @@ public class TimeTests
         }
       }
       Date(year: 2026, month: 11, day: 14) >> weekday >> kind >> print
-      std.time.Date(year: 2026, month: 11, day: 16) >> t.weekday >> kind >> print
-      t.Date(year: 2026, month: 11, day: 12) >> std.time.month_of >> print
+      std.time.dates.Date(year: 2026, month: 11, day: 16) >> d.weekday >> kind >> print
+      d.Date(year: 2026, month: 11, day: 12) >> std.time.dates.month >> print
+      (std.time.dates.November == (d.Date(year: 2026, month: 11, day: 1) >> d.month)) >> print
       """;
 
-    Assert.Equal(["weekend", "start", "November"], Lines(source));
+    Assert.Equal(["weekend", "start", "November", "true"], Lines(source));
+  }
+
+  // The example the split into modules was made for: a date-time takes
+  // calendar steps by the same names a date does, in its own module.
+  [Fact]
+  public void ADateAndADateTime_AddDaysByTheSameName_InTheirOwnModules()
+  {
+    const string source = """
+      use std.time.dates
+      use std.time.date_times
+      use std.time.timestamps
+      timestamps.Timestamp(nanoseconds: 0) >> timestamps.to_utc >> date_times.add_days(1) >> date_times.format >> print
+      dates.Date(year: 1970, month: 1, day: 1) >> dates.add_days(1) >> dates.format >> print
+      """;
+
+    Assert.Equal(["1970-01-02T00:00:00", "1970-01-02"], Lines(source));
+  }
+
+  [Theory]
+  [InlineData("times.new(14, 30, 5)", "Ok(Time(hour: 14, minute: 30, second: 5, nanosecond: 0))")]
+  [InlineData("times.new(24, 0, 0)", "Err(\"24:00:00 is not a time of day\")")]
+  [InlineData("times.new(9, 60, 0)", "Err(\"09:60:00 is not a time of day\")")]
+  public void Times_AreCheckedWhenMade(string expression, string printed)
+  {
+    Assert.Equal($"{printed}\n", Run(Uses + $"{expression} >> print"));
+  }
+
+  [Fact]
+  public void UnixDays_GoBothWays()
+  {
+    const string source = Uses + """
+      dates.Date(year: 1970, month: 1, day: 1) >> dates.to_unix_days >> print
+      dates.Date(year: 2000, month: 3, day: 1) >> dates.to_unix_days >> print
+      -1 >> dates.from_unix_days >> dates.format >> print
+      """;
+
+    Assert.Equal(["0", "11017", "1969-12-31"], Lines(source));
   }
 
   [Fact]
   public void APrivateHelper_StaysPrivate()
   {
-    var error = Assert.Single(Pipeline.Compile("use std.time\ntime.floor_div(7, 2) >> print").Diagnostics);
+    var error = Assert.Single(Pipeline.Compile(Uses + "dates.floor_div(7, 2) >> print").Diagnostics);
 
-    Assert.Equal("'floor_div' is private in std.time", error.Message);
+    Assert.Equal("'floor_div' is private in std.time.dates", error.Message);
   }
 
   [Fact]
   public void ATimeProgram_RunsTheSame_FromABuiltFile()
   {
-    const string source = "use std.time\ntime.Date(year: 2026, month: 12, day: 1) >> time.add_days(24) >> time.format_date >> print";
+    const string source = Uses + "dates.Date(year: 2026, month: 12, day: 1) >> dates.add_days(24) >> dates.format >> print";
     var built = Pipeline.Build(source, "time.fors");
     Assert.Empty(built.Diagnostics);
     var output = new StringWriter { NewLine = "\n" };
@@ -359,10 +396,10 @@ public class TimeTests
   [Fact]
   public void TheEditor_KnowsTheModulesNames()
   {
-    var analysis = Pipeline.Analyze("use std.time\ntime.today() >> time.format_date -> today");
+    var analysis = Pipeline.Analyze(Uses + "dates.today() >> dates.format -> today");
 
-    Assert.Contains(analysis.ModuleMembers, m => m is { Prefix: "time", Name: "Date" });
-    Assert.Contains(analysis.ModuleMembers, m => m is { Prefix: "time", Name: "add_days" });
+    Assert.Contains(analysis.ModuleMembers, m => m is { Prefix: "dates", Name: "Date" });
+    Assert.Contains(analysis.ModuleMembers, m => m is { Prefix: "dates", Name: "add_days" });
     Assert.DoesNotContain(analysis.ModuleMembers, m => m.Name == "floor_div");
     Assert.Equal("string", analysis.Symbols.Single(s => s.Name == "today" && s.Kind == SymbolKind.Variable).Type);
   }

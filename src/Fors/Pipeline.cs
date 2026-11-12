@@ -566,7 +566,9 @@ public static partial class Pipeline
   {
     var parsed = Parse(source);
     warnings = [];
-    var loaded = kind == SourceKind.StandardLibrary ? NothingLoaded : LoadModules(parsed, path, readFile);
+    // A standard library file may use other standard modules
+    // (std.time.date_times uses std.time.dates), never a file of its own.
+    var loaded = LoadModules(parsed, kind == SourceKind.StandardLibrary ? null : path, readFile);
     if (parsed.Diagnostics.Any() || loaded.Diagnostics.Any())
     {
       chunk = null;
@@ -685,10 +687,14 @@ public static partial class Pipeline
 
     if (Directory.Exists(folder))
     {
-      foreach (var path in Directory.EnumerateFiles(folder, "*.fors"))
+      // A folder is a namespace and a file a module: Std/time/dates.fors is
+      // std.time.dates. Only the top folder's prelude.fors is the prelude.
+      foreach (var path in Directory.EnumerateFiles(folder, "*.fors", SearchOption.AllDirectories)
+                 .Order(StringComparer.Ordinal))
       {
-        var filename = Path.GetFileNameWithoutExtension(path);
-        var module = filename == "prelude" ? null : $"{Runtime.Modules.Root}.{filename}";
+        var relative = Path.ChangeExtension(Path.GetRelativePath(folder, path), null)
+          .Replace(Path.DirectorySeparatorChar, '.').Replace('/', '.');
+        var module = relative == "prelude" ? null : $"{Runtime.Modules.Root}.{relative}";
 
         string source;
         try

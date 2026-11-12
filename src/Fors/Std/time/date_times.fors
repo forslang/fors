@@ -1,0 +1,88 @@
+# A date and a time of day together, without a time zone:
+# `date >> date_times.at(time)`, `dt >> date_times.add_days(1)`.
+
+use std.time.dates
+use std.time.dates.Date
+use std.time.durations.Duration
+use std.time.times
+use std.time.times.Time
+
+# A date and a time of day, without a time zone.
+pub struct DateTime {
+  date: Date
+  time: Time
+}
+
+# The date at a time of day: `date >> date_times.at(Time(hour: 9, minute: 0, second: 0))`.
+pub fn at(date: Date, time: Time): DateTime {
+  DateTime(date: date, time: time)
+}
+
+# The same time of day `days` days later (earlier when negative).
+pub fn add_days(date_time: DateTime, days: int): DateTime {
+  date_time with(date: date_time.date >> dates.add_days(days))
+}
+
+# The same time of day `months` months later (earlier when negative), a day
+# the new month doesn't have becoming its last, as `dates.add_months` does.
+pub fn add_months(date_time: DateTime, months: int): DateTime {
+  date_time with(date: date_time.date >> dates.add_months(months))
+}
+
+# The same time of day `years` years later (earlier when negative).
+pub fn add_years(date_time: DateTime, years: int): DateTime {
+  date_time with(date: date_time.date >> dates.add_years(years))
+}
+
+# The date and time `duration` later (earlier when negative), moving on to
+# the next day, or back to the one before, as the clock passes midnight.
+pub fn shift(date_time: DateTime, duration: Duration): DateTime {
+  date_time.time -> t
+  (t.hour * 3600 + t.minute * 60 + t.second) * 1000000000 + t.nanosecond + duration.nanoseconds -> within
+  within >> from_unix_nanoseconds -> moved
+  moved with(date: date_time.date >> dates.add_days(dates.to_unix_days(moved.date)))
+}
+
+# The date and time in ISO 8601: `2026-11-12T14:30:00`.
+pub fn format(date_time: DateTime): string {
+  "{dates.format(date_time.date)}T{times.format(date_time.time)}"
+}
+
+# A date and time in ISO 8601, `2026-11-12T14:30:00` (or with a space for
+# the `T`), or an error saying what is wrong.
+pub fn parse(text: string): Result[DateTime, string] {
+  if text >> std.strings.contains("T") { "T" } else { " " } -> separator
+  text >> std.strings.split(separator) -> parts
+  if parts >> length != 2 {
+    return Err("\"{text}\" is not a date and time: write it as 2026-11-12T14:30:00")
+  }
+
+  parts >> get(0) ?? "" >> dates.parse? -> date
+  parts >> get(1) ?? "" >> times.parse? -> time
+  Ok(DateTime(date: date, time: time))
+}
+
+# The nanoseconds from 1970-01-01T00:00:00 to the date and time, negative
+# before it.
+pub fn to_unix_nanoseconds(date_time: DateTime): int {
+  date_time.time -> t
+  dates.to_unix_days(date_time.date) * 86400 + t.hour * 3600 + t.minute * 60 + t.second -> seconds
+  seconds * 1000000000 + t.nanosecond
+}
+
+# The date and time `nanoseconds` after 1970-01-01T00:00:00, the reverse of
+# `to_unix_nanoseconds`.
+pub fn from_unix_nanoseconds(nanoseconds: int): DateTime {
+  86400 * 1000000000 -> day
+  nanoseconds / day -> q
+  if nanoseconds % day != 0 && nanoseconds < 0 { q - 1 } else { q } -> days
+  nanoseconds - days * day -> within_day
+  within_day / 1000000000 -> second_of_day
+  Time(
+    hour: second_of_day / 3600,
+    minute: second_of_day % 3600 / 60,
+    second: second_of_day % 60,
+    nanosecond: within_day % 1000000000,
+  ) -> time
+  DateTime(date: dates.from_unix_days(days), time: time)
+}

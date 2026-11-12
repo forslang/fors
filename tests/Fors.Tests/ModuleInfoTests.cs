@@ -24,7 +24,10 @@ public class ModuleInfoTests
   public void Modules_AreStdAndEachModule_InOrder()
   {
     Assert.Equal(
-      ["std", "std.env", "std.io", "std.lists", "std.maps", "std.math", "std.project", "std.strings", "std.system", "std.time"],
+      [
+        "std", "std.env", "std.io", "std.lists", "std.maps", "std.math", "std.project", "std.strings", "std.system",
+        "std.time", "std.time.date_times", "std.time.dates", "std.time.durations", "std.time.times", "std.time.timestamps",
+      ],
       Pipeline.Modules.Select(m => m.Path));
   }
 
@@ -49,9 +52,11 @@ public class ModuleInfoTests
   [Fact]
   public void TheModules_AreTheBuiltinsModules_AndThoseWrittenAsModules()
   {
-    // std.time is written as a module (with `pub`): its functions are
-    // compiled like a module's of the program's own, not built-ins.
-    var fromBuiltins = Pipeline.Builtins.Select(b => b.Module).OfType<string>().Append("std.time").Distinct()
+    // std.time's modules are written as modules (with `pub`): their
+    // functions are compiled like a module's of the program's own, not
+    // built-ins.
+    string[] timeModules = ["std.time.date_times", "std.time.dates", "std.time.durations", "std.time.times", "std.time.timestamps"];
+    var fromBuiltins = Pipeline.Builtins.Select(b => b.Module).OfType<string>().Concat(timeModules).Distinct()
       .Order(StringComparer.Ordinal);
     var listed = Pipeline.Modules.Where(m => !m.IsNamespace).Select(m => m.Path);
 
@@ -102,10 +107,20 @@ public class ModuleInfoTests
     Assert.Null(std.File);
   }
 
+  // A folder is a namespace: Std/time holds std.time's modules.
   [Fact]
-  public void OnlyStd_IsANamespace()
+  public void StdAndTime_AreTheNamespaces()
   {
-    Assert.Equal(["std"], Pipeline.Modules.Where(m => m.IsNamespace).Select(m => m.Path));
+    Assert.Equal(["std", "std.time"], Pipeline.Modules.Where(m => m.IsNamespace).Select(m => m.Path));
+  }
+
+  [Fact]
+  public void ANestedModulesFile_IsInItsFolder()
+  {
+    var file = Module("std.time.dates").File!;
+
+    Assert.Equal("dates.fors", Path.GetFileName(file));
+    Assert.Equal("time", Path.GetFileName(Path.GetDirectoryName(file)));
   }
 
   [Theory]

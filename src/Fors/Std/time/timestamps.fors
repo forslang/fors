@@ -1,0 +1,102 @@
+# Moments, independent of any calendar or time zone: `timestamps.now()`,
+# `"2026-11-12T14:30:00Z" >> timestamps.parse`.
+
+use std.time.date_times
+use std.time.date_times.DateTime
+use std.time.durations.Duration
+
+# A moment: nanoseconds since 1970-01-01 00:00 UTC (negative before it),
+# which reaches from about 1677 to 2262; a `Date` has no such limit.
+pub struct Timestamp {
+  nanoseconds: int
+}
+
+# The current moment.
+pub fn now(): Timestamp {
+  Timestamp(nanoseconds: std.system.clock_nanoseconds())
+}
+
+# How long ago `start` was: `timestamps.now() -> start`, then later
+# `timestamps.since(start) >> durations.to_milliseconds`.
+pub fn since(start: Timestamp): Duration {
+  between(start, now())
+}
+
+# The time from `start` to `end`, negative when `end` comes first.
+pub fn between(start: Timestamp, end: Timestamp): Duration {
+  Duration(nanoseconds: end.nanoseconds - start.nanoseconds)
+}
+
+# The moment `duration` after `timestamp` (before it when the duration is
+# negative): `start >> timestamps.add(durations.minutes(30))`.
+pub fn add(timestamp: Timestamp, duration: Duration): Timestamp {
+  Timestamp(nanoseconds: timestamp.nanoseconds + duration.nanoseconds)
+}
+
+# The date and time of a moment in UTC.
+pub fn to_utc(timestamp: Timestamp): DateTime {
+  timestamp.nanoseconds >> date_times.from_unix_nanoseconds
+}
+
+# The date and time of a moment in the machine's local time zone. It uses
+# the offset the machine has now, so a moment on the other side of a
+# daylight saving change is an hour off; named time zones will fix that.
+pub fn to_local(timestamp: Timestamp): DateTime {
+  timestamp.nanoseconds + offset_nanoseconds() >> date_times.from_unix_nanoseconds
+}
+
+# The moment a date and time is, taking it as UTC: the reverse of `to_utc`.
+pub fn from_utc(date_time: DateTime): Timestamp {
+  Timestamp(nanoseconds: date_time >> date_times.to_unix_nanoseconds)
+}
+
+# The moment a date and time is, taking it as the machine's local time: the
+# reverse of `to_local`, with the same offset (the machine's now).
+pub fn from_local(date_time: DateTime): Timestamp {
+  Timestamp(nanoseconds: (date_time >> date_times.to_unix_nanoseconds) - offset_nanoseconds())
+}
+
+# A moment in ISO 8601 in UTC: `2026-11-12T14:30:00Z`. `parse` reads it
+# back.
+pub fn format(timestamp: Timestamp): string {
+  "{timestamp >> to_utc >> date_times.format}Z"
+}
+
+# A moment in ISO 8601 in the machine's local time, with its offset from
+# UTC: `2026-11-12T15:30:00+01:00`. `parse` reads it back.
+pub fn format_local(timestamp: Timestamp): string {
+  std.system.utc_offset_seconds() -> offset
+  if offset < 0 { "-" } else { "+" } -> sign
+  if offset < 0 { -offset } else { offset } / 60 -> minutes
+  "{timestamp >> to_local >> date_times.format}{sign}{two_digits(minutes / 60)}:{two_digits(minutes % 60)}"
+}
+
+# A moment in ISO 8601 with its time zone, `2026-11-12T14:30:00Z` (UTC) or
+# `2026-11-12T15:30:00+01:00`, or an error saying what is wrong.
+pub fn parse(text: string): Result[Timestamp, string] {
+  if text >> std.strings.ends_with("Z") {
+    text >> slice(0..(text >> length) - 1) >> date_times.parse? -> utc
+    return Ok(utc >> from_utc)
+  }
+
+  (text >> length) - 6 -> at
+  text >> slice(at..at + 1) -> sign
+  if at < 0 || (sign != "+" && sign != "-") || (text >> slice(at + 3..at + 4)) != ":" {
+    return Err("\"{text}\" has no time zone: end it with Z for UTC, or an offset such as +01:00")
+  }
+
+  text >> slice(0..at) >> date_times.parse? -> local
+  text >> slice(at + 1..at + 3) >> parse_int? -> hours
+  text >> slice(at + 4..at + 6) >> parse_int? -> minutes
+  (hours * 3600 + minutes * 60) * 1000000000 -> offset
+  local >> date_times.to_unix_nanoseconds -> nanoseconds
+  Ok(Timestamp(nanoseconds: if sign == "+" { nanoseconds - offset } else { nanoseconds + offset }))
+}
+
+fn offset_nanoseconds(): int {
+  std.system.utc_offset_seconds() * 1000000000
+}
+
+fn two_digits(n: int): string {
+  if n >= 0 && n < 10 { "0{n}" } else { "{n}" }
+}

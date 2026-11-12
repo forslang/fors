@@ -1,0 +1,85 @@
+# Times of day without a date or a time zone: `times.new(14, 30, 0)`,
+# `"14:30" >> times.parse`.
+
+# A time of day without a date or a time zone: `14:30:00`.
+pub struct Time {
+  hour: int
+  minute: int
+  second: int
+  nanosecond: int = 0
+}
+
+# The time of day, or an error when there is no such time:
+# `times.new(24, 0, 0)` is `Err("24:00:00 is not a time of day")`.
+pub fn new(hour: int, minute: int, second: int): Result[Time, string] {
+  if hour < 0 || hour > 23 || minute < 0 || minute > 59 || second < 0 || second > 59 {
+    Err("{two_digits(hour)}:{two_digits(minute)}:{two_digits(second)} is not a time of day")
+  } else {
+    Ok(Time(hour: hour, minute: minute, second: second))
+  }
+}
+
+# The time of day in ISO 8601: `14:30:00`, with the fraction of a second
+# when there is one, as short as it can be (`14:30:05.25`).
+pub fn format(time: Time): string {
+  "{two_digits(time.hour)}:{two_digits(time.minute)}:{two_digits(time.second)}" -> whole
+  if time.nanosecond == 0 { whole } else { "{whole}.{fraction_digits(time.nanosecond)}" }
+}
+
+# A time of day in ISO 8601, `14:30`, `14:30:05` or `14:30:05.25`, or an
+# error saying what is wrong.
+pub fn parse(text: string): Result[Time, string] {
+  text >> std.strings.split(":") -> parts
+  if parts >> length < 2 || parts >> length > 3 {
+    return Err("\"{text}\" is not a time: write it as 14:30 or 14:30:05")
+  }
+
+  parts >> get(0) ?? "" >> parse_int? -> hour
+  parts >> get(1) ?? "" >> parse_int? -> minute
+  parts >> get(2) ?? "0" >> std.strings.split(".") -> seconds
+  if seconds >> length > 2 {
+    return Err("\"{text}\" is not a time: write it as 14:30 or 14:30:05")
+  }
+
+  seconds >> get(0) ?? "" >> parse_int? -> second
+  seconds >> get(1) ?? "" >> fraction? -> nanosecond
+  if hour < 0 || hour > 23 || minute < 0 || minute > 59 || second < 0 || second > 59 {
+    return Err("\"{text}\" is not a time of day")
+  }
+
+  Ok(Time(hour: hour, minute: minute, second: second, nanosecond: nanosecond))
+}
+
+# The digits after a decimal point as nanoseconds: `25` is 250000000.
+fn fraction(digits: string): Result[int, string] {
+  if digits == "" {
+    return Ok(0)
+  }
+
+  if digits >> length > 9 || digits >> std.strings.starts_with("-") || digits >> std.strings.starts_with("+") {
+    return Err("\"{digits}\" is not a fraction of a second")
+  }
+
+  digits >> parse_int? -> value
+  value -> mut scaled
+  digits >> length -> mut places
+  while places < 9 {
+    scaled * 10 => scaled
+    places + 1 => places
+  }
+
+  Ok(scaled)
+}
+
+# Nanoseconds as the digits after a decimal point, without trailing zeros:
+# 250000000 is `25`.
+fn fraction_digits(nanoseconds: int): string {
+  "{nanoseconds}" -> mut text
+  while text >> length < 9 { "0" ++ text => text }
+  while text >> std.strings.ends_with("0") { text >> slice(0..(text >> length) - 1) => text }
+  text
+}
+
+fn two_digits(n: int): string {
+  if n >= 0 && n < 10 { "0{n}" } else { "{n}" }
+}

@@ -17,9 +17,10 @@ public class StandardLibraryTests
   private static string StdDirectory => Path.Combine(AppContext.BaseDirectory, "Std");
 
   // The file a module's natives are declared in: prelude.fors for the
-  // prelude, otherwise the module's last name (std.strings is strings.fors).
+  // prelude, otherwise the module's path after std, a folder per name before
+  // the last (std.strings is strings.fors, std.time.dates time/dates.fors).
   private static string FileFor(string? module) =>
-    module is null ? "prelude.fors" : $"{module[(module.LastIndexOf('.') + 1)..]}.fors";
+    module is null ? "prelude.fors" : $"{module[(module.IndexOf('.') + 1)..].Replace('.', '/')}.fors";
 
   // A file for each module with natives, and for each written only in Fors
   // (std.env), which the loader finds as modules.
@@ -49,7 +50,8 @@ public class StandardLibraryTests
   [Fact]
   public void ThereIsOneFilePerModule()
   {
-    var files = Directory.EnumerateFiles(StdDirectory, "*.fors").Select(Path.GetFileName).Order();
+    var files = Directory.EnumerateFiles(StdDirectory, "*.fors", SearchOption.AllDirectories)
+      .Select(f => Path.GetRelativePath(StdDirectory, f).Replace('\\', '/')).Order();
 
     Assert.Equal(ExpectedFiles().Order(), files);
   }
@@ -87,18 +89,21 @@ public class StandardLibraryTests
   {
     var program = ParseFile(file).Program;
 
-    Assert.Empty(program.Uses);
     Assert.True(program.NativeFunctions.Count + program.Functions.Count > 0);
 
     // A module (with `pub`) may also bind values, as the program's own
     // modules do; it declares no natives.
     if (IsModuleFile(program))
     {
+      // It may use other standard modules (std.time.dates uses none,
+      // std.time.date_times uses dates and times), never a file of its own.
+      Assert.All(program.Uses, u => Assert.Equal("std", u.Path[0].Text));
       Assert.All(program.Statements, s => Assert.IsType<BindStatement>(s));
       Assert.Empty(program.NativeFunctions);
     }
     else
     {
+      Assert.Empty(program.Uses);
       Assert.Empty(program.Statements);
     }
   }
@@ -109,8 +114,8 @@ public class StandardLibraryTests
   [MemberData(nameof(Files))]
   public void EachFile_CompilesWithoutErrors(string file)
   {
-    var diagnostics = Pipeline.Compile(File.ReadAllText(Path.Combine(StdDirectory, file)), SourceKind.StandardLibrary)
-      .Diagnostics;
+    var path = Path.Combine(StdDirectory, file);
+    var diagnostics = Pipeline.Compile(File.ReadAllText(path), SourceKind.StandardLibrary, path).Diagnostics;
 
     Assert.True(
       diagnostics.Count == 0,

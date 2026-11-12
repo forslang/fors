@@ -1,0 +1,46 @@
+# Amounts of time: `durations.minutes(30)`, `durations.since(start)` in
+# std.time.timestamps.
+
+# An amount of time, in nanoseconds (negative when it goes backwards).
+pub struct Duration {
+  nanoseconds: int
+}
+
+1000000000 -> nanoseconds_per_second
+
+# A duration of `n` nanoseconds.
+pub fn nanoseconds(n: int): Duration { Duration(nanoseconds: n) }
+
+# A duration of `n` milliseconds.
+pub fn milliseconds(n: int): Duration { Duration(nanoseconds: n * 1000000) }
+
+# A duration of `n` seconds.
+pub fn seconds(n: int): Duration { Duration(nanoseconds: n * nanoseconds_per_second) }
+
+# A duration of `n` minutes.
+pub fn minutes(n: int): Duration { Duration(nanoseconds: n * 60 * nanoseconds_per_second) }
+
+# A duration of `n` hours.
+pub fn hours(n: int): Duration { Duration(nanoseconds: n * 3600 * nanoseconds_per_second) }
+
+# A duration of `n` days of 24 hours.
+pub fn days(n: int): Duration { Duration(nanoseconds: n * 86400 * nanoseconds_per_second) }
+
+# The duration added to another.
+pub fn plus(duration: Duration, other: Duration): Duration {
+  Duration(nanoseconds: duration.nanoseconds + other.nanoseconds)
+}
+
+# The duration with another taken away.
+pub fn minus(duration: Duration, other: Duration): Duration {
+  Duration(nanoseconds: duration.nanoseconds - other.nanoseconds)
+}
+
+# The duration in whole milliseconds, rounded towards zero.
+pub fn to_milliseconds(duration: Duration): int { duration.nanoseconds / 1000000 }
+
+# The duration in whole seconds, rounded towards zero.
+pub fn to_seconds(duration: Duration): int { duration.nanoseconds / nanoseconds_per_second }
+
+# Waits for `duration` before going on.
+pub fn sleep(duration: Duration) { std.system.sleep_nanoseconds(duration.nanoseconds) }

@@ -1,0 +1,157 @@
+# Calendar dates without a time or a time zone, in the Gregorian calendar:
+# `dates.new(2026, 11, 12)`, `date >> dates.add_months(1)`.
+
+# A calendar date without a time or a time zone: `2026-11-12`.
+pub struct Date {
+  year: int
+  # From 1 (January) to 12 (December).
+  month: int
+  day: int
+}
+
+# The days of the week, from Monday, as ISO 8601 counts them.
+pub enum Weekday { Monday, Tuesday, Wednesday, Thursday, Friday, Saturday, Sunday }
+
+# The months of the year.
+pub enum Month {
+  January, February, March, April, May, June,
+  July, August, September, October, November, December,
+}
+
+# The date, or an error when there is no such day: `dates.new(2026, 2, 30)`
+# is `Err("2026-02-30 is not a date")`.
+pub fn new(year: int, month: int, day: int): Result[Date, string] {
+  if day >= 1 && day <= days_in_month(year, month) {
+    Ok(Date(year: year, month: month, day: day))
+  } else {
+    Err("{four_digits(year)}-{two_digits(month)}-{two_digits(day)} is not a date")
+  }
+}
+
+# Today's date in the machine's local time.
+pub fn today(): Date {
+  std.system.clock_nanoseconds() + std.system.utc_offset_seconds() * 1000000000 -> local
+  floor_div(local, 86400 * 1000000000) >> from_unix_days
+}
+
+# Whether `year` has a 29 February.
+pub fn is_leap_year(year: int): bool {
+  year % 4 == 0 && (year % 100 != 0 || year % 400 == 0)
+}
+
+# How many days `month` (1 to 12) has in `year`; 0 for no such month.
+pub fn days_in_month(year: int, month: int): int {
+  if month == 2 {
+    if year >> is_leap_year { 29 } else { 28 }
+  } else month == 4 || month == 6 || month == 9 || month == 11 {
+    30
+  } else month >= 1 && month <= 12 {
+    31
+  } else {
+    0
+  }
+}
+
+# The date `days` days later (earlier when negative).
+pub fn add_days(date: Date, days: int): Date {
+  from_unix_days(to_unix_days(date) + days)
+}
+
+# The date `months` months later (earlier when negative). A day the new
+# month doesn't have becomes its last: 2026-01-31 plus one month is
+# 2026-02-28, as calendars count.
+pub fn add_months(date: Date, months: int): Date {
+  date.year * 12 + date.month - 1 + months -> total
+  floor_div(total, 12) -> year
+  floor_mod(total, 12) + 1 -> month
+  days_in_month(year, month) -> last
+  Date(year: year, month: month, day: if date.day > last { last } else { date.day })
+}
+
+# The date `years` years later (earlier when negative); 29 February becomes
+# 28 February in a year without one.
+pub fn add_years(date: Date, years: int): Date {
+  date >> add_months(years * 12)
+}
+
+# The days from `start` to `end`, negative when `end` comes first.
+pub fn between(start: Date, end: Date): int {
+  to_unix_days(end) - to_unix_days(start)
+}
+
+# The day of the week of `date`.
+pub fn weekday(date: Date): Weekday {
+  # 1970-01-01 was a Thursday, the fourth day from Monday.
+  [Monday, Tuesday, Wednesday, Thursday, Friday, Saturday, Sunday]
+    >> get(floor_mod(to_unix_days(date) + 3, 7)) ?? Monday
+}
+
+# The month of `date` as a `Month`.
+pub fn month(date: Date): Month {
+  [January, February, March, April, May, June, July, August, September, October, November, December]
+    >> get(date.month - 1) ?? January
+}
+
+# The date in ISO 8601: `2026-11-12`.
+pub fn format(date: Date): string {
+  "{four_digits(date.year)}-{two_digits(date.month)}-{two_digits(date.day)}"
+}
+
+# A date in ISO 8601, `2026-11-12`, or an error saying what is wrong.
+pub fn parse(text: string): Result[Date, string] {
+  text >> std.strings.split("-") -> parts
+  if parts >> length != 3 {
+    return Err("\"{text}\" is not a date: write it as 2026-11-12")
+  }
+
+  parts >> get(0) ?? "" >> parse_int? -> year
+  parts >> get(1) ?? "" >> parse_int? -> month
+  parts >> get(2) ?? "" >> parse_int? -> day
+  new(year, month, day)
+}
+
+# The days from 1970-01-01 to `date`, negative before it, for any year
+# (Howard Hinnant's days_from_civil, in integers only: eras of 400 years
+# repeat the Gregorian calendar).
+pub fn to_unix_days(date: Date): int {
+  if date.month <= 2 { date.year - 1 } else { date.year } -> y
+  if y >= 0 { y / 400 } else { (y - 399) / 400 } -> era
+  y - era * 400 -> year_of_era
+  if date.month > 2 { date.month - 3 } else { date.month + 9 } -> m
+  (153 * m + 2) / 5 + date.day - 1 -> day_of_year
+  year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year -> day_of_era
+  era * 146097 + day_of_era - 719468
+}
+
+# The date `days` days after 1970-01-01, the reverse of `to_unix_days`
+# (Howard Hinnant's civil_from_days).
+pub fn from_unix_days(days: int): Date {
+  days + 719468 -> z
+  if z >= 0 { z / 146097 } else { (z - 146096) / 146097 } -> era
+  z - era * 146097 -> day_of_era
+  (day_of_era - day_of_era / 1460 + day_of_era / 36524 - day_of_era / 146096) / 365 -> year_of_era
+  day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100) -> day_of_year
+  (5 * day_of_year + 2) / 153 -> m
+  if m < 10 { m + 3 } else { m - 9 } -> month
+  year_of_era + era * 400 + (if month <= 2 { 1 } else { 0 }) -> year
+  Date(year: year, month: month, day: day_of_year - (153 * m + 2) / 5 + 1)
+}
+
+# Division rounding down, unlike `/`, which rounds towards zero.
+fn floor_div(a: int, b: int): int {
+  a / b -> q
+  if (a % b != 0) && ((a < 0) != (b < 0)) { q - 1 } else { q }
+}
+
+# A remainder that is never negative for a positive `b`.
+fn floor_mod(a: int, b: int): int {
+  a - floor_div(a, b) * b
+}
+
+fn two_digits(n: int): string {
+  if n >= 0 && n < 10 { "0{n}" } else { "{n}" }
+}
+
+fn four_digits(n: int): string {
+  if n < 0 { "-{four_digits(-n)}" } else n < 10 { "000{n}" } else n < 100 { "00{n}" } else n < 1000 { "0{n}" } else { "{n}" }
+}
