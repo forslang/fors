@@ -235,9 +235,9 @@ public class TupleTests
   }
 
   [Fact]
-  public void AMatchWithoutATupleThatFitsAnything_NeedsARestArm()
+  public void AMatchLeavingTuplesOut_SaysWhichOnes()
   {
-    Assert.Contains("this match doesn't cover every (int, int) (add a '_ { … }' arm for the rest)",
+    Assert.Contains("this match doesn't cover (_, _) (add an arm for (_, _), or '_ { … }' for the rest)",
       Errors("(1, 2) >> match { (0, y) { y } (x, 1) { x } } >> print"));
   }
 

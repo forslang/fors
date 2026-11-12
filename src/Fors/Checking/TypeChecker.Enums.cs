@@ -496,20 +496,16 @@ internal partial class TypeChecker
   private TypeSymbol CheckMatch(MatchExpression e, TypeSymbol? expected)
   {
     var valueType = CheckExpression(e.Value);
-    var coverage = new Coverage(valueType);
     var type = TypeSymbol.Never;
     (TypeSymbol Type, Span Span)? first = null;
+    var noneCovered = false;
     foreach (var arm in e.Arms)
     {
       // After a `none` arm, a name sees the value without its none.
-      var armValueType = coverage.NoneCovered && valueType is OptionalTypeSymbol optional ? optional.Inner : valueType;
+      var armValueType = noneCovered && valueType is OptionalTypeSymbol optional ? optional.Inner : valueType;
       var names = new List<(string Name, Span Span, TypeSymbol Type)>();
       CheckPattern(arm.Pattern, arm.Pattern is BindingPattern ? armValueType : valueType, names);
-      if (!coverage.Add(arm.Pattern, _caseTable))
-      {
-        Warn("this arm is never reached: the arms above already cover what it matches", arm.Pattern.Span,
-          unnecessary: true);
-      }
+      noneCovered |= arm.Pattern is LiteralPattern { Value: NoneLiteralExpression };
 
       PushScope([], arm.Body.Span.End);
       foreach (var (name, span, nameType) in names)
@@ -535,7 +531,17 @@ internal partial class TypeChecker
       }
     }
 
-    if (coverage.Missing() is { Count: > 0 } missing)
+    var (reached, missing) = MatchCoverage(valueType, [.. e.Arms.Select(a => a.Pattern)]);
+    for (var i = 0; i < e.Arms.Count; i++)
+    {
+      if (!reached[i])
+      {
+        Warn("this arm is never reached: the arms above already cover what it matches", e.Arms[i].Pattern.Span,
+          unnecessary: true);
+      }
+    }
+
+    if (valueType != TypeSymbol.Unknown && valueType != TypeSymbol.Never && missing.Count > 0)
     {
       var enumerable = missing.All(m => !m.StartsWith("every ", StringComparison.Ordinal));
       _diagnostics.Report($"this match doesn't cover {JoinedWithAnd(missing)}", e.KeywordSpan,
@@ -658,121 +664,6 @@ internal partial class TypeChecker
 
         break;
       }
-    }
-  }
-
-  // Which values a match's arms cover so far, to warn about an arm that adds
-  // nothing and report what none covers. A case counts as covered by an arm
-  // whose patterns inside it fit anything (names and `_`); with other
-  // patterns inside, it is covered only partly, so it needs another arm.
-  private sealed class Coverage
-  {
-    private readonly TypeSymbol _inner;
-
-    private readonly bool _needsNone;
-
-    private bool _fitsAnything;
-
-    private readonly List<EnumCaseInfo>? _cases;
-
-    private readonly HashSet<string> _coveredCases = [];
-
-    private readonly HashSet<string> _literals = [];
-
-    public bool NoneCovered { get; private set; }
-
-    public Coverage(TypeSymbol type)
-    {
-      _needsNone = type is OptionalTypeSymbol || type == TypeSymbol.None;
-      _inner = type is OptionalTypeSymbol optional ? optional.Inner : type;
-      if (_inner is EnumTypeSymbol enumType)
-      {
-        _cases = enumType.Definition.Cases;
-      }
-    }
-
-    // Whether the arm matches anything the arms before it didn't.
-    public bool Add(Pattern pattern, IReadOnlyDictionary<string, EnumCaseInfo> cases)
-    {
-      if (_fitsAnything)
-      {
-        return false;
-      }
-
-      switch (pattern)
-      {
-        case WildcardPattern or BindingPattern:
-          _fitsAnything = true;
-          return true;
-        // A tuple of names and `_` fits any tuple; with other patterns inside
-        // it covers only part, so a `_` arm is needed for the rest.
-        case TuplePattern p when FitsAnything(p):
-          _fitsAnything = true;
-          return true;
-        case LiteralPattern { Value: NoneLiteralExpression }:
-          if (NoneCovered)
-          {
-            return false;
-          }
-
-          NoneCovered = true;
-          return true;
-        case LiteralPattern p:
-          return _literals.Add(Syntax.Printer.Print(p.Value));
-        case CasePattern p when cases.TryGetValue(p.Name, out var info):
-          if (_coveredCases.Contains(info.Name))
-          {
-            return false;
-          }
-
-          if ((p.Arguments ?? []).All(FitsAnything))
-          {
-            _coveredCases.Add(info.Name);
-          }
-
-          return true;
-        default:
-          return true;
-      }
-    }
-
-    private static bool FitsAnything(Pattern pattern) =>
-      pattern switch
-      {
-        WildcardPattern or BindingPattern => true,
-        TuplePattern tuple => tuple.Elements.All(FitsAnything),
-        _ => false,
-      };
-
-    // What no arm covers: the cases left (written as patterns), `true` or
-    // `false`, `none`, or "every T" for a type whose values can't be listed.
-    public List<string> Missing()
-    {
-      if (_fitsAnything)
-      {
-        return [];
-      }
-
-      var missing = new List<string>();
-      if (_needsNone && !NoneCovered)
-      {
-        missing.Add("none");
-      }
-
-      if (_cases is not null)
-      {
-        missing.AddRange(_cases.Where(c => !_coveredCases.Contains(c.Name)).Select(c => c.Written));
-      }
-      else if (_inner == TypeSymbol.Bool)
-      {
-        missing.AddRange(new[] { "true", "false" }.Where(b => !_literals.Contains(b)));
-      }
-      else if (_inner != TypeSymbol.Unknown && _inner != TypeSymbol.Never && _inner != TypeSymbol.None)
-      {
-        missing.Add($"every {_inner}");
-      }
-
-      return missing;
     }
   }
 }
