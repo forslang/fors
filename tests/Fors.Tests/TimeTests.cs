@@ -111,6 +111,39 @@ public class TimeTests
   }
 
   [Theory]
+  [InlineData(0L, "1970-01-01T00:00:00Z")]
+  [InlineData(1_762_957_800_000_000_000L, "2025-11-12T14:30:00Z")]
+  [InlineData(1_762_957_800_250_000_000L, "2025-11-12T14:30:00.25Z")]
+  [InlineData(-1L, "1969-12-31T23:59:59.999999999Z")]
+  public void AnInstant_FormatsInUtc(long nanoseconds, string formatted)
+  {
+    Assert.Equal($"{formatted}\n", Run($"std.time.Instant(nanoseconds: {nanoseconds}) >> std.time.format_instant >> print"));
+  }
+
+  [Fact]
+  public void AnInstant_FormatsInLocalTime_WithTheMachinesOffset()
+  {
+    var offset = TimeZoneInfo.Local.GetUtcOffset(DateTime.UtcNow);
+    var sign = offset < TimeSpan.Zero ? "-" : "+";
+    var expected = $"{sign}{offset.Duration():hh\\:mm}";
+
+    Assert.EndsWith($"{expected}\n", Run("std.time.now() >> std.time.format_local_instant >> print"));
+  }
+
+  [Fact]
+  public void FormattedInstants_ParseBackToTheSameMoment()
+  {
+    const string source = """
+      use std.time
+      time.now() -> now
+      ((now >> time.format_instant >> time.parse_instant) == Ok(now)) >> print
+      ((now >> time.format_local_instant >> time.parse_instant) == Ok(now)) >> print
+      """;
+
+    Assert.Equal(["true", "true"], Lines(source));
+  }
+
+  [Theory]
   [InlineData("2026-11-12T14:30:00")]
   [InlineData("2026-11-12T14:30:00+0100")]
   public void AnInstantWithoutATimeZone_IsAnError(string text)

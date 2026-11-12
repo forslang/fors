@@ -267,6 +267,21 @@ pub fn format_date_time(date_time: DateTime): string {
   "{format_date(date_time.date)}T{format_time(date_time.time)}"
 }
 
+# A moment in ISO 8601 in UTC: `2026-11-12T14:30:00Z`. `parse_instant`
+# reads it back.
+pub fn format_instant(instant: Instant): string {
+  "{instant >> utc_date_time >> format_date_time}Z"
+}
+
+# A moment in ISO 8601 in the machine's local time, with its offset from
+# UTC: `2026-11-12T15:30:00+01:00`. `parse_instant` reads it back.
+pub fn format_local_instant(instant: Instant): string {
+  std.system.utc_offset_seconds() -> offset
+  if offset < 0 { "-" } else { "+" } -> sign
+  if offset < 0 { -offset } else { offset } / 60 -> minutes
+  "{instant >> local_date_time >> format_date_time}{sign}{two_digits(minutes / 60)}:{two_digits(minutes % 60)}"
+}
+
 # The date and time of a moment in UTC.
 pub fn utc_date_time(instant: Instant): DateTime {
   date_time_at(instant.nanoseconds)
