@@ -361,6 +361,31 @@ public class TimeTests
   }
 
   [Fact]
+  public void Midnight_StartsADay()
+  {
+    const string source = Uses + """
+      times.midnight >> times.format >> print
+      dates.Date(year: 2026, month: 11, day: 19) >> date_times.start_of_day >> date_times.format >> print
+      """;
+
+    Assert.Equal(["00:00:00", "2026-11-19T00:00:00"], Lines(source));
+  }
+
+  // A date is a whole day; with a time of day and a zone it becomes a moment.
+  [Fact]
+  public void ADate_BecomesAMoment_AtTheStartOfItsLocalDay()
+  {
+    const string source = Uses + """
+      dates.Date(year: 2026, month: 11, day: 19) >> date_times.start_of_day >> timestamps.from_local
+        >> then t { t.nanoseconds } >> print
+      """;
+    var offset = TimeZoneInfo.Local.GetUtcOffset(DateTime.UtcNow);
+    var expected = (new DateTime(2026, 11, 19) - offset - DateTime.UnixEpoch).Ticks * 100;
+
+    Assert.Equal([$"{expected}"], Lines(source));
+  }
+
+  [Fact]
   public void UnixDays_GoBothWays()
   {
     const string source = Uses + """

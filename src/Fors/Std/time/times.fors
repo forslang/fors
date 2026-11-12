@@ -9,6 +9,9 @@ pub struct Time {
   nanosecond: int = 0
 }
 
+# The start of a day, `00:00:00`.
+Time(hour: 0, minute: 0, second: 0) -> pub midnight
+
 # The time of day, or an error when there is no such time:
 # `times.new(24, 0, 0)` is `Err("24:00:00 is not a time of day")`.
 pub fn new(hour: int, minute: int, second: int): Result[Time, string] {

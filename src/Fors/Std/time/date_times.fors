@@ -18,6 +18,11 @@ pub fn at(date: Date, time: Time): DateTime {
   DateTime(date: date, time: time)
 }
 
+# The start of the date, at midnight: `dates.today() >> date_times.start_of_day`.
+pub fn start_of_day(date: Date): DateTime {
+  DateTime(date: date, time: times.midnight)
+}
+
 # The same time of day `days` days later (earlier when negative).
 pub fn add_days(date_time: DateTime, days: int): DateTime {
   date_time with(date: date_time.date >> dates.add_days(days))
