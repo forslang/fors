@@ -71,6 +71,10 @@ internal partial class TypeChecker(
 
   internal IReadOnlyList<CheckedStage> Stages => _stages;
 
+  private readonly List<CheckedBind> _binds = [];
+
+  internal IReadOnlyList<CheckedBind> Binds => _binds;
+
   private readonly ProgramNode _program = program;
 
   // Not readonly: a speculative check of a loop body reports into a
@@ -389,6 +393,11 @@ internal partial class TypeChecker(
         var declared = annotated
                        ?? (s.Mutable && valueType == TypeSymbol.None ? TypeSymbol.Unknown : valueType);
         Declare(s.Name, s.NameSpan, declared, s.Mutable);
+        if (annotated is null)
+        {
+          _binds.Add(new CheckedBind(s.NameSpan.End, declared, s.Value.Span.End, IsObvious(s.Value)));
+        }
+
         MarkTypeNames(s.Type);
         if (s.IsPublic && _scopes[^1].TryGetValue(s.Name, out var bound))
         {
@@ -398,7 +407,7 @@ internal partial class TypeChecker(
         break;
       }
       case TupleBindStatement s:
-        DeclarePattern(s.Pattern, CheckExpression(s.Value), s.Value.Span, s.Mutable);
+        DeclarePattern(s.Pattern, CheckExpression(s.Value), s.Value.Span, s.Mutable, hint: true);
         break;
       case TupleAssignStatement s:
       {
@@ -1964,7 +1973,8 @@ internal partial class TypeChecker(
 
   // `-> (a, b)`, `for (k, v)`: each name a new variable with its item's
   // type (a mut one starting as none is unknown, as in a plain bind).
-  private void DeclarePattern(TuplePattern pattern, TypeSymbol type, Span valueSpan, bool mutable)
+  // hint: each name gets a type hint, as a plain bind's does.
+  private void DeclarePattern(TuplePattern pattern, TypeSymbol type, Span valueSpan, bool mutable, bool hint = false)
   {
     var items = TupleItems(pattern, type, valueSpan);
     for (var i = 0; i < pattern.Elements.Count; i++)
@@ -1972,15 +1982,32 @@ internal partial class TypeChecker(
       switch (pattern.Elements[i])
       {
         case BindingPattern binding:
-          Declare(binding.Name, binding.Span, mutable && items[i] == TypeSymbol.None ? TypeSymbol.Unknown : items[i],
-            mutable);
+        {
+          var itemType = mutable && items[i] == TypeSymbol.None ? TypeSymbol.Unknown : items[i];
+          Declare(binding.Name, binding.Span, itemType, mutable);
+          if (hint)
+          {
+            _binds.Add(new CheckedBind(binding.Span.End, itemType, valueSpan.End, false));
+          }
+
           break;
+        }
         case TuplePattern inner:
-          DeclarePattern(inner, items[i], inner.Span, mutable);
+          DeclarePattern(inner, items[i], hint ? valueSpan : inner.Span, mutable, hint);
           break;
       }
     }
   }
+
+  // A value that says its type itself: a literal, or a struct made by name.
+  private bool IsObvious(Expression value) =>
+    Unparenthesized(value) switch
+    {
+      IntLiteralExpression or StringLiteralExpression or InterpolatedStringExpression or BoolLiteralExpression => true,
+      UnaryExpression { Operand: IntLiteralExpression } => true,
+      CallExpression call => StructCreatedBy(call) is not null,
+      _ => false,
+    };
 
   // The tuple type the targets of `=> (a, b)` take: each variable's type.
   private TupleTypeSymbol TargetsType(TuplePattern targets) =>

@@ -31,6 +31,10 @@ public sealed record AnalysisResult(
   // namespaces, as Pipeline.Modules lists the standard library's.
   public IReadOnlyList<ModuleInfo> FileModules { get; init; } = [];
 
+  // The names bound without a written type whose type isn't obvious, for
+  // type hints after them.
+  public IReadOnlyList<BindHint> BindHints { get; init; } = [];
+
   // What each name in the file is, in source order, for semantic highlighting.
   public IReadOnlyList<Highlight> Highlights { get; init; } = [];
 }

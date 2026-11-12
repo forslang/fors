@@ -675,20 +675,37 @@ internal partial class LanguageServer(MessageTransport transport, TextWriter log
   // line, so the hints line up down the chain where the types would
   // otherwise go in comments. A one-line pipe gets none (every
   // `x >> print` would show `none`); hover still gives a name's type.
-  private InlayHint[] GetInlayHints(string text, Lsp.Range range) =>
-  [
-    .. Analyze(text).Stages
-      .Where(s => s.End.Line - 1 >= range.Start.Line && s.End.Line - 1 <= range.End.Line)
+  // And the type of a name bound without one, after the name, `-> total`
+  // and `: int`, where the value doesn't show it itself; not when the stage
+  // the value ends with has its own hint, which says the same.
+  private InlayHint[] GetInlayHints(string text, Lsp.Range range)
+  {
+    var analysis = Analyze(text);
+    var stages = analysis.Stages
       .Where(s => EndsLine(text, s.End.Index) && IsInMultiLinePipe(text, s.End.Index))
       .DistinctBy(s => s.End.Index)
-      .Select(s => new InlayHint(
-        new Lsp.Position(s.End.Line - 1, s.End.Column - 1),
-        s.Type,
-        InlayHintKind.Type,
-        PaddingLeft: true))
-  ];
+      .ToList();
+    var hinted = stages.Select(s => s.End.Index).ToHashSet();
+    bool InRange(Position at) => at.Line - 1 >= range.Start.Line && at.Line - 1 <= range.End.Line;
+    return
+    [
+      .. stages
+        .Where(s => InRange(s.End))
+        .Select(s => new InlayHint(
+          new Lsp.Position(s.End.Line - 1, s.End.Column - 1),
+          s.Type,
+          InlayHintKind.Type,
+          PaddingLeft: true)),
+      .. analysis.BindHints
+        .Where(b => InRange(b.End) && !hinted.Contains(b.ValueEnd.Index))
+        .Select(b => new InlayHint(
+          new Lsp.Position(b.End.Line - 1, b.End.Column - 1),
+          $": {b.Type}",
+          InlayHintKind.Type,
+          PaddingLeft: false)),
+    ];
+  }
 
-  // Whether only spaces, a comment or the line break follow the index.
   private static bool EndsLine(string text, int index)
   {
     for (var i = index; i < text.Length; i++)
@@ -902,9 +919,16 @@ internal partial class LanguageServer(MessageTransport transport, TextWriter log
       ];
     }
 
-    // `p.` or `p.pos.`, where p is a struct: its fields.
+    // `p.` or `p.pos.`, where p is a struct: its fields; `pair.` or `p.1.`,
+    // where it is a tuple: its items by their places.
     var analyzed = Analyze(text);
-    if (StructFields(path[..dot], analyzed, offset) is { } fields)
+    var pathType = PathType(path[..dot], analyzed, offset);
+    if (TupleItems(pathType) is { } items)
+    {
+      return [.. items.Select((t, i) => new CompletionItem($"{i}", CompletionItemKind.Field, $"{i}: {t}"))];
+    }
+
+    if (analyzed.Structs.FirstOrDefault(st => st.Name == StructName(pathType))?.Fields is { } fields)
     {
       return [.. fields.Select(f => new CompletionItem(f.Name, CompletionItemKind.Field, f.Detail))];
     }
@@ -1330,7 +1354,10 @@ internal partial class LanguageServer(MessageTransport transport, TextWriter log
   // The fields of what a path such as `p` or `p.pos` is, when that is a
   // struct: p's type from its declaration visible at the cursor (the
   // innermost local, otherwise the last top-level one), then field by field.
-  private static IReadOnlyList<FieldInfo>? StructFields(string path, AnalysisResult analysis, int offset)
+  // The type of a path's value as text: a local visible at the cursor or the
+  // last top-level declaration before it, then field by field through
+  // structs and item by item (`pair.1`) through tuples.
+  private static string? PathType(string path, AnalysisResult analysis, int offset)
   {
     var segments = path.Split('.');
     var local = analysis.Locals
@@ -1342,11 +1369,46 @@ internal partial class LanguageServer(MessageTransport transport, TextWriter log
 
     foreach (var segment in segments.Skip(1))
     {
-      type = analysis.Structs.FirstOrDefault(s => s.Name == StructName(type))?.Fields
-        .FirstOrDefault(f => f.Name == segment)?.Type;
+      type = int.TryParse(segment, out var index)
+        ? TupleItems(type) is { } items && index < items.Count ? items[index] : null
+        : analysis.Structs.FirstOrDefault(s => s.Name == StructName(type))?.Fields
+          .FirstOrDefault(f => f.Name == segment)?.Type;
     }
 
-    return analysis.Structs.FirstOrDefault(s => s.Name == StructName(type))?.Fields;
+    return type;
+  }
+
+  // A tuple type's item types, read from its text: `(int, [string])` gives
+  // `int` and `[string]`; null for any other type, an optional tuple too.
+  private static List<string>? TupleItems(string? type)
+  {
+    if (type is not ['(', .., ')'])
+    {
+      return null;
+    }
+
+    var items = new List<string>();
+    var depth = 0;
+    var start = 1;
+    for (var i = 1; i < type.Length - 1; i++)
+    {
+      switch (type[i])
+      {
+        case '(' or '[':
+          depth++;
+          break;
+        case ')' or ']':
+          depth--;
+          break;
+        case ',' when depth == 0:
+          items.Add(type[start..i].Trim());
+          start = i + 1;
+          break;
+      }
+    }
+
+    items.Add(type[start..^1].Trim());
+    return items.Count >= 2 ? items : null;
   }
 
   // The struct's name in a type's text: `LogLine` in `LogLine[int]?`.

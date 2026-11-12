@@ -464,12 +464,54 @@ public class LanguageServerTests
 
   [Theory]
   [InlineData("\"a\" >> print")]
-  [InlineData("1 >> string -> s")]
   [InlineData("1 >> string >> std.strings.chars")]
   [InlineData("[1, 2] >> for x {\n  x * 2\n} >> std.lists.sum")]
   public void APipeOnOneLine_GetsNoHints(string text)
   {
     Assert.Empty(HintsIn(text));
+  }
+
+  // A name bound without a type gets its type after it, unless its value
+  // shows the type itself or the stage before it already has a hint.
+
+  [Fact]
+  public void ABoundName_GetsItsTypeAfterIt()
+  {
+    var hint = Assert.Single(ResultOf(Run(Initialize, DidOpen("1 >> string -> s"), InlayHintRequest()), 12).EnumerateArray());
+
+    Assert.Equal(": string", hint.GetProperty("label").GetString());
+    Assert.Equal(0, hint.GetProperty("position").GetProperty("line").GetInt32());
+    Assert.Equal(16, hint.GetProperty("position").GetProperty("character").GetInt32());
+    Assert.False(hint.GetProperty("paddingLeft").GetBoolean());
+  }
+
+  [Theory]
+  [InlineData("[1, 2] -> mut xs\n(xs, \"a\") -> (ys, s)", new[] { "0:16:[int]", "1:16:[int]", "1:19:string" })]
+  [InlineData("fn f(n: int) {\n  n * 2 -> doubled\n  doubled >> print\n}\n1 >> f", new[] { "1:18:int" })]
+  [InlineData("\" a,b \" >> std.strings.trim -> clean >> std.strings.split(\",\") -> parts", new[] { "0:36:string", "0:71:[string]" })]
+  public void BoundNames_GetHints(string text, string[] hints)
+  {
+    Assert.Equal(hints, HintsIn(text).Select(h => $"{h.Line}:{h.Character}:{h.Label.TrimStart(':', ' ')}"));
+  }
+
+  [Theory]
+  [InlineData("5 -> n")]
+  [InlineData("\"a {1}\" -> s")]
+  [InlineData("-1 -> n")]
+  [InlineData("struct P { x: int }\nP(x: 1) -> p")]
+  [InlineData("[1] -> xs: [int]")]
+  [InlineData("none -> mut best")]
+  public void AnObviousOrWrittenType_GetsNoHint(string text)
+  {
+    Assert.Empty(HintsIn(text));
+  }
+
+  [Fact]
+  public void ABindAfterAHintedStage_GetsNoSecondHint()
+  {
+    const string text = "\"1 2\"\n  >> std.strings.words\n  >> std.lists.map(int)\n  -> numbers";
+
+    Assert.Equal([(1, 22, "[string]"), (2, 23, "[int]")], HintsIn(text));
   }
 
   [Fact]
@@ -1164,6 +1206,20 @@ public class LanguageServerTests
   // nothing fits. The text before the cursor decides: after a path with a
   // dot it offers what the path holds, otherwise everything visible without
   // a path.
+
+  // After a tuple's name and a dot: its items by their places, with their types.
+  [Theory]
+  [InlineData("(1, \"a\") -> pair\npair.", 1, 5, new[] { "0: int", "1: string" })]
+  [InlineData("(1, (true, [\"a\"])) -> p\np.1.", 1, 4, new[] { "0: bool", "1: [string]" })]
+  [InlineData("struct S { t: (int, int) }\nS(t: (1, 2)) -> s\ns.t.", 2, 4, new[] { "0: int", "1: int" })]
+  [InlineData("fn f(pair: (int, fn(int): int)) {\n  pair.\n}", 1, 7, new[] { "0: int", "1: fn(int): int" })]
+  public void CompletionAfterATuple_OffersItsItems(string text, int line, int character, string[] details)
+  {
+    var items = CompletionsIn(Run(Initialize, DidOpen(text), CompletionRequest(line, character)));
+
+    Assert.Equal(details, items.Select(i => i.GetProperty("detail").GetString()));
+    Assert.Equal(Enumerable.Range(0, details.Length).Select(i => $"{i}"), items.Select(i => i.GetProperty("label").GetString()));
+  }
 
   private static string CompletionRequest(int line, int character, string uri = Uri) =>
     $$$$"""{"jsonrpc":"2.0","id":9,"method":"textDocument/completion","params":{"textDocument":{"uri":{{{{Json(uri)}}}}},"position":{"line":{{{{line}}}},"character":{{{{character}}}}}}}""";

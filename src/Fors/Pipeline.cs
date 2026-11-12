@@ -205,6 +205,13 @@ public static partial class Pipeline
       Outline = Outline(source, parsed.Program, checker.Symbols),
       Highlights = Highlights(source, parsed, checker, modules.Select(m => m.Path)),
       FileModules = FileModules(modules),
+      BindHints =
+      [
+        .. checker.Binds
+          .Where(b => !b.Obvious && b.Type != TypeSymbol.Unknown && b.NameEnd.File is null)
+          .DistinctBy(b => b.NameEnd.Index)
+          .Select(b => new BindHint(b.NameEnd, b.Type.ToString(), b.ValueEnd))
+      ],
     };
   }
 
