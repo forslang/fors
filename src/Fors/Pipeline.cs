@@ -614,6 +614,7 @@ public static partial class Pipeline
         TraceSource = trace ? module.Source : null,
         PreludeEnums = PreludeEnums,
         StandardModules = StandardModulePaths,
+        StandardModuleNames = StandardLibrary.ModuleNames,
         ResultOperators = resultOperators[module.Path],
       };
       moduleCompiler.Compile();
@@ -627,6 +628,7 @@ public static partial class Pipeline
       TraceSource = trace ? source : null,
       PreludeEnums = PreludeEnums,
       StandardModules = StandardModulePaths,
+      StandardModuleNames = StandardLibrary.ModuleNames,
       ResultOperators = checker.ResultOperators,
     };
     var compiled = compiler.Compile();
@@ -683,6 +685,7 @@ public static partial class Pipeline
     var enums = new List<EnumDeclaration>();
     LoadedModule? prelude = null;
     var moduleFiles = new Dictionary<string, string>();
+    var moduleNames = new Dictionary<string, IReadOnlyList<string>>();
     var folder = StandardLibraryFolder;
 
     if (Directory.Exists(folder))
@@ -736,6 +739,14 @@ public static partial class Pipeline
         if (module is not null && IsModuleFile(result.Program))
         {
           moduleFiles[module] = path;
+          var program = result.Program;
+          moduleNames[module] =
+          [
+            .. program.Functions.Where(f => f.IsPublic).Select(f => f.Name),
+            .. program.Structs.Where(d => d.IsPublic).Select(d => d.Name),
+            .. program.Enums.Where(d => d.IsPublic).SelectMany(d => d.Cases.Select(c => c.Name).Prepend(d.Name)),
+            .. program.Statements.OfType<BindStatement>().Where(b => b.IsPublic).Select(b => b.Name),
+          ];
           continue;
         }
 
@@ -822,7 +833,7 @@ public static partial class Pipeline
       nativeDeclarations.ToDictionary(e => e.Key, IReadOnlyList<NativeFunctionDeclaration> (e) => e.Value),
       nativeDocumentation, functions)
     {
-      Structs = structs, Enums = enums, Prelude = prelude, ModuleFiles = moduleFiles,
+      Structs = structs, Enums = enums, Prelude = prelude, ModuleFiles = moduleFiles, ModuleNames = moduleNames,
     };
   }
 

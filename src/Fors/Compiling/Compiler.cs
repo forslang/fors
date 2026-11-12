@@ -65,6 +65,11 @@ internal partial class Compiler
   // The standard library's modules by path, such as std.env.
   internal IReadOnlyList<string> StandardModules { get; init; } = [];
 
+  // What each standard module written as a module gives, for hints about
+  // one that isn't loaded.
+  internal IReadOnlyDictionary<string, IReadOnlyList<string>> StandardModuleNames { get; init; } =
+    new Dictionary<string, IReadOnlyList<string>>();
+
   // Whether this code may use std.system: the standard library's files and
   // the bodies of its functions written in Fors, never a program.
   private readonly bool _mayUseSystem;
@@ -1256,9 +1261,9 @@ internal partial class Compiler
         return;
       }
 
-      if (targetPath.StartsWith($"{Modules.Root}.", StringComparison.Ordinal) || targetPath == Modules.Root)
+      if (IsStandardPath(targetPath) && TryGetPath(e, out var wholePath))
       {
-        _diagnostics.Report($"'{targetPath}' is not a module", e.Span);
+        ReportStandardPath([.. wholePath.Split('.').Select(n => new UseName(n, e.Span))], fixable: false);
         EmitConstant(Value.None, e.Span);
         return;
       }
@@ -1583,7 +1588,13 @@ internal partial class Compiler
           continue;
         }
 
-        if (!_modules.TryGetValue(path, out var module))
+        if (!_modules.TryGetValue(path, out var module) && IsStandardPath(fullPath))
+        {
+          ReportStandardPath(use.Path);
+          continue;
+        }
+
+        if (module is null)
         {
           var isSingle = use.Path.Count == 1;
           var first = use.Path[0];
@@ -1598,7 +1609,13 @@ internal partial class Compiler
       else
       {
         var path = string.Join('.', use.Path.Select(p => p.Text));
-        if (!_modules.TryGetValue(path, out var module))
+        if (!_modules.TryGetValue(path, out var module) && IsStandardPath(path))
+        {
+          ReportStandardPath(use.Path);
+          continue;
+        }
+
+        if (module is null)
         {
           _diagnostics.Report($"'{path}' is not a module", Span.Join(use.Path[0].Span, use.Path[^1].Span),
             hint: ModuleFileHint(path));
@@ -1682,6 +1699,94 @@ internal partial class Compiler
   {
     _diagnostics.Report($"'{name}' is private in {path}", span, hint: $"mark it 'pub' in {path}",
       related: [new DiagnosticLabel(declared, $"'{name}' is declared here without 'pub'")]);
+  }
+
+  private static bool IsStandardPath(string path) =>
+    path == Modules.Root || path.StartsWith($"{Modules.Root}.", StringComparison.Ordinal);
+
+  // The standard modules a program may name (std.system only in the
+  // standard library).
+  private IEnumerable<string> VisibleStandardModules =>
+    StandardModules.Where(m => _mayUseSystem || !IsSystemPath(m));
+
+  // std, and every folder of the standard library (std.time): a namespace
+  // holds modules but is none itself.
+  private bool IsStandardNamespace(string path) =>
+    path == Modules.Root || VisibleStandardModules.Any(m => m.StartsWith($"{path}.", StringComparison.Ordinal));
+
+  // A std path that names no module, from the longest namespace it starts
+  // with: either it ends there (`use std.time`, a namespace), or the name
+  // after it is no module there (`std.time.timestamp`), with a module
+  // holding that name, or else the closest module, as the hint and a fix.
+  // An expression's path has no span per name, so it gets no fix.
+  private void ReportStandardPath(IReadOnlyList<UseName> names, bool fixable = true)
+  {
+    var length = 1;
+    while (length < names.Count && IsStandardNamespace(string.Join('.', names.Take(length + 1).Select(n => n.Text))))
+    {
+      length++;
+    }
+
+    var space = string.Join('.', names.Take(length).Select(n => n.Text));
+    var children = VisibleStandardModules
+      .Where(m => m.StartsWith($"{space}.", StringComparison.Ordinal))
+      .Select(m => $"{space}.{m[(space.Length + 1)..].Split('.')[0]}")
+      .Distinct()
+      .Order(StringComparer.Ordinal)
+      .ToList();
+    var list = string.Join(", ", children);
+    if (length == names.Count)
+    {
+      _diagnostics.Report($"'{space}' is a namespace, not a module", Span.Join(names[0].Span, names[^1].Span),
+        hint: $"use one of its modules: {list}");
+      return;
+    }
+
+    var name = names[length];
+    var holder = VisibleStandardModules
+      .Where(m => m.StartsWith($"{space}.", StringComparison.Ordinal)
+                  && ((_modules.TryGetValue(m, out var members) && members.ContainsKey(name.Text))
+                      || (StandardModuleNames.TryGetValue(m, out var given) && given.Contains(name.Text))))
+      .Order(StringComparer.Ordinal)
+      .FirstOrDefault();
+    var closest = children
+      .Select(c => (Path: c, Distance: EditDistance(c[(space.Length + 1)..], name.Text)))
+      .Where(c => c.Distance <= (name.Text.Length + 2) / 3)
+      .OrderBy(c => c.Distance)
+      .Select(c => c.Path)
+      .FirstOrDefault();
+
+    // The name a fix writes in its place: the module holding it, then the
+    // name (`timestamps.now`), or the closest module's own name.
+    var replacement = holder is not null ? $"{holder[(space.Length + 1)..]}.{name.Text}"
+      : closest?[(space.Length + 1)..];
+    var suggested = holder is not null ? $"{holder}.{name.Text}" : closest;
+    _diagnostics.Report($"'{space}' has no module '{name.Text}'", name.Span,
+      hint: suggested is not null ? $"did you mean '{suggested}'?" : $"its modules are {list}",
+      fixes: replacement is not null && fixable
+        ? [new DiagnosticFix($"Write '{suggested}'", [new TextChange(name.Span, replacement)])]
+        : null);
+  }
+
+  // How many letters must change, be added or be taken away to turn one
+  // name into the other (Levenshtein's distance).
+  private static int EditDistance(string a, string b)
+  {
+    var previous = Enumerable.Range(0, b.Length + 1).ToArray();
+    for (var i = 1; i <= a.Length; i++)
+    {
+      var current = new int[b.Length + 1];
+      current[0] = i;
+      for (var j = 1; j <= b.Length; j++)
+      {
+        current[j] = Math.Min(Math.Min(current[j - 1], previous[j]) + 1,
+          previous[j - 1] + (a[i - 1] == b[j - 1] ? 0 : 1));
+      }
+
+      previous = current;
+    }
+
+    return previous[b.Length];
   }
 
   // An unknown module of the program's own: say where its file was looked for.

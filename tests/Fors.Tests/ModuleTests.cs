@@ -83,8 +83,8 @@ public class ModuleTests
   [InlineData("std.strings >> print", "'std.strings' is a module, not a value", "std.strings")]
   [InlineData("std >> print", "'std' is a module, not a value", "std")]
   [InlineData("\"a\" >> std.strings.splitt(\",\")", "'std.strings' has no member 'splitt'", "std.strings.splitt")]
-  [InlineData("\"a\" >> std.strng.split(\",\")", "'std.strng' is not a module", "std.strng.split")]
-  [InlineData("\"a\" >> std.lines", "'std' is not a module", "std.lines")]
+  [InlineData("\"a\" >> std.strng.split(\",\")", "'std' has no module 'strng' (did you mean 'std.strings'?)", "std.strng.split")]
+  [InlineData("\"a\" >> std.lines", "'std' has no module 'lines' (did you mean 'std.strings.lines'?)", "std.lines")]
   [InlineData("1 -> x\nx.y", "int has no fields", "y")]
   [InlineData("print(1).y", "none has no fields", "y")]
   public void BadPath_IsAnError(string source, string message, string covered)
@@ -210,15 +210,81 @@ public class ModuleTests
   }
 
   [Theory]
-  [InlineData("use std", "'std' is not a module", "std")]
   [InlineData("use strings", "'strings' is not a module", "strings")]
-  [InlineData("use std.strng.split", "'std.strng' is not a module", "std.strng")]
+  [InlineData("use std.strng.split", "'std' has no module 'strng' (did you mean 'std.strings'?)", "strng")]
   [InlineData("use std.strings.splitt", "'std.strings' has no member 'splitt'", "splitt")]
   [InlineData("use std.strings.{trim, splitt}", "'std.strings' has no member 'splitt'", "splitt")]
-  [InlineData("use std.strng.{trim}", "'std.strng' is not a module", "std.strng")]
+  [InlineData("use std.strng.{trim}", "'std' has no module 'strng' (did you mean 'std.strings'?)", "strng")]
   public void BadUse_IsAnErrorAtTheName(string source, string message, string covered)
   {
     AssertError(source, message, covered);
+  }
+
+  // Namespaces: std and the standard library's folders (std.time) hold
+  // modules but are none, so a path that stops at one, or names something
+  // that isn't in it, says so, with the module meant as the hint.
+  [Theory]
+  [InlineData("use std", "std")]
+  [InlineData("use std.time", "std.time")]
+  [InlineData("use std.time.{dates}", "std.time")]
+  public void ANamespace_IsNoModule(string source, string covered)
+  {
+    var error = Assert.Single(RunWithDiagnostics(source).Diagnostics);
+    var space = covered;
+    var modules = Pipeline.Modules
+      .Where(m => m.Path.StartsWith(space + ".", StringComparison.Ordinal) && m.Path.Count(c => c == '.') == space.Count(c => c == '.') + 1)
+      .Select(m => m.Path)
+      .Where(p => p != "std.system");
+
+    Assert.Equal($"'{space}' is a namespace, not a module", error.Message);
+    Assert.Equal($"use one of its modules: {string.Join(", ", modules)}", error.Hint);
+    Assert.Equal(covered, source[error.Span.Start.Index..error.Span.End.Index]);
+  }
+
+  [Theory]
+  [InlineData("use std.time.timestamp", "'std.time' has no module 'timestamp' (did you mean 'std.time.timestamps'?)", "timestamp")]
+  [InlineData("use std.time.timestamp.now", "'std.time' has no module 'timestamp' (did you mean 'std.time.timestamps'?)", "timestamp")]
+  [InlineData("use std.time.Date", "'std.time' has no module 'Date' (did you mean 'std.time.dates.Date'?)", "Date")]
+  [InlineData("use std.time.now", "'std.time' has no module 'now' (did you mean 'std.time.timestamps.now'?)", "now")]
+  [InlineData("use std.io2", "'std' has no module 'io2' (did you mean 'std.io'?)", "io2")]
+  [InlineData("std.time.now() >> print", "'std.time' has no module 'now' (did you mean 'std.time.timestamps.now'?)", "std.time.now")]
+  public void ANameNotInANamespace_SuggestsTheModuleMeant(string source, string message, string covered)
+  {
+    AssertError(source, message, covered);
+  }
+
+  [Fact]
+  public void ANameLikeNoModule_ListsTheNamespacesModules()
+  {
+    var error = Assert.Single(RunWithDiagnostics("use std.time.zzz").Diagnostics);
+
+    Assert.Equal("'std.time' has no module 'zzz'", error.Message);
+    Assert.StartsWith("its modules are std.time.date_times, std.time.dates,", error.Hint);
+  }
+
+  // std.system is only for the standard library, so it is never suggested.
+  [Fact]
+  public void StdSystem_IsNeverSuggested()
+  {
+    var error = Assert.Single(RunWithDiagnostics("use std.systm").Diagnostics);
+
+    Assert.DoesNotContain("system", error.Hint);
+  }
+
+  [Theory]
+  [InlineData("use std.time.timestamp\n1 >> print", "use std.time.timestamps\n1 >> print")]
+  [InlineData("use std.time.now\nnow() -> t", "use std.time.timestamps.now\nnow() -> t")]
+  [InlineData("use std.strng.{trim}\n\" a \" >> trim >> print", "use std.strings.{trim}\n\" a \" >> trim >> print")]
+  public void TheSuggestion_IsAQuickFix(string source, string expected)
+  {
+    // The names the bad use was to bring in are reported too, until fixed.
+    var error = Assert.Single(RunWithDiagnostics(source).Diagnostics, d => d.Message.Contains("has no module"));
+    var change = Assert.Single(Assert.Single(error.FixList).Changes);
+
+    var text = source[..change.Span.Start.Index] + change.NewText + source[change.Span.End.Index..];
+
+    Assert.Equal(expected, text);
+    Assert.Empty(RunWithDiagnostics(text).Diagnostics);
   }
 
   [Fact]

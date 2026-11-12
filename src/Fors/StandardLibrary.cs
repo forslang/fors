@@ -23,4 +23,9 @@ internal record StandardLibrary(
   // The standard modules written as modules (with `pub`), such as std.time,
   // by path, with their files: loaded like the program's own modules.
   public IReadOnlyDictionary<string, string> ModuleFiles { get; init; } = new Dictionary<string, string>();
+
+  // The names each module file gives (its pub functions, structs, enums,
+  // cases and values), known without loading it, for hints.
+  public IReadOnlyDictionary<string, IReadOnlyList<string>> ModuleNames { get; init; } =
+    new Dictionary<string, IReadOnlyList<string>>();
 }
