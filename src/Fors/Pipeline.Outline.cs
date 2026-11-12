@@ -38,6 +38,8 @@ public static partial class Pipeline
         ])),
       .. program.Statements.OfType<BindStatement>().Select(b => Item(b.Name, SymbolKind.Variable,
         VariableDetail(b, declared), b.Span, b.NameSpan, [])),
+      .. program.Statements.OfType<TupleBindStatement>().SelectMany(b => PatternNames(b.Pattern)
+        .Select(n => Item(n.Name, SymbolKind.Variable, PatternDetail(n.Span, b.Mutable, declared), b.Span, n.Span, []))),
     ];
 
     return [.. items.Where(i => i.Name != "").OrderBy(i => i.Span.Start.Index)];
@@ -59,6 +61,23 @@ public static partial class Pipeline
       ? symbol.Type.ToString()
       : "";
     return bind.Mutable ? $"mut {type}".TrimEnd() : type;
+  }
+
+  // The names a tuple bind gives, nested ones included.
+  private static IEnumerable<BindingPattern> PatternNames(TuplePattern pattern) =>
+    pattern.Elements.SelectMany(e => e switch
+    {
+      BindingPattern binding => [binding],
+      TuplePattern inner => PatternNames(inner),
+      _ => Enumerable.Empty<BindingPattern>(),
+    });
+
+  private static string PatternDetail(Span nameSpan, bool mutable, Dictionary<Span, CheckedSymbol> declared)
+  {
+    var type = declared.TryGetValue(nameSpan, out var symbol) && symbol.Type != TypeSymbol.Unknown
+      ? symbol.Type.ToString()
+      : "";
+    return mutable ? $"mut {type}".TrimEnd() : type;
   }
 
   private static string TypeParameters(IReadOnlyList<TypeParameter> parameters) =>

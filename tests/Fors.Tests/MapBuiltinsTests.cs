@@ -486,7 +486,7 @@ public class MapBuiltinsTests
   [Theory]
   [InlineData("[\"b\": 1, \"a\": 2] >> std.maps.keys >> print", "[\"a\", \"b\"]\n")]
   [InlineData("[\"b\": 1, \"a\": 2] >> std.maps.values >> print", "[2, 1]\n")]
-  [InlineData("[\"b\": 1, \"a\": 2] >> std.maps.entries >> print", "[[\"a\", 2], [\"b\", 1]]\n")]
+  [InlineData("[\"b\": 1, \"a\": 2] >> std.maps.entries >> print", "[(\"a\", 2), (\"b\", 1)]\n")]
   [InlineData("[:] >> std.maps.keys >> print", "[]\n")]
   [InlineData("[:] >> std.maps.values >> print", "[]\n")]
   [InlineData("[:] >> std.maps.entries >> print", "[]\n")]
@@ -524,7 +524,7 @@ public class MapBuiltinsTests
   public void Entries_LoopOverAMap()
   {
     const string source = """
-      ["x": 1, "y": 2] >> std.maps.entries >> for pair { (pair >> get(0)) ++ "=" ++ (pair >> get(1) >> string) } >> print
+      ["x": 1, "y": 2] >> std.maps.entries >> for (key, value) { "{key}={value}" } >> print
       """;
 
     Assert.Equal("[\"x=1\", \"y=2\"]\n", Run(source));

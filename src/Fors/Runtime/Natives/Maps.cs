@@ -21,7 +21,7 @@ internal static class Maps
     Native("entries", 1, (_, arguments) =>
     {
       var map = arguments[0].AsMap;
-      var pairs = map.Select(entry => Value.List([entry.Key, entry.Value]));
+      var pairs = map.Select(entry => Value.Tuple([entry.Key, entry.Value]));
       return Value.List([.. pairs]);
     }),
   ];

@@ -197,6 +197,13 @@ internal partial class TypeChecker
   {
     var targetType = CheckExpression(e.Target);
     var nameSpan = CalleeNameSpan(e) ?? e.Span;
+
+    // `pair.0`: a tuple's item, by its place.
+    if (e.Name.Length > 0 && char.IsAsciiDigit(e.Name[0]))
+    {
+      return TupleItem(e, targetType, nameSpan);
+    }
+
     switch (targetType)
     {
       case StructTypeSymbol structType when structType.Field(e.Name) is { } field:
@@ -215,6 +222,28 @@ internal partial class TypeChecker
         return TypeSymbol.Unknown;
       case var other when other != TypeSymbol.Unknown && other != TypeSymbol.Never && e.Name != "":
         _diagnostics.Report($"{other} has no fields", nameSpan);
+        return TypeSymbol.Unknown;
+      default:
+        return TypeSymbol.Unknown;
+    }
+  }
+
+  private TypeSymbol TupleItem(FieldExpression e, TypeSymbol targetType, Span nameSpan)
+  {
+    switch (targetType)
+    {
+      case TupleTypeSymbol tuple when int.TryParse(e.Name, out var index) && index < tuple.Elements.Count:
+        return tuple.Elements[index];
+      case TupleTypeSymbol tuple:
+        _diagnostics.Report($"{tuple} has no item {e.Name}", nameSpan,
+          hint: $"its items are {string.Join(", ", Enumerable.Range(0, tuple.Elements.Count).Select(i => $".{i}"))}");
+        return TypeSymbol.Unknown;
+      case OptionalTypeSymbol { Inner: TupleTypeSymbol optional }:
+        _diagnostics.Report($"can't read item {e.Name} of a {optional}? that may be none", e.Target.Span,
+          hint: "check it with 'if x != none' or use '?>>'");
+        return TypeSymbol.Unknown;
+      case var other when other != TypeSymbol.Unknown && other != TypeSymbol.Never:
+        _diagnostics.Report($"{other} is not a tuple, so it has no item {e.Name}", nameSpan);
         return TypeSymbol.Unknown;
       default:
         return TypeSymbol.Unknown;

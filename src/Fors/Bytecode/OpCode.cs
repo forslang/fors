@@ -63,4 +63,8 @@ internal enum OpCode
   GetCaseValue,
   // Stops the program: no arm of a match fits the value on top.
   NoMatch,
+  // Pops n values and pushes a tuple of them, in the order pushed.
+  MakeTuple,
+  // Replaces the tuple on top with its item at the operand's place.
+  GetTupleItem,
 }

@@ -353,6 +353,141 @@ internal partial class Compiler
     }
   }
 
+  // Binds the value on top of the stack to a name: a local in a block (the
+  // value stays as its slot), a global at the top level (the value popped).
+  // what says how it was bound, for a "not mutable" error.
+  private void BindFromStack(string name, Span nameSpan, Span span, bool mutable, string what = "bound")
+  {
+    if (_blockDepth > 0)
+    {
+      ReportIfModule(name, span);
+      _locals.Add(new Local(name, _stackHeight - 1, mutable, _blockDepth, nameSpan, what));
+      return;
+    }
+
+    if ((_globals.TryGetValue(name, out var existing) && existing is { IsFunction: true, IsBuiltin: false }) ||
+        _modules.ContainsKey(name) || _cases.ContainsKey(name))
+    {
+      _diagnostics.Report($"'{name}' is already defined", span,
+        related: CaseDefined(name) ?? (existing is null ? null : FirstDefined(name, existing)));
+      Emit(OpCode.Pop, span);
+      return;
+    }
+
+    var slot = _globalCount;
+    _bindings[slot] = new Binding(name, _statementIndex, nameSpan);
+    _globalCount++;
+    _globals[name] = new Global(slot, mutable, false, false, nameSpan, what);
+    Emit(OpCode.SetGlobal, span, slot);
+  }
+
+  // Assigns the value on top of the stack (popping it) to a mut variable.
+  private void AssignFromStack(string name, Span span)
+  {
+    if (_locals.All(l => l.Name != name) && _enclosing?.FindLocal(name) is not null)
+    {
+      _diagnostics.Report($"a lambda can't change '{name}', which belongs outside it", span);
+      Emit(OpCode.Pop, span);
+      return;
+    }
+
+    if (_locals.LastOrDefault(l => l.Name == name) is { } local)
+    {
+      if (!local.Mutable)
+      {
+        ReportNotMutable(name, span, local.Declared, local.What);
+        Emit(OpCode.Pop, span);
+      }
+      else
+      {
+        Emit(OpCode.SetLocal, span, local.Slot);
+      }
+
+      return;
+    }
+
+    if (!_globals.TryGetValue(name, out var global))
+    {
+      _diagnostics.Report($"'{name}' is not defined", span);
+      Emit(OpCode.Pop, span);
+    }
+    else if (!global.Mutable)
+    {
+      ReportNotMutable(name, span, global.Declared, global.What);
+      Emit(OpCode.Pop, span);
+    }
+    else
+    {
+      if (_program is null)
+      {
+        _usedGlobals.Add(global.Slot);
+      }
+
+      Emit(OpCode.SetGlobal, span, global.Slot);
+    }
+  }
+
+  // `pair -> (a, b)`: the tuple is kept while each name is bound to its
+  // item; in a block it stays as a hidden local under them (dropped with
+  // the block), at the top level it is popped once every global is set.
+  private void CompileTupleBind(TupleBindStatement s)
+  {
+    CompileExpression(s.Value);
+    var subject = _stackHeight - 1;
+    var bindings = new List<(string Name, Span Span, int[]? Path)>();
+    CollectBindings(s.Pattern, [], bindings);
+    if (_blockDepth > 0)
+    {
+      _locals.Add(new Local("", subject, false, _blockDepth, s.Pattern.Span, "bound"));
+    }
+
+    foreach (var (name, span, path) in bindings)
+    {
+      EmitAccess(subject, path!, span);
+      BindFromStack(name, span, span, s.Mutable, "taken from a tuple");
+    }
+
+    if (_blockDepth == 0)
+    {
+      Emit(OpCode.Pop, s.Span);
+    }
+  }
+
+  // `(b, a + b) => (a, b)`: the whole tuple first, then each item into its
+  // variable, so every item is computed from the values before.
+  private void CompileTupleAssign(TupleAssignStatement s)
+  {
+    CompileExpression(s.Value);
+    var subject = _stackHeight - 1;
+    var targets = new List<(string Name, Span Span, int[]? Path)>();
+    CollectBindings(s.Targets, [], targets);
+    foreach (var (name, span, path) in targets)
+    {
+      EmitAccess(subject, path!, span);
+      AssignFromStack(name, span);
+    }
+
+    Emit(OpCode.Pop, s.Span);
+  }
+
+  // A for's item or a then's value, at subject, taken apart into locals:
+  // the value itself stays as a hidden local under them. Gives how many
+  // locals it added, the hidden one included.
+  private int DestructureIntoLocals(TuplePattern pattern, int subject, string what)
+  {
+    _locals.Add(new Local("", subject, false, _blockDepth, pattern.Span, "bound"));
+    var bindings = new List<(string Name, Span Span, int[]? Path)>();
+    CollectBindings(pattern, [], bindings);
+    foreach (var (name, span, path) in bindings)
+    {
+      EmitAccess(subject, path!, span);
+      ReportIfModule(name, span);
+      _locals.Add(new Local(name, _stackHeight - 1, false, _blockDepth, span, what));
+    }
+
+    return bindings.Count + 1;
+  }
+
   private void CompileStatement(Statement statement)
   {
     switch (statement)
@@ -362,34 +497,15 @@ internal partial class Compiler
         Emit(OpCode.Pop, s.Span);
         break;
       case BindStatement s:
-      {
         CompileExpression(s.Value);
-        if (_blockDepth > 0)
-        {
-          ReportIfModule(s.Name, s.Span);
-          _locals.Add(new Local(s.Name, _stackHeight - 1, s.Mutable, _blockDepth, s.NameSpan, "bound"));
-        }
-        else
-        {
-          if ((_globals.TryGetValue(s.Name, out var existing) && existing is { IsFunction: true, IsBuiltin: false }) ||
-              _modules.ContainsKey(s.Name) || _cases.ContainsKey(s.Name))
-          {
-            _diagnostics.Report($"'{s.Name}' is already defined", s.Span,
-              related: CaseDefined(s.Name) ?? (existing is null ? null : FirstDefined(s.Name, existing)));
-            Emit(OpCode.Pop, s.Span);
-          }
-          else
-          {
-            var slot = _globalCount;
-            _bindings[slot] = new Binding(s.Name, _statementIndex, s.NameSpan);
-            _globalCount++;
-            _globals[s.Name] = new Global(slot, s.Mutable, false, false, s.NameSpan, "bound");
-            Emit(OpCode.SetGlobal, s.Span, slot);
-          }
-        }
-
+        BindFromStack(s.Name, s.NameSpan, s.Span, s.Mutable);
         break;
-      }
+      case TupleBindStatement s:
+        CompileTupleBind(s);
+        break;
+      case TupleAssignStatement s:
+        CompileTupleAssign(s);
+        break;
       // `v => p.pos.x` is `p with(pos: p.pos with(x: v)) => p`: the variable
       // gets a copy with the field changed.
       case AssignStatement { Fields: { } fields } s:
@@ -412,52 +528,9 @@ internal partial class Compiler
         break;
       }
       case AssignStatement s:
-      {
         CompileExpression(s.Value);
-        if (_locals.All(l => l.Name != s.Name) && _enclosing?.FindLocal(s.Name) is not null)
-        {
-          _diagnostics.Report($"a lambda can't change '{s.Name}', which belongs outside it", s.Span);
-          Emit(OpCode.Pop, s.Span);
-          break;
-        }
-
-        if (_locals.LastOrDefault(l => l.Name == s.Name) is { } local)
-        {
-          if (!local.Mutable)
-          {
-            ReportNotMutable(s.Name, s.Span, local.Declared, local.What);
-            Emit(OpCode.Pop, s.Span);
-          }
-          else
-          {
-            Emit(OpCode.SetLocal, s.Span, local.Slot);
-          }
-
-          break;
-        }
-
-        if (!_globals.TryGetValue(s.Name, out var global))
-        {
-          _diagnostics.Report($"'{s.Name}' is not defined", s.Span);
-          Emit(OpCode.Pop, s.Span);
-        }
-        else if (!global.Mutable)
-        {
-          ReportNotMutable(s.Name, s.Span, global.Declared, global.What);
-          Emit(OpCode.Pop, s.Span);
-        }
-        else
-        {
-          if (_program is null)
-          {
-            _usedGlobals.Add(global.Slot);
-          }
-
-          Emit(OpCode.SetGlobal, s.Span, global.Slot);
-        }
-
+        AssignFromStack(s.Name, s.Span);
         break;
-      }
       case WhileStatement s:
         CompileWhile(s);
         break;
@@ -602,6 +675,45 @@ internal partial class Compiler
 
         Emit(OpCode.MakeList, e.Span, e.Elements.Count);
         break;
+      case TupleExpression e:
+        foreach (var item in e.Elements)
+        {
+          CompileExpression(item);
+        }
+
+        Emit(OpCode.MakeTuple, e.Span, e.Elements.Count);
+        break;
+      case FanOutExpression e:
+      {
+        // The value is a hidden local each stage reads, as for `_`; the
+        // fan-out is traced as one stage.
+        var traced = IsTraced(e);
+        CompileExpression(e.Value);
+        if (traced)
+        {
+          TraceHead(e.Value);
+          foreach (var stage in e.Stages)
+          {
+            _untracedStages.Add(stage);
+          }
+        }
+
+        _pipedValueSlots.Push(_stackHeight - 1);
+        foreach (var stage in e.Stages)
+        {
+          CompileExpression(stage);
+        }
+
+        _pipedValueSlots.Pop();
+        Emit(OpCode.MakeTuple, e.Span, e.Stages.Count);
+        Emit(OpCode.PopUnder, e.Span, 1);
+        if (traced)
+        {
+          TraceStage(">>", e);
+        }
+
+        break;
+      }
       case RangeExpression e:
       {
         CompileExpression(e.Start);
@@ -967,12 +1079,25 @@ internal partial class Compiler
     Emit(OpCode.GetLocal, e.Span, indexSlot);
     Emit(OpCode.GetItem, e.Span);
     var localIndex = _locals.Count;
-    ReportIfModule(e.Variable, e.Span);
-    _locals.Add(new Local(e.Variable, _stackHeight - 1, false, _blockDepth, e.VariableSpan, "bound"));
+    var itemLocals = 1;
+    if (e.Pattern is { } pattern)
+    {
+      itemLocals = DestructureIntoLocals(pattern, _stackHeight - 1, "bound by 'for'");
+    }
+    else
+    {
+      ReportIfModule(e.Variable, e.Span);
+      _locals.Add(new Local(e.Variable, _stackHeight - 1, false, _blockDepth, e.VariableSpan, "bound by 'for'"));
+    }
+
     CompileBlock(e.Body);
     Emit(OpCode.Append, e.Body.Span, bufferSlot);
-    Emit(OpCode.Pop, e.Span);
-    _locals.RemoveAt(localIndex);
+    for (var i = 0; i < itemLocals; i++)
+    {
+      Emit(OpCode.Pop, e.Span);
+    }
+
+    _locals.RemoveRange(localIndex, _locals.Count - localIndex);
 
     var next = _chunk.Count;
     Emit(OpCode.GetLocal, e.Span, indexSlot);
@@ -1011,11 +1136,20 @@ internal partial class Compiler
     }
 
     var localIndex = _locals.Count;
-    ReportIfModule(e.Variable, e.Span);
-    _locals.Add(new Local(e.Variable, _stackHeight - 1, false, _blockDepth, e.VariableSpan, "bound"));
+    var valueLocals = 1;
+    if (e.Pattern is { } pattern)
+    {
+      valueLocals = DestructureIntoLocals(pattern, _stackHeight - 1, "bound by 'then'");
+    }
+    else
+    {
+      ReportIfModule(e.Variable, e.Span);
+      _locals.Add(new Local(e.Variable, _stackHeight - 1, false, _blockDepth, e.VariableSpan, "bound by 'then'"));
+    }
+
     CompileBlock(e.Body);
-    _locals.RemoveAt(localIndex);
-    Emit(OpCode.PopUnder, e.Span, 1);
+    _locals.RemoveRange(localIndex, _locals.Count - localIndex);
+    Emit(OpCode.PopUnder, e.Span, valueLocals);
     if (traced)
     {
       TraceStage(">>", e);
@@ -1024,6 +1158,14 @@ internal partial class Compiler
 
   private void CompileField(FieldExpression e)
   {
+    // `pair.0`: a tuple's item, by its place.
+    if (e.Name.Length > 0 && char.IsAsciiDigit(e.Name[0]))
+    {
+      CompileExpression(e.Target);
+      Emit(OpCode.GetTupleItem, e.Span, int.TryParse(e.Name, out var index) ? index : int.MaxValue);
+      return;
+    }
+
     if (TryGetPath(e, out var casePath) && _cases.TryGetValue(casePath, out var compiled))
     {
       CompileCaseName(compiled, casePath, e.Span);
@@ -1265,7 +1407,7 @@ internal partial class Compiler
     var toElse = Emit(OpCode.JumpIfNone, e.Condition.Span);
     var localIndex = _locals.Count;
     ReportIfModule(e.Bind!, e.BindSpan ?? e.Span);
-    _locals.Add(new Local(e.Bind!, _stackHeight - 1, false, _blockDepth, e.BindSpan, "bound"));
+    _locals.Add(new Local(e.Bind!, _stackHeight - 1, false, _blockDepth, e.BindSpan, "bound by the 'if'"));
     CompileBlock(e.Then);
     _locals.RemoveAt(localIndex);
     Emit(OpCode.PopUnder, e.Then.Span, 1);
@@ -1696,7 +1838,12 @@ internal partial class Compiler
   {
     _diagnostics.Report($"'{name}' is not mutable", span,
       related: declared is null ? null : [new DiagnosticLabel(declared, $"'{name}' is {what} here")],
-      notes: what == "bound" ? [$"bind it with '-> mut {name}' to change it"] : null,
+      notes: what switch
+      {
+        "bound" => [$"bind it with '-> mut {name}' to change it"],
+        "taken from a tuple" => ["bind the tuple with '-> mut (…)' to change the names taken from it"],
+        _ => null,
+      },
       fixes: what == "bound" && declared is not null
         ? [new DiagnosticFix($"Make '{name}' mutable", [new TextChange(Span.Empty(declared.Start), "mut ")])]
         : null);
@@ -1776,6 +1923,8 @@ internal partial class Compiler
     OpCode.SetGlobal or OpCode.SetLocal => -1,
     OpCode.PopUnder => -operand,
     OpCode.MakeList => 1 - operand,
+    OpCode.MakeTuple => 1 - operand,
+    OpCode.GetTupleItem => 0,
     OpCode.MakeRange => -1,
     OpCode.NewBuffer => +1,
     OpCode.Append => -1,

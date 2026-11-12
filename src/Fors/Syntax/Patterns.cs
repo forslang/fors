@@ -1,7 +1,9 @@
 namespace Fors.Syntax;
 
-// What a match arm's value must look like. Patterns only appear in match
-// arms, so they are a hierarchy of their own, as types are.
+// What a match arm's value must look like. Patterns appear in match arms,
+// and (only names, `_` and tuples of them) where a tuple is taken apart:
+// `-> (a, b)`, `=> (a, b)`, `for (k, v)` and `then (a, b)`; so they are a
+// hierarchy of their own, as types are.
 public abstract record Pattern(Span Span);
 
 // `_`: any value, bound to nothing.
@@ -18,3 +20,6 @@ public sealed record LiteralPattern(Expression Value, Span Span) : Pattern(Span)
 // parentheses). Name is the case's name as written, dotted through a module.
 public sealed record CasePattern(string Name, Span NameSpan, IReadOnlyList<Pattern>? Arguments, Span Span)
   : Pattern(Span);
+
+// `(a, _)`, `(0, y)`: a tuple of as many values, each matching its pattern.
+public sealed record TuplePattern(IReadOnlyList<Pattern> Elements, Span Span) : Pattern(Span);

@@ -75,6 +75,17 @@ internal partial class Compiler
 
         return PositionAt(index, name.File);
       }
+      // The `(` before the first stage.
+      case FanOutExpression { Stages: [var first, ..] } e:
+      {
+        var index = StageStart(first).Index;
+        while (index > 0 && char.IsWhiteSpace(TraceSource![index - 1]))
+        {
+          index--;
+        }
+
+        return index > 0 && TraceSource![index - 1] == '(' ? PositionAt(index - 1, e.Span.Start.File) : e.Span.Start;
+      }
       default:
         return stage.Span.Start;
     }
@@ -107,7 +118,8 @@ internal partial class Compiler
     }
 
     return expression is CallExpression { IsPiped: true } or ForExpression or ThenExpression or OptionalPipeExpression
-      or PlaceholderPipeExpression or PipedValueExpression or MatchExpression or BinaryExpression { Operator: BinaryOperator.Fallback };
+      or PlaceholderPipeExpression or PipedValueExpression or MatchExpression or FanOutExpression
+      or BinaryExpression { Operator: BinaryOperator.Fallback };
   }
 
   private static Expression Unparenthesized(Expression expression)

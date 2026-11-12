@@ -19,3 +19,6 @@ public sealed record OptionalType(TypeNode Inner, Span Span) : TypeNode(Span);
 // A type a lambda leaves out (`fn(x) { … }`), for the type checker to work
 // out from where the lambda is used; an empty span right after the name.
 public sealed record InferredType(Span Span) : TypeNode(Span);
+
+// `(int, string)`: a tuple of values of these types, two or more.
+public sealed record TupleType(IReadOnlyList<TypeNode> Elements, Span Span) : TypeNode(Span);

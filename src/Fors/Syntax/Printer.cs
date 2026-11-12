@@ -29,7 +29,10 @@ public static class Printer
         ex.Bind is { } bind ? Node("->", Print(ex.Condition), NameOrMissing(bind)) : Print(ex.Condition),
         Print(ex.Then), .. ex.Else is { } el ? [Print(el)] : Array.Empty<string>()
       ]),
-      ForExpression ex => Node("for", NameOrMissing(ex.Variable), Print(ex.Iterable), Print(ex.Body)),
+      ForExpression ex => Node("for", ex.Pattern is { } forPattern ? Print(forPattern) : NameOrMissing(ex.Variable),
+        Print(ex.Iterable), Print(ex.Body)),
+      TupleExpression ex => Node("tuple", ex.Elements.Select(Print)),
+      FanOutExpression ex => Node("fan", [Print(ex.Value), .. ex.Stages.Select(Print)]),
       BlockExpression ex => Node("block", ex.Statements.Select(Print)),
       ParenthesizedExpression ex => Node("paren", Print(ex.Inner)),
       MapLiteralExpression ex => Node("map", ex.Entries.Select(Print)),
@@ -39,7 +42,8 @@ public static class Printer
         ex.ReturnType is { } returnType ? Print(returnType) : "_",
         Print(ex.Body)
       ),
-      ThenExpression ex => Node("then", NameOrMissing(ex.Variable), Print(ex.Value), Print(ex.Body)),
+      ThenExpression ex => Node("then", ex.Pattern is { } thenPattern ? Print(thenPattern) : NameOrMissing(ex.Variable),
+        Print(ex.Value), Print(ex.Body)),
       FieldExpression ex => Node(".", Print(ex.Target), NameOrMissing(ex.Name)),
       ErrorExpression => Node("error"),
       TryExpression ex => Node("?", Print(ex.Operand)),
@@ -60,6 +64,10 @@ public static class Printer
       ]),
       AssignStatement st => Node("=>", Print(st.Value),
         string.Join(".", [NameOrMissing(st.Name), .. (st.Fields ?? []).Select(f => NameOrMissing(f.Name))])),
+      TupleBindStatement st => Node("->", [
+        Print(st.Value), .. st.Mutable ? ["mut"] : Array.Empty<string>(), Print(st.Pattern)
+      ]),
+      TupleAssignStatement st => Node("=>", Print(st.Value), Print(st.Targets)),
       WhileStatement st => Node("while", Print(st.Condition), Print(st.Body)),
       ContinueStatement => Node("continue"),
       BreakStatement st => st.Value is { } value ? Node("break", Print(value)) : Node("break"),
@@ -80,7 +88,9 @@ public static class Printer
       FunctionType tn => Print(tn),
       ErrorType => "(error)",
       InferredType => "_",
+      OptionalType { Inner: FunctionType inner } => $"({Print(inner)})?",
       OptionalType tn => $"{Print(tn.Inner)}?",
+      TupleType tn => $"({string.Join(", ", tn.Elements.Select(Print))})",
       _ => throw new Exception($"unknown type node: {typeNode.GetType().Name}")
     };
   }
@@ -115,6 +125,7 @@ public static class Printer
       LiteralPattern p => Print(p.Value),
       CasePattern { Arguments: null } p => p.Name,
       CasePattern p => Node(p.Name, p.Arguments.Select(Print)),
+      TuplePattern p => $"({string.Join(" ", p.Elements.Select(Print))})",
       _ => throw new Exception($"unknown pattern: {pattern.GetType().Name}")
     };
   }

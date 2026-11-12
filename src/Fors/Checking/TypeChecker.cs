@@ -397,6 +397,16 @@ internal partial class TypeChecker(
 
         break;
       }
+      case TupleBindStatement s:
+        DeclarePattern(s.Pattern, CheckExpression(s.Value), s.Value.Span, s.Mutable);
+        break;
+      case TupleAssignStatement s:
+      {
+        // The targets' types tell a lambda among the values its types.
+        var valueType = CheckExpression(s.Value, TargetsType(s.Targets));
+        AssignPattern(s.Targets, valueType, s.Value.Span);
+        break;
+      }
       case AssignStatement s:
       {
         // A narrowed name takes any value of its declared type, and stops
@@ -592,7 +602,7 @@ internal partial class TypeChecker(
         var breaks = new List<(TypeSymbol Type, Span Span)>();
         _loopBreaks.Push(breaks);
         var bodyType = CheckLoopBody(e.Body, e.Body.Span.End,
-          () => CheckInScope(e.Variable, e.VariableSpan, itemType, e.Body));
+          () => CheckInScope(e.Variable, e.VariableSpan, itemType, e.Body, e.Pattern));
         _loopBreaks.Pop();
         var forType = new ListTypeSymbol(ForItemType(bodyType, ValueSpan(e.Body), breaks));
         RecordStage(e.Span, forType);
@@ -600,7 +610,7 @@ internal partial class TypeChecker(
       }
       case ThenExpression e:
       {
-        var thenType = CheckInScope(e.Variable, e.VariableSpan, CheckExpression(e.Value), e.Body);
+        var thenType = CheckInScope(e.Variable, e.VariableSpan, CheckExpression(e.Value), e.Body, e.Pattern);
         RecordStage(e.Span, thenType);
         return thenType;
       }
@@ -628,6 +638,18 @@ internal partial class TypeChecker(
         return CheckTry(e);
       case PipedValueExpression:
         return _pipedValueTypes.TryPeek(out var piped) ? piped : TypeSymbol.Unknown;
+      case TupleExpression e:
+        return new TupleTypeSymbol([.. e.Elements.Select(CheckExpression)]);
+      case FanOutExpression e:
+      {
+        // Each stage sees the value, as a `_` stage does.
+        _pipedValueTypes.Push(CheckExpression(e.Value));
+        var stageTypes = e.Stages.Select(CheckExpression).ToList();
+        _pipedValueTypes.Pop();
+        var fanType = new TupleTypeSymbol(stageTypes);
+        RecordStage(e.Span, fanType);
+        return fanType;
+      }
       default:
         return TypeSymbol.Unknown;
     }
@@ -647,6 +669,9 @@ internal partial class TypeChecker(
       NameExpression e when CaseNamed(e) is { } info => CheckCaseName(info, e.Span, expected),
       ParenthesizedExpression e => CheckExpression(e.Inner, expected),
       BlockExpression e => CheckBlock(e, expected),
+      // Each item gets its own expected type, so a lambda in a tuple is inferred.
+      TupleExpression e when expected is TupleTypeSymbol t && t.Elements.Count == e.Elements.Count =>
+        new TupleTypeSymbol([.. e.Elements.Select((element, i) => CheckExpression(element, t.Elements[i]))]),
       _ => CheckExpression(expression),
     };
   }
@@ -766,8 +791,9 @@ internal partial class TypeChecker(
     var argumentTypes = new List<TypeSymbol>();
     foreach (var argument in e.Arguments)
     {
-      // A lambda, or a case used as a function, takes its types from here.
-      var expected = argument is LambdaExpression || CaseNamed(argument) is { Types.Count: > 0 }
+      // A lambda, a case used as a function, or a tuple holding either
+      // takes its types from here.
+      var expected = argument is LambdaExpression or TupleExpression || CaseNamed(argument) is { Types.Count: > 0 }
         ? ExpectedArgument(callee, calleeType, argumentTypes, argumentTypes.Count, e.Arguments.Count)
         : null;
       argumentTypes.Add(CheckExpression(argument, expected));
@@ -1360,10 +1386,19 @@ internal partial class TypeChecker(
   }
 
   // Checks the body with one variable around it, as for and then have.
-  private TypeSymbol CheckInScope(string name, Span nameSpan, TypeSymbol type, BlockExpression body)
+  private TypeSymbol CheckInScope(string name, Span nameSpan, TypeSymbol type, BlockExpression body,
+    TuplePattern? pattern = null)
   {
     PushScope([], body.Span.End);
-    Declare(name, nameSpan, type, false);
+    if (pattern is not null)
+    {
+      DeclarePattern(pattern, type, nameSpan, false);
+    }
+    else
+    {
+      Declare(name, nameSpan, type, false);
+    }
+
     var bodyType = CheckExpression(body);
     PopScope();
     return bodyType;
@@ -1842,6 +1877,13 @@ internal partial class TypeChecker(
       case (ListTypeSymbol p, ListTypeSymbol a):
         Unify(p.Element, a.Element, bindings);
         break;
+      case (TupleTypeSymbol p, TupleTypeSymbol a) when p.Elements.Count == a.Elements.Count:
+        for (var i = 0; i < p.Elements.Count; i++)
+        {
+          Unify(p.Elements[i], a.Elements[i], bindings);
+        }
+
+        break;
       case (MapTypeSymbol p, MapTypeSymbol a):
         Unify(p.Key, a.Key, bindings);
         Unify(p.Value, a.Value, bindings);
@@ -1867,6 +1909,89 @@ internal partial class TypeChecker(
     }
 
     return expression.Span;
+  }
+
+  // The types of a tuple's items as a pattern takes them apart: unknown
+  // where nothing is known; a value that isn't a tuple of as many items is
+  // reported (at valueSpan) and gives unknown items.
+  private IReadOnlyList<TypeSymbol> TupleItems(TuplePattern pattern, TypeSymbol type, Span valueSpan)
+  {
+    var count = pattern.Elements.Count;
+    var unknown = Enumerable.Repeat(TypeSymbol.Unknown, count).ToList();
+    switch (type)
+    {
+      case TupleTypeSymbol tuple when tuple.Elements.Count == count:
+        return tuple.Elements;
+      case TupleTypeSymbol tuple:
+        _diagnostics.Report($"this {tuple} has {tuple.Elements.Count} items, but the pattern takes apart {count}",
+          pattern.Span);
+        return unknown;
+      case var other when other != TypeSymbol.Unknown && other != TypeSymbol.Never:
+        _diagnostics.Report($"expected a tuple of {count} items, found {other}", valueSpan);
+        return unknown;
+      default:
+        return unknown;
+    }
+  }
+
+  // `-> (a, b)`, `for (k, v)`: each name a new variable with its item's
+  // type (a mut one starting as none is unknown, as in a plain bind).
+  private void DeclarePattern(TuplePattern pattern, TypeSymbol type, Span valueSpan, bool mutable)
+  {
+    var items = TupleItems(pattern, type, valueSpan);
+    for (var i = 0; i < pattern.Elements.Count; i++)
+    {
+      switch (pattern.Elements[i])
+      {
+        case BindingPattern binding:
+          Declare(binding.Name, binding.Span, mutable && items[i] == TypeSymbol.None ? TypeSymbol.Unknown : items[i],
+            mutable);
+          break;
+        case TuplePattern inner:
+          DeclarePattern(inner, items[i], inner.Span, mutable);
+          break;
+      }
+    }
+  }
+
+  // The tuple type the targets of `=> (a, b)` take: each variable's type.
+  private TupleTypeSymbol TargetsType(TuplePattern targets) =>
+    new([
+      .. targets.Elements.Select(t => t switch
+      {
+        BindingPattern binding => Lookup(binding.Name)?.Type ?? TypeSymbol.Unknown,
+        TuplePattern inner => TargetsType(inner),
+        _ => TypeSymbol.Unknown,
+      })
+    ]);
+
+  // `=> (a, b)`: each item assigned to its variable, as `=>` assigns one.
+  private void AssignPattern(TuplePattern targets, TypeSymbol type, Span valueSpan)
+  {
+    var items = TupleItems(targets, type, valueSpan);
+    for (var i = 0; i < targets.Elements.Count; i++)
+    {
+      switch (targets.Elements[i])
+      {
+        case BindingPattern binding when Lookup(binding.Name) is { } found:
+        {
+          var target = found.NarrowedFrom ?? found;
+          if (found.NarrowedFrom is not null && MayBeNone(items[i]))
+          {
+            EndNarrowing(binding.Name, found);
+            _invalidated?.Add(binding.Name);
+          }
+
+          _writes.Add(target);
+          Record(binding.Span, binding.Name, target);
+          Expect(target.Type, items[i], valueSpan);
+          break;
+        }
+        case TuplePattern inner:
+          AssignPattern(inner, items[i], valueSpan);
+          break;
+      }
+    }
   }
 
   private void Declare(string name, Span nameSpan, TypeSymbol type, bool mutable)

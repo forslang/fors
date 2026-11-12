@@ -42,6 +42,11 @@ public class FormatterTests
   [InlineData("return -1", "return -1\n")]
   [InlineData("x >> match { Circle(r) {r} _ {0} }", "x >> match { Circle(r) { r } _ { 0 } }\n")]
   [InlineData("[1]>>lists.map(_)", "[1] >> lists.map(_)\n")]
+  [InlineData("( 1,\"a\" ) -> mut( a , b )", "(1, \"a\") -> mut (a, b)\n")]
+  [InlineData("p . 0 + p.1", "p.0 + p.1\n")]
+  [InlineData("xs>>( min,max )->( lo,hi )", "xs >> (min, max) -> (lo, hi)\n")]
+  [InlineData("m>>for( k,v ){ v }", "m >> for (k, v) { v }\n")]
+  [InlineData("fn f(p:( int,string )):(int,int)?{ none }", "fn f(p: (int, string)): (int, int)? { none }\n")]
   public void SpacesWithinALine_FollowOneLayout(string source, string formatted)
   {
     Assert.Equal(formatted, Format(source));

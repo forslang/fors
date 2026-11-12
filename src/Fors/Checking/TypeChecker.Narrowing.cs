@@ -244,7 +244,21 @@ internal partial class TypeChecker
     Descendants(node).OfType<LambdaExpression>();
 
   private static IEnumerable<string> AssignedNames(object node) =>
-    Descendants(node).OfType<AssignStatement>().Select(a => a.Name);
+    Descendants(node).SelectMany(n => n switch
+    {
+      AssignStatement a => [a.Name],
+      TupleAssignStatement t => PatternNames(t.Targets),
+      _ => Enumerable.Empty<string>(),
+    });
+
+  // The names a tuple pattern binds or assigns, nested ones included.
+  private static IEnumerable<string> PatternNames(Pattern pattern) =>
+    pattern switch
+    {
+      BindingPattern binding => [binding.Name],
+      TuplePattern tuple => tuple.Elements.SelectMany(PatternNames),
+      _ => [],
+    };
 
   // The node and everything inside it.
   private static IEnumerable<object> Descendants(object node)
@@ -269,6 +283,14 @@ internal partial class TypeChecker
         return [s.Value];
       case AssignStatement s:
         return [s.Value];
+      case TupleBindStatement s:
+        return [s.Value];
+      case TupleAssignStatement s:
+        return [s.Value];
+      case TupleExpression e:
+        return e.Elements;
+      case FanOutExpression e:
+        return [e.Value, .. e.Stages];
       case WhileStatement s:
         return [s.Condition, s.Body];
       case BreakStatement { Value: { } value }:

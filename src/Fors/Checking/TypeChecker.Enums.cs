@@ -571,6 +571,36 @@ internal partial class TypeChecker
       case LiteralPattern p:
         Expect(type, CheckExpression(p.Value), p.Span);
         break;
+      case TuplePattern p:
+      {
+        var inner = type is OptionalTypeSymbol optional ? optional.Inner : type;
+        IReadOnlyList<TypeSymbol> items;
+        if (inner is TupleTypeSymbol tuple && tuple.Elements.Count == p.Elements.Count)
+        {
+          items = tuple.Elements;
+        }
+        else
+        {
+          if (inner is TupleTypeSymbol other)
+          {
+            _diagnostics.Report($"this {other} has {other.Elements.Count} items, the pattern has {p.Elements.Count}",
+              p.Span);
+          }
+          else if (inner != TypeSymbol.Unknown && inner != TypeSymbol.Never)
+          {
+            _diagnostics.Report($"expected {type}, found a tuple", p.Span);
+          }
+
+          items = Enumerable.Repeat(TypeSymbol.Unknown, p.Elements.Count).ToList();
+        }
+
+        for (var i = 0; i < p.Elements.Count; i++)
+        {
+          CheckPattern(p.Elements[i], items[i], names);
+        }
+
+        break;
+      }
       case CasePattern p:
       {
         var arguments = p.Arguments ?? [];
@@ -674,6 +704,11 @@ internal partial class TypeChecker
         case WildcardPattern or BindingPattern:
           _fitsAnything = true;
           return true;
+        // A tuple of names and `_` fits any tuple; with other patterns inside
+        // it covers only part, so a `_` arm is needed for the rest.
+        case TuplePattern p when FitsAnything(p):
+          _fitsAnything = true;
+          return true;
         case LiteralPattern { Value: NoneLiteralExpression }:
           if (NoneCovered)
           {
@@ -690,7 +725,7 @@ internal partial class TypeChecker
             return false;
           }
 
-          if ((p.Arguments ?? []).All(a => a is WildcardPattern or BindingPattern))
+          if ((p.Arguments ?? []).All(FitsAnything))
           {
             _coveredCases.Add(info.Name);
           }
@@ -700,6 +735,14 @@ internal partial class TypeChecker
           return true;
       }
     }
+
+    private static bool FitsAnything(Pattern pattern) =>
+      pattern switch
+      {
+        WildcardPattern or BindingPattern => true,
+        TuplePattern tuple => tuple.Elements.All(FitsAnything),
+        _ => false,
+      };
 
     // What no arm covers: the cases left (written as patterns), `true` or
     // `false`, `none`, or "every T" for a type whose values can't be listed.

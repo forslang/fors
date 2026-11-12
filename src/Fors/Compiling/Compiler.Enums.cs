@@ -283,7 +283,7 @@ internal partial class Compiler
         }
 
         ReportIfModule(name, span);
-        _locals.Add(new Local(name, _stackHeight - 1, false, _blockDepth, span, "bound"));
+        _locals.Add(new Local(name, _stackHeight - 1, false, _blockDepth, span, "bound by the pattern"));
       }
 
       CompileBlock(arm.Body);
@@ -329,15 +329,26 @@ internal partial class Compiler
   }
 
   // Pushes the matched value, or the value at `path` inside it: each step
-  // a case value's place.
+  // a case value's place, or a tuple item's written as its complement
+  // (`~i`, negative), see TupleStep.
   private void EmitAccess(int subject, int[] path, Span span)
   {
     Emit(OpCode.GetLocal, span, subject);
     foreach (var index in path)
     {
-      Emit(OpCode.GetCaseValue, span, index);
+      if (index >= 0)
+      {
+        Emit(OpCode.GetCaseValue, span, index);
+      }
+      else
+      {
+        Emit(OpCode.GetTupleItem, span, ~index);
+      }
     }
   }
+
+  // A step into a tuple's item i in a path, told apart from a case value's.
+  private static int TupleStep(int i) => ~i;
 
   // Leaves the stack as it found it; each check that fails jumps away.
   private void CompileTest(Pattern pattern, int subject, int[] path, List<int> fails)
@@ -371,6 +382,13 @@ internal partial class Compiler
 
         break;
       }
+      case TuplePattern p:
+        for (var i = 0; i < p.Elements.Count; i++)
+        {
+          CompileTest(p.Elements[i], subject, [.. path, TupleStep(i)], fails);
+        }
+
+        break;
     }
   }
 
@@ -396,6 +414,13 @@ internal partial class Compiler
 
         break;
       }
+      case TuplePattern p:
+        for (var i = 0; i < p.Elements.Count; i++)
+        {
+          CollectBindings(p.Elements[i], path is null ? null : [.. path, TupleStep(i)], bindings);
+        }
+
+        break;
     }
   }
 

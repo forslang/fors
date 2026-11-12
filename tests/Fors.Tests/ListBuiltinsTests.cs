@@ -296,16 +296,16 @@ public class ListBuiltinsTests
   // Items are checked against the first one before sorting, so the error
   // names the first item that doesn't fit, wherever it is in the list.
   // A list of mixed kinds is a compile error, so the runtime checks are
-  // reached through a list the type checker can't type: the [key, value]
-  // pairs of std.maps.entries are unknown to it until tuples exist.
+  // reached through a list the type checker can't type: a lambda taking
+  // unknown values makes an [unknown] of them.
   [Theory]
-  [InlineData("[1: \"a\"] >> std.maps.entries >> get(0) ?? [] >> std.lists.sort", "can't compare int with string")]
-  [InlineData("[\"a\": 1] >> std.maps.entries >> get(0) ?? [] >> std.lists.sort", "can't compare string with int")]
-  [InlineData("[1, 2, 3] ++ ([4: \"a\"] >> std.maps.entries >> get(0) ?? []) >> std.lists.sort", "can't compare int with string")]
-  [InlineData("[3, 2] ++ ([\"a\": none] >> std.maps.entries >> get(0) ?? []) >> std.lists.sort", "can't compare int with string")]
-  [InlineData("[1: none] >> std.maps.entries >> get(0) ?? [] >> std.lists.sort", "can't compare int with none")]
-  [InlineData("[true: 1] >> std.maps.entries >> get(0) ?? [] >> std.lists.sort", "can't compare bool with int")]
-  [InlineData("[1: [1]] >> std.maps.entries >> get(0) ?? [] >> std.lists.sort", "can't compare int with list")]
+  [InlineData("fn(a: unknown, b: unknown) { [a, b] }(1, \"a\") >> std.lists.sort", "can't compare int with string")]
+  [InlineData("fn(a: unknown, b: unknown) { [a, b] }(\"a\", 1) >> std.lists.sort", "can't compare string with int")]
+  [InlineData("[1, 2, 3] ++ (fn(a: unknown, b: unknown) { [a, b] }(4, \"a\")) >> std.lists.sort", "can't compare int with string")]
+  [InlineData("[3, 2] ++ (fn(a: unknown, b: unknown) { [a, b] }(\"a\", none)) >> std.lists.sort", "can't compare int with string")]
+  [InlineData("fn(a: unknown, b: unknown) { [a, b] }(1, none) >> std.lists.sort", "can't compare int with none")]
+  [InlineData("fn(a: unknown, b: unknown) { [a, b] }(true, 1) >> std.lists.sort", "can't compare bool with int")]
+  [InlineData("fn(a: unknown, b: unknown) { [a, b] }(1, [1]) >> std.lists.sort", "can't compare int with list")]
   [InlineData("[1] >> std.lists.sort(2)", "'std.lists.sort' takes 1 argument, got 2")]
   [InlineData("std.lists.sort()", "'std.lists.sort' takes 1 argument, got 0")]
   public void Sort_WithTheWrongArguments_IsARuntimeErrorAtTheCall(string source, string message)
@@ -322,7 +322,7 @@ public class ListBuiltinsTests
   {
     const string source = """
       "before" >> print
-      [1: "a"] >> std.maps.entries >> get(0) ?? [] >> std.lists.sort >> print
+      fn(a: unknown, b: unknown) { [a, b] }(1, "a") >> std.lists.sort >> print
       "after" >> print
       """;
 
@@ -433,11 +433,11 @@ public class ListBuiltinsTests
   // the first item's kind, so a mixed list names the first kind first, as
   // sort does. Ranges aren't taken: their bounds are already known.
   [Theory]
-  [InlineData("[1: \"a\"] >> std.maps.entries >> get(0) ?? [] >> std.lists.min", "can't compare int with string")]
-  [InlineData("[1: \"a\"] >> std.maps.entries >> get(0) ?? [] >> std.lists.max", "can't compare int with string")]
-  [InlineData("[\"a\": 1] >> std.maps.entries >> get(0) ?? [] >> std.lists.min", "can't compare string with int")]
-  [InlineData("[3, 2] ++ ([1: none] >> std.maps.entries >> get(0) ?? []) >> std.lists.min", "can't compare int with none")]
-  [InlineData("[1, 2] ++ ([3: none] >> std.maps.entries >> get(0) ?? []) >> std.lists.max", "can't compare int with none")]
+  [InlineData("fn(a: unknown, b: unknown) { [a, b] }(1, \"a\") >> std.lists.min", "can't compare int with string")]
+  [InlineData("fn(a: unknown, b: unknown) { [a, b] }(1, \"a\") >> std.lists.max", "can't compare int with string")]
+  [InlineData("fn(a: unknown, b: unknown) { [a, b] }(\"a\", 1) >> std.lists.min", "can't compare string with int")]
+  [InlineData("[3, 2] ++ (fn(a: unknown, b: unknown) { [a, b] }(1, none)) >> std.lists.min", "can't compare int with none")]
+  [InlineData("[1, 2] ++ (fn(a: unknown, b: unknown) { [a, b] }(3, none)) >> std.lists.max", "can't compare int with none")]
   [InlineData("[1, 2] >> std.lists.min(3)", "'std.lists.min' takes 1 argument, got 2")]
   [InlineData("std.lists.max()", "'std.lists.max' takes 1 argument, got 0")]
   public void MinAndMax_WithTheWrongArguments_AreARuntimeErrorAtTheCall(string source, string message)
@@ -547,8 +547,8 @@ public class ListBuiltinsTests
   [InlineData("(-2147483647 - 1..2147483647) >> std.lists.sum", "integer overflow")]
   [InlineData("(-65536..0) >> std.lists.sum", "integer overflow")]
   [InlineData("(2147483645..2147483647) >> std.lists.sum", "integer overflow")]
-  [InlineData("[1: \"a\"] >> std.maps.entries >> get(0) ?? [] >> std.lists.sum", "expected int, found string")]
-  [InlineData("[1] ++ ([2: none] >> std.maps.entries >> get(0) ?? []) >> std.lists.sum", "expected int, found none")]
+  [InlineData("fn(a: unknown, b: unknown) { [a, b] }(1, \"a\") >> std.lists.sum", "expected int, found string")]
+  [InlineData("[1] ++ (fn(a: unknown, b: unknown) { [a, b] }(2, none)) >> std.lists.sum", "expected int, found none")]
   [InlineData("[1] >> std.lists.sum(2)", "'std.lists.sum' takes 1 argument, got 2")]
   [InlineData("std.lists.sum()", "'std.lists.sum' takes 1 argument, got 0")]
   public void Sum_WithTheWrongArguments_IsARuntimeErrorAtTheCall(string source, string message)

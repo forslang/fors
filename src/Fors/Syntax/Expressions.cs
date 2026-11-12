@@ -55,6 +55,19 @@ public sealed record ForExpression(
   Span VariableSpan,
   BlockExpression Body,
   Span Span)
+  : Expression(Span)
+{
+  // `for (k, v) { … }`: each item taken apart into names instead of one
+  // (Variable is then empty and VariableSpan the pattern's).
+  public TuplePattern? Pattern { get; init; }
+}
+
+// `(1, "a")`: a fixed number of values side by side, two or more.
+public sealed record TupleExpression(IReadOnlyList<Expression> Elements, Span Span) : Expression(Span);
+
+// `x >> (f, g)`: the value given to each stage, the results as a tuple. In
+// each stage a PipedValueExpression stands for the value, computed once.
+public sealed record FanOutExpression(Expression Value, IReadOnlyList<Expression> Stages, Span Span)
   : Expression(Span);
 
 public sealed record BlockExpression(IReadOnlyList<Statement> Statements, Span Span) : Expression(Span);
@@ -68,7 +81,11 @@ public sealed record LambdaExpression(
   Span Span) : Expression(Span);
 
 public sealed record ThenExpression(Expression Value, string Variable, Span VariableSpan, BlockExpression Body, Span Span)
-  : Expression(Span);
+  : Expression(Span)
+{
+  // `then (a, b) { … }`: the value taken apart into names instead of one.
+  public TuplePattern? Pattern { get; init; }
+}
 
 public sealed record FieldExpression(Expression Target, string Name, Span Span) : Expression(Span);
 

@@ -94,6 +94,12 @@ internal readonly struct Value : IEquatable<Value>
     ? ImmutableCollectionsMarshal.AsImmutableArray((Value[])_ref!)
     : throw new RuntimeError($"expected list, found {_kind.Name()}");
 
+  public bool IsTuple => _kind is ValueKind.Tuple;
+
+  public ImmutableArray<Value> AsTuple => IsTuple
+    ? ImmutableCollectionsMarshal.AsImmutableArray((Value[])_ref!)
+    : throw new RuntimeError($"expected tuple, found {_kind.Name()}");
+
   public static Value Int(int number) => new(ValueKind.Int, number, null);
 
   public static Value String(string text) => new(ValueKind.String, 0, text);
@@ -101,6 +107,9 @@ internal readonly struct Value : IEquatable<Value>
   public static Value Bool(bool value) => new(ValueKind.Bool, value ? 1 : 0, null);
 
   public static Value List(Value[] values) => new(ValueKind.List, 0, values);
+
+  // Takes the array over: nothing may change it afterwards.
+  public static Value Tuple(Value[] items) => new(ValueKind.Tuple, 0, items);
 
   public static Value Range(int start, int end) => new(ValueKind.Range, 0, new RangeBounds(start, end));
 
@@ -143,6 +152,7 @@ internal readonly struct Value : IEquatable<Value>
       ValueKind.Int or ValueKind.Bool => _number == other._number,
       ValueKind.String => _ref!.Equals(other._ref),
       ValueKind.List => AsList.SequenceEqual(other.AsList),
+      ValueKind.Tuple => AsTuple.SequenceEqual(other.AsTuple),
       ValueKind.Map => MapEquals(other),
       ValueKind.Range => AsRange.Equals(other.AsRange),
       ValueKind.Function or ValueKind.NativeFunction => ReferenceEquals(_ref, other._ref),
@@ -212,6 +222,17 @@ internal readonly struct Value : IEquatable<Value>
 
         return hash.ToHashCode();
       }
+      case ValueKind.Tuple:
+      {
+        var hash = new HashCode();
+        hash.Add(ValueKind.Tuple);
+        foreach (var item in AsTuple)
+        {
+          hash.Add(item);
+        }
+
+        return hash.ToHashCode();
+      }
       case ValueKind.Map:
       {
         var hash = new HashCode();
@@ -261,6 +282,7 @@ internal readonly struct Value : IEquatable<Value>
       ValueKind.String => (string)_ref!,
       ValueKind.Bool => _number != 0 ? "true" : "false",
       ValueKind.List => $"[{string.Join(", ", AsList.Select(QuotedIfString))}]",
+      ValueKind.Tuple => $"({string.Join(", ", AsTuple.Select(QuotedIfString))})",
       ValueKind.Range =>
         $"{AsRange.Start.ToString(CultureInfo.InvariantCulture)}..{AsRange.End.ToString(CultureInfo.InvariantCulture)}",
       ValueKind.Map => AsMap.IsEmpty

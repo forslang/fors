@@ -19,6 +19,8 @@ internal enum ValueKind
   Variant,
   // The constant describing a case, to make or match; never a program's value.
   EnumCase,
+  // A fixed number of values side by side: `(1, "a")`.
+  Tuple,
 }
 
 internal static class ValueKindExtensions
@@ -39,6 +41,7 @@ internal static class ValueKindExtensions
       ValueKind.Struct => "struct",
       ValueKind.StructCreation => "struct creation",
       ValueKind.Variant => "enum",
+      ValueKind.Tuple => "tuple",
       ValueKind.EnumCase => "enum case",
       _ => kind.ToString(),
     };

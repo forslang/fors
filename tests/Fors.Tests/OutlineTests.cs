@@ -84,6 +84,14 @@ public class OutlineTests
   }
 
   [Fact]
+  public void EachNameOfATupleBind_IsListed()
+  {
+    const string source = "(1, (\"a\", true)) -> mut (n, (s, _))";
+
+    Assert.Equal([("n", SymbolKind.Variable, "mut int"), ("s", SymbolKind.Variable, "mut string")], Shown(Outline(source)));
+  }
+
+  [Fact]
   public void LocalsAndExpressions_AreLeftOut()
   {
     const string source = "fn f(n: int): int {\n  n + 1 -> m\n  m\n}\n5 >> f >> print\n[1] >> for x { x -> y\n y }";

@@ -40,6 +40,8 @@ internal abstract record TypeSymbol
       // the context before it gets here.
       InferredType => Unknown,
       OptionalType optional => Optional(FromNode(optional.Inner, typeParameters, diagnostics, structs, enums)),
+      TupleType tuple => new TupleTypeSymbol(
+        [.. tuple.Elements.Select(n => FromNode(n, typeParameters, diagnostics, structs, enums))]),
       _ => throw new UnreachableException("unhandled node type"),
     };
   }
@@ -81,6 +83,23 @@ internal abstract record TypeSymbol
       return new EnumTypeSymbol(ea.Definition, arguments);
     }
 
+    // Item by item, so `(1, none)` and `(none, "a")` make an `(int?, string?)`.
+    if (a is TupleTypeSymbol ta && b is TupleTypeSymbol tb && ta.Elements.Count == tb.Elements.Count)
+    {
+      var elements = new TypeSymbol[ta.Elements.Count];
+      for (var i = 0; i < elements.Length; i++)
+      {
+        if (Join(ta.Elements[i], tb.Elements[i]) is not { } element)
+        {
+          return null;
+        }
+
+        elements[i] = element;
+      }
+
+      return new TupleTypeSymbol(elements);
+    }
+
     if (IsAssignable(a, b) && IsAssignable(b, a)) return a == Unknown ? b : a;
     if (a == None) return Optional(b);
     if (b == None) return Optional(a);
@@ -111,6 +130,9 @@ internal abstract record TypeSymbol
     {
       case (ListTypeSymbol e, ListTypeSymbol a):
         return IsAssignable(e.Element, a.Element);
+      case (TupleTypeSymbol e, TupleTypeSymbol a):
+        return e.Elements.Count == a.Elements.Count
+               && e.Elements.Zip(a.Elements).All(p => IsAssignable(p.First, p.Second));
       case (MapTypeSymbol e, MapTypeSymbol a):
         return IsAssignable(e.Key, a.Key) && IsAssignable(e.Value, a.Value);
       case (StructTypeSymbol e, StructTypeSymbol a):
@@ -140,6 +162,7 @@ internal abstract record TypeSymbol
     {
       TypeParameterSymbol t => bindings.GetValueOrDefault(t.Name, Unknown),
       ListTypeSymbol t => new ListTypeSymbol(Substitute(t.Element, bindings)),
+      TupleTypeSymbol t => new TupleTypeSymbol([.. t.Elements.Select(e => Substitute(e, bindings))]),
       MapTypeSymbol t => new MapTypeSymbol(Substitute(t.Key, bindings), Substitute(t.Value, bindings)),
       FunctionTypeSymbol t => new FunctionTypeSymbol([.. t.Parameters.Select(p => Substitute(p, bindings))],
         Substitute(t.ReturnType, bindings)),

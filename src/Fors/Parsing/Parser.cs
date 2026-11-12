@@ -69,6 +69,23 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
     {
       _openBrackets++;
       var exp = ParseExpression();
+
+      // `(a, b)`: a tuple, two items or more.
+      if (Match(TokenKind.Comma))
+      {
+        var elements = new List<Expression> { exp };
+        elements.AddRange(ParseCommaList(TokenKind.RightParen, ParseExpression));
+        var close = Expect(TokenKind.RightParen, "expected ')'");
+        _openBrackets--;
+        var span = Span.Join(t.Span, close.Span);
+        if (elements.Count < 2)
+        {
+          ReportError("a tuple holds two values or more; '(x)' is just x", span);
+        }
+
+        return new TupleExpression(elements, span);
+      }
+
       var right = Expect(TokenKind.RightParen, "expected ')'");
       _openBrackets--;
       return new ParenthesizedExpression(exp, Span.Join(t.Span, right.Span));
@@ -408,15 +425,43 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
 
     if (Match(TokenKind.For))
     {
-      var name = Expect(TokenKind.Identifier, "expected an identifier after 'for'");
-      var body = ParseBlock();
-      left = new ForExpression(left, name.Text, name.Span, body, Span.Join(left.Span, body.Span));
+      if (Check(TokenKind.LeftParen))
+      {
+        var pattern = ParseTupleTarget();
+        var body = ParseBlock();
+        left = new ForExpression(left, "", pattern.Span, body, Span.Join(left.Span, body.Span)) { Pattern = pattern };
+      }
+      else
+      {
+        var name = Expect(TokenKind.Identifier, "expected an identifier after 'for'");
+        var body = ParseBlock();
+        left = new ForExpression(left, name.Text, name.Span, body, Span.Join(left.Span, body.Span));
+      }
     }
     else if (Match(TokenKind.Then))
     {
-      var name = Expect(TokenKind.Identifier, "expected an identifier after 'then'");
-      var body = ParseBlock();
-      left = new ThenExpression(left, name.Text, name.Span, body, Span.Join(left.Span, body.Span));
+      if (Check(TokenKind.LeftParen))
+      {
+        var pattern = ParseTupleTarget();
+        var body = ParseBlock();
+        left = new ThenExpression(left, "", pattern.Span, body, Span.Join(left.Span, body.Span)) { Pattern = pattern };
+      }
+      else
+      {
+        var name = Expect(TokenKind.Identifier, "expected an identifier after 'then'");
+        var body = ParseBlock();
+        left = new ThenExpression(left, name.Text, name.Span, body, Span.Join(left.Span, body.Span));
+      }
+    }
+    else if (Check(TokenKind.LeftParen) && IsFanOut())
+    {
+      // `x >> (f, g)`: each stage gets the value; the results make a tuple.
+      _ = Advance();
+      _openBrackets++;
+      var stages = ParseCommaList(TokenKind.RightParen, () => ParsePipeStage(new PipedValueExpression(left.Span)));
+      var close = Expect(TokenKind.RightParen, "expected ')'");
+      _openBrackets--;
+      left = new FanOutExpression(left, stages, Span.Join(left.Span, close.Span));
     }
     else if (Match(TokenKind.Match))
     {
@@ -455,6 +500,36 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
     }
 
     return left;
+  }
+
+  // Whether the `(` coming starts a fan-out, `(f, g)`: a comma inside it,
+  // outside any inner bracket. Without one, `x >> (f)` stays a call of the
+  // parenthesized callee, as before.
+  private bool IsFanOut()
+  {
+    var depth = 0;
+    for (var i = 0; ; i++)
+    {
+      var kind = Peek(i).Kind;
+      switch (kind)
+      {
+        case TokenKind.EOF:
+          return false;
+        case TokenKind.LeftParen or TokenKind.LeftBracket or TokenKind.LeftBrace:
+          depth++;
+          break;
+        case TokenKind.RightParen or TokenKind.RightBracket or TokenKind.RightBrace:
+          depth--;
+          if (depth == 0)
+          {
+            return false;
+          }
+
+          break;
+        case TokenKind.Comma when depth == 1:
+          return true;
+      }
+    }
   }
 
   private Expression ParseComparison()
@@ -516,7 +591,10 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
       }
       else if (t.Kind == TokenKind.Dot)
       {
-        var identifier = Expect(TokenKind.Identifier, "expected an identifier after '.'");
+        // `pair.0`: a tuple's item, by its place.
+        var identifier = Check(TokenKind.Int)
+          ? Advance()
+          : Expect(TokenKind.Identifier, "expected an identifier after '.'");
         exp = new FieldExpression(exp, identifier.Text, Span.Join(exp.Span, identifier.Span));
       }
       else
@@ -753,6 +831,22 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
       return new CasePattern(name, nameSpan, arguments, Span.Join(nameSpan, Previous().Span));
     }
 
+    if (Match(TokenKind.LeftParen))
+    {
+      _openBrackets++;
+      var elements = ParseCommaList(TokenKind.RightParen,
+        () => ParsePattern() ?? new WildcardPattern(Span.Empty(Previous().Span.End)));
+      var close = Expect(TokenKind.RightParen, "expected ')'");
+      _openBrackets--;
+      var span = Span.Join(t.Span, close.Span);
+      if (elements.Count < 2)
+      {
+        ReportError("a tuple pattern holds two patterns or more", span);
+      }
+
+      return new TuplePattern(elements, span);
+    }
+
     if (Match(TokenKind.Int))
     {
       return new LiteralPattern(new IntLiteralExpression((int)t.Value!, t.Span), t.Span);
@@ -783,6 +877,34 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
 
     ReportError("expected a pattern: a case, a literal, a name or '_'", MissingSpan(t.Span));
     return null;
+  }
+
+  // `(a, b)`, `(k, _)`, `(a, (b, c))`, where a tuple is taken apart without
+  // a match: only names, `_` and tuples of them, since nothing could happen
+  // to a value that doesn't fit. The `(` is the next token.
+  private TuplePattern ParseTupleTarget()
+  {
+    var pattern = (TuplePattern)ParsePattern()!;
+    CheckTupleTarget(pattern);
+    return pattern;
+  }
+
+  private void CheckTupleTarget(TuplePattern pattern)
+  {
+    foreach (var element in pattern.Elements)
+    {
+      switch (element)
+      {
+        case TuplePattern inner:
+          CheckTupleTarget(inner);
+          break;
+        case BindingPattern { Name: var name } when name.Contains('.'):
+        case CasePattern or LiteralPattern:
+          ReportError("only names, '_' and tuples of them take a tuple apart here; use a match for anything else",
+            element.Span);
+          break;
+      }
+    }
   }
 
   // Skips the rest of a broken match up to its `}`, which is left for the
@@ -867,6 +989,24 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
       return new ListType(first, Span.Join(t.Span, listClose.Span));
     }
 
+    // `(int, string)` is a tuple type; `(fn(int): int)?` groups a type.
+    if (Match(TokenKind.LeftParen))
+    {
+      _openBrackets++;
+      var elements = ParseCommaList(TokenKind.RightParen, ParseType);
+      var trailingComma = Previous().Kind == TokenKind.Comma;
+      var close = Expect(TokenKind.RightParen, "expected ')'");
+      _openBrackets--;
+      var span = Span.Join(t.Span, close.Span);
+      return elements.Count switch
+      {
+        0 => ReportedType("a tuple type holds two types or more", span),
+        1 when !trailingComma => elements[0],
+        1 => ReportedType("a tuple type holds two types or more", span),
+        _ => new TupleType(elements, span),
+      };
+    }
+
     if (Check(TokenKind.Fn))
     {
       var fnToken = Advance();
@@ -886,6 +1026,12 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
 
     ReportError("expected a type", MissingSpan(t.Span));
     return new ErrorType(Span.Empty(MissingSpan(t.Span).Start));
+  }
+
+  private TypeNode ReportedType(string message, Span span)
+  {
+    ReportError(message, span);
+    return new ErrorType(span);
   }
 
   private FunctionDeclaration ParseFunction()
@@ -1018,6 +1164,18 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
           _ = Match(TokenKind.Pub);
         }
 
+        if (Check(TokenKind.LeftParen))
+        {
+          if (isPublic)
+          {
+            ReportError("a pub value is bound to one name", Previous().Span);
+          }
+
+          var pattern = ParseTupleTarget();
+          statements.Add(new TupleBindStatement(exp, pattern, mutable, Span.Join(exp.Span, pattern.Span)));
+          return;
+        }
+
         name = Expect(TokenKind.Identifier, "expected identifier after '->'");
         TypeNode? type = !IsMissing(name) && Match(TokenKind.Colon) ? ParseType() : null;
         statements.Add(new BindStatement(exp, name.Text, name.Span, mutable,
@@ -1025,6 +1183,13 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
       }
       else if (Match(TokenKind.FatArrow))
       {
+        if (Check(TokenKind.LeftParen))
+        {
+          var targets = ParseTupleTarget();
+          statements.Add(new TupleAssignStatement(exp, targets, Span.Join(exp.Span, targets.Span)));
+          return;
+        }
+
         name = Expect(TokenKind.Identifier, "expected identifier after '=>'");
         var fields = new List<(string Name, Span Span)>();
         while (!IsMissing(name) && Match(TokenKind.Dot))

@@ -50,7 +50,7 @@ public class OptionalTypeTests
   [InlineData("fn f(x: [int]?) { }", "(fn f ((x [int]?)) none (block))")]
   [InlineData("fn f(x: [string: int?]) { }", "(fn f ((x [string: int?])) none (block))")]
   [InlineData("fn f(x: fn(int): int?) { }", "(fn f ((x fn(int): int?)) none (block))")]
-  [InlineData("fn f(x: fn(int)?) { }", "(fn f ((x fn(int)?)) none (block))")]
+  [InlineData("fn f(x: fn(int)?) { }", "(fn f ((x (fn(int))?)) none (block))")]
   [InlineData("none -> mut best: int?", "(-> none mut best int?)")]
   [InlineData("1 -> x: int", "(-> 1 x int)")]
   [InlineData("a ?? 0", "(?? a 0)")]

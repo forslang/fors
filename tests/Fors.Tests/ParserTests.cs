@@ -249,7 +249,7 @@ public class ParserTests
 
   [Theory]
   [InlineData("strings.", "(. strings <missing>)", 1, 9)]
-  [InlineData("strings.5", "(. strings <missing>)", 1, 9)]
+  [InlineData("strings.\"a\"", "(. strings <missing>)", 1, 9)]
   [InlineData("strings.then", "(. strings <missing>)", 1, 9)]
   [InlineData("a.(b)", "(call (. a <missing>) b)", 1, 3)]
   public void FieldWithoutAName_IsReportedOnceAndStillBuildsTheNode(

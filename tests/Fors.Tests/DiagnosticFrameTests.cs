@@ -200,7 +200,7 @@ public class DiagnosticFrameTests
   [InlineData("1 -> x\n2 => x", "'x' is not mutable", 1, "'x' is bound here")]
   [InlineData("{ 1 -> x\n2 => x }", "'x' is not mutable", 1, "'x' is bound here")]
   [InlineData("fn f(n: int) {\n  1 => n\n}", "'n' is not mutable", 1, "'n' is a parameter here")]
-  [InlineData("[1] >> for x {\n  2 => x\n}", "'x' is not mutable", 1, "'x' is bound here")]
+  [InlineData("[1] >> for x {\n  2 => x\n}", "'x' is not mutable", 1, "'x' is bound by 'for' here")]
   [InlineData("fn f(): int { 1 }\n2 => f", "'f' is not mutable", 1, "'f' is declared here")]
   [InlineData("[\"a\": 1,\n\"a\": 2]", "duplicate key \"a\" in map literal", 1, "first used here")]
   [InlineData("if true { \"a\" }\nelse { 1 }", "'if' and 'else' have different types: string and int", 1, "this is string")]

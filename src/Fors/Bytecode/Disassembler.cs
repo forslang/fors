@@ -32,7 +32,7 @@ internal static class Disassembler
         case OpCode.Jump or OpCode.JumpIfFalse or OpCode.JumpIfNotNone or OpCode.JumpIfNone:
           builder.Append($"goto {instruction.Operand:D4}");
           break;
-        case OpCode.MakeList or OpCode.MakeMap:
+        case OpCode.MakeList or OpCode.MakeMap or OpCode.MakeTuple:
           builder.Append($"size {instruction.Operand}");
           break;
         case OpCode.MakeRange:
@@ -49,6 +49,9 @@ internal static class Disassembler
           break;
         case OpCode.GetCaseValue:
           builder.Append($"value {instruction.Operand}");
+          break;
+        case OpCode.GetTupleItem:
+          builder.Append($"item {instruction.Operand}");
           break;
         case OpCode.GetField or OpCode.SetField or OpCode.Trace or OpCode.IsCase:
           builder.Append($"{instruction.Operand,-4} ({chunk.Constants[instruction.Operand]})");

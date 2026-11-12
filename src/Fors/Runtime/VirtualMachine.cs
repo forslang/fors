@@ -398,6 +398,27 @@ internal class VirtualMachine
           }
           case OpCode.NoMatch:
             throw new RuntimeError($"no arm of the match fits {Value.QuotedIfString(Pop())}");
+          case OpCode.MakeTuple:
+          {
+            var items = new Value[instruction.Operand];
+            for (var i = instruction.Operand - 1; i >= 0; i--)
+            {
+              items[i] = Pop();
+            }
+
+            Push(Value.Tuple(items));
+            break;
+          }
+          case OpCode.GetTupleItem:
+          {
+            // A value the checker couldn't type may be another kind, or a
+            // tuple of another length.
+            var items = Pop().AsTuple;
+            Push((uint)instruction.Operand < (uint)items.Length
+              ? items[instruction.Operand]
+              : throw new RuntimeError($"a tuple of {items.Length} items has no item {instruction.Operand}"));
+            break;
+          }
           case OpCode.Trace:
           {
             _traceLayout ??= TraceLayout.Measure(_program);

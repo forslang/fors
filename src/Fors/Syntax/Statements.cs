@@ -33,3 +33,12 @@ public sealed record ContinueStatement(Span Span) : Statement(Span);
 public sealed record BreakStatement(Expression? Value, Span Span) : Statement(Span);
 
 public sealed record ReturnStatement(Expression? Value, Span Span) : Statement(Span);
+
+// `pair -> (low, high)`, `-> mut (a, b)`: the tuple's items bound to names
+// (or `_`, or tuples of names), each a bind of its own.
+public sealed record TupleBindStatement(Expression Value, TuplePattern Pattern, bool Mutable, Span Span)
+  : Statement(Span);
+
+// `(b, a + b) => (a, b)`: the tuple's items assigned to mut variables, the
+// whole value computed first.
+public sealed record TupleAssignStatement(Expression Value, TuplePattern Targets, Span Span) : Statement(Span);
