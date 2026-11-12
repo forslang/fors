@@ -257,7 +257,14 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
       else if (Check(TokenKind.If))
       {
         var ifToken = Advance();
-        ReportError("write 'else x {', not 'else if x {'", ifToken.Span);
+
+        // The fix takes the space after `if` along, when the condition
+        // follows on the same line.
+        var removed = Peek().Span.Start.Line == ifToken.Span.End.Line
+          ? new Span(ifToken.Span.Start, Peek().Span.Start)
+          : ifToken.Span;
+        ReportError("write 'else x {', not 'else if x {'", ifToken.Span,
+          [new DiagnosticFix("Remove 'if'", [new TextChange(removed, "")])]);
         elseExp = ParseIfRest(ifToken.Span.Start);
       }
       else
@@ -1388,11 +1395,11 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
       : found;
   }
 
-  private void ReportError(string message, Span span)
+  private void ReportError(string message, Span span, IReadOnlyList<DiagnosticFix>? fixes = null)
   {
     if (!_recovering && !Check(TokenKind.Error))
     {
-      _diagnostics.Report(message, span);
+      _diagnostics.Report(message, span, fixes: fixes);
     }
 
     _recovering = true;

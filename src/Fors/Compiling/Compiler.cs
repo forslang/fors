@@ -30,6 +30,10 @@ internal partial class Compiler
 
   private readonly ProgramNode? _program;
 
+  // Where a quick fix adds a `use`: before the file's first `use`, or before
+  // its first line of code (with a blank line after); null in an empty file.
+  private readonly (Position Position, string After)? _useInsertion;
+
   private readonly DiagnosticBag _diagnostics;
 
   private readonly Chunk _chunk;
@@ -80,8 +84,9 @@ internal partial class Compiler
   private Compiler(Dictionary<string, Global> globals, Dictionary<string, Dictionary<string, Global>> modules,
     DiagnosticBag diagnostics, Chunk chunk, Dictionary<string, CompiledStruct> structs, bool hideSpans = false,
     Compiler? enclosing = null, Dictionary<string, (string Path, CompiledModule Module)>? usedModules = null,
-    IReadOnlyDictionary<string, CompiledModule>? imports = null)
+    IReadOnlyDictionary<string, CompiledModule>? imports = null, (Position, string)? useInsertion = null)
   {
+    _useInsertion = useInsertion;
     _usedModules = usedModules ?? [];
     _imports = imports ?? new Dictionary<string, CompiledModule>();
     _structs = structs;
@@ -102,6 +107,15 @@ internal partial class Compiler
     string? moduleRoot = null)
   {
     _program = program;
+    _useInsertion = program.Uses.Count > 0
+      ? (program.Uses.MinBy(u => u.Span.Start.Index)!.Span.Start, "")
+      : new[]
+        {
+          program.Functions.Select(f => f.Span), program.NativeFunctions.Select(f => f.Span),
+          program.Structs.Select(d => d.Span), program.Enums.Select(d => d.Span), program.Statements.Select(t => t.Span),
+        }.SelectMany(spans => spans).MinBy(span => span.Start.Index) is { } first
+        ? (first.Start, "\n")
+        : null;
     _kind = kind;
     _standardFunctions = standardFunctions ?? [];
     _imports = imports ?? new Dictionary<string, CompiledModule>();
@@ -288,7 +302,7 @@ internal partial class Compiler
       var func = globalFuncs[i];
       var funcDecl = globalFuncDeclarations[i];
       var compiler = new Compiler(_globals, _modules, _diagnostics, func.Chunk, _structs,
-        usedModules: _usedModules, imports: _imports)
+        usedModules: _usedModules, imports: _imports, useInsertion: _useInsertion)
       {
         TraceSource = TraceSource, _cases = _cases, _caseFunctions = _caseFunctions, ResultOperators = ResultOperators,
       };
@@ -880,7 +894,7 @@ internal partial class Compiler
   {
     var function = new FunctionObject("lambda", e.Parameters.Count, new Chunk());
     var compiler = new Compiler(_globals, _modules, _diagnostics, function.Chunk, _structs, _hideSpans, this,
-      _usedModules, _imports)
+      _usedModules, _imports, _useInsertion)
     {
       TraceSource = TraceSource, _cases = _cases, _caseFunctions = _caseFunctions, ResultOperators = ResultOperators,
     };
@@ -1624,7 +1638,21 @@ internal partial class Compiler
     var hint = _imports.ContainsKey(name) ? $"add 'use {name}' to use the module"
       : suggestions.Count == 0 ? null
       : $"did you mean {string.Join(" or ", suggestions)}?";
-    _diagnostics.Report($"'{name}' is not defined", span, hint: hint);
+
+    // For each suggestion, writing its full path, or a `use` that brings
+    // the name in (put before the file's first `use`, or its first line of
+    // code, for fors fmt to sort).
+    var fixes = new List<DiagnosticFix>();
+    foreach (var path in suggestions.Select(s => s.Trim('\'')))
+    {
+      fixes.Add(new DiagnosticFix($"Write '{path}'", [new TextChange(span, path)]));
+      if (_useInsertion is { } at)
+      {
+        fixes.Add(new DiagnosticFix($"Add 'use {path}'", [new TextChange(Span.Empty(at.Position), $"use {path}\n{at.After}")]));
+      }
+    }
+
+    _diagnostics.Report($"'{name}' is not defined", span, hint: hint, fixes: fixes);
   }
 
   // Points at where the name was declared, and for a plain bind says how to
@@ -1633,7 +1661,10 @@ internal partial class Compiler
   {
     _diagnostics.Report($"'{name}' is not mutable", span,
       related: declared is null ? null : [new DiagnosticLabel(declared, $"'{name}' is {what} here")],
-      notes: what == "bound" ? [$"bind it with '-> mut {name}' to change it"] : null);
+      notes: what == "bound" ? [$"bind it with '-> mut {name}' to change it"] : null,
+      fixes: what == "bound" && declared is not null
+        ? [new DiagnosticFix($"Make '{name}' mutable", [new TextChange(Span.Empty(declared.Start), "mut ")])]
+        : null);
   }
 
   // The first declaration of a name being defined again: a global's, or for

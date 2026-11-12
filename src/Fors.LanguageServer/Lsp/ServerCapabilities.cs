@@ -11,4 +11,5 @@ internal record ServerCapabilities(
   SemanticTokensOptions SemanticTokensProvider,
   bool DocumentFormattingProvider,
   bool ReferencesProvider,
-  RenameOptions RenameProvider);
+  RenameOptions RenameProvider,
+  CodeActionOptions CodeActionProvider);

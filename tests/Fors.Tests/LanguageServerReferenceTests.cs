@@ -231,4 +231,61 @@ public sealed class LanguageServerReferenceTests : IDisposable
 
     Assert.Equal(message, error.GetProperty("message").GetString());
   }
+
+  // Quick fixes: the fixes the compiler attached to the problems in range.
+
+  private static string CodeAction(string uri, int line, int start, int end) =>
+    "{\"jsonrpc\":\"2.0\",\"id\":23,\"method\":\"textDocument/codeAction\",\"params\":{\"textDocument\":{\"uri\":"
+    + Json(uri) + "},\"range\":{\"start\":{\"line\":" + line + ",\"character\":" + start + "},\"end\":{\"line\":"
+    + line + ",\"character\":" + end + "}},\"context\":{\"diagnostics\":[]}}}";
+
+  [Fact]
+  public void Initialize_AdvertisesQuickFixes()
+  {
+    var provider = Response(1, Initialize).GetProperty("result").GetProperty("capabilities")
+      .GetProperty("codeActionProvider");
+
+    Assert.Equal(["quickfix"], provider.GetProperty("codeActionKinds").EnumerateArray().Select(k => k.GetString()));
+  }
+
+  [Fact]
+  public void CodeActions_OfferTheFixes_ThePreferredFirst()
+  {
+    const string text = "\"a\" >> lines -> ls\nls >> print";
+    var uri = Write("main.fors", text);
+
+    var actions = Response(23, Initialize, DidOpen(uri, text), CodeAction(uri, 0, 9, 9)).GetProperty("result")
+      .EnumerateArray().ToArray();
+
+    Assert.Equal(["Write 'std.strings.lines'", "Add 'use std.strings.lines'"],
+      actions.Select(a => a.GetProperty("title").GetString()));
+    Assert.All(actions, a => Assert.Equal("quickfix", a.GetProperty("kind").GetString()));
+    Assert.Equal([true, false], actions.Select(a => a.GetProperty("isPreferred").GetBoolean()));
+    Assert.Equal("'lines' is not defined (did you mean 'std.strings.lines'?)",
+      actions[0].GetProperty("diagnostics")[0].GetProperty("message").GetString());
+    Assert.Equal([(uri, 0, 7, "std.strings.lines")], Edits(actions[0].GetProperty("edit")));
+    Assert.Equal([(uri, 0, 0, "use std.strings.lines\n\n")], Edits(actions[1].GetProperty("edit")));
+  }
+
+  [Fact]
+  public void CodeActions_AwayFromAProblem_AreNone()
+  {
+    const string text = "\"a\" >> lines -> ls\nls >> print";
+    var uri = Write("main.fors", text);
+
+    Assert.Empty(Response(23, Initialize, DidOpen(uri, text), CodeAction(uri, 1, 0, 2)).GetProperty("result")
+      .EnumerateArray());
+  }
+
+  [Fact]
+  public void CodeActions_IncludeWarnings()
+  {
+    const string text = "fn f(x: int) { 1 >> print }\n1 >> f";
+    var uri = Write("main.fors", text);
+
+    var action = Assert.Single(Response(23, Initialize, DidOpen(uri, text), CodeAction(uri, 0, 5, 6))
+      .GetProperty("result").EnumerateArray());
+
+    Assert.Equal("Rename to '_x'", action.GetProperty("title").GetString());
+  }
 }

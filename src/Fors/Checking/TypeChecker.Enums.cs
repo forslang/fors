@@ -248,7 +248,8 @@ internal partial class TypeChecker
     if (IsPreludeResult(type))
     {
       _diagnostics.Report($"this {type} is thrown away", expression.Span,
-        hint: "handle it with '>> match { … }', or bind it with '-> _' to drop it on purpose");
+        hint: "handle it with '>> match { … }', or bind it with '-> _' to drop it on purpose",
+        fixes: [new DiagnosticFix("Drop it with '-> _'", [new TextChange(Span.Empty(expression.Span.End), " -> _")])]);
     }
   }
 

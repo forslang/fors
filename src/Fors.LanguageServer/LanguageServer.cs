@@ -112,6 +112,9 @@ internal partial class LanguageServer(MessageTransport transport, TextWriter log
       case "textDocument/rename":
         HandleRename(id, envelope);
         break;
+      case "textDocument/codeAction":
+        HandleCodeAction(id, envelope);
+        break;
       default:
         MethodNotFound(id);
         break;
@@ -366,7 +369,8 @@ internal partial class LanguageServer(MessageTransport transport, TextWriter log
       new SemanticTokensOptions(new SemanticTokensLegend(TokenTypes, TokenModifiers), Full: true),
       DocumentFormattingProvider: true,
       ReferencesProvider: true,
-      new RenameOptions(PrepareProvider: true));
+      new RenameOptions(PrepareProvider: true),
+      new CodeActionOptions(["quickfix"]));
     var result = new InitializeResult(capabilities);
     var response = new Response<InitializeResult>(id, result);
     Send(response, LspJsonContext.Default.ResponseInitializeResult);
@@ -536,6 +540,48 @@ internal partial class LanguageServer(MessageTransport transport, TextWriter log
 
     return new SemanticTokens([.. data]);
   }
+
+  // The quick fixes for the problems in the range: the fixes the compiler
+  // attached to its errors and warnings in this document, the first of each
+  // problem's the preferred one.
+  private void HandleCodeAction(JsonElement id, Envelope envelope)
+  {
+    CodeAction[]? actions = null;
+    if (TryGetParams(envelope, "codeAction", LspJsonContext.Default.CodeActionParams, out var parameters)
+        && parameters is { TextDocument.Uri: { } uri, Range: { Start: not null, End: not null } range }
+        && _textDocuments.TryGetValue(uri, out var text))
+    {
+      _requestUri = uri;
+      actions = IsProjectFile(uri) ? [] : [.. CodeActions(uri, text, range)];
+    }
+
+    Send(new Response<CodeAction[]?>(id, actions), LspJsonContext.Default.ResponseCodeActionArray);
+  }
+
+  private IEnumerable<CodeAction> CodeActions(string uri, string text, Lsp.Range range)
+  {
+    var compiled = Pipeline.Compile(text, SourceKindOf(uri), PathOf(uri), ReadOpen);
+    foreach (var diagnostic in compiled.Diagnostics.Concat(compiled.Warnings)
+               .Where(d => d.File is null && d.FixList.Count > 0 && Overlaps(ToRange(d.Span), range)))
+    {
+      var mapped = DiagnosticsMapper.Map(diagnostic, uri);
+      for (var i = 0; i < diagnostic.FixList.Count; i++)
+      {
+        var fix = diagnostic.FixList[i];
+        var edits = fix.Changes.Select(c => new TextEdit(ToRange(c.Span), c.NewText)).ToArray();
+        yield return new CodeAction(fix.Title, "quickfix", [mapped], i == 0,
+          new WorkspaceEdit(new Dictionary<string, TextEdit[]> { [uri] = edits }));
+      }
+    }
+  }
+
+  // Whether two ranges meet, touching included, so a cursor at either end
+  // of a squiggle gets its fixes.
+  private static bool Overlaps(Lsp.Range a, Lsp.Range b) =>
+    Compare(a.Start, b.End) <= 0 && Compare(b.Start, a.End) <= 0;
+
+  private static int Compare(Lsp.Position a, Lsp.Position b) =>
+    a.Line != b.Line ? a.Line.CompareTo(b.Line) : a.Character.CompareTo(b.Character);
 
   // The document formatted, as one edit replacing the whole text, or none
   // when it is formatted already or has errors (which the squiggles show).

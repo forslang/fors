@@ -257,7 +257,8 @@ internal partial class TypeChecker(
       }
 
       var message = _writes.Contains(variable) ? $"'{name}' is assigned but never read" : $"'{name}' is never used";
-      Warn(message, nameSpan, unnecessary: true, hint: $"write '_{name}' if that's on purpose");
+      Warn(message, nameSpan, unnecessary: true, hint: $"write '_{name}' if that's on purpose",
+        fixes: [PrefixWithUnderscore(name, nameSpan)]);
     }
 
     foreach (var (name, span) in _useNames)
@@ -314,16 +315,29 @@ internal partial class TypeChecker(
           && !reached.Contains(function))
       {
         Warn($"'{declaration.Name}' is never used", declaration.NameSpan, unnecessary: true,
-          hint: $"write '_{declaration.Name}' if that's on purpose");
+          hint: $"write '_{declaration.Name}' if that's on purpose",
+          fixes: [PrefixWithUnderscore(declaration.Name, declaration.NameSpan)]);
       }
     }
   }
 
   private void Warn(string message, Span span, bool unnecessary = false, string? hint = null,
-    IReadOnlyList<string>? notes = null)
+    IReadOnlyList<string>? notes = null, IReadOnlyList<DiagnosticFix>? fixes = null)
   {
-    _warnings.Add(new Diagnostic(message, span, hint, null, notes, DiagnosticSeverity.Warning, unnecessary));
+    _warnings.Add(new Diagnostic(message, span, hint, null, notes, DiagnosticSeverity.Warning, unnecessary, fixes));
   }
+
+  // Renames an unused name to `_name`, wherever it is written: its
+  // declaration, and the `=>`s of one that is only assigned.
+  private DiagnosticFix PrefixWithUnderscore(string name, Span declaration) =>
+    new($"Rename to '_{name}'",
+    [
+      .. _symbols.Where(s => s.Definition == declaration && s.Span.End.Index - s.Span.Start.Index == name.Length)
+        .Select(s => s.Span)
+        .Append(declaration)
+        .Distinct()
+        .Select(span => new TextChange(Span.Empty(span.Start), "_"))
+    ]);
 
   // A bool computed by an operator and then dropped is almost always a
   // mistake, most often `a == b >> f`, which compares with f's result. A call
