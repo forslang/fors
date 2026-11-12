@@ -1093,6 +1093,7 @@ internal partial class LanguageServer(MessageTransport transport, TextWriter log
       .. Pipeline.Builtins.Select(b => b.Module)
         .OfType<string>()
         .Where(m => m.StartsWith(modulePrefix, StringComparison.Ordinal))
+        .Where(m => !Pipeline.IsStandardLibraryOnly(m) || (_requestUri is { } uri && SourceKindOf(uri) == SourceKind.StandardLibrary))
         .Select(m => m[modulePrefix.Length..].Split('.')[0])
         .Distinct()
         .Select(m => new CompletionItem(m, CompletionItemKind.Module))
@@ -1455,7 +1456,7 @@ internal partial class LanguageServer(MessageTransport transport, TextWriter log
       foreach (var module in modules)
       {
         if (!module.Path.StartsWith(prefix, StringComparison.Ordinal) ||
-            module.Path.IndexOf('.', prefix.Length) >= 0)
+            module.Path.IndexOf('.', prefix.Length) >= 0 || Pipeline.IsStandardLibraryOnly(module.Path))
         {
           continue;
         }

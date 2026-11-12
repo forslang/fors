@@ -134,21 +134,21 @@
       "patterns": [
         {
           "name": "support.function.builtin.fors",
-          "match": "\\b(print|write|length|chars|get|get_or|last|read_file|lines|split|trim|words|push|has|set|remove|keys|values|entries|sort|sum|min|max|abs|clamp|dbg|todo|exit|expect|parse_int|reverse|slice|starts_with|ends_with|contains|map|filter|all|any|path)\\b"
+          "match": "\\b(print|write|length|chars|get|get_or|last|read_file|lines|split|trim|words|push|has|set|remove|keys|values|entries|sort|sum|min|max|abs|clamp|dbg|todo|exit|expect|parse_int|reverse|slice|starts_with|ends_with|contains|map|filter|all|any|path|read_line|arguments)\\b"
         }
       ]
     },
     "modules": {
       "patterns": [
         {
-          "match": "(?<=\\b(?:strings|maps|io|lists|math|project)\\.)([A-Za-z_][A-Za-z0-9_]*)",
+          "match": "(?<=\\b(?:strings|maps|io|lists|math|project|env|system)\\.)([A-Za-z_][A-Za-z0-9_]*)",
           "captures": {
             "1": { "patterns": [{ "include": "#builtins" }] }
           }
         },
         {
           "name": "entity.name.namespace.fors",
-          "match": "\\b(strings|maps|io|lists|math|project)\\b"
+          "match": "\\b(strings|maps|io|lists|math|project|env|system)\\b"
         },
         {
           "name": "variable.language.std.fors",

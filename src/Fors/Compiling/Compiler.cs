@@ -62,6 +62,10 @@ internal partial class Compiler
 
   private readonly SourceKind _kind;
 
+  // Whether this code may use std.system: the standard library's files and
+  // the bodies of its functions written in Fors, never a program.
+  private readonly bool _mayUseSystem;
+
   private readonly IReadOnlyList<StandardFunction> _standardFunctions = [];
 
   // A standard library function's instructions get Span.Hidden, since its
@@ -84,8 +88,10 @@ internal partial class Compiler
   private Compiler(Dictionary<string, Global> globals, Dictionary<string, Dictionary<string, Global>> modules,
     DiagnosticBag diagnostics, Chunk chunk, Dictionary<string, CompiledStruct> structs, bool hideSpans = false,
     Compiler? enclosing = null, Dictionary<string, (string Path, CompiledModule Module)>? usedModules = null,
-    IReadOnlyDictionary<string, CompiledModule>? imports = null, (Position, string)? useInsertion = null)
+    IReadOnlyDictionary<string, CompiledModule>? imports = null, (Position, string)? useInsertion = null,
+    bool mayUseSystem = false)
   {
+    _mayUseSystem = mayUseSystem;
     _useInsertion = useInsertion;
     _usedModules = usedModules ?? [];
     _imports = imports ?? new Dictionary<string, CompiledModule>();
@@ -117,6 +123,7 @@ internal partial class Compiler
         ? (first.Start, "\n")
         : null;
     _kind = kind;
+    _mayUseSystem = kind == SourceKind.StandardLibrary;
     _standardFunctions = standardFunctions ?? [];
     _imports = imports ?? new Dictionary<string, CompiledModule>();
     _firstSlot = firstSlot;
@@ -289,7 +296,7 @@ internal partial class Compiler
         }
       }
 
-      var compiler = new Compiler(scope, _modules, _diagnostics, fnObj.Chunk, [], hideSpans: true)
+      var compiler = new Compiler(scope, _modules, _diagnostics, fnObj.Chunk, [], hideSpans: true, mayUseSystem: true)
       {
         _cases = PreludeCases(), _caseFunctions = _caseFunctions,
       };
@@ -302,7 +309,7 @@ internal partial class Compiler
       var func = globalFuncs[i];
       var funcDecl = globalFuncDeclarations[i];
       var compiler = new Compiler(_globals, _modules, _diagnostics, func.Chunk, _structs,
-        usedModules: _usedModules, imports: _imports, useInsertion: _useInsertion)
+        usedModules: _usedModules, imports: _imports, useInsertion: _useInsertion, mayUseSystem: _mayUseSystem)
       {
         TraceSource = TraceSource, _cases = _cases, _caseFunctions = _caseFunctions, ResultOperators = ResultOperators,
       };
@@ -1006,7 +1013,7 @@ internal partial class Compiler
   {
     var function = new FunctionObject("lambda", e.Parameters.Count, new Chunk());
     var compiler = new Compiler(_globals, _modules, _diagnostics, function.Chunk, _structs, _hideSpans, this,
-      _usedModules, _imports, _useInsertion)
+      _usedModules, _imports, _useInsertion, _mayUseSystem)
     {
       TraceSource = TraceSource, _cases = _cases, _caseFunctions = _caseFunctions, ResultOperators = ResultOperators,
     };
@@ -1163,6 +1170,13 @@ internal partial class Compiler
     {
       CompileExpression(e.Target);
       Emit(OpCode.GetTupleItem, e.Span, int.TryParse(e.Name, out var index) ? index : int.MaxValue);
+      return;
+    }
+
+    if (!_mayUseSystem && TryGetPath(e, out var fullPath) && IsSystemPath(fullPath))
+    {
+      ReportSystem(e.Span);
+      EmitConstant(Value.None, e.Span);
       return;
     }
 
@@ -1476,6 +1490,12 @@ internal partial class Compiler
     {
       // The program's own modules, which the loader found as files.
       var whole = string.Join('.', use.Path.Select(p => p.Text));
+
+      if (!_mayUseSystem && IsSystemPath(whole))
+      {
+        ReportSystem(Span.Join(use.Path[0].Span, use.Path[^1].Span));
+        continue;
+      }
 
       // A `pub use` passes names on; a whole module has none of its own to.
       if (use is { IsPublic: true, Items: null } && (_imports.ContainsKey(whole) || _modules.ContainsKey(whole)))
@@ -1890,6 +1910,13 @@ internal partial class Compiler
                 ?? _program?.Functions.FirstOrDefault(f => f.Name == name)?.NameSpan;
     return first is null ? null : [new DiagnosticLabel(first, "first defined here")];
   }
+
+  private static bool IsSystemPath(string path) =>
+    path == Modules.System || path.StartsWith(Modules.System + ".", StringComparison.Ordinal);
+
+  private void ReportSystem(Span span) =>
+    _diagnostics.Report("'std.system' is only for the standard library", span,
+      hint: "use what is built on it, such as std.io.read_line or std.env.get");
 
   private void ReportIfModule(string name, Span span)
   {

@@ -1020,7 +1020,10 @@ internal partial class TypeChecker(
 
     for (var i = 0; i < shapes.Count; i++)
     {
-      if (TypeSymbol.IsAssignable(TypeSymbol.Substitute(shapes[i].Parameters[0], NoBindings), argumentTypes[0]))
+      // A shape taking nothing (`arguments()`) can't be told apart by a
+      // first argument; its arity is checked on its own.
+      if (shapes[i].Parameters.Count == 0
+          || TypeSymbol.IsAssignable(TypeSymbol.Substitute(shapes[i].Parameters[0], NoBindings), argumentTypes[0]))
       {
         return i;
       }
@@ -1031,7 +1034,7 @@ internal partial class TypeChecker(
 
   private static string FirstParameters(IReadOnlyList<FunctionTypeSymbol> shapes)
   {
-    var names = shapes.Select(s => KindName(s.Parameters[0])).Distinct().ToList();
+    var names = shapes.Where(s => s.Parameters.Count > 0).Select(s => KindName(s.Parameters[0])).Distinct().ToList();
     return names.Count == 1 ? names[0] : $"{string.Join(", ", names[..^1])} or {names[^1]}";
   }
 

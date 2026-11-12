@@ -10,11 +10,11 @@ public static class ConsoleWriter
     return ExitCode.Failure;
   }
 
-  public static void WriteParseErrors(IReadOnlyList<ParseError> errors)
+  public static void WriteParseErrors(IReadOnlyList<string> errors)
   {
     foreach (var error in errors)
     {
-      WriteError(error.Message);
+      WriteError(error);
     }
 
     Console.Error.WriteLine("see 'fors --help'");

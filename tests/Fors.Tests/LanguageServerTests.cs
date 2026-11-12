@@ -1245,7 +1245,7 @@ public class LanguageServerTests
   private const int ModuleKind = 9;
   private const int KeywordKind = 14;
 
-  private static readonly string[] StdModules = ["io", "lists", "maps", "math", "project", "strings"];
+  private static readonly string[] StdModules = ["env", "io", "lists", "maps", "math", "project", "strings"];
 
   [Fact]
   public void Initialize_AdvertisesCompletionAfterADotAndASpace()
@@ -1301,7 +1301,7 @@ public class LanguageServerTests
   [Theory]
   [InlineData("std.strings.", new[] { "chars", "contains", "ends_with", "lines", "split", "starts_with", "trim", "words" })]
   [InlineData("std.maps.", new[] { "entries", "keys", "values" })]
-  [InlineData("std.io.", new[] { "read_file" })]
+  [InlineData("std.io.", new[] { "read_file", "read_line" })]
   [InlineData("std.math.", new[] { "abs", "clamp", "max", "min" })]
   [InlineData("std.lists.", new[] { "all", "any", "filter", "map", "max", "min", "reverse", "sort", "sum" })]
   [InlineData("x >> std.strings.", new[] { "chars", "contains", "ends_with", "lines", "split", "starts_with", "trim", "words" })]
@@ -2207,7 +2207,7 @@ public class LanguageServerTests
   }
 
   [Theory]
-  [InlineData("std.io", "Reading files.")]
+  [InlineData("std.io", "Reading files and the program's input.")]
   [InlineData("std.lists", "Sorting, summing and transforming lists.")]
   [InlineData("std.maps", "Views of a map's keys, values and entries.")]
   [InlineData("std.math", "Arithmetic on numbers.")]
@@ -2225,7 +2225,8 @@ public class LanguageServerTests
     Assert.Equal(
       "```fors\nnamespace std\n```\n"
       + "\n"
-      + "- `std.io`: Reading files.\n"
+      + "- `std.env`: The program's environment: its environment variables and its arguments.\n"
+      + "- `std.io`: Reading files and the program's input.\n"
       + "- `std.lists`: Sorting, summing and transforming lists.\n"
       + "- `std.maps`: Views of a map's keys, values and entries.\n"
       + "- `std.math`: Arithmetic on numbers.\n"

@@ -27,6 +27,11 @@ public static partial class Pipeline
   // as GOROOT does for Go.
   public static string StandardLibraryFolder { get; } = Path.Combine(AppContext.BaseDirectory, "Std");
 
+  // Whether a module is the standard library's own, which programs can't use
+  // (std.system), so editors leave it out of what they offer a program.
+  public static bool IsStandardLibraryOnly(string modulePath) =>
+    modulePath == Runtime.Modules.System || modulePath.StartsWith(Runtime.Modules.System + ".", StringComparison.Ordinal);
+
   // Whether a file belongs to the standard library, so it can be checked as
   // one (SourceKind.StandardLibrary).
   public static bool IsStandardLibraryFile(string path)
@@ -494,10 +499,12 @@ public static partial class Pipeline
   // to `warnings`, before the program runs, so they can be shown first.
   // path is the source's file, where its own modules are found from. With
   // trace, every pipe stage writes its value to debug as it runs.
-  // exited gets the code when the program stops with `exit`.
+  // exited gets the code when the program stops with `exit`. input is what
+  // the program reads with std.io's read_line (nothing when null), arguments
+  // what it gets as its command-line arguments.
   public static IReadOnlyList<Diagnostic> Run(string source, TextWriter output, TextWriter? debug = null,
     Action<IReadOnlyList<Diagnostic>>? warnings = null, string? path = null, bool trace = false,
-    Action<int>? exited = null)
+    Action<int>? exited = null, TextReader? input = null, IReadOnlyList<string>? arguments = null)
   {
     var compiled = TryCompile(source, SourceKind.Program, path, null, out var chunk, out var diagnostics,
       out var found, trace);
@@ -506,18 +513,18 @@ public static partial class Pipeline
       warnings?.Invoke(found);
     }
 
-    return compiled ? RunChunk(chunk!, output, debug, exited) : diagnostics!;
+    return compiled ? RunChunk(chunk!, output, debug, exited, input, arguments) : diagnostics!;
   }
 
   public static BytecodeRunResult RunBytecode(byte[] bytecode, TextWriter output, TextWriter? debug = null,
-    Action<int>? exited = null)
+    Action<int>? exited = null, TextReader? input = null, IReadOnlyList<string>? arguments = null)
   {
     if (!ChunkReader.TryRead(bytecode, out var chunk, out var sourceName, out var error))
     {
       return new BytecodeRunResult(error, sourceName, []);
     }
 
-    var diagnostics = RunChunk(chunk, output, debug, exited);
+    var diagnostics = RunChunk(chunk, output, debug, exited, input, arguments);
     return new BytecodeRunResult(null, sourceName, diagnostics);
   }
 
@@ -638,9 +645,9 @@ public static partial class Pipeline
   }
 
   private static IReadOnlyList<Diagnostic> RunChunk(Chunk chunk, TextWriter output, TextWriter? debug,
-    Action<int>? exited)
+    Action<int>? exited, TextReader? input = null, IReadOnlyList<string>? arguments = null)
   {
-    var vm = new VirtualMachine(chunk, output, debug);
+    var vm = new VirtualMachine(chunk, output, debug, input, arguments);
     var diagnostic = vm.Run();
     if (vm.ExitCode is { } code)
     {

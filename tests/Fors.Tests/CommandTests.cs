@@ -12,15 +12,15 @@ public class CommandTests
   private static System.CommandLine.ParseResult Valid(params string[] args)
   {
     var result = Parse(args);
-    Assert.Empty(result.Errors);
+    Assert.Empty(ForsCommand.UsageErrors(result));
     return result;
   }
 
   private static string[] Errors(params string[] args)
   {
-    var result = Parse(args);
-    Assert.NotEmpty(result.Errors);
-    return [.. result.Errors.Select(error => error.Message)];
+    var errors = ForsCommand.UsageErrors(Parse(args));
+    Assert.NotEmpty(errors);
+    return [.. errors];
   }
 
   [Theory]
@@ -195,10 +195,21 @@ public class CommandTests
     Assert.NotEmpty(Errors("run", "--ast", "--bytecode"));
   }
 
+  // What follows the file is for the program; one starting with '-' only
+  // after '--', so a mistyped option is still an error.
   [Fact]
-  public void Run_WithTwoFiles_IsAnError()
+  public void Run_TakesArgumentsForTheProgram_AfterTheFile()
   {
-    Assert.NotEmpty(Errors("run", "a.fors", "b.fors"));
+    Assert.Equal(["input.txt", "2", "--verbose"],
+      Valid("run", "a.fors", "input.txt", "2", "--", "--verbose").GetValue<string[]>("arguments")!);
+  }
+
+  [Fact]
+  public void Run_WithAnArgumentStartingWithADash_BeforeDoubleDash_IsAnError()
+  {
+    Assert.Equal(
+      ["Unrecognized command or argument '--verbose' (an argument for the program that starts with '-' goes after '--')"],
+      Errors("run", "a.fors", "x", "--verbose"));
   }
 
   [Theory]

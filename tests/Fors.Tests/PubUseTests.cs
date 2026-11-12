@@ -123,7 +123,7 @@ public sealed class PubUseTests : IDisposable
   {
     var path = Path.Combine(_folder, "utils.fors");
 
-    Assert.Empty(Pipeline.Compile(File.ReadAllText(path), path: path).Warnings.Where(w => w.File is null));
+    Assert.DoesNotContain(Pipeline.Compile(File.ReadAllText(path), path: path).Warnings, w => w.File is null);
   }
 
   [Fact]

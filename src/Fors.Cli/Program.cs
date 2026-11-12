@@ -6,9 +6,10 @@ Console.OutputEncoding = System.Text.Encoding.UTF8;
 var root = new ForsCommand();
 
 var parsed = root.Parse(args);
-if (parsed.Errors.Any())
+var errors = ForsCommand.UsageErrors(parsed);
+if (errors.Count > 0)
 {
-  ConsoleWriter.WriteParseErrors(parsed.Errors);
+  ConsoleWriter.WriteParseErrors(errors);
   return ExitCode.Usage;
 }
 

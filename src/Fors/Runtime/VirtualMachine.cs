@@ -35,8 +35,15 @@ internal class VirtualMachine
 
   private TraceLayout? _traceLayout;
 
-  public VirtualMachine(Chunk chunk, TextWriter writer, TextWriter? debug = null)
+  private readonly TextReader? _input;
+
+  private readonly IReadOnlyList<string> _arguments;
+
+  public VirtualMachine(Chunk chunk, TextWriter writer, TextWriter? debug = null, TextReader? input = null,
+    IReadOnlyList<string>? arguments = null)
   {
+    _input = input;
+    _arguments = arguments ?? [];
     _chunk = chunk;
     _program = chunk;
     _projectFolder = chunk.ProjectFolder;
@@ -324,7 +331,7 @@ internal class VirtualMachine
               AssertArity(nativeFn.FullPath, nativeFn.Arity, argCount);
 
               var args = _stack[(calleeSlot + 1).._top];
-              var result = nativeFn.Implementation(new NativeContext(_writer, _debug, _chunk.Spans[_ip], _projectFolder), args);
+              var result = nativeFn.Implementation(new NativeContext(_writer, _debug, _chunk.Spans[_ip], _projectFolder, _input, _arguments), args);
               _top = calleeSlot;
               Push(result);
               break;

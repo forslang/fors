@@ -13,6 +13,14 @@ public class RunCommand : Command
     Arity = ArgumentArity.ZeroOrOne,
   };
 
+  // `fors run day1.fors input.txt`: what the program gets from
+  // std.env.arguments. One starting with `-` goes after `--`.
+  private readonly Argument<string[]> _arguments = new("arguments")
+  {
+    Description = "arguments for the program, after its file (after '--' when one starts with '-')",
+    Arity = ArgumentArity.ZeroOrMore,
+  };
+
   private readonly Option<bool> _tokens = new("--tokens")
   {
     Description = "print the tokens instead of running"
@@ -37,6 +45,8 @@ public class RunCommand : Command
 
   private bool _tracing;
 
+  private string[] _programArguments = [];
+
   private readonly (Option<bool> Option, DumpKind Kind)[] _dumps;
 
   private ErrorFormat _format;
@@ -44,6 +54,7 @@ public class RunCommand : Command
   public RunCommand() : base("run", $"runs a {FileExtensions.Source} or {FileExtensions.Compiled} file")
   {
     Add(_file);
+    Add(_arguments);
     Add(_tokens);
     Add(_ast);
     Add(_bytecode);
@@ -60,6 +71,7 @@ public class RunCommand : Command
   {
     _format = ErrorFormatOption.Parse(result.GetValue(_errorFormat));
     _tracing = result.GetValue(_trace);
+    _programArguments = result.GetValue(_arguments) ?? [];
 
     // Without a file, the project's main file.
     var path = result.GetValue(_file);
@@ -114,7 +126,8 @@ public class RunCommand : Command
     }
 
     var exitCode = ExitCode.Success;
-    var result = Pipeline.RunBytecode(bytes, Console.Out, Console.Error, code => exitCode = code);
+    var result = Pipeline.RunBytecode(bytes, Console.Out, Console.Error, code => exitCode = code, Console.In,
+      _programArguments);
     return result is { FileError: null, SourceName: { } sourceName }
       ? Exited(Finish(result.Diagnostics, sourceName, ReadSourceIfThere(sourceName)), exitCode)
       : ConsoleWriter.Fail($"{path}: {result.FileError}");
@@ -132,7 +145,7 @@ public class RunCommand : Command
       {
         Console.Error.Write('\n');
       }
-    }, path, _tracing, code => exitCode = code);
+    }, path, _tracing, code => exitCode = code, Console.In, _programArguments);
     return Exited(Finish(errors, path, source), exitCode);
   }
 

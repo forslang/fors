@@ -24,7 +24,7 @@ public class ModuleInfoTests
   public void Modules_AreStdAndEachModule_InOrder()
   {
     Assert.Equal(
-      ["std", "std.io", "std.lists", "std.maps", "std.math", "std.project", "std.strings"],
+      ["std", "std.env", "std.io", "std.lists", "std.maps", "std.math", "std.project", "std.strings", "std.system"],
       Pipeline.Modules.Select(m => m.Path));
   }
 
@@ -106,7 +106,7 @@ public class ModuleInfoTests
   }
 
   [Theory]
-  [InlineData("std.io", "Reading files.")]
+  [InlineData("std.io", "Reading files and the program's input.")]
   [InlineData("std.lists", "Sorting, summing and transforming lists.")]
   [InlineData("std.maps", "Views of a map's keys, values and entries.")]
   [InlineData("std.math", "Arithmetic on numbers.")]

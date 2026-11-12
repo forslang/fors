@@ -20,8 +20,12 @@ public class StandardLibraryTests
   private static string FileFor(string? module) =>
     module is null ? "prelude.fors" : $"{module[(module.LastIndexOf('.') + 1)..]}.fors";
 
+  // A file for each module with natives, and for each written only in Fors
+  // (std.env), which the loader finds as modules.
   private static IEnumerable<string> ExpectedFiles() =>
-    Builtins.Functions.Select(f => FileFor(f.Module)).Distinct().Order();
+    Builtins.Functions.Select(f => FileFor(f.Module))
+      .Concat(Pipeline.Modules.Where(m => !m.IsNamespace).Select(m => FileFor(m.Path)))
+      .Distinct().Order();
 
   public static TheoryData<string> Files() => new(ExpectedFiles());
 
@@ -81,7 +85,7 @@ public class StandardLibraryTests
 
     Assert.Empty(program.Uses);
     Assert.Empty(program.Statements);
-    Assert.NotEmpty(program.NativeFunctions);
+    Assert.True(program.NativeFunctions.Count + program.Functions.Count > 0);
   }
 
   // Function bodies are checked and compiled as the standard library, where
