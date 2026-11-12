@@ -1090,8 +1090,9 @@ internal partial class LanguageServer(MessageTransport transport, TextWriter log
     [
       .. Pipeline.Builtins.Where(b => b.Module == prefix)
         .Select(BuiltinItem),
-      .. Pipeline.Builtins.Select(b => b.Module)
-        .OfType<string>()
+      // Every module and namespace, also those written only in Fors
+      // (std.env, std.time.dates), which have no built-ins.
+      .. Pipeline.Modules.Select(m => m.Path)
         .Where(m => m.StartsWith(modulePrefix, StringComparison.Ordinal))
         .Where(m => !Pipeline.IsStandardLibraryOnly(m) || (_requestUri is { } uri && SourceKindOf(uri) == SourceKind.StandardLibrary))
         .Select(m => m[modulePrefix.Length..].Split('.')[0])

@@ -295,19 +295,26 @@ public static partial class Pipeline
     source[declaration.Span.Start.Index..declaration.Span.End.Index];
 
   // The pub names of each module the file uses whole, under the name it
-  // uses for it.
+  // uses for it, and of each standard module written as a module that it
+  // names, under its full path (`std.time.dates.`, also in a `use` being
+  // typed).
   private static IEnumerable<ModuleMemberInfo> ModuleMembers(ProgramNode program,
     IReadOnlyDictionary<string, ModuleTypes> types, Func<Span, LoadedModule> fileOf)
   {
-    foreach (var use in program.Uses.Where(u => u.Items is null && u.Path.Count > 0))
+    var prefixes = program.Uses
+      .Where(u => u.Items is null && u.Path.Count > 0)
+      .Select(u => (Path: string.Join('.', u.Path.Select(p => p.Text)), Prefix: (u.Alias ?? u.Path[^1]).Text))
+      .Concat(types.Keys
+        .Where(k => k.StartsWith($"{Runtime.Modules.Root}.", StringComparison.Ordinal))
+        .Select(k => (Path: k, Prefix: k)))
+      .DistinctBy(p => p.Prefix);
+    foreach (var (path, prefix) in prefixes)
     {
-      var path = string.Join('.', use.Path.Select(p => p.Text));
       if (!types.TryGetValue(path, out var module))
       {
         continue;
       }
 
-      var prefix = (use.Alias ?? use.Path[^1]).Text;
       foreach (var (name, variable) in module.Members)
       {
         var file = variable.Definition is { } definition ? fileOf(definition) : null;

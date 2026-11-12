@@ -1245,7 +1245,7 @@ public class LanguageServerTests
   private const int ModuleKind = 9;
   private const int KeywordKind = 14;
 
-  private static readonly string[] StdModules = ["env", "io", "lists", "maps", "math", "project", "strings"];
+  private static readonly string[] StdModules = ["env", "io", "lists", "maps", "math", "project", "strings", "time"];
 
   [Fact]
   public void Initialize_AdvertisesCompletionAfterADotAndASpace()
@@ -1296,6 +1296,49 @@ public class LanguageServerTests
 
     Assert.Equal(StdModules, items.Select(i => i.GetProperty("label").GetString()).Order(StringComparer.Ordinal));
     Assert.All(items, i => Assert.Equal(ModuleKind, i.GetProperty("kind").GetInt32()));
+  }
+
+  // std.time is a namespace of modules written only in Fors, which have no
+  // built-ins, so they come from the modules' list.
+  [Theory]
+  [InlineData("std.time.")]
+  [InlineData("use std.time.")]
+  [InlineData("x >> std.time.")]
+  public void CompletionAfterANamespace_OffersItsModules(string text)
+  {
+    var items = Complete(text, 0, text.Length);
+
+    Assert.Equal(["date_times", "dates", "durations", "times", "timestamps"],
+      items.Select(i => i.GetProperty("label").GetString()).Order(StringComparer.Ordinal));
+    Assert.All(items, i => Assert.Equal(ModuleKind, i.GetProperty("kind").GetInt32()));
+  }
+
+  // A standard module written in Fors offers its pub names after its full
+  // path, in code and in a `use` being typed, and after the name a `use`
+  // gives it; its private helpers never.
+  [Theory]
+  [InlineData("use std.time.dates.")]
+  [InlineData("std.time.dates.")]
+  [InlineData("x >> std.time.dates.")]
+  [InlineData("use std.time.dates\ndates.")]
+  [InlineData("use std.time.dates -> d\nd.")]
+  public void CompletionAfterATimeModule_OffersItsNames(string text)
+  {
+    var labels = LabelsAtEnd(text);
+
+    Assert.Contains("Date", labels);
+    Assert.Contains("add_months", labels);
+    Assert.Contains("Monday", labels);
+    Assert.DoesNotContain("floor_div", labels);
+  }
+
+  [Fact]
+  public void ATimeModulesFunction_ComesWithItsSignatureAndDocumentation()
+  {
+    var item = CompleteAtEnd("std.time.timestamps.").Single(i => i.GetProperty("label").GetString() == "now");
+
+    Assert.Equal("pub fn now(): Timestamp", item.GetProperty("detail").GetString());
+    Assert.Equal("The current moment.", item.GetProperty("documentation").GetProperty("value").GetString());
   }
 
   [Theory]
