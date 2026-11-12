@@ -62,6 +62,9 @@ internal partial class Compiler
 
   private readonly SourceKind _kind;
 
+  // The standard library's modules by path, such as std.env.
+  internal IReadOnlyList<string> StandardModules { get; init; } = [];
+
   // Whether this code may use std.system: the standard library's files and
   // the bodies of its functions written in Fors, never a program.
   private readonly bool _mayUseSystem;
@@ -192,6 +195,15 @@ internal partial class Compiler
       {
         _globals[nativeFunc.Name] = new Global(slot, false, true, true);
       }
+    }
+
+    // Every standard module exists, also one made only of functions written in
+    // Fors (std.env), whose functions are compiled in only when the program
+    // names them, so `use std.env` alone is no unknown module.
+    foreach (var module in StandardModules)
+    {
+      ref var inner = ref CollectionsMarshal.GetValueRefOrAddDefault(_modules, module, out _);
+      inner ??= new Dictionary<string, Global>();
     }
 
     _globalCount = Math.Max(Builtins.Functions.Count, _firstSlot);

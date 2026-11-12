@@ -61,6 +61,9 @@ public static partial class Pipeline
 
   internal static IReadOnlyList<EnumDeclaration> PreludeEnums => StandardLibrary.Enums;
 
+  private static IReadOnlyList<string> StandardModulePaths =>
+    [.. StandardLibrary.Modules.Where(m => !m.IsNamespace).Select(m => m.Path)];
+
   // file is the module file the source comes from, stamped into every
   // position; null for the file being compiled.
   public static ParseResult Parse(string source, string? file = null)
@@ -601,6 +604,7 @@ public static partial class Pipeline
       {
         TraceSource = trace ? module.Source : null,
         PreludeEnums = PreludeEnums,
+        StandardModules = StandardModulePaths,
         ResultOperators = resultOperators[module.Path],
       };
       moduleCompiler.Compile();
@@ -613,6 +617,7 @@ public static partial class Pipeline
     {
       TraceSource = trace ? source : null,
       PreludeEnums = PreludeEnums,
+      StandardModules = StandardModulePaths,
       ResultOperators = checker.ResultOperators,
     };
     var compiled = compiler.Compile();

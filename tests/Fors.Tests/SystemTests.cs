@@ -34,6 +34,18 @@ public class SystemTests
                  + "or std.env.get)", error.MessageWithHint);
   }
 
+  // std.env is made only of functions written in Fors, which are compiled
+  // in when the program names them; the module itself always exists.
+  [Theory]
+  [InlineData("use std.env")]
+  [InlineData("use std.env -> e")]
+  [InlineData("use std.env.{arguments}\nfn f(): [string] { arguments() }")]
+  [InlineData("use std.io\nfn f(): string? { io.read_line() }")]
+  public void AModuleOfFunctionsWrittenInFors_CanBeUsed(string source)
+  {
+    Assert.Empty(Pipeline.Compile(source).Diagnostics);
+  }
+
   [Fact]
   public void ReadLine_ReadsTheInput_ThenGivesNone()
   {
