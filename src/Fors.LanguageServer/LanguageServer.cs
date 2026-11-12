@@ -853,7 +853,8 @@ internal class LanguageServer(MessageTransport transport, TextWriter logger)
     var analysis = Analyze(text);
     if (analysis.Symbols.LastOrDefault(s => Contains(s.Span, position)) is { } symbol)
     {
-      return new Hover(new MarkupContent(SymbolMarkdown(symbol)), ToRange(symbol.Span));
+      var local = analysis.Locals.Any(l => l.Definition == symbol.Definition);
+      return new Hover(new MarkupContent(SymbolMarkdown(symbol, local)), ToRange(symbol.Span));
     }
 
     // A call to a native shows the shape it used, with the types the
@@ -874,11 +875,24 @@ internal class LanguageServer(MessageTransport transport, TextWriter logger)
     return new Hover(new MarkupContent(markdown), found.Range);
   }
 
-  private static string SymbolMarkdown(SymbolInfo symbol)
+  private static string SymbolMarkdown(SymbolInfo symbol, bool local)
   {
-    var code = $"```fors\n{symbol.Detail}\n```";
+    var code = $"```fors\n{KindLabel(symbol.Kind, local)}{symbol.Detail}\n```";
     return symbol.Documentation == "" ? code : $"{code}\n\n{symbol.Documentation}";
   }
+
+  // What kind of name a hover is about, as TypeScript shows it, for names
+  // whose line doesn't say so itself (a function's starts with `fn`): a
+  // variable is local inside a function, `for` or `then`, global at the top.
+  private static string KindLabel(SymbolKind kind, bool local) =>
+    kind switch
+    {
+      SymbolKind.Parameter => "(parameter) ",
+      SymbolKind.Field => "(field) ",
+      SymbolKind.Case => "(case) ",
+      SymbolKind.Variable => local ? "(local) " : "(global) ",
+      _ => "",
+    };
 
   private Location[]? GetDefinition(string uri, string text, Lsp.Position position)
   {

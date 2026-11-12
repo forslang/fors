@@ -2349,28 +2349,32 @@ public class LanguageServerTests
   }
 
   // Hover on the program's own names: the type checker's view of each name,
-  // at its declaration and its uses, with its scope.
+  // at its declaration and its uses, with its scope, labelled with what kind
+  // of name it is unless its line says so (`fn`).
 
   [Theory]
-  [InlineData("5 -> co^unt", "count: int")]
-  [InlineData("0 -> mut count\ncou^nt + 1", "mut count: int")]
-  [InlineData("[1, 2] -> xs\nx^s >> print", "xs: [int]")]
-  [InlineData("[\"a\": 1] -> ages\nag^es >> print", "ages: [string: int]")]
-  [InlineData("\"a\" -> mut s\n\"b\" => ^s", "mut s: string")]
-  [InlineData("none -> mut best\nbe^st >> print", "mut best: unknown")]
-  [InlineData("fn(x: int): int { x } -> ^f", "f: fn(int): int")]
+  [InlineData("5 -> co^unt", "(global) count: int")]
+  [InlineData("0 -> mut count\ncou^nt + 1", "(global) mut count: int")]
+  [InlineData("[1, 2] -> xs\nx^s >> print", "(global) xs: [int]")]
+  [InlineData("[\"a\": 1] -> ages\nag^es >> print", "(global) ages: [string: int]")]
+  [InlineData("\"a\" -> mut s\n\"b\" => ^s", "(global) mut s: string")]
+  [InlineData("none -> mut best\nbe^st >> print", "(global) mut best: unknown")]
+  [InlineData("fn(x: int): int { x } -> ^f", "(global) f: fn(int): int")]
   [InlineData("fn dou^ble(n: int): int { n * 2 }", "fn double(n: int): int")]
   [InlineData("fn double(n: int): int { n * 2 }\n5 >> dou^ble", "fn double(n: int): int")]
-  [InlineData("fn double(^n: int): int { n * 2 }", "n: int")]
-  [InlineData("fn double(n: int): int { ^n * 2 }", "n: int")]
-  [InlineData("[1, 2] >> for ^x { x }", "x: int")]
-  [InlineData("[1, 2] >> for x { ^x }", "x: int")]
-  [InlineData("\"a\" >> then ^w { w }", "w: string")]
-  [InlineData("1..3 >> for i { i } -> squ^ares", "squares: [int]")]
-  [InlineData("\"a\" -> print\npr^int", "print: string")]
-  [InlineData("1 -> x\n{ \"a\" -> x\n  ^x }", "x: string")]
-  [InlineData("1 -> x\n{ \"a\" -> x }\n^x", "x: int")]
-  [InlineData("5 -> count\ncou^nt +", "count: int")]
+  [InlineData("fn double(^n: int): int { n * 2 }", "(parameter) n: int")]
+  [InlineData("fn double(n: int): int { ^n * 2 }", "(parameter) n: int")]
+  [InlineData("[1, 2] >> for ^x { x }", "(local) x: int")]
+  [InlineData("[1, 2] >> for x { ^x }", "(local) x: int")]
+  [InlineData("\"a\" >> then ^w { w }", "(local) w: string")]
+  [InlineData("1..3 >> for i { i } -> squ^ares", "(global) squares: [int]")]
+  [InlineData("\"a\" -> print\npr^int", "(global) print: string")]
+  [InlineData("1 -> x\n{ \"a\" -> x\n  ^x }", "(local) x: string")]
+  [InlineData("1 -> x\n{ \"a\" -> x }\n^x", "(global) x: int")]
+  [InlineData("5 -> count\ncou^nt +", "(global) count: int")]
+  [InlineData("fn f(): int {\n  1 -> o^ne\n  one\n}", "(local) one: int")]
+  [InlineData("struct P { x: int }\nP(x: 1) -> p\np.^x >> print", "(field) x: int")]
+  [InlineData("struct P { ^x: int }", "(field) x: int")]
   public void AProgramsOwnName_ShowsItsType(string marked, string detail)
   {
     Assert.Equal($"```fors\n{detail}\n```", HoverMarkdown(HoverAt(marked)));
@@ -3013,13 +3017,13 @@ public class LanguageServerTests
   private const string ShapeEnum = "enum Shape { Circle(int), Rect(int, int), Empty }\n";
 
   [Theory]
-  [InlineData(ShapeEnum + "Ci^rcle(2) -> c", "Circle(int): Shape")]
-  [InlineData(ShapeEnum + "Emp^ty -> c", "Empty: Shape")]
-  [InlineData("enum Shape { Ci^rcle(int), Empty }", "Circle(int): Shape")]
-  [InlineData(ShapeEnum + "Empty >> match { Re^ct(w, h) { w } _ { 0 } } -> x", "Rect(int, int): Shape")]
-  [InlineData(ShapeEnum + "Empty >> match { Rect(^w, h) { w } _ { 0 } } -> x", "w: int")]
+  [InlineData(ShapeEnum + "Ci^rcle(2) -> c", "(case) Circle(int): Shape")]
+  [InlineData(ShapeEnum + "Emp^ty -> c", "(case) Empty: Shape")]
+  [InlineData("enum Shape { Ci^rcle(int), Empty }", "(case) Circle(int): Shape")]
+  [InlineData(ShapeEnum + "Empty >> match { Re^ct(w, h) { w } _ { 0 } } -> x", "(case) Rect(int, int): Shape")]
+  [InlineData(ShapeEnum + "Empty >> match { Rect(^w, h) { w } _ { 0 } } -> x", "(local) w: int")]
   [InlineData("enum Sh^ape { Circle(int), Empty }", "enum Shape { Circle(int), Empty }")]
-  [InlineData("O^k(5) -> r", "Ok(int): Result[int, unknown]")]
+  [InlineData("O^k(5) -> r", "(case) Ok(int): Result[int, unknown]")]
   public void Hover_DescribesEnumsAndCases(string marked, string detail)
   {
     Assert.StartsWith($"```fors\n{detail}\n```", HoverMarkdown(HoverAt(marked)));
