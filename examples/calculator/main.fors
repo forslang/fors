@@ -1,0 +1,78 @@
+use std.strings
+
+use lexer.tokenize
+use parser.parse
+use eval.evaluate
+
+[
+  # plain numbers and spaces
+  "7",                     # 7
+  "  42  ",                # 42
+  "123+4",                 # 127
+
+  # precedence: * and / before + and -
+  "2 + 3 * 4",             # 14
+  "2 * 3 + 4",             # 10
+  "10 - 4 / 2",            # 8
+
+  # left to right within a level
+  "10 - 3 - 2",            # 5   (not 9)
+  "100 / 10 / 5",          # 2   (not 50)
+  "2 * 3 - 4 * 5 + 6",     # -8
+
+  # parentheses
+  "(2 + 5) * 2",           # 14
+  "2 * (3 + 4) - 10 / 5",  # 12
+  "((1 + 2) * (3 + 4))",   # 21
+  "(((5)))",               # 5
+
+  # negation
+  "-5",                    # -5
+  "-(2 + 3)",              # -5
+  "3 - -2",                # 5
+  "--4",                   # 4
+  "-2 * -3",               # 6
+
+  # division rounds toward zero, as Fors's own / does
+  "7 / 2",                 # 3
+  "-7 / 2",                # -3
+
+  # mod
+  "7 % 3",                 # 1
+  "2 + 7 % 3 * 2",         # 4
+  "-7 % 3",                # -1
+
+  # errors from the lexer
+  "2 $ 3",                 # error: unexpected '$'
+  "2.5 + 1",               # error: unexpected '.'
+
+  # errors from the parser
+  "",                      # error: expected a number (nothing to calculate)
+  "1 +",                   # error: expected a number after '+'
+  "(1 + 2",                # error: expected ')'
+  "1 + 2)",                # error: unexpected ')' (left over after the expression)
+  "2 3",                   # error: unexpected '3' (left over)
+  "* 2",                   # error: expected a number, found '*'
+  "()",                    # error: expected a number, found ')'
+
+  # errors from eval
+  "1 / 0",                 # error: division by zero
+  "5 / (2 - 2)",           # error: division by zero
+  "5 % 0",                 # error: mod by zero
+] >> for x { x >> run }
+
+fn run(input: string): none {
+  input 
+    >> tokenize
+    ?>> parse
+    ?>> evaluate
+    >> report(input, _)
+}
+
+fn report(input: string, result: Result[int, string]): none {
+  input >> strings.trim -> shown
+  result >> match {
+    Ok(out) { "{shown} = {out}" }
+    Err(err) { "\"{shown}\": error: {err}" }
+  } >> print
+}

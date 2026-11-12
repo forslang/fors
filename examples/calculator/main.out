@@ -1,0 +1,35 @@
+7 = 7
+42 = 42
+123+4 = 127
+2 + 3 * 4 = 14
+2 * 3 + 4 = 10
+10 - 4 / 2 = 8
+10 - 3 - 2 = 5
+100 / 10 / 5 = 2
+2 * 3 - 4 * 5 + 6 = -8
+(2 + 5) * 2 = 14
+2 * (3 + 4) - 10 / 5 = 12
+((1 + 2) * (3 + 4)) = 21
+(((5))) = 5
+-5 = -5
+-(2 + 3) = -5
+3 - -2 = 5
+--4 = 4
+-2 * -3 = 6
+7 / 2 = 3
+-7 / 2 = -3
+7 % 3 = 1
+2 + 7 % 3 * 2 = 4
+-7 % 3 = -1
+"2 $ 3": error: unexpected '$'
+"2.5 + 1": error: unexpected '.'
+"": error: expected a number, found end
+"1 +": error: expected a number, found end
+"(1 + 2": error: expected ')', found end
+"1 + 2)": error: expected end, found 'RightParen'
+"2 3": error: expected end, found 'Number(3)'
+"* 2": error: expected a number, found 'Star'
+"()": error: expected a number, found 'RightParen'
+"1 / 0": error: divide by zero
+"5 / (2 - 2)": error: divide by zero
+"5 % 0": error: mod by zero
