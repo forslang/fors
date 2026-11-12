@@ -36,7 +36,7 @@ public class FormatterTests
   [InlineData("P(x:1) with (x:2) -> p", "P(x: 1) with(x: 2) -> p\n")]
   [InlineData("if x {1} else {2}", "if x { 1 } else { 2 }\n")]
   [InlineData("if x { }", "if x {}\n")]
-  [InlineData("use std.strings.{ trim,split -> s }", "use std.strings.{trim, split -> s}\n")]
+  [InlineData("use std.strings.{ split -> s,trim }", "use std.strings.{split -> s, trim}\n")]
   [InlineData("\"a {x+1} b { f( y ) }\"", "\"a {x + 1} b {f(y)}\"\n")]
   [InlineData("\"tab\\t \\\"q\\\" \\{\"", "\"tab\\t \\\"q\\\" \\{\"\n")]
   [InlineData("return -1", "return -1\n")]
@@ -45,6 +45,53 @@ public class FormatterTests
   public void SpacesWithinALine_FollowOneLayout(string source, string formatted)
   {
     Assert.Equal(formatted, Format(source));
+  }
+
+  [Theory]
+  [InlineData("use std.strings\nuse std.lists\nuse common", "use common\nuse std.lists\nuse std.strings\n")]
+  [InlineData("use lexer.{Token, show}", "use lexer.{show, Token}\n")]
+  [InlineData("use std.strings.{split -> s, chars, lines,}", "use std.strings.{chars, lines, split -> s,}\n")]
+  [InlineData("use b.Zed\nuse b.apple", "use b.apple\nuse b.Zed\n")]
+  public void UseLines_AndTheNamesInTheirLists_AreSorted(string source, string formatted)
+  {
+    Assert.Equal(formatted, Format(source));
+  }
+
+  [Fact]
+  public void UseGroups_StaySeparate_AndTakeTheirCommentsAlong()
+  {
+    const string source = """
+                          use std.strings  # text
+                          use std.lists
+
+                          use utils
+                          use common
+                          # mine
+                          use b
+                          use a
+                          """;
+
+    const string formatted = """
+                             use std.lists
+                             use std.strings  # text
+
+                             use common
+                             use utils
+                             # mine
+                             use a
+                             use b
+
+                             """;
+
+    Assert.Equal(formatted.ReplaceLineEndings("\n"), Format(source));
+  }
+
+  [Fact]
+  public void AUseOverSeveralLines_StaysWhereItIs()
+  {
+    const string source = "use z\nuse std.strings.{\n  trim,\n  chars\n}\nuse a";
+
+    Assert.Equal("use z\nuse std.strings.{\n  trim,\n  chars\n}\nuse a\n", Format(source));
   }
 
   [Fact]

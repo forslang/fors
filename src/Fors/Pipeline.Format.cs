@@ -37,11 +37,46 @@ public static partial class Pipeline
     return new FormatResult(formatted, []);
   }
 
-  // A statement's end is compared by kind alone: one made from a line break
-  // and one from the end of the file mean the same.
-  private static bool SameTokens(ParseResult before, ParseResult after) =>
-    before.Tokens.Select(Compared).SequenceEqual(after.Tokens.Select(Compared))
-    && before.Comments.Select(c => c.Text.TrimEnd()).SequenceEqual(after.Comments.Select(c => c.Text.TrimEnd()));
+  // The same tokens in the same order, except that the `use` declarations
+  // (which the formatter sorts, with the names in their lists) are compared
+  // as a set of sets of tokens, and the comments as a set, since a trailing
+  // comment moves with its `use` line. A statement's end is compared by
+  // kind alone: one made from a line break and one from the end of the file
+  // mean the same.
+  private static bool SameTokens(ParseResult before, ParseResult after)
+  {
+    var (beforeUses, beforeRest) = SplitUses(before);
+    var (afterUses, afterRest) = SplitUses(after);
+    return beforeRest.SequenceEqual(afterRest)
+           && beforeUses.SequenceEqual(afterUses)
+           && before.Comments.Select(c => c.Text.TrimEnd()).Order(StringComparer.Ordinal)
+             .SequenceEqual(after.Comments.Select(c => c.Text.TrimEnd()).Order(StringComparer.Ordinal));
+  }
+
+  private static (List<string> Uses, List<(TokenKind, string)> Others) SplitUses(ParseResult parsed)
+  {
+    var spans = parsed.Program.Uses.Select(u => u.Span).ToList();
+    var uses = spans.Select(_ => new List<string>()).ToList();
+    var rest = new List<(TokenKind, string)>();
+    foreach (var token in parsed.Tokens)
+    {
+      // A statement's end and the end of the file (an empty span right
+      // after the last use) don't belong to a use.
+      var use = token.Kind is TokenKind.Terminator or TokenKind.EOF
+        ? -1
+        : spans.FindIndex(u => u.Start.Index <= token.Span.Start.Index && token.Span.End.Index <= u.End.Index);
+      if (use >= 0)
+      {
+        uses[use].Add(token.Text);
+      }
+      else
+      {
+        rest.Add(Compared(token));
+      }
+    }
+
+    return ([.. uses.Select(u => string.Join(" ", u.Order(StringComparer.Ordinal))).Order(StringComparer.Ordinal)], rest);
+  }
 
   private static (TokenKind, string) Compared(Token token) =>
     (token.Kind, token.Kind is TokenKind.Terminator or TokenKind.EOF ? "" : token.Text);

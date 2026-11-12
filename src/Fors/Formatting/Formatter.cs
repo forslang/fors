@@ -11,7 +11,9 @@ namespace Fors.Formatting;
 // blank lines (at most one, none at the start or end of the file or a
 // block) and trailing whitespace. Comments come back from the lexer's side
 // list; trailing comments on neighbouring lines are aligned. Tokens are
-// written with their source text, so strings keep their escapes.
+// written with their source text, so strings keep their escapes. The one
+// change of order: `use` lines are sorted, since a `use` applies to the
+// whole file wherever it stands.
 internal sealed class Formatter(string source, IReadOnlyList<Token> tokens, IReadOnlyList<Token> comments)
 {
   private const string Indent = "  ";
@@ -24,7 +26,7 @@ internal sealed class Formatter(string source, IReadOnlyList<Token> tokens, IRea
 
   public string Format()
   {
-    var lines = Lines();
+    var lines = SortUses(Lines());
     var indents = Indents(lines);
     var output = new List<(string Code, Token? Comment, int Indent)>();
     for (var i = 0; i < lines.Count; i++)
@@ -81,6 +83,107 @@ internal sealed class Formatter(string source, IReadOnlyList<Token> tokens, IRea
     }
 
     return lines;
+  }
+
+  // Each group of `use` lines sorted by what they bring in, as gofmt sorts
+  // imports: a group is `use`s on consecutive lines, each on one line, so a
+  // blank line, a comment line or code between keeps groups apart. A
+  // one-line `{…}` list is sorted too. Alphabetical, ignoring case, so
+  // `show` comes before `Token`; a `use` over several lines stays as it is.
+  private static List<Line> SortUses(List<Line> lines)
+  {
+    var result = new List<Line>(lines.Count);
+    var group = new List<Line>();
+    foreach (var line in lines)
+    {
+      if (IsOneLineUse(line.Tokens))
+      {
+        group.Add(line with { Tokens = SortedItems(line.Tokens) });
+        continue;
+      }
+
+      result.AddRange(group.OrderBy(UseKey, StringComparer.OrdinalIgnoreCase).ThenBy(UseKey, StringComparer.Ordinal));
+      group.Clear();
+      result.Add(line);
+    }
+
+    result.AddRange(group.OrderBy(UseKey, StringComparer.OrdinalIgnoreCase).ThenBy(UseKey, StringComparer.Ordinal));
+    return result;
+  }
+
+  private static string UseKey(Line line) => string.Join(" ", line.Tokens.Skip(1).Select(t => t.Text));
+
+  // `use` at the start of a line with every bracket it opens closed on it.
+  private static bool IsOneLineUse(List<Token> tokens)
+  {
+    if (tokens is not [{ Kind: TokenKind.Use }, ..])
+    {
+      return false;
+    }
+
+    var depth = 0;
+    foreach (var token in tokens)
+    {
+      depth += IsOpening(token.Kind) ? 1 : IsClosing(token.Kind) ? -1 : 0;
+    }
+
+    return depth == 0;
+  }
+
+  // The names in a use line's `{…}` sorted, each with its `-> rename`; a
+  // trailing comma stays at the end.
+  private static List<Token> SortedItems(List<Token> tokens)
+  {
+    var open = tokens.FindIndex(t => t.Kind == TokenKind.LeftBrace);
+    var close = tokens.FindLastIndex(t => t.Kind == TokenKind.RightBrace);
+    if (open < 0 || close < open)
+    {
+      return tokens;
+    }
+
+    var items = new List<List<Token>>();
+    var commas = new List<Token>();
+    var item = new List<Token>();
+    foreach (var token in tokens[(open + 1)..close])
+    {
+      if (token.Kind == TokenKind.Comma)
+      {
+        commas.Add(token);
+        items.Add(item);
+        item = [];
+      }
+      else
+      {
+        item.Add(token);
+      }
+    }
+
+    var trailingComma = item.Count == 0 && items.Count > 0;
+    if (!trailingComma)
+    {
+      items.Add(item);
+    }
+
+    if (items.Any(i => i.Count == 0))
+    {
+      return tokens;
+    }
+
+    string Key(List<Token> i) => string.Join(" ", i.Select(t => t.Text));
+    var sorted = items.OrderBy(Key, StringComparer.OrdinalIgnoreCase).ThenBy(Key, StringComparer.Ordinal).ToList();
+
+    var result = tokens[..(open + 1)];
+    for (var i = 0; i < sorted.Count; i++)
+    {
+      result.AddRange(sorted[i]);
+      if (i < commas.Count)
+      {
+        result.Add(commas[i]);
+      }
+    }
+
+    result.AddRange(tokens[close..]);
+    return result;
   }
 
   // One blank line where the source had one or more, but none at the start
