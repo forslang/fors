@@ -63,8 +63,9 @@ pub fn between(start: Timestamp, end: Timestamp): Duration {
   Duration(nanoseconds: end.nanoseconds - start.nanoseconds)
 }
 
-# The moment `duration` after `timestamp`.
-pub fn later(timestamp: Timestamp, duration: Duration): Timestamp {
+# The moment `duration` after `timestamp` (before it when the duration is
+# negative): `start >> time.add(time.minutes(30))`.
+pub fn add(timestamp: Timestamp, duration: Duration): Timestamp {
   Timestamp(nanoseconds: timestamp.nanoseconds + duration.nanoseconds)
 }
 
@@ -89,6 +90,11 @@ pub fn days(n: int): Duration { Duration(nanoseconds: n * seconds_per_day * nano
 # The duration added to another.
 pub fn plus(duration: Duration, other: Duration): Duration {
   Duration(nanoseconds: duration.nanoseconds + other.nanoseconds)
+}
+
+# The duration with another taken away.
+pub fn minus(duration: Duration, other: Duration): Duration {
+  Duration(nanoseconds: duration.nanoseconds - other.nanoseconds)
 }
 
 # The duration in whole milliseconds, rounded towards zero.
@@ -136,6 +142,39 @@ pub fn today(): Date {
 # The date `days` days later (earlier when negative).
 pub fn add_days(date: Date, days: int): Date {
   date_from_days(days_since_1970(date) + days)
+}
+
+# The date `months` months later (earlier when negative). A day the new
+# month doesn't have becomes its last: 2026-01-31 plus one month is
+# 2026-02-28, as calendars count.
+pub fn add_months(date: Date, months: int): Date {
+  date.year * 12 + date.month - 1 + months -> total
+  floor_div(total, 12) -> year
+  floor_mod(total, 12) + 1 -> month
+  days_in_month(year, month) -> last
+  Date(year: year, month: month, day: if date.day > last { last } else { date.day })
+}
+
+# The date `years` years later (earlier when negative); 29 February becomes
+# 28 February in a year without one.
+pub fn add_years(date: Date, years: int): Date {
+  date >> add_months(years * 12)
+}
+
+# The date at a time of day: `date >> time.at(TimeOfDay(hour: 9, minute: 0, second: 0))`.
+pub fn at(date: Date, time: TimeOfDay): DateTime {
+  DateTime(date: date, time: time)
+}
+
+# The date and time `duration` later (earlier when negative), moving on to
+# the next day, or back to the one before, as the clock passes midnight.
+pub fn shift(date_time: DateTime, duration: Duration): DateTime {
+  seconds_per_day * nanoseconds_per_second -> day
+  date_time.time -> t
+  (t.hour * 3600 + t.minute * 60 + t.second) * nanoseconds_per_second + t.nanosecond + duration.nanoseconds -> within
+  floor_div(within, day) -> days
+  date_time_at(within - days * day) -> time_of_day
+  DateTime(date: date_time.date >> add_days(days), time: time_of_day.time)
 }
 
 # The days from `start` to `end`, negative when `end` comes first.

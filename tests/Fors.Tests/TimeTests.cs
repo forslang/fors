@@ -201,6 +201,82 @@ public class TimeTests
       Lines(source));
   }
 
+  // Month ends, leap days and offsets both ways, against .NET's AddMonths,
+  // which clamps a day the new month doesn't have the same way.
+  private static readonly (int Year, int Month, int Day)[] MonthDates =
+  [
+    (2026, 1, 31), (2024, 1, 31), (2024, 2, 29), (2023, 3, 31), (2026, 12, 31), (2000, 5, 31), (1999, 8, 30),
+    (2026, 11, 12), (1900, 1, 29),
+  ];
+
+  private static readonly int[] MonthSteps = [-25, -13, -12, -1, 0, 1, 2, 11, 12, 13, 49];
+
+  [Fact]
+  public void AddingMonths_MatchesDotNet()
+  {
+    var cases = MonthDates.SelectMany(d => MonthSteps.Select(n => (d.Year, d.Month, d.Day, n))).ToList();
+    var source = "use std.time\n" + string.Join("\n", cases.Select(c =>
+      $"time.Date(year: {c.Year}, month: {c.Month}, day: {c.Day}) >> time.add_months({c.n}) >> time.format_date >> print"));
+
+    var expected = cases.Select(c =>
+      new DateOnly(c.Year, c.Month, c.Day).AddMonths(c.n).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture));
+
+    Assert.Equal(expected, Lines(source));
+  }
+
+  [Theory]
+  [InlineData(2024, 2, 29, 1, "2025-02-28")]
+  [InlineData(2024, 2, 29, 4, "2028-02-29")]
+  [InlineData(2026, 11, 12, -26, "2000-11-12")]
+  public void AddingYears_KeepsTheDayWhenItCan(int year, int month, int day, int years, string expected)
+  {
+    Assert.Equal($"{expected}\n",
+      Run($"std.time.Date(year: {year}, month: {month}, day: {day}) >> std.time.add_years({years}) >> std.time.format_date >> print"));
+  }
+
+  [Theory]
+  [InlineData(0L)]
+  [InlineData(7_200_000_000_000L)]
+  [InlineData(-172_800_000_000_000L)]
+  [InlineData(86_399_999_999_999L)]
+  [InlineData(1_000_000_000_000_000L)]
+  public void ShiftingADateTime_MatchesDotNet(long nanoseconds)
+  {
+    var source = "use std.time\nstd.time.Date(year: 2026, month: 11, day: 12) >> time.at(time.TimeOfDay(hour: 23, minute: 30, second: 0))"
+                 + $" >> time.shift(time.nanoseconds({nanoseconds})) >> time.format_date_time >> print";
+
+    var expected = new DateTime(2026, 11, 12, 23, 30, 0).AddTicks(nanoseconds / 100);
+    var fraction = (nanoseconds % 1_000_000_000 + 1_000_000_000) % 1_000_000_000;
+    var text = expected.ToString("yyyy-MM-ddTHH:mm:ss", CultureInfo.InvariantCulture)
+               + (fraction == 0 ? "" : "." + fraction.ToString("D9", CultureInfo.InvariantCulture).TrimEnd('0'));
+
+    Assert.Equal($"{text}\n", Run(source));
+  }
+
+  [Fact]
+  public void ADateTime_TakesCalendarStepsThroughItsDate()
+  {
+    const string source = """
+      use std.time
+      time.Date(year: 2026, month: 1, day: 31) >> time.at(time.TimeOfDay(hour: 9, minute: 0, second: 0)) -> dt
+      dt with(date: dt.date >> time.add_months(1)) >> time.format_date_time >> print
+      """;
+
+    Assert.Equal(["2026-02-28T09:00:00"], Lines(source));
+  }
+
+  [Fact]
+  public void TimestampsAndDurations_AddAndTakeAway()
+  {
+    const string source = """
+      use std.time
+      time.Timestamp(nanoseconds: 1000) >> time.add(time.nanoseconds(-400)) >> then t { t.nanoseconds } >> print
+      time.hours(2) >> time.minus(time.minutes(30)) >> time.to_seconds >> print
+      """;
+
+    Assert.Equal(["600", "5400"], Lines(source));
+  }
+
   [Fact]
   public void Durations_ConvertBothWays()
   {
@@ -210,7 +286,7 @@ public class TimeTests
       time.minutes(2) >> time.plus(time.seconds(30)) >> time.to_seconds >> print
       time.days(1) >> time.to_seconds >> print
       time.hours(-1) >> time.to_seconds >> print
-      time.Timestamp(nanoseconds: 0) >> time.later(time.milliseconds(5)) >> then i { i.nanoseconds } >> print
+      time.Timestamp(nanoseconds: 0) >> time.add(time.milliseconds(5)) >> then i { i.nanoseconds } >> print
       """;
 
     Assert.Equal(["90000", "150", "86400", "-3600", "5000000"], Lines(source));
