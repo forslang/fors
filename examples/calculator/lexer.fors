@@ -28,8 +28,8 @@ pub fn tokenize(source: string): Result[[Token], string] {
       "%" { tokens >> push(Percent) => tokens }
       "(" { tokens >> push(LeftParen) => tokens }
       ")" { tokens >> push(RightParen) => tokens }
-      " " { }
-      "\t" { }
+      " " {}
+      "\t" {}
       other {
         if numbers_str >> strings.contains(other) {
           i -> start
@@ -42,11 +42,11 @@ pub fn tokenize(source: string): Result[[Token], string] {
           }
 
           source
-            >> slice(start..i) 
+            >> slice(start..i)
             >> parse_int?
             -> n
 
-          tokens >> push(Number(n)) => tokens 
+          tokens >> push(Number(n)) => tokens
 
           # continue here because end of loop increments `i`
           continue

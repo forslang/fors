@@ -1,4 +1,4 @@
-use lexer.{Token, show}
+use lexer.{show, Token}
 
 pub enum Expr {
   Num(int)
@@ -29,12 +29,12 @@ pub fn parse(tokens: [Token]): Result[Expr, string] {
 fn parse_factor(tokens: [Token], at: int): Result[Parsed, string] {
   tokens >> get(at) >> match {
     none { Err("expected a number, found end") }
-    Number(n) { 
+    Number(n) {
       Ok(Parsed(expr: Num(n), next: at + 1))
     }
     Minus {
-      tokens 
-        >> parse_factor(at + 1) 
+      tokens
+        >> parse_factor(at + 1)
         ?>> then p { Parsed(expr: Neg(p.expr), next: p.next) }
     }
     LeftParen {

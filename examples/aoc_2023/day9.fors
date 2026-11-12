@@ -1,13 +1,13 @@
-use std.strings
 use std.lists
+use std.strings
 
-use utils.{ read_input_lines, report }
+use utils.{read_input_lines, report}
 
 9 >> read_input_lines
   -> input
 
 1798691765 -> part1_expected
-1104       -> part2_expected
+1104 -> part2_expected
 
 # Part 1
 input >> for pattern {
@@ -32,7 +32,7 @@ fn predict(row: [int]): int {
   if row >> lists.all(fn(n) { n == 0 }) { 0 }
   else {
     (row >> length) - 1 -> last_index
-    
+
     0..last_index >> for k {
       row >> get(k + 1) >> expect("index {k + 1} not found") -> next
       row >> get(k) >> expect("index {k} not found") -> current

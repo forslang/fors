@@ -1,8 +1,8 @@
 use std.strings
 
+use eval.evaluate
 use lexer.tokenize
 use parser.parse
-use eval.evaluate
 
 [
   # plain numbers and spaces
@@ -62,7 +62,7 @@ use eval.evaluate
 ] >> for x { x >> run }
 
 fn run(input: string): none {
-  input 
+  input
     >> tokenize
     ?>> parse
     ?>> evaluate

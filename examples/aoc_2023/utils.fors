@@ -1,6 +1,6 @@
 use std.io.read_file
-use std.strings
 use std.project
+use std.strings
 
 # Report the result to stdout for `part` with the `actual` and `expected` values
 pub fn report(actual: int, part: int, expected: int): none {
