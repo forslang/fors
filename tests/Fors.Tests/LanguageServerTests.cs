@@ -103,7 +103,7 @@ public class LanguageServerTests
   [InlineData("0")]
   [InlineData("7")]
   [InlineData("-3")]
-  [InlineData("2147483648")]
+  [InlineData("9223372036854775808")]
   [InlineData("\"abc\"")]
   [InlineData("\"\"")]
   [InlineData("\"räksmörgås 👋\"")]

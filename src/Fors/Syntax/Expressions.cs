@@ -11,7 +11,7 @@ public sealed record CallExpression(
   bool IsPiped = false)
   : Expression(Span);
 
-public sealed record IntLiteralExpression(int Value, Span Span) : Expression(Span);
+public sealed record IntLiteralExpression(long Value, Span Span) : Expression(Span);
 
 public sealed record StringLiteralExpression(string Value, Span Span) : Expression(Span);
 

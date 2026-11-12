@@ -295,7 +295,7 @@ public class ValueTests
   {
     Assert.NotEqual(Ints(left), Ints(right));
 
-    static Value Ints(int[] numbers) => Value.List([.. numbers.Select(Value.Int)]);
+    static Value Ints(int[] numbers) => Value.List([.. numbers.Select(n => Value.Int(n))]);
   }
 
   // A list holding none is not the empty list, and a list of one item is
@@ -409,7 +409,7 @@ public class ValueTests
       {
         CultureInfo.CurrentCulture = new CultureInfo(culture);
         Assert.Equal("-5", Value.Int(-5).ToString());
-        Assert.Equal("-2147483648", Value.Int(int.MinValue).ToString());
+        Assert.Equal("-9223372036854775808", Value.Int(long.MinValue).ToString());
       }
     }
     finally

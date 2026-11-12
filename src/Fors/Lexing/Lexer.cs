@@ -327,13 +327,14 @@ internal class Lexer(string source, DiagnosticBag diagnostics, string? file = nu
       _ = Advance();
     }
 
-    if (int.TryParse(_source[_tokenStart.Index.._current], out var val))
+    // Ints are 64 bits; the value is a long, even for a number too large.
+    if (long.TryParse(_source[_tokenStart.Index.._current], out var val))
     {
       AddToken(TokenKind.Int, val);
     }
     else
     {
-      ReportError($"number too large, max is {int.MaxValue}", TokenKind.Int, 0);
+      ReportError($"number too large, max is {long.MaxValue}", TokenKind.Int, 0L);
     }
   }
 

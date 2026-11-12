@@ -149,7 +149,7 @@ internal static class ChunkReader
       case BytecodeFormat.ConstantTag.None:
         return Value.None;
       case BytecodeFormat.ConstantTag.Int:
-        return Value.Int(reader.ReadInt32());
+        return Value.Int(reader.ReadInt64());
       case BytecodeFormat.ConstantTag.Bool:
         return Value.Bool(reader.ReadBoolean());
       case BytecodeFormat.ConstantTag.String:

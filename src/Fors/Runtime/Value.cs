@@ -13,11 +13,11 @@ internal readonly struct Value : IEquatable<Value>
 
   private readonly ValueKind _kind;
 
-  private readonly int _number;
+  private readonly long _number;
 
   private readonly object? _ref;
 
-  private Value(ValueKind kind, int number, object? reference)
+  private Value(ValueKind kind, long number, object? reference)
   {
     _kind = kind;
     _number = number;
@@ -66,7 +66,7 @@ internal readonly struct Value : IEquatable<Value>
     ? (StructCreation)_ref!
     : throw new UnreachableException($"expected struct creation, found {_kind.Name()}");
 
-  public int AsInt => IsInt ? _number : throw new RuntimeError($"expected int, found {_kind.Name()}");
+  public long AsInt => IsInt ? _number : throw new RuntimeError($"expected int, found {_kind.Name()}");
 
   public string AsString => IsString ? (string)_ref! : throw new RuntimeError($"expected string, found {_kind.Name()}");
 
@@ -100,7 +100,7 @@ internal readonly struct Value : IEquatable<Value>
     ? ImmutableCollectionsMarshal.AsImmutableArray((Value[])_ref!)
     : throw new RuntimeError($"expected tuple, found {_kind.Name()}");
 
-  public static Value Int(int number) => new(ValueKind.Int, number, null);
+  public static Value Int(long number) => new(ValueKind.Int, number, null);
 
   public static Value String(string text) => new(ValueKind.String, 0, text);
 
@@ -111,7 +111,7 @@ internal readonly struct Value : IEquatable<Value>
   // Takes the array over: nothing may change it afterwards.
   public static Value Tuple(Value[] items) => new(ValueKind.Tuple, 0, items);
 
-  public static Value Range(int start, int end) => new(ValueKind.Range, 0, new RangeBounds(start, end));
+  public static Value Range(long start, long end) => new(ValueKind.Range, 0, new RangeBounds(start, end));
 
   public static Value Map(ImmutableSortedDictionary<Value, Value> dictionary)
   {

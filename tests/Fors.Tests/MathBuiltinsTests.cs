@@ -26,8 +26,8 @@ public class MathBuiltinsTests
   [InlineData("0", "0")]
   [InlineData("1", "1")]
   [InlineData("-1", "1")]
-  [InlineData("2147483647", "2147483647")]
-  [InlineData("-2147483647", "2147483647")]
+  [InlineData("9223372036854775807", "9223372036854775807")]
+  [InlineData("-9223372036854775807", "9223372036854775807")]
   [InlineData("3 - 10", "7")]
   [InlineData("10 - 3", "7")]
   public void Abs_GivesTheDistanceFromZero(string number, string expected)
@@ -79,7 +79,7 @@ public class MathBuiltinsTests
   // The smallest int has no positive counterpart that fits in an int, so
   // abs of it overflows, like negating it with unary minus.
   [Theory]
-  [InlineData("(-2147483647 - 1) >> std.math.abs", "integer overflow")]
+  [InlineData("(-9223372036854775807 - 1) >> std.math.abs", "integer overflow")]
   [InlineData("1 >> std.math.abs(2)", "'std.math.abs' takes 1 argument, got 2")]
   [InlineData("std.math.abs()", "'std.math.abs' takes 1 argument, got 0")]
   public void Abs_WithTheWrongArguments_IsARuntimeErrorAtTheCall(string source, string message)
@@ -93,8 +93,8 @@ public class MathBuiltinsTests
   [Fact]
   public void Abs_OfTheSmallestInt_FailsLikeNegatingIt()
   {
-    Assert.Equal("integer overflow", RunError("-(-2147483647 - 1)").Message);
-    Assert.Equal("integer overflow", RunError("(-2147483647 - 1) >> std.math.abs").Message);
+    Assert.Equal("integer overflow", RunError("-(-9223372036854775807 - 1)").Message);
+    Assert.Equal("integer overflow", RunError("(-9223372036854775807 - 1) >> std.math.abs").Message);
   }
 
   // min and max of two numbers; std.lists has min and max of a list.
@@ -105,7 +105,7 @@ public class MathBuiltinsTests
   [InlineData("4, 4", "4", "4")]
   [InlineData("-2, 1", "-2", "1")]
   [InlineData("0, -7", "-7", "0")]
-  [InlineData("2147483647, -2147483647 - 1", "-2147483648", "2147483647")]
+  [InlineData("9223372036854775807, -9223372036854775807 - 1", "-9223372036854775808", "9223372036854775807")]
   public void MinAndMax_PickOneOfTheTwo(string numbers, string min, string max)
   {
     Assert.Equal($"{min}\n{max}\n", Run($"std.math.min({numbers}) >> print\nstd.math.max({numbers}) >> print"));
@@ -199,8 +199,8 @@ public class MathBuiltinsTests
   [InlineData("3, 7, 7", "7")]
   [InlineData("-5, -10, -1", "-5")]
   [InlineData("-20, -10, -1", "-10")]
-  [InlineData("2147483647, 0, 100", "100")]
-  [InlineData("-2147483647 - 1, -2147483647 - 1, 2147483647", "-2147483648")]
+  [InlineData("9223372036854775807, 0, 100", "100")]
+  [InlineData("-9223372036854775807 - 1, -9223372036854775807 - 1, 9223372036854775807", "-9223372036854775808")]
   public void Clamp_KeepsTheValueBetweenTheBounds(string arguments, string expected)
   {
     Assert.Equal(expected + "\n", Run($"std.math.clamp({arguments}) >> print"));

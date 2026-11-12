@@ -134,7 +134,7 @@ public class ResultTests
   [InlineData("\"+3\"", "Ok(3)")]
   [InlineData("\"abc\"", "Err(\"can't convert \\\"abc\\\" to int\")")]
   [InlineData("\" 1\"", "Err(\"can't convert \\\" 1\\\" to int\")")]
-  [InlineData("\"99999999999\"", "Err(\"can't convert \\\"99999999999\\\" to int\")")]
+  [InlineData("\"99999999999999999999\"", "Err(\"can't convert \\\"99999999999999999999\\\" to int\")")]
   public void ParseInt_GivesAResult(string text, string expected)
   {
     Assert.Equal(expected + "\n", Run($"{text} >> parse_int >> print"));

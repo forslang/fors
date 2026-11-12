@@ -83,11 +83,10 @@ internal static class Lists
             return Value.Int(0);
           }
 
-          var count = (long)range.End - range.Start;
-          long start = range.Start;
-          long end = range.End - 1;
-          var sum = count * (start + end) / 2;
-          return Value.Int(checked((int)sum));
+          // In 128 bits, so only a sum that doesn't fit an int is an overflow.
+          var count = (Int128)range.End - range.Start;
+          var sum = count * ((Int128)range.Start + range.End - 1) / 2;
+          return Value.Int(checked((long)sum));
         }
         default:
           throw new RuntimeError($"expected list or range, found {collection.Kind.Name()}");

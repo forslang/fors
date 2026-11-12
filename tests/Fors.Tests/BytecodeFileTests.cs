@@ -126,7 +126,7 @@ public class BytecodeFileTests
     "\"a\" ++ \"b\" >> print",
     "true && false || !true >> print",
     "none >> print",
-    "-2147483647 - 1 >> print",
+    "-9223372036854775807 - 1 >> print",
     "\"\" >> print",
     "\"héj 👋\" >> length >> print",
     "5 -> x\n0 -> mut y\nx + 1 => y\ny >> print",
@@ -329,8 +329,8 @@ public class BytecodeFileTests
   [Theory]
   [InlineData(0)]
   [InlineData(1)]
-  [InlineData(2)]
-  [InlineData(4)]
+  [InlineData(3)]
+  [InlineData(5)]
   [InlineData(-1)]
   public void AnotherVersion_IsRefused(int version)
   {

@@ -18,5 +18,6 @@ internal static class BytecodeFormat
   // 2: positions name their file (an index into a table after the source
   // name), for modules.
   // 3: the project folder, after the source name, for std.project.path.
-  public const int Version = 3;
+  // 4: int constants are 64 bits.
+  public const int Version = 4;
 }

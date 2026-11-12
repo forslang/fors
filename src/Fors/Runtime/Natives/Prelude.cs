@@ -48,7 +48,7 @@ internal static class Prelude
         return value;
       }
 
-      return int.TryParse(value.AsString, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var num)
+      return long.TryParse(value.AsString, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var num)
         ? Value.Int(num)
         : throw new RuntimeError($"can't convert \"{value.AsString}\" to int");
     }),
@@ -57,7 +57,7 @@ internal static class Prelude
     new("parse_int", 1, (_, arguments) =>
     {
       var text = arguments[0].AsString;
-      return int.TryParse(text, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var number)
+      return long.TryParse(text, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var number)
         ? Results.Ok(Value.Int(number))
         : Results.Err(Value.String($"can't convert \"{text}\" to int"));
     }),
@@ -85,7 +85,7 @@ internal static class Prelude
           // optional, so the program decides what a missing item means.
           var index = indexer.AsInt;
           var list = value.AsList;
-          return index < 0 || index >= list.Length ? Value.None : list[index];
+          return index < 0 || index >= list.Length ? Value.None : list[(int)index];
         }
         case ValueKind.Range:
         {
@@ -137,7 +137,7 @@ internal static class Prelude
             return fallback;
           }
 
-          return list[index];
+          return list[(int)index];
         }
         case ValueKind.Range:
         {
@@ -209,8 +209,8 @@ internal static class Prelude
       if (collection.IsList)
       {
         var list = collection.AsList;
-        var end = Math.Min(range.End, list.Length);
-        return range.Start >= end ? Value.List([]) : Value.List([.. list[range.Start..end]]);
+        var end = (int)Math.Min(range.End, list.Length);
+        return range.Start >= end ? Value.List([]) : Value.List([.. list[(int)range.Start..end]]);
       }
 
       // Code points, the unit of chars and length.
@@ -336,6 +336,8 @@ internal static class Prelude
     new("todo", 1, (_, arguments) =>
       throw new RuntimeError($"not implemented yet: {arguments[0].AsString}")),
 
-    new("exit", 1, (_, arguments) => throw new ProgramExit(arguments[0].AsInt)),
+    new("exit", 1, (_, arguments) => throw new ProgramExit(arguments[0].AsInt is >= int.MinValue and <= int.MaxValue and var code
+      ? (int)code
+      : throw new RuntimeError($"an exit code must fit in 32 bits, found {arguments[0].AsInt}"))),
   ];
 }

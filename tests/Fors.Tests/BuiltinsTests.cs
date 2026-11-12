@@ -284,7 +284,7 @@ public class BuiltinsTests
   [Fact]
   public void LengthOfAHugeRange_IsAnOverflow()
   {
-    Assert.Equal("integer overflow", RunError("(-2000000000..2000000000) >> length").Message);
+    Assert.Equal("integer overflow", RunError("(-9000000000000000000..9000000000000000000) >> length").Message);
   }
 
   [Theory]
@@ -411,8 +411,8 @@ public class BuiltinsTests
   [InlineData("\"-7\"", "-7")]
   [InlineData("\"+5\"", "5")]
   [InlineData("\"007\"", "7")]
-  [InlineData("\"2147483647\"", "2147483647")]
-  [InlineData("\"-2147483648\"", "-2147483648")]
+  [InlineData("\"9223372036854775807\"", "9223372036854775807")]
+  [InlineData("\"-9223372036854775808\"", "-9223372036854775808")]
   public void Int_ParsesAString(string text, string expected)
   {
     Assert.Equal(expected + "\n", Run($"({text} >> int) >> print"));
@@ -438,8 +438,8 @@ public class BuiltinsTests
   [InlineData(0)]
   [InlineData(123)]
   [InlineData(-45)]
-  [InlineData(int.MaxValue)]
-  public void IntOfStringOfANumber_IsTheNumber(int number)
+  [InlineData(long.MaxValue)]
+  public void IntOfStringOfANumber_IsTheNumber(long number)
   {
     var literal = number < 0 ? $"(0 - {-number})" : $"{number}";
 
@@ -467,9 +467,9 @@ public class BuiltinsTests
   }
 
   [Theory]
-  [InlineData("2147483648")]
-  [InlineData("-2147483649")]
-  [InlineData("99999999999")]
+  [InlineData("9223372036854775808")]
+  [InlineData("-9223372036854775809")]
+  [InlineData("99999999999999999999")]
   public void IntOfANumberTooBigForAnInt_IsARuntimeError(string text)
   {
     Assert.Equal($"can't convert \"{text}\" to int", RunError($"\"{text}\" >> int").Message);

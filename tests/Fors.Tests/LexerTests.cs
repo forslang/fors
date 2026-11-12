@@ -89,7 +89,7 @@ public class LexerTests
   {
     Assert.Equal(
       [
-        new Token(TokenKind.Int, "1", 1, SpanAt(0, 1, 1, 1)),
+        new Token(TokenKind.Int, "1", 1L, SpanAt(0, 1, 1, 1)),
         new Token(TokenKind.DotDotEqual, "..=", null, SpanAt(1, 1, 2, 3)),
         new Token(TokenKind.Identifier, "n", null, SpanAt(4, 1, 5, 1)),
         new Token(TokenKind.EOF, "", null, SpanAt(5, 1, 6, 0)),
@@ -190,21 +190,21 @@ public class LexerTests
   [Fact]
   public void LargestInt_IsLexedWithItsValue()
   {
-    var token = Lex("2147483647")[0];
+    var token = Lex("9223372036854775807")[0];
 
     Assert.Equal(TokenKind.Int, token.Kind);
-    Assert.Equal(int.MaxValue, token.Value);
+    Assert.Equal(long.MaxValue, token.Value);
   }
 
   [Fact]
   public void IntTooLarge_IsReportedAndKeptAsIntWithValueZero()
   {
-    var (tokens, diagnostics) = LexWithDiagnostics("x 2147483648");
+    var (tokens, diagnostics) = LexWithDiagnostics("x 9223372036854775808");
 
     var error = Assert.Single(diagnostics);
-    Assert.Equal(SpanAt(2, 1, 3, 10), error.Span);
+    Assert.Equal(SpanAt(2, 1, 3, 19), error.Span);
     Assert.Contains("too large", error.Message);
-    Assert.Equal(new Token(TokenKind.Int, "2147483648", 0, SpanAt(2, 1, 3, 10)), tokens[1]);
+    Assert.Equal(new Token(TokenKind.Int, "9223372036854775808", 0L, SpanAt(2, 1, 3, 19)), tokens[1]);
   }
 
   [Theory]

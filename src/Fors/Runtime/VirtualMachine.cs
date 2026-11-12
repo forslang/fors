@@ -288,7 +288,7 @@ internal class VirtualMachine
             var v = Pop();
             if (v.IsList)
             {
-              Push(v.AsList[i]);
+              Push(v.AsList[(int)i]);
             }
             else if (v.IsRange)
             {

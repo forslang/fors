@@ -37,7 +37,7 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
     var t = Peek();
     if (Match(TokenKind.Int))
     {
-      return new IntLiteralExpression((int)t.Value!, t.Span);
+      return new IntLiteralExpression((long)t.Value!, t.Span);
     }
 
     if (Match(TokenKind.String))
@@ -849,7 +849,7 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
 
     if (Match(TokenKind.Int))
     {
-      return new LiteralPattern(new IntLiteralExpression((int)t.Value!, t.Span), t.Span);
+      return new LiteralPattern(new IntLiteralExpression((long)t.Value!, t.Span), t.Span);
     }
 
     if (Check(TokenKind.Minus) && Peek(1).Kind == TokenKind.Int)
@@ -857,7 +857,7 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
       _ = Advance();
       var number = Advance();
       var span = Span.Join(t.Span, number.Span);
-      return new LiteralPattern(new IntLiteralExpression(-(int)number.Value!, span), span);
+      return new LiteralPattern(new IntLiteralExpression(-(long)number.Value!, span), span);
     }
 
     if (Match(TokenKind.String))

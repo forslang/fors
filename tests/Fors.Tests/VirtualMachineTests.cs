@@ -204,9 +204,9 @@ public class VirtualMachineTests
   // The failures are ones the type checker can't see, which only happen
   // while the program runs.
   [Theory]
-  [InlineData("2147483647 + 1", "2147483647 + 1")]
-  [InlineData("2 * (2147483647 + 1)", "2147483647 + 1")]
-  [InlineData("-(-2147483647 - 1) * 2", "-(-2147483647 - 1)")]
+  [InlineData("9223372036854775807 + 1", "9223372036854775807 + 1")]
+  [InlineData("2 * (9223372036854775807 + 1)", "9223372036854775807 + 1")]
+  [InlineData("-(-9223372036854775807 - 1) * 2", "-(-9223372036854775807 - 1)")]
   [InlineData("10 / (5 - 5)", "10 / (5 - 5)")]
   public void RuntimeError_SpansTheFailingOperation(string source, string covered)
   {
@@ -232,20 +232,20 @@ public class VirtualMachineTests
   }
 
   [Theory]
-  [InlineData("2147483647 + 1")]
-  [InlineData("-2147483647 - 2")]
-  [InlineData("100000 * 100000")]
-  [InlineData("-(-2147483647 - 1)")]
-  [InlineData("(-2147483647 - 1) / -1")]
-  [InlineData("(-2147483647 - 1) % -1")]
+  [InlineData("9223372036854775807 + 1")]
+  [InlineData("-9223372036854775807 - 2")]
+  [InlineData("10000000000 * 10000000000")]
+  [InlineData("-(-9223372036854775807 - 1)")]
+  [InlineData("(-9223372036854775807 - 1) / -1")]
+  [InlineData("(-9223372036854775807 - 1) % -1")]
   public void Overflow_IsARuntimeError(string source)
   {
     Assert.Equal("integer overflow", RunError(source).Message);
   }
 
   [Theory]
-  [InlineData("2147483647", "2147483647")]
-  [InlineData("-2147483647 - 1", "-2147483648")]
+  [InlineData("9223372036854775807", "9223372036854775807")]
+  [InlineData("-9223372036854775807 - 1", "-9223372036854775808")]
   [InlineData("46340 * 46340", "2147395600")]
   public void LargestAndSmallestInts_StillWork(string expression, string expected)
   {
@@ -1445,17 +1445,17 @@ public class VirtualMachineTests
   [Fact]
   public void InclusiveRangeToTheLargestInt_IsAnOverflow()
   {
-    Assert.Equal("integer overflow", RunError("(1..=2147483647) >> print").Message);
+    Assert.Equal("integer overflow", RunError("(1..=9223372036854775807) >> print").Message);
   }
 
   [Fact]
   public void ForOverAHugeRange_IsAnOverflowAtTheRange()
   {
-    const string source = "-2000000000..2000000000 >> for n { n }";
+    const string source = "-9000000000000000000..9000000000000000000 >> for n { n }";
     var error = RunError(source);
 
     Assert.Equal("integer overflow", error.Message);
-    Assert.Equal("-2000000000..2000000000", Covered(source, error.Span));
+    Assert.Equal("-9000000000000000000..9000000000000000000", Covered(source, error.Span));
   }
 
   [Fact]

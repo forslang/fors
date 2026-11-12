@@ -326,7 +326,7 @@ public class VirtualMachineBufferTests
     Assert.Equal("expected list or range, found int", error?.Message);
   }
 
-  private static void Range(Chunk chunk, int start, int end, bool inclusive = false)
+  private static void Range(Chunk chunk, long start, long end, bool inclusive = false)
   {
     Constant(chunk, Value.Int(start));
     Constant(chunk, Value.Int(end));
@@ -361,7 +361,7 @@ public class VirtualMachineBufferTests
   {
     var chunk = HandBuilt.NewChunk();
     Constant(chunk, Value.Int(1));
-    Constant(chunk, Value.Int(int.MaxValue));
+    Constant(chunk, Value.Int(long.MaxValue));
     chunk.Add(OpCode.MakeRange, At(3, 5), 1);
 
     var error = Run(chunk).Error;
@@ -427,7 +427,7 @@ public class VirtualMachineBufferTests
   public void LengthOfAHugeRange_IsAnOverflowAtTheLength()
   {
     var chunk = HandBuilt.NewChunk();
-    Range(chunk, -2_000_000_000, 2_000_000_000);
+    Range(chunk, -9_000_000_000_000_000_000, 9_000_000_000_000_000_000);
     chunk.Add(OpCode.Length, At(2, 7));
 
     var error = Run(chunk).Error;
