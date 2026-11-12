@@ -74,7 +74,11 @@ internal partial class LanguageServer(MessageTransport transport, TextWriter log
     switch (envelope.Method)
     {
       case "initialize":
+        ReadWorkspace(envelope);
         Initialize(id);
+        break;
+      case "workspace/symbol":
+        HandleWorkspaceSymbol(id, envelope);
         break;
       case "shutdown":
         Shutdown(id);
@@ -370,7 +374,8 @@ internal partial class LanguageServer(MessageTransport transport, TextWriter log
       DocumentFormattingProvider: true,
       ReferencesProvider: true,
       new RenameOptions(PrepareProvider: true),
-      new CodeActionOptions(["quickfix"]));
+      new CodeActionOptions(["quickfix"]),
+      WorkspaceSymbolProvider: true);
     var result = new InitializeResult(capabilities);
     var response = new Response<InitializeResult>(id, result);
     Send(response, LspJsonContext.Default.ResponseInitializeResult);
@@ -472,18 +477,146 @@ internal partial class LanguageServer(MessageTransport transport, TextWriter log
     new(
       item.Name,
       item.Detail == "" ? null : item.Detail,
-      item.Kind switch
-      {
-        SymbolKind.Function => Lsp.SymbolKind.Function,
-        SymbolKind.Struct => Lsp.SymbolKind.Struct,
-        SymbolKind.Field => Lsp.SymbolKind.Field,
-        SymbolKind.Enum => Lsp.SymbolKind.Enum,
-        SymbolKind.Case => Lsp.SymbolKind.EnumMember,
-        _ => Lsp.SymbolKind.Variable,
-      },
+      LspKind(item.Kind),
       ToRange(item.Span),
       ToRange(item.NameSpan),
       [.. item.Children.Select(DocumentSymbolFor)]);
+
+  private static Lsp.SymbolKind LspKind(SymbolKind kind) =>
+    kind switch
+    {
+      SymbolKind.Function => Lsp.SymbolKind.Function,
+      SymbolKind.Struct => Lsp.SymbolKind.Struct,
+      SymbolKind.Field => Lsp.SymbolKind.Field,
+      SymbolKind.Enum => Lsp.SymbolKind.Enum,
+      SymbolKind.Case => Lsp.SymbolKind.EnumMember,
+      _ => Lsp.SymbolKind.Variable,
+    };
+
+  // The workspace's folders, from initialize: where workspace/symbol looks.
+  private readonly List<string> _workspaceFolders = [];
+
+  private void ReadWorkspace(Envelope envelope)
+  {
+    try
+    {
+      if (envelope.Params?.Deserialize(LspJsonContext.Default.InitializeParams) is not { } parameters)
+      {
+        return;
+      }
+
+      IEnumerable<string?> uris = parameters.WorkspaceFolders is { } folders
+        ? folders.Select(f => f.Uri)
+        : [parameters.RootUri];
+      _workspaceFolders.AddRange(uris.OfType<string>().Select(PathOf).OfType<string>());
+    }
+    catch (JsonException ex)
+    {
+      Log(MessageType.Error, $"initialize: parse error ({ex.Message})");
+    }
+  }
+
+  // workspace/symbol (Ctrl+T in VS Code): the outline of every Fors file in
+  // the workspace's folders and in the projects of the open files, each
+  // name matching the query as VS Code matches (its letters in order,
+  // ignoring case); a field or case with its struct or enum as container.
+  private void HandleWorkspaceSymbol(JsonElement id, Envelope envelope)
+  {
+    var query = "";
+    try
+    {
+      query = envelope.Params?.Deserialize(LspJsonContext.Default.WorkspaceSymbolParams)?.Query ?? "";
+    }
+    catch (JsonException ex)
+    {
+      Log(MessageType.Error, $"workspace/symbol: parse error ({ex.Message})");
+    }
+
+    var symbols = new List<SymbolInformation>();
+    foreach (var (uri, path, text) in WorkspaceDocuments())
+    {
+      foreach (var item in Pipeline.Analyze(text, path, ReadOpen).Outline)
+      {
+        AddSymbols(item, null, uri, query, symbols);
+      }
+    }
+
+    Send(new Response<SymbolInformation[]?>(id, [.. symbols]), LspJsonContext.Default.ResponseSymbolInformationArray);
+  }
+
+  private static void AddSymbols(OutlineItem item, string? container, string uri, string query,
+    List<SymbolInformation> symbols)
+  {
+    if (Matches(item.Name, query))
+    {
+      symbols.Add(new SymbolInformation(item.Name, LspKind(item.Kind), new Location(uri, ToRange(item.NameSpan)),
+        container));
+    }
+
+    foreach (var child in item.Children)
+    {
+      AddSymbols(child, item.Name, uri, query, symbols);
+    }
+  }
+
+  // The query's letters in the name, in order, ignoring case.
+  private static bool Matches(string name, string query)
+  {
+    var at = 0;
+    foreach (var c in query.Where(c => !char.IsWhiteSpace(c)))
+    {
+      at = name.IndexOf(c.ToString(), at, StringComparison.OrdinalIgnoreCase);
+      if (at < 0)
+      {
+        return false;
+      }
+
+      at++;
+    }
+
+    return true;
+  }
+
+  // Every Fors file under the workspace's folders and the open files'
+  // project roots, once each, open ones as the editor has them.
+  private IEnumerable<(string Uri, string Path, string Text)> WorkspaceDocuments()
+  {
+    var roots = _workspaceFolders
+      .Concat(_textDocuments.Keys.Select(PathOf).OfType<string>().Select(Pipeline.ModuleRoot))
+      .Select(Path.GetFullPath)
+      .Distinct(PathComparer);
+    var seen = new HashSet<string>(PathComparer);
+    foreach (var file in roots.SelectMany(FilesUnder).Select(Path.GetFullPath))
+    {
+      if (!seen.Add(file))
+      {
+        continue;
+      }
+
+      var open = _textDocuments.FirstOrDefault(d =>
+        PathOf(d.Key) is { } openPath && PathComparer.Equals(Path.GetFullPath(openPath), file));
+      if (open.Key is not null)
+      {
+        yield return (open.Key, file, open.Value);
+        continue;
+      }
+
+      string? text;
+      try
+      {
+        text = File.ReadAllText(file);
+      }
+      catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+      {
+        text = null;
+      }
+
+      if (text is not null)
+      {
+        yield return (FileUri(file), file, text);
+      }
+    }
+  }
 
   private void HandleSemanticTokens(JsonElement id, Envelope envelope)
   {

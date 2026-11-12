@@ -288,4 +288,70 @@ public sealed class LanguageServerReferenceTests : IDisposable
 
     Assert.Equal("Rename to '_x'", action.GetProperty("title").GetString());
   }
+
+  // workspace/symbol: every Fors file's outline in the workspace's folders.
+
+  private string InitializeIn(string folder) =>
+    "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"workspaceFolders\":[{\"uri\":"
+    + Json(new Uri(folder).AbsoluteUri) + ",\"name\":\"w\"}]}}";
+
+  private static string WorkspaceSymbol(string query) =>
+    "{\"jsonrpc\":\"2.0\",\"id\":24,\"method\":\"workspace/symbol\",\"params\":{\"query\":" + Json(query) + "}}";
+
+  private static (string Name, int Kind, string? Container, string Uri)[] Symbols(JsonElement response) =>
+  [
+    .. response.GetProperty("result").EnumerateArray()
+      .Select(s => (
+        s.GetProperty("name").GetString()!,
+        s.GetProperty("kind").GetInt32(),
+        s.TryGetProperty("containerName", out var container) ? container.GetString() : null,
+        s.GetProperty("location").GetProperty("uri").GetString()!))
+      .OrderBy(s => s.Item1, StringComparer.Ordinal)
+  ];
+
+  [Fact]
+  public void Initialize_AdvertisesWorkspaceSymbols()
+  {
+    Assert.True(Response(1, Initialize).GetProperty("result").GetProperty("capabilities")
+      .GetProperty("workspaceSymbolProvider").GetBoolean());
+  }
+
+  [Fact]
+  public void WorkspaceSymbols_FindNamesInEveryFile()
+  {
+    var common = Write("common.fors", "pub fn double(n: int): int { n * 2 }\nstruct Point { x: int }\n");
+    Directory.CreateDirectory(Path.Combine(_folder, "days"));
+    var day = Write(Path.Combine("days", "day1.fors"), "enum Dir { Up, Down }\n5 -> limit\n");
+
+    var symbols = Symbols(Response(24, InitializeIn(_folder), WorkspaceSymbol("")));
+
+    Assert.Equal(
+    [
+      ("Dir", 10, null, day), ("Down", 22, "Dir", day), ("Point", 23, null, common), ("Up", 22, "Dir", day),
+      ("double", 12, null, common), ("limit", 13, null, day), ("x", 8, "Point", common),
+    ], symbols);
+  }
+
+  [Theory]
+  [InlineData("dbl", new[] { "double" })]
+  [InlineData("PNT", new[] { "Point" })]
+  [InlineData("o", new[] { "Down", "Point", "double" })]
+  [InlineData("zz", new string[0])]
+  public void WorkspaceSymbols_MatchTheQueryLettersInOrder(string query, string[] names)
+  {
+    Write("common.fors", "pub fn double(n: int): int { n * 2 }\nstruct Point { x: int }\nenum Dir { Up, Down }\n");
+
+    Assert.Equal(names, Symbols(Response(24, InitializeIn(_folder), WorkspaceSymbol(query))).Select(s => s.Name));
+  }
+
+  [Fact]
+  public void WorkspaceSymbols_UseTheEditorsTextAndTheOpenFilesProjects()
+  {
+    var uri = Write("main.fors", "fn old_name() { }\n");
+    const string text = "fn new_name() { }\n";
+
+    var symbols = Symbols(Response(24, Initialize, DidOpen(uri, text), WorkspaceSymbol("name")));
+
+    Assert.Equal([("new_name", 12, null, uri)], symbols);
+  }
 }

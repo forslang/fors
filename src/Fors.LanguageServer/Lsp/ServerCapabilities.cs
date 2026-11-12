@@ -12,4 +12,5 @@ internal record ServerCapabilities(
   bool DocumentFormattingProvider,
   bool ReferencesProvider,
   RenameOptions RenameProvider,
-  CodeActionOptions CodeActionProvider);
+  CodeActionOptions CodeActionProvider,
+  bool WorkspaceSymbolProvider);
