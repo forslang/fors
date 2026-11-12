@@ -1,6 +1,5 @@
 using System.Text.RegularExpressions;
 using Fors.Checking;
-using Fors.Parsing;
 using Fors.Syntax;
 
 namespace Fors;
@@ -96,8 +95,18 @@ public static partial class Pipeline
       return "";
     }
 
-    var text = Regex.Replace(source[from.Index..to.Index], @"\s+", " ").Trim();
-    text = Regex.Replace(text, @"([(\[]) ", "$1");
-    return Regex.Replace(text, @",? ([)\]])", "$1");
+    var text = Whitespace().Replace(source[from.Index..to.Index], " ").Trim();
+    text = SpaceAfterOpening().Replace(text, "$1");
+    return SpaceBeforeClosing().Replace(text, "$1");
   }
+
+  [GeneratedRegex(@"\s+")]
+  private static partial Regex Whitespace();
+
+  [GeneratedRegex(@"([(\[]) ")]
+  private static partial Regex SpaceAfterOpening();
+
+  // With a trailing comma before it: `(a: int, )`.
+  [GeneratedRegex(@",? ([)\]])")]
+  private static partial Regex SpaceBeforeClosing();
 }
