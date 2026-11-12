@@ -163,6 +163,7 @@ public static partial class Pipeline
           DocumentationComments.Above(FileOf(e.Definition.Declaration.Span).Parsed.Comments,
             e.Definition.Declaration.Span.Start.Line)))
       ],
+      Outline = Outline(source, parsed.Program, checker.Symbols),
     };
   }
 

@@ -22,6 +22,9 @@ public sealed record AnalysisResult(
 
   // The enums the file can name bare, for completion.
   public IReadOnlyList<EnumInfo> Enums { get; init; } = [];
+
+  // The file's top-level names in source order, for the editor's outline.
+  public IReadOnlyList<OutlineItem> Outline { get; init; } = [];
 }
 
 // A case by the name the file uses, Detail as hover shows it: `Circle(int): Shape`.

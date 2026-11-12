@@ -93,6 +93,9 @@ internal class LanguageServer(MessageTransport transport, TextWriter logger)
       case "textDocument/inlayHint":
         HandleInlayHint(id, envelope);
         break;
+      case "textDocument/documentSymbol":
+        HandleDocumentSymbol(id, envelope);
+        break;
       default:
         MethodNotFound(id);
         break;
@@ -336,7 +339,8 @@ internal class LanguageServer(MessageTransport transport, TextWriter logger)
       HoverProvider: true,
       DefinitionProvider: true,
       new SignatureHelpOptions(["(", ","]),
-      InlayHintProvider: true);
+      InlayHintProvider: true,
+      DocumentSymbolProvider: true);
     var result = new InitializeResult(capabilities);
     var response = new Response<InitializeResult>(id, result);
     Send(response, LspJsonContext.Default.ResponseInitializeResult);
@@ -420,6 +424,65 @@ internal class LanguageServer(MessageTransport transport, TextWriter logger)
       ? GetSignatureHelp(text, position)
       : null;
     Send(new Response<SignatureHelp?>(id, help), LspJsonContext.Default.ResponseSignatureHelp);
+  }
+
+  private void HandleDocumentSymbol(JsonElement id, Envelope envelope)
+  {
+    var symbols = TryGetDocumentRequest(envelope, "documentSymbol", out var text)
+      ? GetDocumentSymbols(text)
+      : null;
+    Send(new Response<DocumentSymbol[]?>(id, symbols), LspJsonContext.Default.ResponseDocumentSymbolArray);
+  }
+
+  // The outline: the file's top-level functions, structs with their fields,
+  // enums with their cases, and variables, as the library lists them.
+  private DocumentSymbol[] GetDocumentSymbols(string text) => [.. Analyze(text).Outline.Select(DocumentSymbolFor)];
+
+  private static DocumentSymbol DocumentSymbolFor(OutlineItem item) =>
+    new(
+      item.Name,
+      item.Detail == "" ? null : item.Detail,
+      item.Kind switch
+      {
+        SymbolKind.Function => Lsp.SymbolKind.Function,
+        SymbolKind.Struct => Lsp.SymbolKind.Struct,
+        SymbolKind.Field => Lsp.SymbolKind.Field,
+        SymbolKind.Enum => Lsp.SymbolKind.Enum,
+        SymbolKind.Case => Lsp.SymbolKind.EnumMember,
+        _ => Lsp.SymbolKind.Variable,
+      },
+      ToRange(item.Span),
+      ToRange(item.NameSpan),
+      [.. item.Children.Select(DocumentSymbolFor)]);
+
+  // A request whose params name only a document: false (with a log line)
+  // when they are broken or the document isn't open.
+  private bool TryGetDocumentRequest(Envelope envelope, string name, [NotNullWhen(true)] out string? text)
+  {
+    text = null;
+    try
+    {
+      if (envelope.Params?.Deserialize(LspJsonContext.Default.TextDocumentParams) is not
+          { TextDocument: { Uri: not null } textDocument })
+      {
+        Log(MessageType.Warning, $"{name}: missing or incomplete params");
+        return false;
+      }
+
+      if (!_textDocuments.TryGetValue(textDocument.Uri, out text))
+      {
+        Log(MessageType.Warning, $"{name}: {textDocument.Uri} not opened");
+        return false;
+      }
+
+      _requestUri = textDocument.Uri;
+      return true;
+    }
+    catch (JsonException ex)
+    {
+      Log(MessageType.Error, $"{name}: parse error ({ex.Message})");
+      return false;
+    }
   }
 
   private void HandleInlayHint(JsonElement id, Envelope envelope)

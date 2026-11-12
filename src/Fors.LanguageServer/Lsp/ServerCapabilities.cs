@@ -6,4 +6,5 @@ internal record ServerCapabilities(
   bool HoverProvider,
   bool DefinitionProvider,
   SignatureHelpOptions SignatureHelpProvider,
-  bool InlayHintProvider);
+  bool InlayHintProvider,
+  bool DocumentSymbolProvider);

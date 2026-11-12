@@ -538,6 +538,81 @@ public class LanguageServerTests
     Assert.Contains("inlayHint: file:///home/fors/other.fors not opened", session.Log);
   }
 
+  // Document symbols: the outline of a file's top-level names.
+
+  private static string DocumentSymbolRequest(string uri = Uri) =>
+    """{"jsonrpc":"2.0","id":13,"method":"textDocument/documentSymbol","params":{"textDocument":{"uri":""" +
+    Json(uri) + "}}}";
+
+  private static JsonElement DocumentSymbolsIn(string text) =>
+    ResultOf(Run(Initialize, DidOpen(text), DocumentSymbolRequest()), 13);
+
+  private static (int, int, int, int) RangeOf(JsonElement range) =>
+  (
+    range.GetProperty("start").GetProperty("line").GetInt32(),
+    range.GetProperty("start").GetProperty("character").GetInt32(),
+    range.GetProperty("end").GetProperty("line").GetInt32(),
+    range.GetProperty("end").GetProperty("character").GetInt32()
+  );
+
+  [Fact]
+  public void Initialize_AdvertisesDocumentSymbols()
+  {
+    var capabilities = Single(Initialize).GetProperty("result").GetProperty("capabilities");
+
+    Assert.True(capabilities.GetProperty("documentSymbolProvider").GetBoolean());
+  }
+
+  [Fact]
+  public void DocumentSymbols_HaveTheirKindsAndDetails()
+  {
+    const string text = "fn double(n: int): int { n * 2 }\nstruct P { x: int }\nenum E { A, B(int) }\n5 -> five";
+
+    var symbols = DocumentSymbolsIn(text).EnumerateArray().ToArray();
+
+    Assert.Equal(
+      [("double", 12, "(n: int): int"), ("P", 23, null), ("E", 10, null), ("five", 13, "int")],
+      symbols.Select(s => (
+        s.GetProperty("name").GetString()!,
+        s.GetProperty("kind").GetInt32(),
+        s.TryGetProperty("detail", out var detail) ? detail.GetString() : null)));
+    Assert.Equal([("x", 8)],
+      symbols[1].GetProperty("children").EnumerateArray()
+        .Select(c => (c.GetProperty("name").GetString()!, c.GetProperty("kind").GetInt32())));
+    Assert.Equal([("A", 22), ("B", 22)],
+      symbols[2].GetProperty("children").EnumerateArray()
+        .Select(c => (c.GetProperty("name").GetString()!, c.GetProperty("kind").GetInt32())));
+    Assert.Empty(symbols[0].GetProperty("children").EnumerateArray());
+  }
+
+  [Fact]
+  public void ADocumentSymbol_CoversItsDeclaration_AndSelectsItsName()
+  {
+    var symbol = Assert.Single(DocumentSymbolsIn("fn double(n: int): int {\n  n * 2\n}").EnumerateArray());
+
+    Assert.Equal((0, 0, 2, 1), RangeOf(symbol.GetProperty("range")));
+    Assert.Equal((0, 3, 0, 9), RangeOf(symbol.GetProperty("selectionRange")));
+  }
+
+  [Theory]
+  [InlineData("")]
+  [InlineData(""","params":{}""")]
+  public void ABrokenDocumentSymbolRequest_IsAnsweredWithNull(string parameters)
+  {
+    var request = $$"""{"jsonrpc":"2.0","id":13,"method":"textDocument/documentSymbol"{{parameters}}}""";
+
+    Assert.Equal(JsonValueKind.Null, ResultOf(Run(Initialize, DidOpen("1"), request), 13).ValueKind);
+  }
+
+  [Fact]
+  public void DocumentSymbolsForADocumentNotOpened_AreNull()
+  {
+    var session = Run(Initialize, DocumentSymbolRequest("file:///home/fors/other.fors"));
+
+    Assert.Equal(JsonValueKind.Null, ResultOf(session, 13).ValueKind);
+    Assert.Contains("documentSymbol: file:///home/fors/other.fors not opened", session.Log);
+  }
+
   // A standard library file, opened through go-to-definition or edited, is
   // checked as one: its natives are no errors, its parse errors still are.
 

@@ -22,4 +22,6 @@ namespace Fors.LanguageServer;
 [JsonSerializable(typeof(Response<SignatureHelp?>))]
 [JsonSerializable(typeof(InlayHintParams))]
 [JsonSerializable(typeof(Response<InlayHint[]?>))]
+[JsonSerializable(typeof(TextDocumentParams))]
+[JsonSerializable(typeof(Response<DocumentSymbol[]?>))]
 internal partial class LspJsonContext : JsonSerializerContext;

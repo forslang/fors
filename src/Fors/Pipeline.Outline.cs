@@ -1,0 +1,103 @@
+using System.Text.RegularExpressions;
+using Fors.Checking;
+using Fors.Parsing;
+using Fors.Syntax;
+
+namespace Fors;
+
+public static partial class Pipeline
+{
+  // The file's top-level names in source order, for an editor's outline:
+  // functions (with natives in a standard library file), structs and their
+  // fields, enums and their cases, and variables bound at the top level,
+  // with the types the checker gave them. Built from a file with parse
+  // errors as far as it goes; names the parser had to make up are left out.
+  private static IReadOnlyList<OutlineItem> Outline(string source, ProgramNode program,
+    IReadOnlyList<CheckedSymbol> symbols)
+  {
+    var declared = symbols
+      .Where(s => s.Span == s.Definition)
+      .GroupBy(s => s.Span)
+      .ToDictionary(g => g.Key, g => g.First());
+
+    IEnumerable<OutlineItem> items =
+    [
+      .. program.Functions.Select(f => Item(f.Name, SymbolKind.Function,
+        Between(source, f.NameSpan.End, f.Body.Span.Start), f.Span, f.NameSpan, [])),
+      .. program.NativeFunctions.Select(n => NativeItem(source, n)),
+      .. program.Structs.Select(s => Item(s.Name, SymbolKind.Struct, TypeParameters(s.TypeParameters), s.Span,
+        s.NameSpan,
+        [
+          .. s.Fields.Select(f => Item(f.Name, SymbolKind.Field, Text(source, f.Type.Span), f.Span, f.NameSpan, []))
+        ])),
+      .. program.Enums.Select(e => Item(e.Name, SymbolKind.Enum, TypeParameters(e.TypeParameters), e.Span,
+        e.NameSpan,
+        [
+          .. e.Cases.Select(c => Item(c.Name, SymbolKind.Case,
+            c.Types.Count == 0 ? "" : $"({string.Join(", ", c.Types.Select(t => Text(source, t.Span)))})",
+            c.Span, c.NameSpan, []))
+        ])),
+      .. program.Statements.OfType<BindStatement>().Select(b => Item(b.Name, SymbolKind.Variable,
+        VariableDetail(b, declared), b.Span, b.NameSpan, [])),
+    ];
+
+    return [.. items.Where(i => i.Name != "").OrderBy(i => i.Span.Start.Index)];
+  }
+
+  // The whole declaration's span always holds its name's, as editors require.
+  private static OutlineItem Item(string name, SymbolKind kind, string detail, Span span, Span nameSpan,
+    IReadOnlyList<OutlineItem> children) =>
+    new(name, kind, detail, Cover(span, nameSpan), nameSpan, [.. children.Where(c => c.Name != "")]);
+
+  private static Span Cover(Span span, Span inner) =>
+    new(span.Start.Index <= inner.Start.Index ? span.Start : inner.Start,
+      span.End.Index >= inner.End.Index ? span.End : inner.End);
+
+  // `mut int`, `int` or `mut`: what a top-level variable is, as far as known.
+  private static string VariableDetail(BindStatement bind, Dictionary<Span, CheckedSymbol> declared)
+  {
+    var type = declared.TryGetValue(bind.NameSpan, out var symbol) && symbol.Type != TypeSymbol.Unknown
+      ? symbol.Type.ToString()
+      : "";
+    return bind.Mutable ? $"mut {type}".TrimEnd() : type;
+  }
+
+  private static string TypeParameters(IReadOnlyList<TypeParameter> parameters) =>
+    parameters.Count == 0 ? "" : $"[{string.Join(", ", parameters.Select(p => p.Name))}]";
+
+  // A native's span starts at `native`; its name follows `fn`.
+  private static OutlineItem NativeItem(string source, NativeFunctionDeclaration native)
+  {
+    var text = Text(source, native.Span);
+    var match = Regex.Match(text, $@"^native\s+fn\s+{Regex.Escape(native.Name)}\b");
+    if (native.Name == "" || !match.Success || text[..match.Length].Contains('\n'))
+    {
+      return Item(native.Name, SymbolKind.Function, "", native.Span, native.Span, []);
+    }
+
+    var start = native.Span.Start;
+    var offset = match.Length - native.Name.Length;
+    var nameStart = start with { Index = start.Index + offset, Column = start.Column + offset };
+    var nameEnd = nameStart with { Index = nameStart.Index + native.Name.Length,
+      Column = nameStart.Column + native.Name.Length };
+    return Item(native.Name, SymbolKind.Function, Between(source, nameEnd, native.Span.End), native.Span,
+      new Span(nameStart, nameEnd), []);
+  }
+
+  private static string Text(string source, Span span) => Between(source, span.Start, span.End);
+
+  // The source between two places, on one line: a declaration's parameters
+  // written over several lines read as if written on one, without the
+  // spaces next to brackets or a trailing comma.
+  private static string Between(string source, Position from, Position to)
+  {
+    if (from.Index >= to.Index || to.Index > source.Length)
+    {
+      return "";
+    }
+
+    var text = Regex.Replace(source[from.Index..to.Index], @"\s+", " ").Trim();
+    text = Regex.Replace(text, @"([(\[]) ", "$1");
+    return Regex.Replace(text, @",? ([)\]])", "$1");
+  }
+}
