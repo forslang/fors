@@ -56,6 +56,51 @@ public class QuickFixTests
   }
 
   [Fact]
+  public void AStandardModuleWithoutItsUse_CanBeBroughtIn()
+  {
+    const string source = "\"Hello\" >> strings.chars >> print";
+    var problem = ProblemWith(source, "'strings' is not defined");
+
+    Assert.Equal("add 'use std.strings' to use the module", problem.Hint);
+    Assert.Equal(["Add 'use std.strings'", "Write 'std.strings'"], problem.FixList.Select(f => f.Title));
+    Assert.Equal("use std.strings\n\n\"Hello\" >> strings.chars >> print",
+      Fixed(source, "'strings' is not defined", "Add 'use std.strings'"));
+    Assert.Equal("\"Hello\" >> std.strings.chars >> print",
+      Fixed(source, "'strings' is not defined", "Write 'std.strings'"));
+  }
+
+  [Fact]
+  public void AStandardModuleUsedUnderAnotherName_IsWrittenWithIt()
+  {
+    const string source = "use std.strings -> s\n\"a\" >> strings.trim >> print";
+
+    Assert.Equal("use std.strings -> s\n\"a\" >> s.trim >> print",
+      Fixed(source, "'strings' is not defined", "Write 's'"));
+  }
+
+  [Fact]
+  public void AModuleOfTheProgramsOwn_CanBeBroughtIn()
+  {
+    var folder = Directory.CreateTempSubdirectory("fors-fix-").FullName;
+    try
+    {
+      File.WriteAllText(Path.Combine(folder, "common.fors"), "pub fn twice(n: int): int { n * 2 }");
+      var main = Path.Combine(folder, "main.fors");
+      const string source = "use common.twice\n5 >> common.twice >> print";
+
+      var problem = Assert.Single(Pipeline.Compile(source, path: main).Diagnostics);
+
+      Assert.Equal("'common' is not defined", problem.Message);
+      Assert.Equal(["Add 'use common'"], problem.FixList.Select(f => f.Title));
+      Assert.Empty(Pipeline.Compile(Apply(source, problem.FixList[0]), path: main).Diagnostics);
+    }
+    finally
+    {
+      Directory.Delete(folder, true);
+    }
+  }
+
+  [Fact]
   public void ANameInAFunction_GetsTheFixesToo()
   {
     const string source = "fn f(t: string): [string] { t >> lines }\n\"a\" >> f >> print";

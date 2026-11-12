@@ -1635,14 +1635,49 @@ internal partial class Compiler
       .Order(StringComparer.Ordinal)
       .ToList();
 
-    var hint = _imports.ContainsKey(name) ? $"add 'use {name}' to use the module"
+    // A standard module by its last name, `strings` for `std.strings`, as
+    // in `text >> strings.chars` without a `use`.
+    var stdModules = _modules.Keys
+      .Where(k => k.StartsWith($"{Modules.Root}.", StringComparison.Ordinal) && k[(k.LastIndexOf('.') + 1)..] == name)
+      .Order(StringComparer.Ordinal)
+      .ToList();
+    var modules = _imports.ContainsKey(name) ? [name] : stdModules;
+
+    // A standard module the file already uses under another name is
+    // written with that name.
+    var renamed = stdModules
+      .SelectMany(m => _modules.Where(x => !x.Key.Contains('.') && x.Key != Modules.Root
+                                           && ReferenceEquals(x.Value, _modules[m])).Select(x => (Module: m, Alias: x.Key)))
+      .FirstOrDefault();
+    if (renamed.Alias is { } alias)
+    {
+      _diagnostics.Report($"'{name}' is not defined", span, hint: $"'{renamed.Module}' is used as '{alias}' here",
+        fixes: [new DiagnosticFix($"Write '{alias}'", [new TextChange(span, alias)])]);
+      return;
+    }
+
+    var hint = modules.Count > 0 ? $"add {string.Join(" or ", modules.Select(m => $"'use {m}'"))} to use the module"
       : suggestions.Count == 0 ? null
       : $"did you mean {string.Join(" or ", suggestions)}?";
 
-    // For each suggestion, writing its full path, or a `use` that brings
-    // the name in (put before the file's first `use`, or its first line of
-    // code, for fors fmt to sort).
+    // A module is brought in with a `use` (put before the file's first
+    // `use`, or its first line of code, for fors fmt to sort), a standard
+    // one may be written in full too; a member of a module may be written
+    // in full or brought in by itself.
     var fixes = new List<DiagnosticFix>();
+    foreach (var module in modules)
+    {
+      if (_useInsertion is { } at)
+      {
+        fixes.Add(new DiagnosticFix($"Add 'use {module}'", [new TextChange(Span.Empty(at.Position), $"use {module}\n{at.After}")]));
+      }
+
+      if (module != name)
+      {
+        fixes.Add(new DiagnosticFix($"Write '{module}'", [new TextChange(span, module)]));
+      }
+    }
+
     foreach (var path in suggestions.Select(s => s.Trim('\'')))
     {
       fixes.Add(new DiagnosticFix($"Write '{path}'", [new TextChange(span, path)]));

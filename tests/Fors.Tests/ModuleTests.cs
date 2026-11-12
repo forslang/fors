@@ -196,7 +196,7 @@ public class ModuleTests
   [Theory]
   [InlineData("use std.strings.lines -> ls\n\"a\" >> lines", "'lines' is not defined (did you mean 'std.strings.lines'?)")]
   [InlineData("use std.strings.{split -> cut}\n\"a\" >> split(\",\")", "'split' is not defined (did you mean 'std.strings.split'?)")]
-  [InlineData("use std.strings -> s\n\"a\" >> strings.trim", "'strings' is not defined")]
+  [InlineData("use std.strings -> s\n\"a\" >> strings.trim", "'strings' is not defined ('std.strings' is used as 's' here)")]
   public void RenamedName_ReplacesTheOriginal(string source, string message)
   {
     AssertErrorMessage(source, message);
