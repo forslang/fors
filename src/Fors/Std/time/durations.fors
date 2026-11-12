@@ -1,5 +1,5 @@
-# Amounts of time: `durations.minutes(30)`, `durations.since(start)` in
-# std.time.timestamps.
+# Amounts of time. Make one with `durations.minutes(30)`, or measure one with
+# `timestamps.since(start)`.
 
 # An amount of time, in nanoseconds (negative when it goes backwards).
 pub struct Duration {

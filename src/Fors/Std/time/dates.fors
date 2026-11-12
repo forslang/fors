@@ -1,5 +1,5 @@
-# Calendar dates without a time or a time zone, in the Gregorian calendar:
-# `dates.new(2026, 11, 12)`, `date >> dates.add_months(1)`.
+# Calendar dates without a time or a time zone, in the Gregorian calendar.
+# For example `dates.new(2026, 11, 12)` or `date >> dates.add_months(1)`.
 
 # A calendar date without a time or a time zone: `2026-11-12`.
 pub struct Date {

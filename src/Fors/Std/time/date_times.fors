@@ -1,5 +1,5 @@
-# A date and a time of day together, without a time zone:
-# `date >> date_times.at(time)`, `dt >> date_times.add_days(1)`.
+# A date and a time of day together, without a time zone. For example
+# `date >> date_times.at(time)` or `dt >> date_times.add_days(1)`.
 
 use std.time.dates
 use std.time.dates.Date

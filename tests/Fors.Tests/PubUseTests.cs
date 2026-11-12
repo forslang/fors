@@ -99,6 +99,14 @@ public sealed class PubUseTests : IDisposable
     Assert.Equal("a!\n4\n", Runs("use all\n\"a\" >> all.loud >> print\n2 >> all.twice >> print"));
   }
 
+  // A folder of the program's own is a namespace too: a list after it uses
+  // each module in it.
+  [Fact]
+  public void AListAfterAFolder_UsesEachModule()
+  {
+    Assert.Equal("hi!\n", Runs("use shared.{text -> t}\n\"hi\" >> t.shout >> print"));
+  }
+
   [Fact]
   public void ANameNotPassedOn_StaysPrivate()
   {

@@ -226,7 +226,6 @@ public class ModuleTests
   [Theory]
   [InlineData("use std", "std")]
   [InlineData("use std.time", "std.time")]
-  [InlineData("use std.time.{dates}", "std.time")]
   public void ANamespace_IsNoModule(string source, string covered)
   {
     var error = Assert.Single(RunWithDiagnostics(source).Diagnostics);
@@ -239,6 +238,34 @@ public class ModuleTests
     Assert.Equal($"'{space}' is a namespace, not a module", error.Message);
     Assert.Equal($"use one of its modules: {string.Join(", ", modules)}", error.Hint);
     Assert.Equal(covered, source[error.Span.Start.Index..error.Span.End.Index]);
+  }
+
+  // A list after a namespace uses each module in it, as lines of their own
+  // would; a name in it that is no module there is reported at that name.
+  [Fact]
+  public void AListAfterANamespace_UsesEachModule()
+  {
+    const string source = """
+      use std.time.{dates, date_times -> dt}
+      dates.Date(year: 2026, month: 1, day: 31) >> dates.add_months(1) >> dt.start_of_day >> dt.format >> print
+      """;
+
+    Assert.Equal("2026-02-28T00:00:00\n", Run(source));
+  }
+
+  [Fact]
+  public void AListAfterANamespace_ReportsAModuleThatIsntThere()
+  {
+    AssertError("use std.time.{dates, timestamp}\ndates.today() -> _t",
+      "'std.time' has no module 'timestamp' (did you mean 'std.time.timestamps'?)", "timestamp");
+  }
+
+  [Fact]
+  public void AListAfterANamespace_WarnsAboutAModuleNeverUsed()
+  {
+    var warnings = Pipeline.Compile("use std.time.{dates, times}\ndates.today() -> _t").Warnings;
+
+    Assert.Equal("'times' is never used", Assert.Single(warnings).Message);
   }
 
   [Theory]

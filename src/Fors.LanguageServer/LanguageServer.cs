@@ -1009,12 +1009,22 @@ internal partial class LanguageServer(MessageTransport transport, TextWriter log
 
   private CompletionItem[] GetCompletions(string before, ProgramNode program, string text, int offset)
   {
+    // `use std.strings.{`: the module's names; `use std.time.{`: the
+    // modules in the namespace; `use std.time.dates.{`: the names of a
+    // standard module written in Fors.
     if (TryGetUseListModule(before, out var module))
     {
+      var inside = $"{module}.";
       return
       [
         .. Pipeline.Builtins.Where(b => b.Module == module)
-          .Select(BuiltinItem)
+          .Select(BuiltinItem),
+        .. Pipeline.Modules.Select(m => m.Path)
+          .Where(m => m.StartsWith(inside, StringComparison.Ordinal) && !Pipeline.IsStandardLibraryOnly(m))
+          .Select(m => m[inside.Length..].Split('.')[0])
+          .Distinct()
+          .Select(m => new CompletionItem(m, CompletionItemKind.Module)),
+        .. Analyze(text).ModuleMembers.Where(m => m.Prefix == module).Select(MemberItem),
       ];
     }
 
@@ -1072,15 +1082,7 @@ internal partial class LanguageServer(MessageTransport transport, TextWriter log
     {
       return
       [
-        .. members.Select(m => new CompletionItem(m.Name, m.Kind switch
-          {
-            SymbolKind.Function => CompletionItemKind.Function,
-            SymbolKind.Struct => CompletionItemKind.Struct,
-            SymbolKind.Enum => CompletionItemKind.Enum,
-            SymbolKind.Case => CompletionItemKind.EnumMember,
-            _ => CompletionItemKind.Variable,
-          }, m.Detail,
-          m.Documentation == "" ? null : new MarkupContent(m.Documentation)))
+        .. members.Select(MemberItem)
       ];
     }
 
@@ -1405,6 +1407,15 @@ internal partial class LanguageServer(MessageTransport transport, TextWriter log
   }
 
   // fileModules are the program's own, which the file loaded.
+  // A module's summary in a list: the first sentence of its header, its
+  // lines joined, since a header is wrapped to fit the editor.
+  private static string FirstSentence(string documentation)
+  {
+    var paragraph = string.Join(' ', documentation.Split("\n\n")[0].Split('\n').Select(l => l.Trim()));
+    var end = paragraph.IndexOf(". ", StringComparison.Ordinal);
+    return end < 0 ? paragraph : paragraph[..(end + 1)];
+  }
+
   private static string? HoverMarkdown(string path, IReadOnlyList<ModuleInfo> fileModules)
   {
     if (FindBuiltin(path) is { } builtin)
@@ -1462,7 +1473,7 @@ internal partial class LanguageServer(MessageTransport transport, TextWriter log
           continue;
         }
 
-        var docs = module.Documentation != string.Empty ? $": {module.Documentation.Split('\n')[0]}\n" : "\n";
+        var docs = module.Documentation != string.Empty ? $": {FirstSentence(module.Documentation)}\n" : "\n";
         markupBuilder.Append($"- `{module.Path}`{docs}");
       }
     }
@@ -1607,6 +1618,18 @@ internal partial class LanguageServer(MessageTransport transport, TextWriter log
       yield return Item(statement.Name, statement.NameSpan, CompletionItemKind.Variable);
     }
   }
+
+  // A name a module gives, as a completion item.
+  private static CompletionItem MemberItem(ModuleMemberInfo m) =>
+    new(m.Name, m.Kind switch
+      {
+        SymbolKind.Function => CompletionItemKind.Function,
+        SymbolKind.Struct => CompletionItemKind.Struct,
+        SymbolKind.Enum => CompletionItemKind.Enum,
+        SymbolKind.Case => CompletionItemKind.EnumMember,
+        _ => CompletionItemKind.Variable,
+      }, m.Detail,
+      m.Documentation == "" ? null : new MarkupContent(m.Documentation));
 
   private static bool TryGetUseListModule(string before, [NotNullWhen(true)] out string? module)
   {

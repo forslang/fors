@@ -1,5 +1,5 @@
-# Moments, independent of any calendar or time zone: `timestamps.now()`,
-# `"2026-11-12T14:30:00Z" >> timestamps.parse`.
+# Moments, independent of any calendar or time zone. For example
+# `timestamps.now()` or `"2026-11-12T14:30:00Z" >> timestamps.parse`.
 
 use std.time.date_times
 use std.time.date_times.DateTime

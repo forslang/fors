@@ -1,5 +1,5 @@
-# Times of day without a date or a time zone: `times.new(14, 30, 0)`,
-# `"14:30" >> times.parse`.
+# Times of day without a date or a time zone. For example
+# `times.new(14, 30, 0)` or `"14:30" >> times.parse`.
 
 # A time of day without a date or a time zone: `14:30:00`.
 pub struct Time {

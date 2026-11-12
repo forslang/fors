@@ -30,10 +30,12 @@ public static partial class Pipeline
   // what is on disk; null falls back to the disk. A standard module written
   // as a module (std.time) is loaded the same way, when a file uses it or
   // names it by its full path.
+  // The main file comes with its namespace lists expanded
+  // (ExpandNamespaceUses, with the same root).
   internal static LoadResult LoadModules(ParseResult main, string? sourcePath, Func<string, string?>? readFile)
   {
     var ownModules = sourcePath is not null && main.Program.Uses.Any(IsOwnModule);
-    if (!ownModules && !StandardModulesNamed(main).Any())
+    if (!ownModules && !StandardModulesIn(main).Any())
     {
       return NothingLoaded;
     }
@@ -61,7 +63,7 @@ public static partial class Pipeline
         }
       }
 
-      foreach (var (modulePath, span) in StandardModulesNamed(file))
+      foreach (var (modulePath, span) in StandardModulesIn(file))
       {
         Load(modulePath, StandardLibrary.ModuleFiles[modulePath], span);
       }
@@ -88,7 +90,7 @@ public static partial class Pipeline
         return;
       }
 
-      var parsed = Parse(source, file);
+      var parsed = ExpandNamespaceUses(Parse(source, file), IsStandardLibraryFile(file) ? null : root);
       diagnostics.AddRange(parsed.Diagnostics);
       diagnostics.AddRange(ModuleShapeErrors(parsed.Program));
       var module = new LoadedModule(modulePath, file, source, parsed);
@@ -139,6 +141,63 @@ public static partial class Pipeline
         return null;
       }
     }
+  }
+
+  // The folder a file's own modules are found from, or null without a file.
+  private static string? RootOf(string? sourcePath) => sourcePath is null ? null : ModuleRoot(sourcePath);
+
+  // `use std.time.{dates, times -> t}`: a list after a namespace, a folder
+  // of modules (std.time, or a folder of the program's own without a file
+  // of its name), uses each module in it, as `use std.time.dates` and `use
+  // std.time.times -> t` on lines of their own would. The program is
+  // rewritten so, before the checker and the compiler see it; the parse
+  // tree as written stays for the formatter and highlighting.
+  internal static ParseResult ExpandNamespaceUses(ParseResult parsed, string? root)
+  {
+    if (!parsed.Program.Uses.Any(u => u.Items is not null && IsNamespacePath(u.Path, root)))
+    {
+      return parsed;
+    }
+
+    var uses = parsed.Program.Uses.SelectMany(u =>
+      u.Items is not null && IsNamespacePath(u.Path, root)
+        ? u.Items.Where(i => i.Name.Text != "").Select(i =>
+          new UseDeclaration([.. u.Path, i.Name], i.Alias, null, i.Span) { IsPublic = u.IsPublic })
+        : [u]);
+    return parsed with { Program = parsed.Program with { Uses = [.. uses] } };
+  }
+
+  private static bool IsNamespacePath(IReadOnlyList<UseName> path, string? root)
+  {
+    if (path.Count == 0 || path.Any(p => p.Text == ""))
+    {
+      return false;
+    }
+
+    var names = path.Select(p => p.Text).ToList();
+    if (names[0] == Runtime.Modules.Root)
+    {
+      var dotted = string.Join('.', names);
+      return StandardLibrary.Modules.Any(m => m.IsNamespace && m.Path == dotted);
+    }
+
+    return root is not null
+           && Directory.Exists(Path.Combine([root, .. names]))
+           && !File.Exists(Path.Combine([root, .. names[..^1], names[^1] + ".fors"]));
+  }
+
+  // The standard modules written as modules a file names, in a `use` or by
+  // its full path anywhere, each once.
+  private static IEnumerable<(string Path, Span Span)> StandardModulesIn(ParseResult file)
+  {
+    var modules = StandardLibrary.ModuleFiles;
+    var fromUses = file.Program.Uses
+      .Where(u => u.Path.Count > 0 && u.Path[0].Text == Runtime.Modules.Root)
+      .Select(u => (Names: u.Path.Select(p => p.Text).ToList(), u.Span))
+      .Select(u => (Path: modules.ContainsKey(string.Join('.', u.Names)) ? string.Join('.', u.Names)
+        : string.Join('.', u.Names.SkipLast(1)), u.Span))
+      .Where(u => modules.ContainsKey(u.Path));
+    return fromUses.Concat(StandardModulesNamed(file)).DistinctBy(m => m.Path);
   }
 
   // The standard modules written as modules that a file names: in a `use`

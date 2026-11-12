@@ -1333,6 +1333,35 @@ public class LanguageServerTests
   }
 
   [Fact]
+  public void CompletionInAListAfterANamespace_OffersItsModules()
+  {
+    Assert.Equal(["date_times", "dates", "durations", "times", "timestamps"], LabelsAfter("use std.time.{"));
+    Assert.Contains("dates", LabelsAfter("use std.time.{times, "));
+  }
+
+  [Fact]
+  public void CompletionInAListAfterATimeModule_OffersItsNames()
+  {
+    var labels = LabelsAfter("use std.time.dates.{");
+
+    Assert.Contains("Date", labels);
+    Assert.Contains("add_months", labels);
+    Assert.DoesNotContain("floor_div", labels);
+  }
+
+  [Fact]
+  public void HoverOnAModuleInAListAfterANamespace_ShowsTheModule()
+  {
+    Assert.StartsWith("```fors\nmodule std.time.dates\n```", HoverMarkdown(HoverAt("use std.time.{da^tes}")));
+  }
+
+  [Fact]
+  public void CompletionAfterAModuleFromANamespaceList_OffersItsNames()
+  {
+    Assert.Contains("add_months", LabelsAtEnd("use std.time.{dates}\ndates."));
+  }
+
+  [Fact]
   public void ATimeModulesFunction_ComesWithItsSignatureAndDocumentation()
   {
     var item = CompleteAtEnd("std.time.timestamps.").Single(i => i.GetProperty("label").GetString() == "now");
@@ -2262,8 +2291,24 @@ public class LanguageServerTests
     Assert.Equal(ModuleBlock(path) + "\n" + header, HoverMarkdown(HoverAt(marked)));
   }
 
+  // A namespace of the standard library's own folders lists each module
+  // once, with the first sentence of its header, its lines joined.
   [Fact]
-  public void Std_ListsItsModulesWithTheirFirstLines()
+  public void StdTime_ListsItsModulesOnce_WithTheirFirstSentences()
+  {
+    Assert.Equal(
+      "```fors\nnamespace std.time\n```\n"
+      + "\n"
+      + "- `std.time.date_times`: A date and a time of day together, without a time zone.\n"
+      + "- `std.time.dates`: Calendar dates without a time or a time zone, in the Gregorian calendar.\n"
+      + "- `std.time.durations`: Amounts of time.\n"
+      + "- `std.time.times`: Times of day without a date or a time zone.\n"
+      + "- `std.time.timestamps`: Moments, independent of any calendar or time zone.\n",
+      HoverMarkdown(HoverAt("use std.time.dates\nstd.ti^me.dates.today()")));
+  }
+
+  [Fact]
+  public void Std_ListsItsModulesWithTheirFirstSentences()
   {
     Assert.Equal(
       "```fors\nnamespace std\n```\n"
@@ -2274,7 +2319,7 @@ public class LanguageServerTests
       + "- `std.maps`: Views of a map's keys, values and entries.\n"
       + "- `std.math`: Arithmetic on numbers.\n"
       + "- `std.project`: Projects: their file, and paths inside them.\n"
-      + "- `std.strings`: Taking text apart. After `use std.strings`, write `text >> strings.lines`.\n"
+      + "- `std.strings`: Taking text apart.\n"
       + "- `std.time`\n",
       HoverMarkdown(HoverAt("s^td.strings.split(x, \",\")")));
   }

@@ -88,7 +88,7 @@ public static partial class Pipeline
   // module that doesn't parse is still checked as far as it goes.
   public static AnalysisResult Analyze(string source, string? path = null, Func<string, string?>? readFile = null)
   {
-    var parsed = Parse(source);
+    var parsed = ExpandNamespaceUses(Parse(source), RootOf(path));
     var loaded = LoadModules(parsed, path, readFile);
     var types = new Dictionary<string, ModuleTypes>();
     foreach (var module in loaded.Modules)
@@ -223,8 +223,11 @@ public static partial class Pipeline
     };
   }
 
-  private static IReadOnlyList<ModuleInfo> FileModules(IReadOnlyList<LoadedModule> modules)
+  // The program's own modules and their folders; standard modules the file
+  // loaded are already in Pipeline.Modules, so they aren't listed again.
+  private static IReadOnlyList<ModuleInfo> FileModules(IReadOnlyList<LoadedModule> loaded)
   {
+    var modules = loaded.Where(m => !IsStandardLibraryFile(m.File)).ToList();
     var result = modules
       .Select(m => new ModuleInfo(m.Path, false, DocumentationComments.Header(m.Parsed.Comments, m.Parsed.Tokens),
         m.File))
@@ -571,11 +574,12 @@ public static partial class Pipeline
     [NotNullWhen(true)] out Chunk? chunk, [NotNullWhen(false)] out IReadOnlyList<Diagnostic>? diagnostics,
     out IReadOnlyList<Diagnostic> warnings, bool trace = false)
   {
-    var parsed = Parse(source);
-    warnings = [];
     // A standard library file may use other standard modules
     // (std.time.date_times uses std.time.dates), never a file of its own.
-    var loaded = LoadModules(parsed, kind == SourceKind.StandardLibrary ? null : path, readFile);
+    var ownPath = kind == SourceKind.StandardLibrary ? null : path;
+    var parsed = ExpandNamespaceUses(Parse(source), RootOf(ownPath));
+    warnings = [];
+    var loaded = LoadModules(parsed, ownPath, readFile);
     if (parsed.Diagnostics.Any() || loaded.Diagnostics.Any())
     {
       chunk = null;
