@@ -79,6 +79,48 @@ public class TimeTests
   }
 
   [Theory]
+  [InlineData("\"14:30\" >> time.parse_time", "Ok(TimeOfDay(hour: 14, minute: 30, second: 0, nanosecond: 0))")]
+  [InlineData("\"14:30:05.25\" >> time.parse_time ?>> time.format_time", "Ok(\"14:30:05.25\")")]
+  [InlineData("\"00:00:00.000000001\" >> time.parse_time ?>> time.format_time", "Ok(\"00:00:00.000000001\")")]
+  [InlineData("\"23:59:59\" >> time.parse_time ?>> time.format_time", "Ok(\"23:59:59\")")]
+  [InlineData("\"24:00\" >> time.parse_time", "Err(\"\\\"24:00\\\" is not a time of day\")")]
+  [InlineData("\"12:60\" >> time.parse_time", "Err(\"\\\"12:60\\\" is not a time of day\")")]
+  [InlineData("\"14\" >> time.parse_time", "Err(\"\\\"14\\\" is not a time: write it as 14:30 or 14:30:05\")")]
+  [InlineData("\"14:30:05.1234567890\" >> time.parse_time", "Err(\"\\\"1234567890\\\" is not a fraction of a second\")")]
+  [InlineData("\"2026-11-12T14:30:00\" >> time.parse_date_time ?>> time.format_date_time", "Ok(\"2026-11-12T14:30:00\")")]
+  [InlineData("\"2026-11-12 08:05\" >> time.parse_date_time ?>> time.format_date_time", "Ok(\"2026-11-12T08:05:00\")")]
+  [InlineData("\"2026-11-12\" >> time.parse_date_time", "Err(\"\\\"2026-11-12\\\" is not a date and time: write it as 2026-11-12T14:30:00\")")]
+  [InlineData("\"2026-02-30T10:00\" >> time.parse_date_time", "Err(\"2026-02-30 is not a date\")")]
+  public void TimesAndDateTimes_Parse(string expression, string printed)
+  {
+    Assert.Equal($"{printed}\n", Run($"use std.time\n{expression} >> print"));
+  }
+
+  [Theory]
+  [InlineData("2026-11-12T14:30:00Z", "2026-11-12T14:30:00Z")]
+  [InlineData("2026-11-12T15:30:00+01:00", "2026-11-12T14:30:00Z")]
+  [InlineData("2026-11-12T09:00:00.5-05:30", "2026-11-12T14:30:00.5Z")]
+  [InlineData("2026-01-01T00:30:00+01:00", "2025-12-31T23:30:00Z")]
+  public void Instants_ParseWithTheirTimeZone(string text, string utc)
+  {
+    var expected = DateTimeOffset.Parse(utc, CultureInfo.InvariantCulture);
+    var nanoseconds = (expected.UtcTicks - DateTime.UnixEpoch.Ticks) * 100;
+
+    Assert.Equal($"Ok({nanoseconds})\n",
+      Run($"use std.time\n\"{text}\" >> time.parse_instant ?>> then i {{ i.nanoseconds }} >> print"));
+  }
+
+  [Theory]
+  [InlineData("2026-11-12T14:30:00")]
+  [InlineData("2026-11-12T14:30:00+0100")]
+  public void AnInstantWithoutATimeZone_IsAnError(string text)
+  {
+    Assert.Equal(
+      $"Err(\"\\\"{text}\\\" has no time zone: end it with Z for UTC, or an offset such as +01:00\")\n",
+      Run($"use std.time\n\"{text}\" >> time.parse_instant >> print"));
+  }
+
+  [Theory]
   [InlineData(2026, 2, 28)]
   [InlineData(2024, 2, 29)]
   [InlineData(2000, 2, 29)]
