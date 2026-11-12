@@ -119,6 +119,15 @@ internal partial class TypeChecker
   internal IEnumerable<(string Name, EnumCaseInfo Info)> CaseNames =>
     _caseTable.Where(c => !c.Key.Contains('.')).Select(c => (c.Key, c.Value));
 
+  // Every struct and enum by each name the file can write it as
+  // (`Point`, `common.Point`), with whether it is an enum and where it is
+  // declared, for highlighting type names.
+  internal IEnumerable<(string Name, bool IsEnum, Span Declaration)> TypeNames =>
+  [
+    .. _structs.Select(s => (s.Key, false, s.Value.Declaration.NameSpan)),
+    .. _enumTable.Select(e => (e.Key, true, e.Value.Declaration.NameSpan)),
+  ];
+
   internal IEnumerable<(string Name, EnumDefinition Definition)> EnumNames =>
     _enumTable.Where(e => !e.Key.Contains('.')).Select(e => (e.Key, e.Value));
 

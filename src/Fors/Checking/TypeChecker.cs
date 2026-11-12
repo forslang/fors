@@ -41,7 +41,13 @@ internal partial class TypeChecker(
   // Every call to a native that picked a shape, for hover.
   private readonly List<CheckedNativeCall> _nativeCalls = [];
 
+  private readonly List<Span> _nativeNames = [];
+
   internal IReadOnlyList<CheckedNativeCall> NativeCalls => _nativeCalls;
+
+  // Every bare name that is a native or a standard library function, called
+  // or not (`print`, `xs >> map(print)`, a `use`d `split`), for highlighting.
+  internal IReadOnlyList<Span> NativeNames => _nativeNames;
 
   // Every call to a native, whatever its arguments, for signature help.
   private readonly List<CheckedNativeCallSite> _nativeCallSites = [];
@@ -505,6 +511,11 @@ internal partial class TypeChecker(
           _usedUseNames.Add(e.Name);
         }
 
+        if (variable.Declarations is not null)
+        {
+          _nativeNames.Add(e.Span);
+        }
+
         Record(e.Span, e.Name, variable);
         return variable.Type;
       }
@@ -545,6 +556,10 @@ internal partial class TypeChecker(
           if (CalleeNameSpan(e) is { } memberSpan)
           {
             Record(memberSpan, e.Name, found);
+            if (found.Declarations is not null)
+            {
+              _nativeNames.Add(memberSpan);
+            }
           }
 
           return found.Type;

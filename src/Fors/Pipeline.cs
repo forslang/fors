@@ -164,6 +164,7 @@ public static partial class Pipeline
             e.Definition.Declaration.Span.Start.Line)))
       ],
       Outline = Outline(source, parsed.Program, checker.Symbols),
+      Highlights = Highlights(source, parsed, checker, loaded.Modules.Select(m => m.Path)),
     };
   }
 

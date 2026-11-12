@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using System.Text;
 using System.Text.Json;
@@ -95,6 +96,9 @@ internal class LanguageServer(MessageTransport transport, TextWriter logger)
         break;
       case "textDocument/documentSymbol":
         HandleDocumentSymbol(id, envelope);
+        break;
+      case "textDocument/semanticTokens/full":
+        HandleSemanticTokens(id, envelope);
         break;
       default:
         MethodNotFound(id);
@@ -340,7 +344,8 @@ internal class LanguageServer(MessageTransport transport, TextWriter logger)
       DefinitionProvider: true,
       new SignatureHelpOptions(["(", ","]),
       InlayHintProvider: true,
-      DocumentSymbolProvider: true);
+      DocumentSymbolProvider: true,
+      new SemanticTokensOptions(new SemanticTokensLegend(TokenTypes, TokenModifiers), Full: true));
     var result = new InitializeResult(capabilities);
     var response = new Response<InitializeResult>(id, result);
     Send(response, LspJsonContext.Default.ResponseInitializeResult);
@@ -454,6 +459,62 @@ internal class LanguageServer(MessageTransport transport, TextWriter logger)
       ToRange(item.Span),
       ToRange(item.NameSpan),
       [.. item.Children.Select(DocumentSymbolFor)]);
+
+  private void HandleSemanticTokens(JsonElement id, Envelope envelope)
+  {
+    var tokens = TryGetDocumentRequest(envelope, "semanticTokens", out var text)
+      ? GetSemanticTokens(text)
+      : null;
+    Send(new Response<SemanticTokens?>(id, tokens), LspJsonContext.Default.ResponseSemanticTokens);
+  }
+
+  // The legend: a token's type is its HighlightKind's position here, and
+  // its modifiers are HighlightModifiers' bits, in this order. mutable is
+  // Fors's own (as in rust-analyzer); the rest are the LSP's standard names,
+  // which themes colour.
+  private static readonly string[] TokenTypes =
+    ["namespace", "struct", "enum", "enumMember", "parameter", "variable", "property", "function"];
+
+  private static readonly string[] TokenModifiers = ["declaration", "defaultLibrary", "mutable"];
+
+  private static int TokenType(HighlightKind kind) =>
+    kind switch
+    {
+      HighlightKind.Namespace => 0,
+      HighlightKind.Struct => 1,
+      HighlightKind.Enum => 2,
+      HighlightKind.Case => 3,
+      HighlightKind.Parameter => 4,
+      HighlightKind.Variable => 5,
+      HighlightKind.Field => 6,
+      HighlightKind.Function => 7,
+      _ => throw new UnreachableException($"unhandled highlight kind: {kind}"),
+    };
+
+  // Each name as five numbers, its place relative to the one before, as the
+  // protocol packs them. The library gives them in order, on one line each,
+  // without overlaps; columns already count UTF-16 units.
+  private SemanticTokens GetSemanticTokens(string text)
+  {
+    var data = new List<int>();
+    var line = 0;
+    var character = 0;
+    foreach (var highlight in Analyze(text).Highlights)
+    {
+      var start = highlight.Span.Start;
+      var tokenLine = start.Line - 1;
+      var tokenCharacter = start.Column - 1;
+      data.Add(tokenLine - line);
+      data.Add(tokenLine == line ? tokenCharacter - character : tokenCharacter);
+      data.Add(highlight.Span.End.Column - start.Column);
+      data.Add(TokenType(highlight.Kind));
+      data.Add((int)highlight.Modifiers);
+      line = tokenLine;
+      character = tokenCharacter;
+    }
+
+    return new SemanticTokens([.. data]);
+  }
 
   // A request whose params name only a document: false (with a log line)
   // when they are broken or the document isn't open.

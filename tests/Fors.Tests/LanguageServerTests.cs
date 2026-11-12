@@ -613,6 +613,74 @@ public class LanguageServerTests
     Assert.Contains("documentSymbol: file:///home/fors/other.fors not opened", session.Log);
   }
 
+  // Semantic tokens: what each name is, packed as the protocol wants.
+
+  private static string SemanticTokensRequest(string uri = Uri) =>
+    """{"jsonrpc":"2.0","id":14,"method":"textDocument/semanticTokens/full","params":{"textDocument":{"uri":""" +
+    Json(uri) + "}}}";
+
+  private static int[] SemanticTokensIn(string text) =>
+  [
+    .. ResultOf(Run(Initialize, DidOpen(text), SemanticTokensRequest()), 14).GetProperty("data").EnumerateArray()
+      .Select(n => n.GetInt32())
+  ];
+
+  [Fact]
+  public void Initialize_AdvertisesSemanticTokens_WithTheirLegend()
+  {
+    var provider = Single(Initialize).GetProperty("result").GetProperty("capabilities")
+      .GetProperty("semanticTokensProvider");
+
+    Assert.True(provider.GetProperty("full").GetBoolean());
+    Assert.Equal(["namespace", "struct", "enum", "enumMember", "parameter", "variable", "property", "function"],
+      provider.GetProperty("legend").GetProperty("tokenTypes").EnumerateArray().Select(t => t.GetString()));
+    Assert.Equal(["declaration", "defaultLibrary", "mutable"],
+      provider.GetProperty("legend").GetProperty("tokenModifiers").EnumerateArray().Select(t => t.GetString()));
+  }
+
+  [Fact]
+  public void SemanticTokens_ArePlacedRelativeToTheOneBefore()
+  {
+    // count: a mutable variable declared at 0:5; then count at 1:0 and 1:12;
+    // print, a library function, at 2:9.
+    const string text = "0 -> mut count\ncount + 1 => count\ncount >> print";
+
+    Assert.Equal(
+    [
+      0, 9, 5, 5, 0b101,
+      1, 0, 5, 5, 0b100,
+      0, 13, 5, 5, 0b100,
+      1, 0, 5, 5, 0b100,
+      0, 9, 5, 7, 0b010,
+    ], SemanticTokensIn(text));
+  }
+
+  [Fact]
+  public void SemanticTokens_CountUtf16Units()
+  {
+    // The emoji takes two units, so x starts at character 8, not 7.
+    Assert.Equal([0, 8, 1, 5, 0b001], SemanticTokensIn("\"👋\" -> x"));
+  }
+
+  [Theory]
+  [InlineData("")]
+  [InlineData(""","params":{}""")]
+  public void ABrokenSemanticTokensRequest_IsAnsweredWithNull(string parameters)
+  {
+    var request = $$"""{"jsonrpc":"2.0","id":14,"method":"textDocument/semanticTokens/full"{{parameters}}}""";
+
+    Assert.Equal(JsonValueKind.Null, ResultOf(Run(Initialize, DidOpen("1"), request), 14).ValueKind);
+  }
+
+  [Fact]
+  public void SemanticTokensForADocumentNotOpened_AreNull()
+  {
+    var session = Run(Initialize, SemanticTokensRequest("file:///home/fors/other.fors"));
+
+    Assert.Equal(JsonValueKind.Null, ResultOf(session, 14).ValueKind);
+    Assert.Contains("semanticTokens: file:///home/fors/other.fors not opened", session.Log);
+  }
+
   // A standard library file, opened through go-to-definition or edited, is
   // checked as one: its natives are no errors, its parse errors still are.
 

@@ -7,4 +7,5 @@ internal record ServerCapabilities(
   bool DefinitionProvider,
   SignatureHelpOptions SignatureHelpProvider,
   bool InlayHintProvider,
-  bool DocumentSymbolProvider);
+  bool DocumentSymbolProvider,
+  SemanticTokensOptions SemanticTokensProvider);

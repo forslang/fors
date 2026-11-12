@@ -25,6 +25,9 @@ public sealed record AnalysisResult(
 
   // The file's top-level names in source order, for the editor's outline.
   public IReadOnlyList<OutlineItem> Outline { get; init; } = [];
+
+  // What each name in the file is, in source order, for semantic highlighting.
+  public IReadOnlyList<Highlight> Highlights { get; init; } = [];
 }
 
 // A case by the name the file uses, Detail as hover shows it: `Circle(int): Shape`.
