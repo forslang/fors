@@ -60,3 +60,16 @@ pub fn tokenize(source: string): Result[[Token], string] {
 
   Ok(tokens)
 }
+
+pub fn show(t: Token): string {
+  t >> match {
+    Number(n) { "{n}" }
+    Plus { "+" }
+    Minus { "-" }
+    Star { "*" }
+    Slash { "/" }
+    Percent { "%" }
+    LeftParen { "(" }
+    RightParen { ")" }
+  }
+}

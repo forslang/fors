@@ -50,10 +50,10 @@ use eval.evaluate
   "",                      # error: expected a number, found end
   "1 +",                   # error: expected a number, found end
   "(1 + 2",                # error: expected ')', found end
-  "1 + 2)",                # error: expected end, found 'RightParen'
-  "2 3",                   # error: expected end, found 'Number(3)'
-  "* 2",                   # error: expected a number, found 'Star'
-  "()",                    # error: expected a number, found 'RightParen'
+  "1 + 2)",                # error: expected end, found ')'
+  "2 3",                   # error: expected end, found '3'
+  "* 2",                   # error: expected a number, found '*'
+  "()",                    # error: expected a number, found ')'
 
   # errors from eval
   "1 / 0",                 # error: divide by zero

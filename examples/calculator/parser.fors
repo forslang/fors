@@ -1,4 +1,4 @@
-use lexer.Token
+use lexer.{Token, show}
 
 pub enum Expr {
   Num(int)
@@ -21,7 +21,7 @@ pub fn parse(tokens: [Token]): Result[Expr, string] {
     ?>> then p {
       tokens >> get(p.next) >> match {
         none { Ok(p.expr) }
-        other { Err("expected end, found '{other}'") }
+        other { Err("expected end, found '{other >> show}'") }
       }
     }
 }
@@ -44,11 +44,11 @@ fn parse_factor(tokens: [Token], at: int): Result[Parsed, string] {
           tokens >> get(p.next) >> match {
             RightParen { Ok(Parsed(expr: p.expr, next: p.next + 1)) }
             none { Err("expected ')', found end") }
-            other { Err("expected ')', found '{other}'") }
+            other { Err("expected ')', found '{other >> show}'") }
           }
         }
     }
-    other { Err("expected a number, found '{other}'") }
+    other { Err("expected a number, found '{other >> show}'") }
   }
 }
 
