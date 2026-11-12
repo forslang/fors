@@ -526,7 +526,8 @@ internal partial class TypeChecker
       }
       else
       {
-        _diagnostics.Report($"the arms of a match have different types: {type} and {armType}", ValueSpan(arm.Body),
+        var (shownType, shownArm) = Shown(type, armType);
+        _diagnostics.Report($"the arms of a match have different types: {shownType} and {shownArm}", ValueSpan(arm.Body),
           related: first is { } f ? [new DiagnosticLabel(f.Span, $"this is {f.Type}")] : null);
       }
     }

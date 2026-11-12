@@ -139,7 +139,7 @@ public sealed class FileModuleTests : IDisposable
 
     var error = Fails("main.fors");
 
-    Assert.Equal("expected Point, found Point", error.Message);
+    Assert.Equal("expected a.Point, found b.Point", error.Message);
     Assert.Null(error.File);
   }
 

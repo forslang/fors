@@ -1203,7 +1203,8 @@ internal partial class TypeChecker(
       return joined;
     }
 
-    _diagnostics.Report($"'if' and 'else' have different types: {thenType} and {elseType}", ValueSpan(e.Else),
+    var (shownThen, shownElse) = Shown(thenType, elseType);
+    _diagnostics.Report($"'if' and 'else' have different types: {shownThen} and {shownElse}", ValueSpan(e.Else),
       related: [new DiagnosticLabel(ValueSpan(e.Then), $"this is {thenType}")]);
     return TypeSymbol.Unknown;
   }
@@ -2083,7 +2084,8 @@ internal partial class TypeChecker(
       return;
     }
 
-    _diagnostics.Report($"expected {expected}, found {actual}", span, related: related is null ? null : [related]);
+    var (shownExpected, shownActual) = Shown(expected, actual);
+    _diagnostics.Report($"expected {shownExpected}, found {shownActual}", span, related: related is null ? null : [related]);
   }
 
   private Variable? Lookup(string name)
