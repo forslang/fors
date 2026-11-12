@@ -1,0 +1,340 @@
+using System.Text;
+using Fors.Lexing;
+
+namespace Fors.Formatting;
+
+// Formats a file from its tokens, as gofmt does: every line break stays
+// where it was written (so the newline rule can't give the program another
+// meaning), and only what is around the tokens changes: indentation (two
+// spaces per open bracket, one more for a line that continues a flow with
+// `>>`, `->`, `=>`, `?>>` or `??`), the spaces between tokens on a line,
+// blank lines (at most one, none at the start or end of the file or a
+// block) and trailing whitespace. Comments come back from the lexer's side
+// list; trailing comments on neighbouring lines are aligned. Tokens are
+// written with their source text, so strings keep their escapes.
+internal sealed class Formatter(string source, IReadOnlyList<Token> tokens, IReadOnlyList<Token> comments)
+{
+  private const string Indent = "  ";
+
+  // A source line's tokens and its comment, if any; Blank when it has neither.
+  private sealed record Line(List<Token> Tokens, Token? Comment)
+  {
+    public bool Blank => Tokens.Count == 0 && Comment is null;
+  }
+
+  public string Format()
+  {
+    var lines = Lines();
+    var indents = Indents(lines);
+    var output = new List<(string Code, Token? Comment, int Indent)>();
+    for (var i = 0; i < lines.Count; i++)
+    {
+      var line = lines[i];
+      if (line.Blank)
+      {
+        if (KeepBlank(lines, output, i))
+        {
+          output.Add(("", null, 0));
+        }
+
+        continue;
+      }
+
+      output.Add((Code(line.Tokens), line.Comment, indents[i]));
+    }
+
+    while (output.Count > 0 && output[^1] is ("", null, _))
+    {
+      output.RemoveAt(output.Count - 1);
+    }
+
+    var newline = source.Contains("\r\n") ? "\r\n" : "\n";
+    var text = new StringBuilder();
+    foreach (var line in AlignComments(output))
+    {
+      text.Append(line.TrimEnd()).Append(newline);
+    }
+
+    return text.ToString();
+  }
+
+  // The tokens and comments of each source line, in order; every token
+  // lies on one line, since strings and comments end at a line break.
+  private List<Line> Lines()
+  {
+    var count = source.Count(c => c == '\n') + 1;
+    var lines = new List<Line>(count);
+    for (var i = 0; i < count; i++)
+    {
+      lines.Add(new Line([], null));
+    }
+
+    foreach (var token in tokens.Where(t => t.Kind is not (TokenKind.Newline or TokenKind.EOF)))
+    {
+      lines[token.Span.Start.Line - 1].Tokens.Add(token);
+    }
+
+    foreach (var comment in comments)
+    {
+      var line = comment.Span.Start.Line - 1;
+      lines[line] = lines[line] with { Comment = comment };
+    }
+
+    return lines;
+  }
+
+  // One blank line where the source had one or more, but none at the start
+  // of the file, after a line that opens a bracket or before one that
+  // closes it.
+  private static bool KeepBlank(List<Line> lines, List<(string Code, Token? Comment, int Indent)> output, int i)
+  {
+    if (output.Count == 0 || output[^1] is ("", null, _))
+    {
+      return false;
+    }
+
+    var before = output[^1];
+    if (before.Comment is null && before.Code.Length > 0 && before.Code[^1] is '{' or '(' or '[')
+    {
+      return false;
+    }
+
+    var next = lines.Skip(i + 1).FirstOrDefault(l => !l.Blank);
+    return next is null
+           || next.Tokens.Count == 0
+           || next.Tokens[0].Kind is not (TokenKind.RightBrace or TokenKind.RightParen or TokenKind.RightBracket);
+  }
+
+  // Each line's indentation, from the brackets open at its start: a line is
+  // indented one level more than the line that opened the innermost bracket
+  // around it, or as much as that line when it starts by closing it; a line
+  // that continues a flow gets one level more. A line holding only a comment
+  // is indented as the code that follows it.
+  private static int[] Indents(List<Line> lines)
+  {
+    var indents = new int[lines.Count];
+
+    // For each open bracket, the indentation of the line it was opened on,
+    // which the lines inside it are indented from.
+    var open = new Stack<int>();
+    for (var i = 0; i < lines.Count; i++)
+    {
+      var line = lines[i];
+      if (line.Tokens.Count == 0)
+      {
+        continue;
+      }
+
+      var first = line.Tokens[0];
+      int indent;
+      if (IsClosing(first.Kind) && open.Count > 0)
+      {
+        indent = open.Peek();
+      }
+      else
+      {
+        indent = open.Count > 0 ? open.Peek() + 1 : 0;
+        if (ContinuesFlow(first.Kind))
+        {
+          indent++;
+        }
+      }
+
+      indents[i] = indent;
+      foreach (var token in line.Tokens)
+      {
+        if (IsOpening(token.Kind))
+        {
+          open.Push(indent);
+        }
+        else if (IsClosing(token.Kind) && open.Count > 0)
+        {
+          open.Pop();
+        }
+      }
+    }
+
+    // Comment lines take the indentation of the next line of code, one
+    // level in when that line closes a block, so a comment at the end of a
+    // block stays inside it.
+    var nextIndent = 0;
+    for (var i = lines.Count - 1; i >= 0; i--)
+    {
+      var line = lines[i];
+      if (line.Tokens.Count > 0)
+      {
+        nextIndent = IsClosing(line.Tokens[0].Kind) ? indents[i] + 1 : indents[i];
+      }
+      else if (line.Comment is not null)
+      {
+        indents[i] = nextIndent;
+      }
+    }
+
+    return indents;
+  }
+
+  private static bool IsOpening(TokenKind kind) =>
+    kind is TokenKind.LeftBrace or TokenKind.LeftParen or TokenKind.LeftBracket;
+
+  private static bool IsClosing(TokenKind kind) =>
+    kind is TokenKind.RightBrace or TokenKind.RightParen or TokenKind.RightBracket;
+
+  private static bool ContinuesFlow(TokenKind kind) =>
+    kind is TokenKind.Pipe or TokenKind.QuestionPipe or TokenKind.QuestionQuestion or TokenKind.Arrow
+      or TokenKind.FatArrow;
+
+  // A line's tokens with one space or none between each pair. A `use`
+  // line's `{…}` list, the `{` right after a dot, has no spaces inside its
+  // braces, `use strings.{trim, split}`, unlike a block.
+  private static string Code(List<Token> line)
+  {
+    var code = new StringBuilder();
+    var braces = new Stack<bool>();
+    for (var i = 0; i < line.Count; i++)
+    {
+      var token = line[i];
+      var useList = false;
+      if (token.Kind == TokenKind.LeftBrace)
+      {
+        useList = i > 0 && line[i - 1].Kind == TokenKind.Dot;
+        braces.Push(useList);
+      }
+      else if (token.Kind == TokenKind.RightBrace && braces.Count > 0)
+      {
+        useList = braces.Pop();
+      }
+
+      if (i > 0)
+      {
+        var afterUseList = line[i - 1].Kind == TokenKind.LeftBrace && braces.Count > 0 && braces.Peek()
+                           && token.Kind != TokenKind.LeftBrace;
+        var space = SpaceBetween(line[i - 1], token, i >= 2 ? line[i - 2] : null)
+                    && !afterUseList && !(token.Kind == TokenKind.RightBrace && useList);
+        if (space)
+        {
+          code.Append(' ');
+        }
+      }
+
+      code.Append(token.Text);
+    }
+
+    return code.ToString();
+  }
+
+  // Whether a space goes between two tokens on a line; beforeLeft is the
+  // token before the left one, which tells a unary minus from a binary one.
+  private static bool SpaceBetween(Token left, Token right, Token? beforeLeft)
+  {
+    switch (left.Kind, right.Kind)
+    {
+      // Inside a string's interpolation the braces belong to the string.
+      case (TokenKind.StringStart or TokenKind.StringMiddle, _):
+      case (_, TokenKind.StringMiddle or TokenKind.StringEnd):
+        return false;
+      // The empty map `[:]`.
+      case (TokenKind.LeftBracket, TokenKind.Colon):
+      case (TokenKind.Colon, TokenKind.RightBracket) when beforeLeft?.Kind == TokenKind.LeftBracket:
+        return false;
+      // An empty block `{}`.
+      case (TokenKind.LeftBrace, TokenKind.RightBrace):
+        return false;
+      case (TokenKind.LeftBrace, _):
+      case (_, TokenKind.RightBrace):
+        return true;
+      case (TokenKind.LeftParen or TokenKind.LeftBracket, _):
+      case (_, TokenKind.RightParen or TokenKind.RightBracket or TokenKind.Comma or TokenKind.Colon):
+        return false;
+      case (TokenKind.Dot, _):
+      case (_, TokenKind.Dot):
+        return false;
+      case (TokenKind.DotDot or TokenKind.DotDotEqual, _):
+      case (_, TokenKind.DotDot or TokenKind.DotDotEqual):
+        return false;
+      // `int?` and `f(x)?`.
+      case (_, TokenKind.Question):
+        return false;
+      // A call, a lambda's or a function type's parameters, `with(…)`, and
+      // type parameters or arguments: `f(x)`, `fn(x)`, `p with(x: 1)`,
+      // `Box[T]`, `fn map[T](…)`.
+      case (TokenKind.Identifier or TokenKind.RightParen or TokenKind.RightBracket or TokenKind.Fn
+        or TokenKind.With or TokenKind.Question, TokenKind.LeftParen):
+      case (TokenKind.Identifier or TokenKind.RightParen, TokenKind.LeftBracket):
+        return false;
+      case (TokenKind.Bang, _):
+        return false;
+      case (TokenKind.Minus, _) when IsUnary(beforeLeft):
+        return false;
+      default:
+        return true;
+    }
+  }
+
+  // A minus is unary when nothing that ends a value comes before it.
+  private static bool IsUnary(Token? before) =>
+    before is null || before.Kind is not (TokenKind.Identifier or TokenKind.Int or TokenKind.String
+      or TokenKind.StringEnd or TokenKind.True or TokenKind.False or TokenKind.NoneKeyword
+      or TokenKind.RightParen or TokenKind.RightBracket or TokenKind.RightBrace or TokenKind.Question);
+
+  // Trailing comments on neighbouring lines start in one column, two
+  // spaces after the longest code among them; lines holding only a comment
+  // or nothing don't end the run, a line of code without a comment does.
+  private static IEnumerable<string> AlignComments(List<(string Code, Token? Comment, int Indent)> lines)
+  {
+    var widths = new int?[lines.Count];
+    var start = 0;
+    while (start < lines.Count)
+    {
+      if (!IsTrailing(lines[start]))
+      {
+        start++;
+        continue;
+      }
+
+      var end = start;
+      var width = 0;
+      for (var i = start; i < lines.Count; i++)
+      {
+        var line = lines[i];
+        if (IsTrailing(line))
+        {
+          width = Math.Max(width, line.Indent * Indent.Length + line.Code.Length);
+          end = i;
+        }
+        else if (line.Code.Length > 0)
+        {
+          break;
+        }
+      }
+
+      for (var i = start; i <= end; i++)
+      {
+        if (IsTrailing(lines[i]))
+        {
+          widths[i] = width;
+        }
+      }
+
+      start = end + 1;
+    }
+
+    for (var i = 0; i < lines.Count; i++)
+    {
+      var (code, comment, indent) = lines[i];
+      var prefix = code.Length > 0 || comment is not null ? string.Concat(Enumerable.Repeat(Indent, indent)) : "";
+      var text = prefix + code;
+      if (comment is not null)
+      {
+        text = code.Length == 0
+          ? prefix + comment.Text.TrimEnd()
+          : text.PadRight(widths[i]!.Value) + "  " + comment.Text.TrimEnd();
+      }
+
+      yield return text;
+    }
+  }
+
+  private static bool IsTrailing((string Code, Token? Comment, int Indent) line) =>
+    line.Code.Length > 0 && line.Comment is not null;
+}
