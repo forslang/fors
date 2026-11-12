@@ -27,66 +27,76 @@ public static partial class Pipeline
       : Path.GetDirectoryName(Path.GetFullPath(sourcePath))!;
 
   // readFile may give a file's text (an editor's unsaved one) instead of
-  // what is on disk; null falls back to the disk.
+  // what is on disk; null falls back to the disk. A standard module written
+  // as a module (std.time) is loaded the same way, when a file uses it or
+  // names it by its full path.
   internal static LoadResult LoadModules(ParseResult main, string? sourcePath, Func<string, string?>? readFile)
   {
-    if (sourcePath is null || !main.Program.Uses.Any(IsOwnModule))
+    var ownModules = sourcePath is not null && main.Program.Uses.Any(IsOwnModule);
+    if (!ownModules && !StandardModulesNamed(main).Any())
     {
       return NothingLoaded;
     }
 
-    var root = ModuleRoot(sourcePath);
+    var root = sourcePath is null ? null : ModuleRoot(sourcePath);
     var loaded = new Dictionary<string, LoadedModule>();
     var order = new List<LoadedModule>();
     var diagnostics = new List<Diagnostic>();
     var chain = new List<string>();
-    if (ModulePathOf(root, Path.GetFullPath(sourcePath)) is { } mainPath)
+    if (root is not null && ModulePathOf(root, Path.GetFullPath(sourcePath!)) is { } mainPath)
     {
       chain.Add(mainPath);
     }
 
-    Visit(main.Program);
+    Visit(main);
     return new LoadResult(order, diagnostics, root);
 
-    void Visit(ProgramNode program)
+    void Visit(ParseResult file)
     {
-      foreach (var use in program.Uses.Where(IsOwnModule))
+      foreach (var use in file.Program.Uses.Where(IsOwnModule))
       {
-        if (Resolve(use) is not var (modulePath, file, length))
+        if (root is not null && Resolve(use) is var (modulePath, path, length))
         {
-          continue;
+          Load(modulePath, path, Span.Join(use.Path[0].Span, use.Path[length - 1].Span));
         }
-
-        var span = Span.Join(use.Path[0].Span, use.Path[length - 1].Span);
-        if (chain.Contains(modulePath))
-        {
-          var cycle = chain.SkipWhile(p => p != modulePath).Append(modulePath);
-          diagnostics.Add(new Diagnostic($"import cycle: {string.Join(" → ", cycle)}", span,
-            Notes: ["modules can't use each other in a circle; move what they share into a module of its own"]));
-          continue;
-        }
-
-        if (loaded.ContainsKey(modulePath))
-        {
-          continue;
-        }
-
-        if (Read(file) is not { } source)
-        {
-          diagnostics.Add(new Diagnostic($"can't read {file}", span));
-          continue;
-        }
-
-        var parsed = Parse(source, file);
-        diagnostics.AddRange(parsed.Diagnostics);
-        diagnostics.AddRange(ModuleShapeErrors(parsed.Program));
-        var module = new LoadedModule(modulePath, file, source, parsed);
-        loaded[modulePath] = module;
-        chain.Add(modulePath);
-        Visit(parsed.Program);
-        chain.RemoveAt(chain.Count - 1);
-        order.Add(module);
       }
+
+      foreach (var (modulePath, span) in StandardModulesNamed(file))
+      {
+        Load(modulePath, StandardLibrary.ModuleFiles[modulePath], span);
+      }
+    }
+
+    void Load(string modulePath, string file, Span span)
+    {
+      if (chain.Contains(modulePath))
+      {
+        var cycle = chain.SkipWhile(p => p != modulePath).Append(modulePath);
+        diagnostics.Add(new Diagnostic($"import cycle: {string.Join(" → ", cycle)}", span,
+          Notes: ["modules can't use each other in a circle; move what they share into a module of its own"]));
+        return;
+      }
+
+      if (loaded.ContainsKey(modulePath))
+      {
+        return;
+      }
+
+      if (Read(file) is not { } source)
+      {
+        diagnostics.Add(new Diagnostic($"can't read {file}", span));
+        return;
+      }
+
+      var parsed = Parse(source, file);
+      diagnostics.AddRange(parsed.Diagnostics);
+      diagnostics.AddRange(ModuleShapeErrors(parsed.Program));
+      var module = new LoadedModule(modulePath, file, source, parsed);
+      loaded[modulePath] = module;
+      chain.Add(modulePath);
+      Visit(parsed);
+      chain.RemoveAt(chain.Count - 1);
+      order.Add(module);
     }
 
     // The module a `use` names, its file, and how many names of the path
@@ -109,7 +119,7 @@ public static partial class Pipeline
 
     string? FileFor(List<string> names)
     {
-      var file = Path.Combine([root, .. names[..^1], names[^1] + ".fors"]);
+      var file = Path.Combine([root!, .. names[..^1], names[^1] + ".fors"]);
       return File.Exists(file) ? file : null;
     }
 
@@ -127,6 +137,50 @@ public static partial class Pipeline
       catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
       {
         return null;
+      }
+    }
+  }
+
+  // The standard modules written as modules that a file names: in a `use`
+  // (`use std.time`, `use std.time.Date`), or by its full path anywhere
+  // (`std.time.now()`, read from the tokens), each with where it is named.
+  private static IEnumerable<(string Path, Span Span)> StandardModulesNamed(ParseResult file)
+  {
+    var modules = StandardLibrary.ModuleFiles;
+    if (modules.Count == 0)
+    {
+      yield break;
+    }
+
+    var tokens = file.Tokens;
+    for (var i = 0; i + 2 < tokens.Count; i++)
+    {
+      if (tokens[i].Text != Runtime.Modules.Root || tokens[i].Kind != Lexing.TokenKind.Identifier
+          || (i > 0 && tokens[i - 1].Kind == Lexing.TokenKind.Dot))
+      {
+        continue;
+      }
+
+      // The longest `std.a.b` that is a module file.
+      var path = Runtime.Modules.Root;
+      string? found = null;
+      var end = tokens[i].Span;
+      var foundEnd = end;
+      for (var j = i + 1; j + 1 < tokens.Count && tokens[j].Kind == Lexing.TokenKind.Dot
+                                               && tokens[j + 1].Kind == Lexing.TokenKind.Identifier; j += 2)
+      {
+        path = $"{path}.{tokens[j + 1].Text}";
+        end = tokens[j + 1].Span;
+        if (modules.ContainsKey(path))
+        {
+          found = path;
+          foundEnd = end;
+        }
+      }
+
+      if (found is not null)
+      {
+        yield return (found, Span.Join(tokens[i].Span, foundEnd));
       }
     }
   }

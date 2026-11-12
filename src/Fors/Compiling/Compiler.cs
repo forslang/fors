@@ -206,6 +206,29 @@ internal partial class Compiler
       inner ??= new Dictionary<string, Global>();
     }
 
+    // A standard module written as a module (std.time) was compiled before
+    // the program, like one of its own; its members, structs and cases are
+    // found by their full path too, without a `use`.
+    foreach (var (path, module) in _imports.Where(i => i.Key.StartsWith(Modules.Root + ".", StringComparison.Ordinal)))
+    {
+      ref var inner = ref CollectionsMarshal.GetValueRefOrAddDefault(_modules, path, out _);
+      inner ??= new Dictionary<string, Global>();
+      foreach (var (name, global) in module.Members)
+      {
+        inner[name] = global;
+      }
+
+      foreach (var (name, compiled) in module.Structs)
+      {
+        _structs.TryAdd($"{path}.{name}", compiled);
+      }
+
+      foreach (var compiled in module.Enums.Values.SelectMany(cases => cases))
+      {
+        _cases.TryAdd($"{path}.{compiled.Shape.Name}", compiled);
+      }
+    }
+
     _globalCount = Math.Max(Builtins.Functions.Count, _firstSlot);
     RegisterEnums(_program.Enums);
     RegisterEnums(PreludeEnums);

@@ -94,7 +94,7 @@ public static partial class Pipeline
     foreach (var module in loaded.Modules)
     {
       var moduleChecker = new TypeChecker(module.Parsed.Program, NativeDeclarations, new DiagnosticBag(),
-        imports: types, preludeEnums: PreludeEnums);
+        library: IsStandardLibraryFile(module.File), imports: types, preludeEnums: PreludeEnums);
       moduleChecker.Check();
       types[module.Path] = moduleChecker.Exports();
     }
@@ -580,12 +580,18 @@ public static partial class Pipeline
     var resultOperators = new Dictionary<string, IReadOnlyDictionary<Expression, bool>>();
     foreach (var module in loaded.Modules)
     {
-      var moduleChecker = new TypeChecker(module.Parsed.Program, NativeDeclarations, bag, imports: types,
-        preludeEnums: PreludeEnums);
+      // A standard module is checked as the standard library, and its
+      // warnings aren't the program's.
+      var standard = IsStandardLibraryFile(module.File);
+      var moduleChecker = new TypeChecker(module.Parsed.Program, NativeDeclarations, bag, library: standard,
+        imports: types, preludeEnums: PreludeEnums);
       moduleChecker.Check();
       resultOperators[module.Path] = moduleChecker.ResultOperators;
       types[module.Path] = moduleChecker.Exports();
-      found.AddRange(moduleChecker.Warnings);
+      if (!standard)
+      {
+        found.AddRange(moduleChecker.Warnings);
+      }
     }
 
     var checker = new TypeChecker(parsed.Program, NativeDeclarations, bag, library: kind == SourceKind.StandardLibrary,
@@ -599,7 +605,8 @@ public static partial class Pipeline
     var slot = 0;
     foreach (var module in loaded.Modules)
     {
-      var moduleCompiler = new Compiler(module.Parsed.Program, bag, SourceKind.Program,
+      var moduleCompiler = new Compiler(module.Parsed.Program, bag,
+        IsStandardLibraryFile(module.File) ? SourceKind.StandardLibrary : SourceKind.Program,
         StandardFunctionsFor(module.Parsed, kind), modules, shared, slot, loaded.Root)
       {
         TraceSource = trace ? module.Source : null,
@@ -673,6 +680,7 @@ public static partial class Pipeline
     var structs = new Dictionary<string, StructDeclaration>();
     var enums = new List<EnumDeclaration>();
     LoadedModule? prelude = null;
+    var moduleFiles = new Dictionary<string, string>();
     var folder = StandardLibraryFolder;
 
     if (Directory.Exists(folder))
@@ -716,6 +724,15 @@ public static partial class Pipeline
           nativeDocumentation[native] = documentation;
         }
 
+        // A file that marks what it gives with `pub` is a module, loaded,
+        // checked and compiled as the program's own modules are (so it may
+        // declare types); its functions aren't standard functions.
+        if (module is not null && IsModuleFile(result.Program))
+        {
+          moduleFiles[module] = path;
+          continue;
+        }
+
         foreach (var declaration in result.Program.Structs)
         {
           structs.TryAdd(declaration.Name, declaration);
@@ -754,6 +771,7 @@ public static partial class Pipeline
     var modulePaths = Runtime.Builtins.Functions
       .Select(f => f.Module)
       .Concat(functions.Select(f => f.Module))
+      .Concat(moduleFiles.Keys)
       .OfType<string>()
       .Distinct()
       .ToList();
@@ -796,8 +814,18 @@ public static partial class Pipeline
 
     return new StandardLibrary(builtins, modules,
       nativeDeclarations.ToDictionary(e => e.Key, IReadOnlyList<NativeFunctionDeclaration> (e) => e.Value),
-      nativeDocumentation, functions) { Structs = structs, Enums = enums, Prelude = prelude };
+      nativeDocumentation, functions)
+    {
+      Structs = structs, Enums = enums, Prelude = prelude, ModuleFiles = moduleFiles,
+    };
   }
+
+  // A standard library file written as a module: one that marks something
+  // `pub`, and declares no natives.
+  private static bool IsModuleFile(ProgramNode program) =>
+    program.NativeFunctions.Count == 0
+    && (program.Functions.Any(f => f.IsPublic) || program.Structs.Any(s => s.IsPublic)
+        || program.Enums.Any(e => e.IsPublic) || program.Statements.OfType<BindStatement>().Any(b => b.IsPublic));
 
   // The position of a character index, counting lines and UTF-16 columns
   // from 1 as the lexer does.

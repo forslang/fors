@@ -24,7 +24,7 @@ public class ModuleInfoTests
   public void Modules_AreStdAndEachModule_InOrder()
   {
     Assert.Equal(
-      ["std", "std.env", "std.io", "std.lists", "std.maps", "std.math", "std.project", "std.strings", "std.system"],
+      ["std", "std.env", "std.io", "std.lists", "std.maps", "std.math", "std.project", "std.strings", "std.system", "std.time"],
       Pipeline.Modules.Select(m => m.Path));
   }
 
@@ -47,9 +47,12 @@ public class ModuleInfoTests
   // Every module a built-in belongs to is listed, and nothing else is a
   // module.
   [Fact]
-  public void TheModules_AreTheBuiltinsModules()
+  public void TheModules_AreTheBuiltinsModules_AndThoseWrittenAsModules()
   {
-    var fromBuiltins = Pipeline.Builtins.Select(b => b.Module).OfType<string>().Distinct().Order(StringComparer.Ordinal);
+    // std.time is written as a module (with `pub`): its functions are
+    // compiled like a module's of the program's own, not built-ins.
+    var fromBuiltins = Pipeline.Builtins.Select(b => b.Module).OfType<string>().Append("std.time").Distinct()
+      .Order(StringComparer.Ordinal);
     var listed = Pipeline.Modules.Where(m => !m.IsNamespace).Select(m => m.Path);
 
     Assert.Equal(fromBuiltins, listed);

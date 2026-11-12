@@ -186,6 +186,21 @@ internal partial class TypeChecker(
       {
         _moduleNatives[$"{path}.{name}"] = member;
       }
+
+      // A standard module's types and cases are found by their full path
+      // too, as its functions are: `std.time.Date`, `std.time.Monday`.
+      if (path.StartsWith(Runtime.Modules.Root + ".", StringComparison.Ordinal))
+      {
+        foreach (var (name, definition) in module.Structs)
+        {
+          _structs.TryAdd($"{path}.{name}", definition);
+        }
+
+        foreach (var (name, definition) in module.Enums)
+        {
+          UseEnum(definition, $"{path}.{name}", $"{path}.", path);
+        }
+      }
     }
 
     RegisterUses();

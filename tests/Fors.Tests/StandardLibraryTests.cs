@@ -1,5 +1,6 @@
 using Fors.Parsing;
 using Fors.Runtime;
+using Fors.Syntax;
 
 namespace Fors.Tests;
 
@@ -28,6 +29,9 @@ public class StandardLibraryTests
       .Distinct().Order();
 
   public static TheoryData<string> Files() => new(ExpectedFiles());
+
+  private static bool IsModuleFile(ProgramNode program) =>
+    program.Functions.Any(f => f.IsPublic) || program.Structs.Any(d => d.IsPublic) || program.Enums.Any(d => d.IsPublic);
 
   private static ParseResult ParseFile(string file) =>
     Pipeline.Parse(File.ReadAllText(Path.Combine(StdDirectory, file)));
@@ -84,8 +88,19 @@ public class StandardLibraryTests
     var program = ParseFile(file).Program;
 
     Assert.Empty(program.Uses);
-    Assert.Empty(program.Statements);
     Assert.True(program.NativeFunctions.Count + program.Functions.Count > 0);
+
+    // A module (with `pub`) may also bind values, as the program's own
+    // modules do; it declares no natives.
+    if (IsModuleFile(program))
+    {
+      Assert.All(program.Statements, s => Assert.IsType<BindStatement>(s));
+      Assert.Empty(program.NativeFunctions);
+    }
+    else
+    {
+      Assert.Empty(program.Statements);
+    }
   }
 
   // Function bodies are checked and compiled as the standard library, where
@@ -148,8 +163,13 @@ public class StandardLibraryTests
     var result = ParseFile(file);
     var commentLines = result.Comments.Select(c => c.Span.Start.Line).ToHashSet();
 
+    // A file written as a module (with `pub`) documents what it gives; its
+    // private helpers need no comment.
+    var isModule = IsModuleFile(result.Program);
     var declarations = result.Program.NativeFunctions.Select(n => (n.Name, n.Span))
-      .Concat(result.Program.Functions.Select(f => (f.Name, f.Span)));
+      .Concat(result.Program.Functions.Where(f => !isModule || f.IsPublic).Select(f => (f.Name, f.Span)))
+      .Concat(result.Program.Structs.Where(d => isModule && d.IsPublic).Select(d => (d.Name, d.Span)))
+      .Concat(result.Program.Enums.Where(d => isModule && d.IsPublic).Select(d => (d.Name, d.Span)));
     foreach (var (name, span) in declarations)
     {
       Assert.True(

@@ -2231,7 +2231,8 @@ public class LanguageServerTests
       + "- `std.maps`: Views of a map's keys, values and entries.\n"
       + "- `std.math`: Arithmetic on numbers.\n"
       + "- `std.project`: Projects: their file, and paths inside them.\n"
-      + "- `std.strings`: Taking text apart. After `use std.strings`, write `text >> strings.lines`.\n",
+      + "- `std.strings`: Taking text apart. After `use std.strings`, write `text >> strings.lines`.\n"
+      + "- `std.time`: Time: moments, durations, calendar dates and times of day. Dates follow\n",
       HoverMarkdown(HoverAt("s^td.strings.split(x, \",\")")));
   }
 

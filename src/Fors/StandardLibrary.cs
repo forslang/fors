@@ -19,4 +19,8 @@ internal record StandardLibrary(
 
   // The prelude's file, so the editor can describe its enums from its text.
   public Pipeline.LoadedModule? Prelude { get; init; }
+
+  // The standard modules written as modules (with `pub`), such as std.time,
+  // by path, with their files: loaded like the program's own modules.
+  public IReadOnlyDictionary<string, string> ModuleFiles { get; init; } = new Dictionary<string, string>();
 }
