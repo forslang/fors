@@ -25,4 +25,5 @@ namespace Fors.LanguageServer;
 [JsonSerializable(typeof(TextDocumentParams))]
 [JsonSerializable(typeof(Response<DocumentSymbol[]?>))]
 [JsonSerializable(typeof(Response<SemanticTokens?>))]
+[JsonSerializable(typeof(Response<TextEdit[]?>))]
 internal partial class LspJsonContext : JsonSerializerContext;

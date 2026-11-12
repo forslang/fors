@@ -681,6 +681,56 @@ public class LanguageServerTests
     Assert.Contains("semanticTokens: file:///home/fors/other.fors not opened", session.Log);
   }
 
+  // Formatting: one edit replacing the whole document, or none.
+
+  private static string FormattingRequest(string uri = Uri) =>
+    """{"jsonrpc":"2.0","id":15,"method":"textDocument/formatting","params":{"textDocument":{"uri":""" +
+    Json(uri) + """},"options":{"tabSize":4,"insertSpaces":true}}}""";
+
+  private static JsonElement[] EditsFor(string text) =>
+    [.. ResultOf(Run(Initialize, DidOpen(text), FormattingRequest()), 15).EnumerateArray()];
+
+  [Fact]
+  public void Initialize_AdvertisesFormatting()
+  {
+    var capabilities = Single(Initialize).GetProperty("result").GetProperty("capabilities");
+
+    Assert.True(capabilities.GetProperty("documentFormattingProvider").GetBoolean());
+  }
+
+  [Fact]
+  public void Formatting_ReplacesTheWholeDocument()
+  {
+    var edit = Assert.Single(EditsFor("fn f() {\n      1+2 >> print\n}"));
+
+    Assert.Equal("fn f() {\n  1 + 2 >> print\n}\n", edit.GetProperty("newText").GetString());
+    Assert.Equal((0, 0, 2, 1), RangeOf(edit.GetProperty("range")));
+  }
+
+  [Fact]
+  public void Formatting_IgnoresTheEditorsTabSize()
+  {
+    var edit = Assert.Single(EditsFor("if true {\n1\n}"));
+
+    Assert.Equal("if true {\n  1\n}\n", edit.GetProperty("newText").GetString());
+  }
+
+  [Theory]
+  [InlineData("1 + 2 >> print\n")]
+  [InlineData("1 +   )")]
+  public void AFormattedDocument_OrOneWithErrors_GetsNoEdits(string text)
+  {
+    Assert.Empty(EditsFor(text));
+  }
+
+  [Fact]
+  public void FormattingADocumentNotOpened_IsNull()
+  {
+    var session = Run(Initialize, FormattingRequest("file:///home/fors/other.fors"));
+
+    Assert.Equal(JsonValueKind.Null, ResultOf(session, 15).ValueKind);
+  }
+
   // A standard library file, opened through go-to-definition or edited, is
   // checked as one: its natives are no errors, its parse errors still are.
 

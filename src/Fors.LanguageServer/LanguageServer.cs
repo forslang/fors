@@ -100,6 +100,9 @@ internal class LanguageServer(MessageTransport transport, TextWriter logger)
       case "textDocument/semanticTokens/full":
         HandleSemanticTokens(id, envelope);
         break;
+      case "textDocument/formatting":
+        HandleFormatting(id, envelope);
+        break;
       default:
         MethodNotFound(id);
         break;
@@ -351,7 +354,8 @@ internal class LanguageServer(MessageTransport transport, TextWriter logger)
       new SignatureHelpOptions(["(", ","]),
       InlayHintProvider: true,
       DocumentSymbolProvider: true,
-      new SemanticTokensOptions(new SemanticTokensLegend(TokenTypes, TokenModifiers), Full: true));
+      new SemanticTokensOptions(new SemanticTokensLegend(TokenTypes, TokenModifiers), Full: true),
+      DocumentFormattingProvider: true);
     var result = new InitializeResult(capabilities);
     var response = new Response<InitializeResult>(id, result);
     Send(response, LspJsonContext.Default.ResponseInitializeResult);
@@ -520,6 +524,35 @@ internal class LanguageServer(MessageTransport transport, TextWriter logger)
     }
 
     return new SemanticTokens([.. data]);
+  }
+
+  // The document formatted, as one edit replacing the whole text, or none
+  // when it is formatted already or has errors (which the squiggles show).
+  // The editor's tab size and spaces are ignored: Fors has one layout.
+  private void HandleFormatting(JsonElement id, Envelope envelope)
+  {
+    TextEdit[]? edits = null;
+    if (TryGetDocumentRequest(envelope, "formatting", out var text))
+    {
+      var result = Pipeline.Format(text);
+      if (!result.Formatted)
+      {
+        Log(MessageType.Info, $"formatting: not formatted, the document has {result.Diagnostics.Count} error(s)");
+      }
+
+      edits = !result.Formatted || result.Text == text ? [] : [new TextEdit(WholeText(text), result.Text)];
+    }
+
+    Send(new Response<TextEdit[]?>(id, edits), LspJsonContext.Default.ResponseTextEditArray);
+  }
+
+  // From the start to the end of the text, the last line counted in UTF-16
+  // units as C# counts a string.
+  private static Lsp.Range WholeText(string text)
+  {
+    var lastBreak = text.LastIndexOf('\n');
+    var line = text.Count(c => c == '\n');
+    return new Lsp.Range(new Lsp.Position(0, 0), new Lsp.Position(line, text.Length - lastBreak - 1));
   }
 
   // A request whose params name only a document: false (with a log line)
