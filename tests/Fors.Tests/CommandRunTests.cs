@@ -320,4 +320,79 @@ public sealed class CommandRunTests : IDisposable
 
     Assert.Equal(ExitCode.Failure, Invoke("run", source));
   }
+
+  // fmt formats the files and folders given, or the current folder's
+  // through the path given here; --check only says whether they are.
+
+  [Fact]
+  public void Fmt_FormatsAFileInPlace()
+  {
+    var file = WriteSource("a.fors", "1+2 -> x");
+
+    Assert.Equal(ExitCode.Success, Invoke("fmt", file));
+    Assert.Equal("1 + 2 -> x\n", File.ReadAllText(file));
+  }
+
+  [Fact]
+  public void Fmt_GoesIntoFolders_ButNotBuildOrHiddenOnes()
+  {
+    WriteProject("demo");
+    Directory.CreateDirectory(InFolder("lib"));
+    Directory.CreateDirectory(InFolder("build"));
+    Directory.CreateDirectory(InFolder(".hidden"));
+    var inLib = WriteSource(Path.Combine("lib", "x.fors"), "1+1 -> y");
+    var inBuild = WriteSource(Path.Combine("build", "x.fors"), "1+1 -> y");
+    var hidden = WriteSource(Path.Combine(".hidden", "x.fors"), "1+1 -> y");
+    File.WriteAllText(InFolder("fors.project"), "Project( name:\"demo\" )");
+
+    Assert.Equal(ExitCode.Success, Invoke("fmt", _folder));
+    Assert.Equal("1 + 1 -> y\n", File.ReadAllText(inLib));
+    Assert.Equal("Project(name: \"demo\")\n", File.ReadAllText(InFolder("fors.project")));
+    Assert.Equal("1+1 -> y", File.ReadAllText(inBuild));
+    Assert.Equal("1+1 -> y", File.ReadAllText(hidden));
+  }
+
+  [Fact]
+  public void FmtCheck_FailsForAFileNotFormatted_AndWritesNothing()
+  {
+    var file = WriteSource("a.fors", "1+2 -> x");
+
+    Assert.Equal(ExitCode.Failure, Invoke("fmt", "--check", file));
+    Assert.Equal("1+2 -> x", File.ReadAllText(file));
+  }
+
+  [Fact]
+  public void FmtCheck_SucceedsForFormattedFiles()
+  {
+    var file = WriteSource("a.fors", "1 + 2 -> x\n");
+
+    Assert.Equal(ExitCode.Success, Invoke("fmt", "--check", file));
+  }
+
+  [Fact]
+  public void Fmt_LeavesAFileWithErrorsAlone_AndFails()
+  {
+    var broken = WriteSource("a.fors", "1 +   )");
+    var fine = WriteSource("b.fors", "1+2 -> x");
+
+    Assert.Equal(ExitCode.Failure, Invoke("fmt", _folder));
+    Assert.Equal("1 +   )", File.ReadAllText(broken));
+    Assert.Equal("1 + 2 -> x\n", File.ReadAllText(fine));
+  }
+
+  [Fact]
+  public void Fmt_KeepsAByteOrderMark()
+  {
+    var file = InFolder("a.fors");
+    File.WriteAllText(file, "1+2 -> x", new System.Text.UTF8Encoding(true));
+
+    Assert.Equal(ExitCode.Success, Invoke("fmt", file));
+    Assert.Equal([0xEF, 0xBB, 0xBF], File.ReadAllBytes(file)[..3]);
+  }
+
+  [Fact]
+  public void Fmt_OfAPathThatIsNotThere_Fails()
+  {
+    Assert.Equal(ExitCode.Failure, Invoke("fmt", InFolder("missing.fors")));
+  }
 }

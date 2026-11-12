@@ -53,7 +53,7 @@ public static class ConsoleWriter
     Console.ResetColor();
   }
 
-  private static string FormatPath(string path)
+  internal static string FormatPath(string path)
   {
     if (Path.IsPathFullyQualified(path))
     {
