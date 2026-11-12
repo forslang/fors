@@ -91,17 +91,56 @@ public static partial class Pipeline
       types[module.Path] = moduleChecker.Exports();
     }
 
-    // A name declared in a module is described from that module's text.
-    var files = loaded.Modules.ToDictionary(m => m.File, m => m);
-    var mainFile = new LoadedModule("", "", source, parsed);
-    LoadedModule FileOf(Span span) =>
-      span.Start.File is { } file && files.TryGetValue(file, out var found) ? found
-      : span.Start.File is not null && span.Start.File == StandardLibrary.Prelude?.File ? StandardLibrary.Prelude
-      : mainFile;
-
     var checker = new TypeChecker(parsed.Program, NativeDeclarations, new DiagnosticBag(), imports: types,
       preludeEnums: PreludeEnums);
     checker.Check();
+    return Describe(source, parsed, checker, loaded.Modules, loaded.Modules, types);
+  }
+
+  // A project file's names, for the editor: Project and its fields, from
+  // the standard library's declaration, checked as ReadProject checks them.
+  public static AnalysisResult AnalyzeProject(string source)
+  {
+    var parsed = Parse(source);
+    var program = new ProgramNode([], [], [], parsed.Program.Statements)
+    {
+      Structs = [.. StandardLibrary.Structs.Values],
+    };
+    var checker = new TypeChecker(program, NativeDeclarations, new DiagnosticBag(), preludeEnums: PreludeEnums);
+    checker.Check();
+
+    // The files the structs are declared in, to describe them from.
+    var files = new List<LoadedModule>();
+    foreach (var file in StandardLibrary.Structs.Values.Select(d => d.Span.Start.File).OfType<string>().Distinct())
+    {
+      try
+      {
+        var text = File.ReadAllText(file);
+        files.Add(new LoadedModule("", file, text, Parse(text, file)));
+      }
+      catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+      {
+        // described without its text
+      }
+    }
+
+    return Describe(source, parsed, checker, [], files, new Dictionary<string, ModuleTypes>());
+  }
+
+  // What the checker learned, as the editor wants it. modules are the
+  // file's own modules; files every other file a name may be declared in,
+  // to describe it from that file's text.
+  private static AnalysisResult Describe(string source, ParseResult parsed, TypeChecker checker,
+    IReadOnlyList<LoadedModule> modules, IReadOnlyList<LoadedModule> files,
+    Dictionary<string, ModuleTypes> types)
+  {
+    // A name declared in a module is described from that module's text.
+    var byFile = files.ToDictionary(m => m.File, m => m);
+    var mainFile = new LoadedModule("", "", source, parsed);
+    LoadedModule FileOf(Span span) =>
+      span.Start.File is { } file && byFile.TryGetValue(file, out var found) ? found
+      : span.Start.File is not null && span.Start.File == StandardLibrary.Prelude?.File ? StandardLibrary.Prelude
+      : mainFile;
 
     // At a call to a generic function, hover shows the types this call gave
     // it, as for natives; everywhere else the declaration as written.
@@ -164,8 +203,8 @@ public static partial class Pipeline
             e.Definition.Declaration.Span.Start.Line)))
       ],
       Outline = Outline(source, parsed.Program, checker.Symbols),
-      Highlights = Highlights(source, parsed, checker, loaded.Modules.Select(m => m.Path)),
-      FileModules = FileModules(loaded.Modules),
+      Highlights = Highlights(source, parsed, checker, modules.Select(m => m.Path)),
+      FileModules = FileModules(modules),
     };
   }
 
@@ -185,8 +224,8 @@ public static partial class Pipeline
     return [.. result.Concat(namespaces).OrderBy(m => m.Path, StringComparer.Ordinal)];
   }
 
-  // A function's or enum's comments above it; a case's above its own line,
-  // when it has one.
+  // A function's, struct's or enum's comments above it; a field's or case's
+  // above its own line, when it has one.
   private static string SymbolDocumentation(CheckedSymbol symbol, ParseResult file)
   {
     if (symbol.Function is { } function)
@@ -198,6 +237,21 @@ public static partial class Pipeline
         && file.Program.Enums.FirstOrDefault(e => e.NameSpan == symbol.Definition) is { } declaration)
     {
       return DocumentationComments.Above(file.Comments, declaration.Span.Start.Line);
+    }
+
+    if (symbol.Kind == SymbolKind.Struct
+        && file.Program.Structs.FirstOrDefault(s => s.NameSpan == symbol.Definition) is { } structDeclaration)
+    {
+      return DocumentationComments.Above(file.Comments, structDeclaration.Span.Start.Line);
+    }
+
+    // A field on its own line is documented by the comments above it.
+    if (symbol.Kind == SymbolKind.Field
+        && file.Program.Structs.SelectMany(s => s.Fields.Select(f => (Struct: s, Field: f)))
+          .FirstOrDefault(p => p.Field.NameSpan == symbol.Definition) is { Struct: { } owner, Field: { } field }
+        && field.NameSpan.Start.Line != owner.Span.Start.Line)
+    {
+      return DocumentationComments.AboveAlone(file.Comments, file.Tokens, field.NameSpan.Start.Line);
     }
 
     if (symbol.Kind == SymbolKind.Case && symbol.Type is EnumTypeSymbol enumType
@@ -620,7 +674,9 @@ public static partial class Pipeline
           continue;
         }
 
-        var result = Parse(source);
+        // With its path, so a declaration's spans say which file they are
+        // in (the editor describes Project from project.fors).
+        var result = Parse(source, path);
         if (module is not null)
         {
           moduleHeaders[module] = (DocumentationComments.Header(result.Comments, result.Tokens), path);

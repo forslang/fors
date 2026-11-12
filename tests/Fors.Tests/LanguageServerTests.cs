@@ -3069,6 +3069,68 @@ public class LanguageServerTests
     Assert.Equal([(shapes, (0, 0, 0, 0))], Locations(toModule));
   }
 
+  // A project file: hover, go-to-definition and highlighting know Project
+  // and its fields from the standard library's project.fors.
+
+  private const string ProjectUri = "file:///home/fors/calc/fors.project";
+
+  private static string HoverInProject(string marked)
+  {
+    var (text, line, character) = Cursor(marked);
+    var hover = HoverIn(Run(Initialize, DidOpen(text, ProjectUri), HoverRequest(line, character, ProjectUri)));
+    return hover.ValueKind == JsonValueKind.Null ? "" : HoverMarkdown(hover);
+  }
+
+  [Fact]
+  public void HoverOnProject_ShowsTheStructAndItsDocumentation()
+  {
+    var markdown = HoverInProject("Pro^ject(name: \"calc\")");
+
+    Assert.StartsWith("```fors\nstruct Project {\n", markdown);
+    Assert.EndsWith("```\n\nA project: `Project(name: \"aoc_2023\")` in its `fors.project`.", markdown);
+  }
+
+  [Theory]
+  [InlineData("Project(na^me: \"calc\")", "(field) name: string", "The project's name")]
+  [InlineData("Project(name: \"calc\", ma^in: \"x.fors\")", "(field) main: string", "The file `fors run`")]
+  public void HoverOnAProjectField_ShowsItsTypeAndDocumentation(string marked, string detail, string documentation)
+  {
+    var markdown = HoverInProject(marked);
+
+    Assert.StartsWith($"```fors\n{detail}\n```\n", markdown);
+    Assert.Contains(documentation, markdown);
+  }
+
+  [Theory]
+  [InlineData("# A place.\nstruct P {\n  # Across.\n  x: int\n}\nP(x: 1) -> p\np.^x >> print", "(field) x: int", "Across.")]
+  [InlineData("# A place.\nstruct P {\n  # Across.\n  x: int\n}\n^P(x: 1) -> p", "struct P {\n  # Across.\n  x: int\n}", "A place.")]
+  [InlineData("# A place.\nstruct P { x: int }\nP(x: 1) -> p\np.^x >> print", "(field) x: int", "")]
+  public void AStructsAndFieldsComments_AreTheirDocumentation(string marked, string detail, string documentation)
+  {
+    var code = $"```fors\n{detail}\n```";
+    Assert.Equal(documentation == "" ? code : $"{code}\n\n{documentation}", HoverMarkdown(HoverAt(marked)));
+  }
+
+  [Fact]
+  public void GoToDefinition_OfProject_OpensProjectFors()
+  {
+    var result = ResultOf(Run(Initialize, DidOpen("Project(name: \"calc\")", ProjectUri),
+      DefinitionRequest(0, 2, ProjectUri)), 11);
+
+    var (uri, _) = Assert.Single(Locations(result));
+    Assert.Equal(StdUri("project.fors"), uri);
+  }
+
+  [Fact]
+  public void AProjectFile_IsHighlighted()
+  {
+    var data = ResultOf(Run(Initialize, DidOpen("Project(name: \"calc\")", ProjectUri), SemanticTokensRequest(ProjectUri)),
+      14).GetProperty("data").EnumerateArray().Select(n => n.GetInt32());
+
+    // Project, a library struct; name, a field.
+    Assert.Equal([0, 0, 7, 1, 0b010, 0, 8, 4, 6, 0b010], data);
+  }
+
   // Enums: hover shows an enum's declaration and a case's values with the
   // type it gives, with the comments above them; completion offers enums
   // and cases; go-to-definition reaches them, the prelude's Result too.

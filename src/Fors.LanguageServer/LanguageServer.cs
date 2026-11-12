@@ -210,7 +210,7 @@ internal class LanguageServer(MessageTransport transport, TextWriter logger)
   private void Publish(string uri, string text)
   {
     // A project file is checked as one, not compiled as a program.
-    if (uri.EndsWith("/" + Pipeline.ProjectFileName, StringComparison.Ordinal))
+    if (IsProjectFile(uri))
     {
       PublishDiagnostics(uri, [.. Pipeline.ReadProject(text).Diagnostics.Select(d => DiagnosticsMapper.Map(d, uri))]);
       return;
@@ -244,7 +244,7 @@ internal class LanguageServer(MessageTransport transport, TextWriter logger)
   {
     foreach (var (other, text) in _textDocuments.ToList())
     {
-      if (other != uri && !other.EndsWith("/" + Pipeline.ProjectFileName, StringComparison.Ordinal)
+      if (other != uri && !IsProjectFile(other)
                        && Pipeline.Parse(text).Program.Uses.Any(u => u.Path.Count > 0 && u.Path[0].Text != "std"))
       {
         Publish(other, text);
@@ -296,8 +296,14 @@ internal class LanguageServer(MessageTransport transport, TextWriter logger)
   // The request being answered, whose file's modules the analysis uses.
   private string? _requestUri;
 
+  // A project file is analysed as one: Project and its fields.
   private AnalysisResult Analyze(string text) =>
-    Pipeline.Analyze(text, _requestUri is null ? null : PathOf(_requestUri), ReadOpen);
+    _requestUri is not null && IsProjectFile(_requestUri)
+      ? Pipeline.AnalyzeProject(text)
+      : Pipeline.Analyze(text, _requestUri is null ? null : PathOf(_requestUri), ReadOpen);
+
+  private static bool IsProjectFile(string uri) =>
+    uri.EndsWith("/" + Pipeline.ProjectFileName, StringComparison.Ordinal);
 
   // A standard library file, opened through go-to-definition or edited,
   // may declare natives; the library decides which files those are.
