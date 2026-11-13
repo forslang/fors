@@ -1,3 +1,5 @@
+using Fors.Syntax;
+
 namespace Fors.Checking;
 
 // A local name (a parameter, a bind inside a block, a for or then variable)
@@ -9,4 +11,8 @@ internal sealed record CheckedLocal(
   bool Mutable,
   TypeSymbol Type,
   Span Definition,
-  Span Visible);
+  Span Visible)
+{
+  // A function declared in a block.
+  public FunctionDeclaration? Function { get; init; }
+}

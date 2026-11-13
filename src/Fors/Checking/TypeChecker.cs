@@ -455,6 +455,9 @@ internal partial class TypeChecker(
       case TupleBindStatement s:
         DeclarePattern(s.Pattern, CheckExpression(s.Value), s.Value.Span, s.Mutable, hint: true);
         break;
+      case LocalFunctionStatement s:
+        CheckLocalFunction(s.Function);
+        break;
       case TupleAssignStatement s:
       {
         // The targets' types tell a lambda among the values its types.
@@ -2288,6 +2291,53 @@ internal partial class TypeChecker(
           break;
       }
     }
+  }
+
+  // A function inside a block: a local of its own function type, declared
+  // before its body is checked so the body may call it, and checked as a
+  // declared function, with the type parameters and traits of the function
+  // around it as well as its own.
+  private void CheckLocalFunction(FunctionDeclaration function)
+  {
+    var outerTypeParameters = _typeParameters;
+    var outerConstraints = _constraints;
+    var typeParameters = new HashSet<string>(_typeParameters);
+    typeParameters.UnionWith(TypeParameterNames(function.TypeParameters));
+    var signature = FunctionType(function.Parameters, function.ReturnType, typeParameters, _diagnostics, _structs,
+      _enumTypes);
+    // used as a value it keeps the outer type parameters, and erases its own
+    var outer = outerTypeParameters.ToDictionary(n => n, TypeSymbol (n) => new TypeParameterSymbol(n));
+    var type = (FunctionTypeSymbol)TypeSymbol.Substitute(signature, outer);
+    var variable = new Variable(type, false, SymbolKind.Function, function.NameSpan, function, Signature: signature);
+    MarkTypeNames(function.ReturnType);
+    foreach (var parameter in function.Parameters)
+    {
+      MarkTypeNames(parameter.Type);
+    }
+
+    if (function.Name != "")
+    {
+      _scopes[^1][function.Name] = variable;
+      _declared.Add((variable, function.Name, function.NameSpan));
+      Record(function.NameSpan, function.Name, variable);
+      if (_scopeEnds.Count > 0)
+      {
+        _locals.Add(new CheckedLocal(function.Name, SymbolKind.Function, false, type, function.NameSpan,
+          new Span(function.NameSpan.End, _scopeEnds[^1])) { Function = function });
+      }
+    }
+
+    RegisterConstraints(function);
+    _typeParameters = typeParameters;
+    EnterConstraints(function);
+    foreach (var (name, traits) in outerConstraints)
+    {
+      _constraints.TryAdd(name, traits);
+    }
+
+    CheckFunctionBody(function.Parameters, signature, function.Body, function.ReturnType, $"'{function.Name}'");
+    _typeParameters = outerTypeParameters;
+    _constraints = outerConstraints;
   }
 
   private void Declare(string name, Span nameSpan, TypeSymbol type, bool mutable)

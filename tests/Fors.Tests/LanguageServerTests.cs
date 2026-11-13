@@ -2611,6 +2611,10 @@ public class LanguageServerTests
   [InlineData("1 -> x\n{ \"a\" -> x }\n^x", "(global) x: int")]
   [InlineData("5 -> count\ncou^nt +", "(global) count: int")]
   [InlineData("fn f(): int {\n  1 -> o^ne\n  one\n}", "(local) one: int")]
+  [InlineData("fn f(): int {\n  fn tw^ice(n: int): int { n * 2 }\n  3 >> twice\n}", "(local) fn twice(n: int): int")]
+  [InlineData("fn f(): int {\n  fn twice(n: int): int { n * 2 }\n  3 >> tw^ice\n}", "(local) fn twice(n: int): int")]
+  [InlineData("fn f(): int {\n  fn fact(n: int): int { if n < 2 { 1 } else { n * fa^ct(n - 1) } }\n  fact(3)\n}",
+    "(local) fn fact(n: int): int")]
   [InlineData("struct P { x: int }\nP(x: 1) -> p\np.^x >> print", "(field) x: int")]
   [InlineData("struct P { ^x: int }", "(field) x: int")]
   public void AProgramsOwnName_ShowsItsType(string marked, string detail)
@@ -3542,5 +3546,16 @@ public class LanguageServerTests
 
     Assert.All(left, name => Assert.DoesNotContain(name, labels));
     Assert.Contains(kept, labels);
+  }
+
+  // A local function is offered with the function icon and its declaration.
+  [Fact]
+  public void ALocalFunction_IsOfferedAsAFunction()
+  {
+    var item = CompleteAt("fn f(): int {\n  fn twice(n: int): int { n * 2 }\n  tw^\n}")
+      .Single(i => i.GetProperty("label").GetString() == "twice");
+
+    Assert.Equal(3, item.GetProperty("kind").GetInt32());
+    Assert.Equal("fn twice(n: int): int", item.GetProperty("detail").GetString());
   }
 }

@@ -4,6 +4,11 @@ public abstract record Statement(Span Span);
 
 public sealed record ExpressionStatement(Expression Expression, Span Span) : Statement(Span);
 
+// `fn walk(p: Pos): int { … }` inside a block: a function only that block
+// sees, from its declaration on; it may call itself, and it copies the
+// locals around it that it uses, as a lambda does.
+public sealed record LocalFunctionStatement(FunctionDeclaration Function, Span Span) : Statement(Span);
+
 // Type is the annotation after the name (`-> mut best: int?`), if any.
 public sealed record BindStatement(
   Expression Value,

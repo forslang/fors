@@ -293,6 +293,8 @@ internal partial class TypeChecker
         return [e.Value, .. e.Stages];
       case WhileStatement s:
         return [s.Condition, s.Body];
+      case LocalFunctionStatement s:
+        return [s.Function.Body];
       case BreakStatement { Value: { } value }:
         return [value];
       case ReturnStatement { Value: { } value }:

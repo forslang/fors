@@ -1493,8 +1493,8 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
         }
         else
         {
-          ReportError("functions can only be declared at the top level", Peek().Span);
-          _ = ParseFunction();
+          var function = ParseFunction();
+          statements.Add(new LocalFunctionStatement(function, function.Span));
         }
       }
       else if (Check(TokenKind.Native))

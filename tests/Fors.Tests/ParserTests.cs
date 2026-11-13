@@ -968,19 +968,16 @@ public class ParserTests
     Assert.Equal(expected, tree);
   }
 
-  // Functions are only allowed at the top level. One inside a block is
-  // reported, parsed anyway so its body doesn't cause more errors, and
-  // dropped.
+  // A function inside a block is a statement of the block, a local
+  // function.
   [Theory]
-  [InlineData("{\n  fn f() { x }\n  y\n}", "(block y)")]
-  [InlineData("fn f() {\n  fn g() { a b }\n  y\n}", "(fn f () none (block y))")]
-  public void FunctionInsideABlock_IsReportedOnceAndDropped(string source, string expected)
+  [InlineData("{\n  fn f() { x }\n  y\n}", "(block (fn f () none (block x)) y)")]
+  [InlineData("fn f() {\n  fn g(n: int): int { n }\n  y\n}", "(fn f () none (block (fn g ((n int)) int (block n)) y))")]
+  public void FunctionInsideABlock_IsALocalFunction(string source, string expected)
   {
     var (tree, diagnostics) = ParseWithDiagnostics(source);
 
-    var error = Assert.Single(diagnostics);
-    Assert.Contains("top level", error.Message);
-    Assert.Equal((2, 3), (error.Span.Start.Line, error.Span.Start.Column));
+    Assert.Empty(diagnostics);
     Assert.Equal(expected, tree);
   }
 

@@ -232,11 +232,12 @@ public class TypeParameterTests
   }
 
   [Fact]
-  public void AGenericFunctionInABlock_IsReportedLikeAnyOther()
+  public void AGenericFunctionInABlock_KeepsItsList()
   {
-    var error = ParseError("{ fn f[T](x: T) {} }");
+    var parsed = Pipeline.Parse("{ fn f[T](x: T) {} }");
 
-    Assert.Equal("functions can only be declared at the top level", error.Message);
+    Assert.Empty(parsed.Diagnostics);
+    Assert.Equal("(block (fn f [T] ((x T)) none (block)))", Fors.Syntax.Printer.Print(parsed.Program).Trim());
   }
 
   // Lambdas don't take a list yet (fn[T](…) is planned for later), so the

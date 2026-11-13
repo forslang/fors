@@ -245,7 +245,10 @@ public static partial class Pipeline
     ],
     [
       .. checker.Locals.Select(l => new LocalInfo(l.Name, l.Kind, l.Type.ToString(),
-        $"{(l.Mutable ? "mut " : "")}{l.Name}: {l.Type}", l.Definition, l.Visible))
+        l.Function is { } local
+          ? FileOf(local.Span).Source[local.Span.Start.Index..Math.Max(local.Span.Start.Index, local.Body.Span.Start.Index)]
+            .TrimEnd()
+          : $"{(l.Mutable ? "mut " : "")}{l.Name}: {l.Type}", l.Definition, l.Visible))
     ])
     {
       Structs =

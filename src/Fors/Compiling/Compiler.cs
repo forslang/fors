@@ -447,7 +447,7 @@ internal partial class Compiler
   {
     if (_locals.All(l => l.Name != name) && _enclosing?.FindLocal(name) is not null)
     {
-      _diagnostics.Report($"a lambda can't change '{name}', which belongs outside it", span);
+      _diagnostics.Report($"{_innerName} can't change '{name}', which belongs outside it", span);
       Emit(OpCode.Pop, span);
       return;
     }
@@ -591,6 +591,9 @@ internal partial class Compiler
       case AssignStatement s:
         CompileExpression(s.Value);
         AssignFromStack(s.Name, s.Span);
+        break;
+      case LocalFunctionStatement s:
+        CompileLocalFunction(s.Function);
         break;
       case WhileStatement s:
         CompileWhile(s);
@@ -855,13 +858,20 @@ internal partial class Compiler
           break;
         }
 
+        // a local function calling itself
+        if (e.Name == _selfName)
+        {
+          Emit(OpCode.GetLocal, e.Span, 0);
+          break;
+        }
+
         if (_enclosing?.FindLocal(e.Name) is { } outer)
         {
           if (outer.Mutable)
           {
-            _diagnostics.Report($"a lambda can't use the mutable '{e.Name}'", e.Span,
+            _diagnostics.Report($"{_innerName} can't use the mutable '{e.Name}'", e.Span,
               related: outer.Declared is null ? null : [new DiagnosticLabel(outer.Declared, $"'{e.Name}' is bound here")],
-              notes: [$"a lambda copies the values it uses when it is created, so it wouldn't see '{e.Name}' change"]);
+              notes: [$"{_innerName} copies the values it uses when it is created, so it wouldn't see '{e.Name}' change"]);
             EmitConstant(Value.None, e.Span);
             break;
           }
@@ -1096,15 +1106,46 @@ internal partial class Compiler
   private void CompileLambda(LambdaExpression e)
   {
     var function = new FunctionObject("lambda", e.Parameters.Count, new Chunk());
-    var compiler = new Compiler(_globals, _modules, _diagnostics, function.Chunk, _structs, _hideSpans, this,
-      _usedModules, _imports, _useInsertion, _mayUseSystem)
+    var compiler = InnerCompiler(function.Chunk);
+    compiler.CompileFunction(e.Parameters, e.ReturnType, e.Body, e.Span, inferReturn: true);
+    MakeClosure(compiler, function, e.Span, "lambda");
+  }
+
+  // `fn walk(p: Pos): int { … }` in a block: made as a lambda is, copying
+  // the locals around it that it uses; a call to itself inside is slot 0 of
+  // its own frame, the function itself, captures and all. The function is
+  // then a local of the block, from here on.
+  private void CompileLocalFunction(FunctionDeclaration declaration)
+  {
+    var function = new FunctionObject(declaration.Name, declaration.Parameters.Count + DictionaryCount(declaration),
+      new Chunk());
+    var compiler = InnerCompiler(function.Chunk);
+    compiler._selfName = declaration.Name;
+    compiler._innerName = $"'{declaration.Name}'";
+    compiler.CompileFunction(declaration);
+    MakeClosure(compiler, function, declaration.Span, declaration.Name);
+    _locals.Add(new Local(declaration.Name, _stackHeight - 1, false, _blockDepth, declaration.NameSpan, "declared"));
+  }
+
+  // The function its own name means inside a local function's body, and
+  // how messages call the function being compiled inside another.
+  private string? _selfName;
+
+  private string _innerName = "a lambda";
+
+  private Compiler InnerCompiler(Chunk chunk) =>
+    new(_globals, _modules, _diagnostics, chunk, _structs, _hideSpans, this, _usedModules, _imports, _useInsertion,
+      _mayUseSystem)
     {
       TraceSource = TraceSource, _cases = _cases, _caseFunctions = _caseFunctions, ResultOperators = ResultOperators,
       TraitTargets = TraitTargets, TraitDictionaries = TraitDictionaries, _implSlots = _implSlots,
       _traitFunctionNames = _traitFunctionNames, _standardImplFunctions = _standardImplFunctions,
     };
-    compiler.CompileFunction(e.Parameters, e.ReturnType, e.Body, e.Span, inferReturn: true);
 
+  // The compiled function as a value: a constant, or, when it copies values
+  // from around it, a closure made from them.
+  private void MakeClosure(Compiler compiler, FunctionObject function, Span span, string name)
+  {
     if (_program is null)
     {
       _usedGlobals.UnionWith(compiler._usedGlobals);
@@ -1116,20 +1157,20 @@ internal partial class Compiler
       // check follows the functions it calls.
       foreach (var slot in compiler._usedGlobals)
       {
-        var name = _globals.FirstOrDefault(g => g.Value.Slot == slot).Key ?? "lambda";
-        _functionUses.Add(new FunctionUse(name, slot, _statementIndex, e.Span));
+        var used = _globals.FirstOrDefault(g => g.Value.Slot == slot).Key ?? name;
+        _functionUses.Add(new FunctionUse(used, slot, _statementIndex, span));
       }
     }
 
-    EmitConstant(Value.Function(function), e.Span);
-    foreach (var name in compiler._captures)
+    EmitConstant(Value.Function(function), span);
+    foreach (var captured in compiler._captures)
     {
-      CompileExpression(new NameExpression(name, e.Span));
+      CompileExpression(new NameExpression(captured, span));
     }
 
     if (compiler._captures.Count > 0)
     {
-      Emit(OpCode.MakeClosure, e.Span, compiler._captures.Count);
+      Emit(OpCode.MakeClosure, span, compiler._captures.Count);
     }
   }
 
@@ -1137,7 +1178,9 @@ internal partial class Compiler
   // a lambda inside it; null when the name is not a local anywhere around.
   private Local? FindLocal(string name)
   {
-    return _locals.LastOrDefault(l => l.Name == name) ?? _enclosing?.FindLocal(name);
+    return _locals.LastOrDefault(l => l.Name == name)
+           ?? (name == _selfName ? new Local(name, 0, false, 0) : null)
+           ?? _enclosing?.FindLocal(name);
   }
 
   private void CompileFor(ForExpression e)

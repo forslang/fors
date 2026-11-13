@@ -70,6 +70,7 @@ public static class Printer
       ]),
       TupleAssignStatement st => Node("=>", Print(st.Value), Print(st.Targets)),
       WhileStatement st => Node("while", Print(st.Condition), Print(st.Body)),
+      LocalFunctionStatement st => Print(st.Function),
       ContinueStatement => Node("continue"),
       BreakStatement st => st.Value is { } value ? Node("break", Print(value)) : Node("break"),
       ReturnStatement st => st.Value is { } returned ? Node("return", Print(returned)) : Node("return"),

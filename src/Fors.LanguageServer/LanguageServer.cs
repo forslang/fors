@@ -1188,6 +1188,8 @@ internal partial class LanguageServer(MessageTransport transport, TextWriter log
       SymbolKind.Field => "(field) ",
       SymbolKind.Case => "(case) ",
       SymbolKind.Variable => local ? "(local) " : "(global) ",
+      // a function declared inside another, which only its block sees
+      SymbolKind.Function when local => "(local) ",
       _ => "",
     };
 
@@ -1533,7 +1535,8 @@ internal partial class LanguageServer(MessageTransport transport, TextWriter log
     return analysis.Locals
       .Where(l => l.Visible.Start.Index <= offset && offset < l.Visible.End.Index)
       .OrderByDescending(l => l.Definition.Start.Index)
-      .Select(l => new CompletionItem(l.Name, CompletionItemKind.Variable, l.Detail));
+      .Select(l => new CompletionItem(l.Name,
+        l.Kind == SymbolKind.Function ? CompletionItemKind.Function : CompletionItemKind.Variable, l.Detail));
   }
 
   // The fields of what a path such as `p` or `p.pos` is, when that is a
