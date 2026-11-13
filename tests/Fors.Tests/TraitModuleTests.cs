@@ -135,4 +135,37 @@ public sealed class TraitModuleTests : IDisposable
     Assert.Empty(result.Diagnostics);
     Assert.Equal("(1, 1)\n", output.ToString());
   }
+
+  // A trait shared by modules: each implements it for its own types, and
+  // the program uses it for all of them.
+  [Fact]
+  public void ATraitSharedByModules_WorksForEachOnesTypes()
+  {
+    File.WriteAllText(Path.Combine(_folder, "category.fors"), """
+      use shapes.Show
+      pub enum Category { Food, Travel }
+      impl Show for Category {
+        fn show(c: Category): string { c >> match { Food { "food" } Travel { "travel" } } }
+      }
+      """);
+    const string main = """
+      use shapes
+      use category.Category
+      [Food, Travel] >> shapes.all >> print
+      [shapes.Point(x: 1, y: 2)] >> shapes.all >> print
+      Travel >> shapes.show >> print
+      """;
+
+    Assert.Equal("food travel\n(1, 2)\ntravel\n", Runs(main));
+  }
+
+  // When the checker can't tell which `shapes.show` is meant, that is the
+  // one error: the compiler doesn't add that the module has no such member.
+  [Fact]
+  public void AnUnresolvedTraitFunctionThroughItsModule_IsOneError()
+  {
+    var errors = Run("use shapes\nfn(x: unknown) { x >> shapes.show }(1) -> _s").Errors;
+
+    Assert.Equal(["can't tell which 'show' this is: the type it is for isn't known"], errors.Select(e => e.Message));
+  }
 }

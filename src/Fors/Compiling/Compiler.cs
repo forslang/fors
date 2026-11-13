@@ -1235,10 +1235,18 @@ internal partial class Compiler
 
   private void CompileField(FieldExpression e)
   {
-    // `shapes.show`: a trait's function through its module.
+    // `shapes.show`: a trait's function through its module. One the type
+    // checker couldn't resolve was reported there.
     if (TraitTargets.TryGetValue(e, out var target))
     {
       EmitTraitTarget(target, e.Span);
+      return;
+    }
+
+    if (TryGetPath(e.Target, out var owner) && _usedModules.TryGetValue(owner, out var ownerModule)
+                                            && ownerModule.Module.Traits.Values.Any(f => f.Contains(e.Name)))
+    {
+      EmitConstant(Value.None, e.Span);
       return;
     }
 
