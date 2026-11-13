@@ -34,10 +34,25 @@ native fn string[T](value: T): string
 native fn int(text: string): int
 # Gives the number back unchanged.
 native fn int(number: int): int
+# Drops the fraction, rounding toward zero: `2.7 >> int` is 2, `-2.7 >> int`
+# is -2. `nan`, `inf` and numbers too large for an int are an error.
+native fn int(number: float): int
 
 # Parses a whole number as `int` does, giving `Ok(number)`, or `Err` with a
 # message saying why not instead of stopping the program.
 native fn parse_int(text: string): Result[int, string]
+
+# Gives the int as a float: `3 >> float` is 3.0.
+native fn float(number: int): float
+# Parses a number such as "2.5", "-1e9", "42", "inf" or "nan".
+# Anything else is an error, surrounding spaces included.
+native fn float(text: string): float
+# Gives the number back unchanged.
+native fn float(number: float): float
+
+# Parses a number as `float` does, giving `Ok(number)`, or `Err` with a
+# message saying why not instead of stopping the program.
+native fn parse_float(text: string): Result[float, string]
 
 # Gives the item at `index`, counting from 0, or `none` when the index is
 # outside the list: `xs >> get(i) ?? 0` gives a fallback.

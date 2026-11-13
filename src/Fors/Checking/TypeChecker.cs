@@ -533,6 +533,8 @@ internal partial class TypeChecker(
     {
       case IntLiteralExpression:
         return TypeSymbol.Int;
+      case FloatLiteralExpression:
+        return TypeSymbol.Float;
       case StringLiteralExpression:
         return TypeSymbol.String;
       case InterpolatedStringExpression e:
@@ -1248,8 +1250,14 @@ internal partial class TypeChecker(
     {
       case UnaryOperator.Negate:
       {
-        Expect(TypeSymbol.Int, CheckExpression(e.Operand), e.Operand.Span);
-        return TypeSymbol.Int;
+        var operand = CheckExpression(e.Operand);
+        if (operand == TypeSymbol.Float)
+        {
+          return TypeSymbol.Float;
+        }
+
+        Expect(TypeSymbol.Int, operand, e.Operand.Span);
+        return operand == TypeSymbol.Unknown ? TypeSymbol.Unknown : TypeSymbol.Int;
       }
       case UnaryOperator.Not:
       {
@@ -1330,15 +1338,12 @@ internal partial class TypeChecker(
       case BinaryOperator.Multiply:
       case BinaryOperator.Divide:
       case BinaryOperator.Remainder:
-        Expect(TypeSymbol.Int, left, e.Left.Span);
-        Expect(TypeSymbol.Int, right, e.Right.Span);
-        return TypeSymbol.Int;
+        return CheckNumbers(e, left, right);
       case BinaryOperator.Less:
       case BinaryOperator.Greater:
       case BinaryOperator.LessEqual:
       case BinaryOperator.GreaterEqual:
-        Expect(TypeSymbol.Int, left, e.Left.Span);
-        Expect(TypeSymbol.Int, right, e.Right.Span);
+        _ = CheckNumbers(e, left, right);
         return TypeSymbol.Bool;
       case BinaryOperator.And:
       case BinaryOperator.Or:
@@ -1361,6 +1366,34 @@ internal partial class TypeChecker(
       default:
         throw new UnreachableException($"unhandled binary operator: {e.Operator}");
     }
+  }
+
+  // Arithmetic and ordering take two ints or two floats, never one of
+  // each: the left side decides which (or the right, when the left isn't a
+  // number or isn't known), and gives the result's type. Unknown on both
+  // sides could be either.
+  private TypeSymbol CheckNumbers(BinaryExpression e, TypeSymbol left, TypeSymbol right)
+  {
+    var number = left == TypeSymbol.Float || (left != TypeSymbol.Int && right == TypeSymbol.Float)
+      ? TypeSymbol.Float
+      : TypeSymbol.Int;
+    if (left == TypeSymbol.Unknown && right == TypeSymbol.Unknown)
+    {
+      return TypeSymbol.Unknown;
+    }
+
+    Expect(number, left, e.Left.Span);
+    if ((left == TypeSymbol.Int && right == TypeSymbol.Float) || (left == TypeSymbol.Float && right == TypeSymbol.Int))
+    {
+      _diagnostics.Report($"expected {left}, found {right}", e.Right.Span,
+        hint: "turn the int into a float with float(…), or the float into an int with int(…)");
+    }
+    else
+    {
+      Expect(number, right, e.Right.Span);
+    }
+
+    return number;
   }
 
   private TypeSymbol CheckConcat(BinaryExpression e, TypeSymbol left, TypeSymbol right)
@@ -2027,8 +2060,9 @@ internal partial class TypeChecker(
   private bool IsObvious(Expression value) =>
     Unparenthesized(value) switch
     {
-      IntLiteralExpression or StringLiteralExpression or InterpolatedStringExpression or BoolLiteralExpression => true,
-      UnaryExpression { Operand: IntLiteralExpression } => true,
+      IntLiteralExpression or FloatLiteralExpression or StringLiteralExpression or InterpolatedStringExpression
+        or BoolLiteralExpression => true,
+      UnaryExpression { Operand: IntLiteralExpression or FloatLiteralExpression } => true,
       CallExpression call => StructCreatedBy(call) is not null,
       _ => false,
     };

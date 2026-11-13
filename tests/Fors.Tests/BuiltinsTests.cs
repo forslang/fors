@@ -693,11 +693,11 @@ public class BuiltinsTests
   // int, length and get take only some kinds, so the type checker reports any
   // other argument before the program runs, listing what fits.
   [Theory]
-  [InlineData("true >> int", "expected string or int, found bool", "true")]
-  [InlineData("print >> int", "expected string or int, found fn(unknown): none", "print")]
-  [InlineData("none >> int", "expected string or int, found none", "none")]
-  [InlineData("(1..3) >> int", "expected string or int, found range", "(1..3)")]
-  [InlineData("[1] >> int", "expected string or int, found [int]", "[1]")]
+  [InlineData("true >> int", "expected string, int or float, found bool", "true")]
+  [InlineData("print >> int", "expected string, int or float, found fn(unknown): none", "print")]
+  [InlineData("none >> int", "expected string, int or float, found none", "none")]
+  [InlineData("(1..3) >> int", "expected string, int or float, found range", "(1..3)")]
+  [InlineData("[1] >> int", "expected string, int or float, found [int]", "[1]")]
   [InlineData("true >> length", "expected string, list, range or map, found bool", "true")]
   [InlineData("print >> length", "expected string, list, range or map, found fn(unknown): none", "print")]
   [InlineData("5 >> length", "expected string, list, range or map, found int", "5")]
@@ -718,8 +718,8 @@ public class BuiltinsTests
 
   // The natives' own checks, reached through a variable the checker can't type.
   [Theory]
-  [InlineData("true", "int", "expected string or int, found bool")]
-  [InlineData("[1]", "int", "expected string or int, found list")]
+  [InlineData("true", "int", "expected string, int or float, found bool")]
+  [InlineData("[1]", "int", "expected string, int or float, found list")]
   [InlineData("5", "length", "expected string, list, map or range, found int")]
   [InlineData("none", "length", "expected string, list, map or range, found none")]
   [InlineData("5", "get(0)", "expected list, map or range, found int")]

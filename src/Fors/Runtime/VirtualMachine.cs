@@ -60,6 +60,23 @@ internal class VirtualMachine
   // The code `exit` stopped the program with; null when it ran to its end.
   public int? ExitCode { get; private set; }
 
+  // Arithmetic on two floats, the top two values: IEEE's, so it never
+  // fails; dividing by zero gives inf, or nan for 0.0 / 0.0.
+  private void PushFloatArithmetic(OpCode op)
+  {
+    var b = Pop().AsFloat;
+    var a = Pop().AsFloat;
+    Push(Value.Float(op switch
+    {
+      OpCode.Add => a + b,
+      OpCode.Subtract => a - b,
+      OpCode.Multiply => a * b,
+      OpCode.Divide => a / b,
+      OpCode.Remainder => a % b,
+      _ => throw new UnreachableException("unhandled opcode"),
+    }));
+  }
+
   public Diagnostic? Run()
   {
     try
@@ -78,6 +95,12 @@ internal class VirtualMachine
           case OpCode.Subtract:
           case OpCode.Multiply:
           {
+            if (_top >= 2 && _stack[_top - 2].IsFloat)
+            {
+              PushFloatArithmetic(instruction.Op);
+              break;
+            }
+
             var b = Pop().AsInt;
             var a = Pop().AsInt;
             Push(Value.Int(instruction.Op switch
@@ -91,6 +114,12 @@ internal class VirtualMachine
           case OpCode.Divide:
           case OpCode.Remainder:
           {
+            if (_top >= 2 && _stack[_top - 2].IsFloat)
+            {
+              PushFloatArithmetic(instruction.Op);
+              break;
+            }
+
             var b = Pop().AsInt;
             var a = Pop().AsInt;
             Push(Value.Int(instruction.Op switch
@@ -134,6 +163,20 @@ internal class VirtualMachine
           case OpCode.Greater:
           case OpCode.GreaterEqual:
           {
+            if (_top >= 2 && _stack[_top - 2].IsFloat)
+            {
+              var y = Pop().AsFloat;
+              var order = Floats.Compare(Pop().AsFloat, y);
+              Push(Value.Bool(instruction.Op switch
+              {
+                OpCode.Less => order < 0,
+                OpCode.LessEqual => order <= 0,
+                OpCode.Greater => order > 0,
+                _ => order >= 0,
+              }));
+              break;
+            }
+
             var b = Pop().AsInt;
             var a = Pop().AsInt;
             Push(Value.Bool(instruction.Op switch
@@ -152,7 +195,7 @@ internal class VirtualMachine
             var a = Pop();
             Push(instruction.Op switch
             {
-              OpCode.Negate => Value.Int(checked(-a.AsInt)),
+              OpCode.Negate => a.IsFloat ? Value.Float(-a.AsFloat) : Value.Int(checked(-a.AsInt)),
               OpCode.Not => Value.Bool(!a.AsBool),
               _ => throw new UnreachableException("unhandled opcode"),
             });

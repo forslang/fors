@@ -117,6 +117,7 @@ internal static class Lists
     return (a.Kind, b.Kind) switch
     {
       (ValueKind.Int, ValueKind.Int) => a.AsInt.CompareTo(b.AsInt),
+      (ValueKind.Float, ValueKind.Float) => Floats.Compare(a.AsFloat, b.AsFloat),
       (ValueKind.String, ValueKind.String) => string.CompareOrdinal(a.AsString, b.AsString),
       (ValueKind.Tuple, ValueKind.Tuple) => CompareTuples(a.AsTuple, b.AsTuple),
       _ when a.Kind == b.Kind => throw new RuntimeError($"can't order {a.Kind.Name()} values"),

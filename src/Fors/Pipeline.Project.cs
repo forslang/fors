@@ -108,8 +108,9 @@ public static partial class Pipeline
   {
     switch (expression)
     {
-      case IntLiteralExpression or StringLiteralExpression or BoolLiteralExpression or NoneLiteralExpression:
-      case UnaryExpression { Operator: UnaryOperator.Negate, Operand: IntLiteralExpression }:
+      case IntLiteralExpression or FloatLiteralExpression or StringLiteralExpression or BoolLiteralExpression
+        or NoneLiteralExpression:
+      case UnaryExpression { Operator: UnaryOperator.Negate, Operand: IntLiteralExpression or FloatLiteralExpression }:
         return;
       case ParenthesizedExpression e:
         ReportCode(e.Inner, bag);
@@ -160,6 +161,10 @@ public static partial class Pipeline
       case BoolLiteralExpression e:
         return e.Value;
       case UnaryExpression { Operand: IntLiteralExpression e }:
+        return -e.Value;
+      case FloatLiteralExpression e:
+        return e.Value;
+      case UnaryExpression { Operand: FloatLiteralExpression e }:
         return -e.Value;
       case ParenthesizedExpression e:
         return Evaluate(e.Inner);

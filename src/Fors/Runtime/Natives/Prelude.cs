@@ -38,14 +38,23 @@ internal static class Prelude
     new("int", 1, (_, arguments) =>
     {
       var value = arguments[0];
-      if (value.Kind is not ValueKind.Int and not ValueKind.String)
+      if (value.Kind is not ValueKind.Int and not ValueKind.String and not ValueKind.Float)
       {
-        throw new RuntimeError($"expected string or int, found {value.Kind.Name()}");
+        throw new RuntimeError($"expected string, int or float, found {value.Kind.Name()}");
       }
 
       if (value.Kind is ValueKind.Int)
       {
         return value;
+      }
+
+      // Toward zero, as int division does; only a number an int can hold.
+      if (value.Kind is ValueKind.Float)
+      {
+        var number = Math.Truncate(value.AsFloat);
+        return number is >= -9223372036854775808.0 and < 9223372036854775808.0
+          ? Value.Int((long)number)
+          : throw new RuntimeError($"can't convert {value} to int");
       }
 
       return long.TryParse(value.AsString, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var num)
@@ -60,6 +69,29 @@ internal static class Prelude
       return long.TryParse(text, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var number)
         ? Results.Ok(Value.Int(number))
         : Results.Err(Value.String($"can't convert \"{text}\" to int"));
+    }),
+
+    new("float", 1, (_, arguments) =>
+    {
+      var value = arguments[0];
+      return value.Kind switch
+      {
+        ValueKind.Float => value,
+        ValueKind.Int => Value.Float(value.AsInt),
+        ValueKind.String => Floats.TryParse(value.AsString, out var number)
+          ? Value.Float(number)
+          : throw new RuntimeError($"can't convert \"{value.AsString}\" to float"),
+        _ => throw new RuntimeError($"expected string, int or float, found {value.Kind.Name()}"),
+      };
+    }),
+
+    // `float` without the error: Ok(number), or Err saying why not.
+    new("parse_float", 1, (_, arguments) =>
+    {
+      var text = arguments[0].AsString;
+      return Floats.TryParse(text, out var number)
+        ? Results.Ok(Value.Float(number))
+        : Results.Err(Value.String($"can't convert \"{text}\" to float"));
     }),
 
     new("get", 2, (_, arguments) =>

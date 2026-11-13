@@ -80,10 +80,10 @@ public class BuiltinDeclarationTests
   [InlineData(null, "get_or", 3)]
   [InlineData(null, "has", 3)]
   [InlineData(null, "set", 2)]
-  [InlineData(null, "int", 2)]
+  [InlineData(null, "int", 3)]
   [InlineData(null, "print", 1)]
   [InlineData("std.lists", "sum", 2)]
-  [InlineData("std.lists", "sort", 3)]
+  [InlineData("std.lists", "sort", 4)]
   [InlineData("std.strings", "split", 1)]
   [InlineData("std.math", "abs", 1)]
   [InlineData("std.math", "clamp", 1)]
@@ -103,6 +103,8 @@ public class BuiltinDeclarationTests
         "Parses a whole number such as \"42\", \"-7\" or \"+3\".\n"
         + "Anything else is an error, surrounding spaces included.",
         "Gives the number back unchanged.",
+        "Drops the fraction, rounding toward zero: `2.7 >> int` is 2, `-2.7 >> int`\n"
+        + "is -2. `nan`, `inf` and numbers too large for an int are an error.",
       ],
       docs);
   }

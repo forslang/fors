@@ -91,8 +91,9 @@ internal partial class TypeChecker
   // may be, since it is part of the type's description, not code to run.
   private static bool IsLiteral(Expression expression) => expression switch
   {
-    IntLiteralExpression or StringLiteralExpression or BoolLiteralExpression or NoneLiteralExpression => true,
-    UnaryExpression { Operator: UnaryOperator.Negate, Operand: IntLiteralExpression } => true,
+    IntLiteralExpression or FloatLiteralExpression or StringLiteralExpression or BoolLiteralExpression
+      or NoneLiteralExpression => true,
+    UnaryExpression { Operator: UnaryOperator.Negate, Operand: IntLiteralExpression or FloatLiteralExpression } => true,
     ParenthesizedExpression e => IsLiteral(e.Inner),
     ListLiteralExpression e => e.Elements.All(IsLiteral),
     MapLiteralExpression e => e.Entries.All(entry => IsLiteral(entry.Key) && IsLiteral(entry.Value)),

@@ -13,6 +13,8 @@ public sealed record CallExpression(
 
 public sealed record IntLiteralExpression(long Value, Span Span) : Expression(Span);
 
+public sealed record FloatLiteralExpression(double Value, Span Span) : Expression(Span);
+
 public sealed record StringLiteralExpression(string Value, Span Span) : Expression(Span);
 
 // "a {x} b": text parts (string literals) and expressions, in order; the

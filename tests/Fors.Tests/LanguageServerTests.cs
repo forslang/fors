@@ -1959,7 +1959,7 @@ public class LanguageServerTests
   [Fact]
   public void ANativeWithOneOtherShape_SaysOverload()
   {
-    Assert.Equal("fn int(text: string): int (+1 overload)", Detail(Item("in", "int")));
+    Assert.Equal("fn set[T](items: [T], index: int, item: T): [T] (+1 overload)", Detail(Item("se", "set")));
   }
 
   [Fact]
@@ -1979,7 +1979,11 @@ public class LanguageServerTests
       + "Anything else is an error, surrounding spaces included.\n"
       + "\n"
       + "```fors\nfn int(number: int): int\n```\n"
-      + "Gives the number back unchanged.\n",
+      + "Gives the number back unchanged.\n"
+      + "\n"
+      + "```fors\nfn int(number: float): int\n```\n"
+      + "Drops the fraction, rounding toward zero: `2.7 >> int` is 2, `-2.7 >> int`\n"
+      + "is -2. `nan`, `inf` and numbers too large for an int are an error.\n",
       markdown);
   }
 
@@ -2196,7 +2200,11 @@ public class LanguageServerTests
       + "Anything else is an error, surrounding spaces included.\n"
       + "\n"
       + "```fors\nfn int(number: int): int\n```\n"
-      + "Gives the number back unchanged.\n",
+      + "Gives the number back unchanged.\n"
+      + "\n"
+      + "```fors\nfn int(number: float): int\n```\n"
+      + "Drops the fraction, rounding toward zero: `2.7 >> int` is 2, `-2.7 >> int`\n"
+      + "is -2. `nan`, `inf` and numbers too large for an int are an error.\n",
       HoverMarkdown(HoverAt("i^nt -> to_number")));
   }
 

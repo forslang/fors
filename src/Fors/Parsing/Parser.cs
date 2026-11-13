@@ -40,6 +40,11 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
       return new IntLiteralExpression((long)t.Value!, t.Span);
     }
 
+    if (Match(TokenKind.Float))
+    {
+      return new FloatLiteralExpression((double)t.Value!, t.Span);
+    }
+
     if (Match(TokenKind.String))
     {
       return new StringLiteralExpression((string)t.Value!, t.Span);
@@ -858,6 +863,18 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
       var number = Advance();
       var span = Span.Join(t.Span, number.Span);
       return new LiteralPattern(new IntLiteralExpression(-(long)number.Value!, span), span);
+    }
+
+    // Rounding makes a float rarely equal to what is written (0.1 + 0.2 is
+    // not 0.3), so floats aren't patterns; the arm is reported and taken as
+    // `_`.
+    if (Check(TokenKind.Float) || (Check(TokenKind.Minus) && Peek(1).Kind == TokenKind.Float))
+    {
+      _ = Match(TokenKind.Minus);
+      var number = Advance();
+      var span = Span.Join(t.Span, number.Span);
+      ReportError("a float can't be a pattern; compare it with '==' or '<' in an if instead", span);
+      return new WildcardPattern(span);
     }
 
     if (Match(TokenKind.String))

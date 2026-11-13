@@ -104,7 +104,10 @@ public class LexerTests
   [InlineData("a..=b", new[] { "Identifier", "DotDotEqual", "Identifier" })]
   [InlineData("a...b", new[] { "Identifier", "DotDot", "Dot", "Identifier" })]
   [InlineData("a.b.c", new[] { "Identifier", "Dot", "Identifier", "Dot", "Identifier" })]
-  [InlineData("1.5", new[] { "Int", "Dot", "Int" })]
+  [InlineData("1.5", new[] { "Float" })]
+  [InlineData("1.x", new[] { "Int", "Dot", "Identifier" })]
+  [InlineData("1..5", new[] { "Int", "DotDot", "Int" })]
+  [InlineData("p.0.1", new[] { "Identifier", "Dot", "Int", "Dot", "Int" })]
   [InlineData("f(1).x", new[] { "Identifier", "LeftParen", "Int", "RightParen", "Dot", "Identifier" })]
   public void Dots_AreFieldAccessOrRanges(string source, string[] kinds)
   {

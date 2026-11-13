@@ -105,6 +105,10 @@ internal static class ChunkWriter
         writer.Write((byte)BytecodeFormat.ConstantTag.Int);
         writer.Write(constant.AsInt);
         break;
+      case ValueKind.Float:
+        writer.Write((byte)BytecodeFormat.ConstantTag.Float);
+        writer.Write(constant.AsFloat);
+        break;
       case ValueKind.Bool:
         writer.Write((byte)BytecodeFormat.ConstantTag.Bool);
         writer.Write(constant.AsBool);

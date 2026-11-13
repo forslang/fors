@@ -645,6 +645,9 @@ internal partial class Compiler
       case IntLiteralExpression e:
         EmitConstant(Value.Int(e.Value), e.Span);
         break;
+      case FloatLiteralExpression e:
+        EmitConstant(Value.Float(e.Value), e.Span);
+        break;
       case StringLiteralExpression e:
         EmitConstant(Value.String(e.Value), e.Span);
         break;
@@ -1934,6 +1937,9 @@ internal partial class Compiler
     {
       case IntLiteralExpression e:
         value = Value.Int(e.Value);
+        return true;
+      case FloatLiteralExpression e:
+        value = Value.Float(e.Value);
         return true;
       case StringLiteralExpression e:
         value = Value.String(e.Value);

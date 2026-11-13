@@ -7,6 +7,8 @@ internal abstract record TypeSymbol
 {
   public static readonly TypeSymbol Int = new PrimitiveTypeSymbol("int");
 
+  public static readonly TypeSymbol Float = new PrimitiveTypeSymbol("float");
+
   public static readonly TypeSymbol String = new PrimitiveTypeSymbol("string");
 
   public static readonly TypeSymbol Bool = new PrimitiveTypeSymbol("bool");
@@ -182,6 +184,8 @@ internal abstract record TypeSymbol
     {
       case "int":
         return Int;
+      case "float":
+        return Float;
       case "string":
         return String;
       case "bool":

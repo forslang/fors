@@ -5,6 +5,7 @@ public enum TokenKind
   // Values
   Identifier,
   Int,
+  Float,
   String,
 
   // An interpolated string, "a {x} b {y} c", is split around its

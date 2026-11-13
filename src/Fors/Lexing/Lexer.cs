@@ -1,4 +1,5 @@
 using System.Collections.Frozen;
+using System.Globalization;
 using System.Text;
 
 namespace Fors.Lexing;
@@ -322,9 +323,49 @@ internal class Lexer(string source, DiagnosticBag diagnostics, string? file = nu
 
   private void ReadNumber()
   {
-    while (char.IsAsciiDigit(Peek()))
+    ReadDigits();
+
+    // A float has a fraction, an exponent or both: 1.5, 1e9, 2.5e-3. The
+    // point needs a digit after it, so 1..5 stays a range and 1.x a field;
+    // right after a dot a number is a tuple's item, so pair.0.1 is two
+    // steps rather than pair.(0.1).
+    var afterDot = _tokens.Count > 0 && _tokens[^1].Kind == TokenKind.Dot;
+    var isFloat = false;
+    if (!afterDot && Peek() == '.' && char.IsAsciiDigit(PeekAt(1)))
     {
       _ = Advance();
+      ReadDigits();
+      isFloat = true;
+    }
+
+    if (!afterDot && Peek() is 'e' or 'E'
+                  && (char.IsAsciiDigit(PeekAt(1)) || (PeekAt(1) is '+' or '-' && char.IsAsciiDigit(PeekAt(2)))))
+    {
+      _ = Advance();
+      if (Peek() is '+' or '-')
+      {
+        _ = Advance();
+      }
+
+      ReadDigits();
+      isFloat = true;
+    }
+
+    if (isFloat)
+    {
+      // Floats are 64-bit IEEE doubles; the value is a double, 0 for one
+      // too large to be finite.
+      var number = double.Parse(_source[_tokenStart.Index.._current], NumberStyles.Float, CultureInfo.InvariantCulture);
+      if (double.IsFinite(number))
+      {
+        AddToken(TokenKind.Float, number);
+      }
+      else
+      {
+        ReportError("number too large for a float", TokenKind.Float, 0.0);
+      }
+
+      return;
     }
 
     // Ints are 64 bits; the value is a long, even for a number too large.
@@ -337,6 +378,17 @@ internal class Lexer(string source, DiagnosticBag diagnostics, string? file = nu
       ReportError($"number too large, max is {long.MaxValue}", TokenKind.Int, 0L);
     }
   }
+
+  private void ReadDigits()
+  {
+    while (char.IsAsciiDigit(Peek()))
+    {
+      _ = Advance();
+    }
+  }
+
+  private char PeekAt(int offset) =>
+    _current + offset < _source.Length ? _source[_current + offset] : '\0';
 
   private void ReadWord()
   {

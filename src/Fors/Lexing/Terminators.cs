@@ -62,6 +62,7 @@ static internal class Terminators
     {
       TokenKind.Identifier => true,
       TokenKind.Int => true,
+      TokenKind.Float => true,
       TokenKind.String => true,
       TokenKind.StringEnd => true,
       TokenKind.Question => true,

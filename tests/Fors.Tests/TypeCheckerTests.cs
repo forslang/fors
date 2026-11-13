@@ -1036,9 +1036,9 @@ public class TypeCheckerTests
   [InlineData("5 >> push(1)", "expected list, found int", "5")]
   [InlineData("[1] >> remove(0)", "expected map, found [int]", "[1]")]
   [InlineData("true >> length", "expected string, list, range or map, found bool", "true")]
-  [InlineData("[true] >> std.lists.sort", "expected [int], [string] or [(A, B)], found [bool]", "[true]")]
+  [InlineData("[true] >> std.lists.sort", "expected [int], [string], [float] or [(A, B)], found [bool]", "[true]")]
   [InlineData("[\"a\"] >> std.lists.sum", "expected [int] or range, found [string]", "[\"a\"]")]
-  [InlineData("true >> int", "expected string or int, found bool", "true")]
+  [InlineData("true >> int", "expected string, int or float, found bool", "true")]
   public void NoShapeThatFits_IsReportedAtTheFirstArgument(string source, string message, string covered)
   {
     AssertError(source, message, covered);

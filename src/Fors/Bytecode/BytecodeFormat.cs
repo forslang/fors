@@ -11,6 +11,8 @@ internal static class BytecodeFormat
     Function = 4,
     StructCreation = 5,
     EnumCase = 6,
+    // A new tag needs no new version: older files never hold one.
+    Float = 7,
   }
 
   public static ReadOnlySpan<byte> MagicBytes => "FORS"u8;

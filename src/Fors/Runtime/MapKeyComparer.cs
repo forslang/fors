@@ -23,6 +23,8 @@ internal sealed class MapKeyComparer : IComparer<Value>
     {
       case ValueKind.Int:
         return x.AsInt.CompareTo(y.AsInt);
+      case ValueKind.Float:
+        return Floats.Compare(x.AsFloat, y.AsFloat);
       case ValueKind.String:
         return string.CompareOrdinal(x.AsString, y.AsString);
       case ValueKind.Bool:
@@ -161,6 +163,7 @@ internal sealed class MapKeyComparer : IComparer<Value>
       ValueKind.Struct => 7,
       ValueKind.Variant => 8,
       ValueKind.Tuple => 9,
+      ValueKind.Float => 10,
       _ => throw new UnreachableException($"unhandled value kind {value.Kind}")
     };
   }
@@ -170,6 +173,7 @@ internal sealed class MapKeyComparer : IComparer<Value>
     return key.Kind switch
     {
       ValueKind.Int => true,
+      ValueKind.Float => true,
       ValueKind.Bool => true,
       ValueKind.String => true,
       ValueKind.List => key.AsList.ToArray().All(CanBeKey),

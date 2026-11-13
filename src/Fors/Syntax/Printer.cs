@@ -7,7 +7,8 @@ public static class Printer
     return expression switch
     {
       CallExpression ex => Node("call", [Print(ex.Callee), .. ex.Arguments.Select(Print)]),
-      IntLiteralExpression ex => ex.Value.ToString(),
+      IntLiteralExpression ex => ex.Value.ToString(System.Globalization.CultureInfo.InvariantCulture),
+      FloatLiteralExpression ex => Floats.Format(ex.Value),
       StringLiteralExpression ex => $"\"{ex.Value}\"",
       InterpolatedStringExpression ex => Node("interp", ex.Parts.Select(Print)),
       OptionalPipeExpression ex => Node("?>>", Print(ex.Value), Print(ex.Stage)),

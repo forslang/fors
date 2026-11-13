@@ -21,6 +21,8 @@ internal enum ValueKind
   EnumCase,
   // A fixed number of values side by side: `(1, "a")`.
   Tuple,
+  // A 64-bit IEEE double, kept bit for bit in the value's number.
+  Float,
 }
 
 internal static class ValueKindExtensions
@@ -31,6 +33,7 @@ internal static class ValueKindExtensions
     {
       ValueKind.None => "none",
       ValueKind.Int => "int",
+      ValueKind.Float => "float",
       ValueKind.String => "string",
       ValueKind.Bool => "bool",
       ValueKind.List => "list",

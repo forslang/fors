@@ -30,6 +30,8 @@ internal readonly struct Value : IEquatable<Value>
 
   public bool IsInt => _kind is ValueKind.Int;
 
+  public bool IsFloat => _kind is ValueKind.Float;
+
   public bool IsString => _kind is ValueKind.String;
 
   public bool IsBool => _kind is ValueKind.Bool;
@@ -68,6 +70,9 @@ internal readonly struct Value : IEquatable<Value>
 
   public long AsInt => IsInt ? _number : throw new RuntimeError($"expected int, found {_kind.Name()}");
 
+  public double AsFloat =>
+    IsFloat ? BitConverter.Int64BitsToDouble(_number) : throw new RuntimeError($"expected float, found {_kind.Name()}");
+
   public string AsString => IsString ? (string)_ref! : throw new RuntimeError($"expected string, found {_kind.Name()}");
 
   public bool AsBool => IsBool ? _number != 0 : throw new RuntimeError($"expected bool, found {_kind.Name()}");
@@ -102,6 +107,8 @@ internal readonly struct Value : IEquatable<Value>
     : throw new RuntimeError($"expected tuple, found {_kind.Name()}");
 
   public static Value Int(long number) => new(ValueKind.Int, number, null);
+
+  public static Value Float(double number) => new(ValueKind.Float, BitConverter.DoubleToInt64Bits(number), null);
 
   public static Value String(string text) => new(ValueKind.String, 0, text);
 
@@ -176,6 +183,7 @@ internal readonly struct Value : IEquatable<Value>
     return _kind switch
     {
       ValueKind.Int or ValueKind.Bool => _number == other._number,
+      ValueKind.Float => Floats.Compare(AsFloat, other.AsFloat) == 0,
       ValueKind.String => _ref!.Equals(other._ref),
       ValueKind.List => AsList.SequenceEqual(other.AsList),
       ValueKind.Tuple => AsTuple.SequenceEqual(other.AsTuple),
@@ -272,6 +280,8 @@ internal readonly struct Value : IEquatable<Value>
       }
       case ValueKind.Range:
         return AsRange.GetHashCode();
+      case ValueKind.Float:
+        return HashCode.Combine(ValueKind.Float, Floats.Hash(AsFloat));
       case ValueKind.Struct:
       {
         var hash = new HashCode();
@@ -305,6 +315,7 @@ internal readonly struct Value : IEquatable<Value>
     return _kind switch
     {
       ValueKind.Int => _number.ToString(CultureInfo.InvariantCulture),
+      ValueKind.Float => Floats.Format(AsFloat),
       ValueKind.String => (string)_ref!,
       ValueKind.Bool => _number != 0 ? "true" : "false",
       ValueKind.List => $"[{string.Join(", ", AsList.ToArray().Select(QuotedIfString))}]",

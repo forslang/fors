@@ -376,7 +376,7 @@ internal sealed class Formatter(string source, IReadOnlyList<Token> tokens, IRea
 
   // A minus is unary when nothing that ends a value comes before it.
   private static bool IsUnary(Token? before) =>
-    before is null || before.Kind is not (TokenKind.Identifier or TokenKind.Int or TokenKind.String
+    before is null || before.Kind is not (TokenKind.Identifier or TokenKind.Int or TokenKind.Float or TokenKind.String
       or TokenKind.StringEnd or TokenKind.True or TokenKind.False or TokenKind.NoneKeyword
       or TokenKind.RightParen or TokenKind.RightBracket or TokenKind.RightBrace or TokenKind.Question);
 
