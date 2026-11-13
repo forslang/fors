@@ -286,6 +286,44 @@ internal class VirtualMachine
 
             break;
           }
+          case OpCode.ForNext:
+          {
+            // the loop's hidden slots, the iterable and the index, lie right
+            // under its buffer on top of the stack
+            var iterable = _stack[_top - 3];
+            var index = _stack[_top - 2].AsInt;
+            Value item;
+            if (iterable.IsList)
+            {
+              var list = iterable.AsList;
+              if (index >= list.Length)
+              {
+                next = instruction.Operand;
+                break;
+              }
+
+              item = list[(int)index];
+            }
+            else if (iterable.IsRange)
+            {
+              var r = iterable.AsRange;
+              if (index >= Math.Max(0, checked(r.End - r.Start)))
+              {
+                next = instruction.Operand;
+                break;
+              }
+
+              item = Value.Int(r.Start + index);
+            }
+            else
+            {
+              throw new RuntimeError($"expected list or range, found {iterable.Kind.Name()}");
+            }
+
+            _stack[_top - 2] = Value.Int(index + 1);
+            Push(item);
+            break;
+          }
           case OpCode.FinishList:
             Push(Value.List([.. Pop().AsBuffer]));
             break;

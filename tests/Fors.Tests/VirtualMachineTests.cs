@@ -1458,6 +1458,48 @@ public class VirtualMachineTests
     Assert.Equal("-9000000000000000000..9000000000000000000", Covered(source, error.Span));
   }
 
+  // ForNext works out each item from the start and the index, so a range
+  // at the very top of the ints loops without overflowing.
+  [Fact]
+  public void ForOverARangeAtTheLargestInts_Runs()
+  {
+    Assert.Equal(
+      "[9223372036854775805, 9223372036854775806]\n",
+      Run("9223372036854775805..9223372036854775807 >> for n { n } >> print"));
+  }
+
+  // A continue jumps back to ForNext, which has already counted the index
+  // on, in a range and a list alike.
+  [Theory]
+  [InlineData("1..=6")]
+  [InlineData("[1, 2, 3, 4, 5, 6]")]
+  public void ContinueInAFor_GoesOnWithTheNextItem(string iterable)
+  {
+    Assert.Equal(
+      "[1, 3, 5]\n",
+      Run($"{iterable} >> for n {{ if n % 2 == 0 {{ continue }}\nn }} >> print"));
+  }
+
+  // The loop goes over the list as it was when the loop started, even when
+  // the body grows the variable it came from.
+  [Fact]
+  public void ForOverAVariable_DoesntSeeTheBodyChangingIt()
+  {
+    Assert.Equal(
+      "[1, 2, 3]\n[1, 2, 3, 1, 2, 3]\n",
+      Run("[1, 2, 3] -> mut xs\nxs >> for x { xs >> push(x) => xs\nx } >> print\nxs >> print"));
+  }
+
+  // A body ending in a statement pushes no value, so nothing is collected,
+  // in any number of rounds.
+  [Fact]
+  public void ForWhoseBodyEndsInAStatement_CollectsNothing()
+  {
+    Assert.Equal(
+      "[]\n4950\n",
+      Run("0 -> mut sum\n0..100 >> for i { sum + i => sum } >> print\nsum >> print"));
+  }
+
   [Fact]
   public void RangeArithmetic_IsAnError()
   {

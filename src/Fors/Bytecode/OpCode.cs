@@ -67,4 +67,8 @@ internal enum OpCode
   MakeTuple,
   // Replaces the tuple on top with its item at the operand's place.
   GetTupleItem,
+  // One round of a `for`: with the loop's iterable, index and buffer on top
+  // of the stack, pushes the item at the index and counts the index on, or
+  // jumps to the operand when the items have run out.
+  ForNext,
 }

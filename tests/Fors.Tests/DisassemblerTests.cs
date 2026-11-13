@@ -241,6 +241,7 @@ public class DisassemblerTests
   [Theory]
   [InlineData(nameof(OpCode.Jump))]
   [InlineData(nameof(OpCode.JumpIfFalse))]
+  [InlineData(nameof(OpCode.ForNext))]
   public void Jump_ShowsItsTarget(string op)
   {
     var chunk = new Chunk();

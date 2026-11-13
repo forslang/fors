@@ -59,6 +59,7 @@ public class CompilerTests
       case OpCode.SetLocal:
       case OpCode.Jump:
       case OpCode.JumpIfFalse:
+      case OpCode.ForNext:
       case OpCode.PopUnder:
       case OpCode.MakeList:
       case OpCode.MakeRange:
@@ -639,26 +640,27 @@ public class CompilerTests
       i => Assert.InRange(i.Operand, 0, chunk.Count));
   }
 
-  // start: condition, JumpIfFalse out of the loop, body, Pop of the body's
-  // value, Jump back to the condition. A while is a statement, so nothing
-  // is left after it.
+  // start: condition, JumpIfFalse out of the loop, body, Jump back to the
+  // condition. The body ends in a statement, so it leaves no value to pop.
+  // A while is a statement, so nothing is left after it.
   [Fact]
   public void While_JumpsBackToItsCondition()
   {
     Assert.Equal(
       [
         "Constant 0", "SetGlobal 0",
-        "GetGlobal 0", "Constant 3", "Less", "JumpIfFalse 13",
-        "GetGlobal 0", "Constant 1", "Add", "SetGlobal 0", "Constant none", "Pop",
+        "GetGlobal 0", "Constant 3", "Less", "JumpIfFalse 11",
+        "GetGlobal 0", "Constant 1", "Add", "SetGlobal 0",
         "Jump 2",
       ],
       Code("0 -> mut i\nwhile i < 3 { i + 1 => i }"));
   }
 
+  // The value of a loop body is thrown away, so an empty body pushes no none.
   [Fact]
-  public void EmptyWhile_StillPopsTheBodysNone()
+  public void EmptyWhile_PushesNothingForItsBody()
   {
-    Assert.Equal(["Constant false", "JumpIfFalse 5", "Constant none", "Pop", "Jump 0"], Code("while false {}"));
+    Assert.Equal(["Constant false", "JumpIfFalse 3", "Jump 0"], Code("while false {}"));
   }
 
   // The body is a block, so its last expression leaves a value; the loop
@@ -674,9 +676,8 @@ public class CompilerTests
   {
     Assert.Equal(
       [
-        "Constant true", "JumpIfFalse 10",
-        "Constant false", "JumpIfFalse 7", "Constant none", "Pop", "Jump 2",
-        "Constant none", "Pop",
+        "Constant true", "JumpIfFalse 6",
+        "Constant false", "JumpIfFalse 5", "Jump 2",
         "Jump 0",
       ],
       Code("while true { while false {} }"));
@@ -687,7 +688,7 @@ public class CompilerTests
   public void WhileAtTheEndOfABlock_GivesNone()
   {
     Assert.Equal(
-      ["Constant false", "JumpIfFalse 5", "Constant none", "Pop", "Jump 0", "Constant none", "Pop"],
+      ["Constant false", "JumpIfFalse 3", "Jump 0", "Constant none", "Pop"],
       Code("{ while false {} }"));
   }
 
@@ -709,12 +710,13 @@ public class CompilerTests
     Assert.Equal(["'a' is not defined", "'b' is not defined"], diagnostics.Select(d => d.Message));
   }
 
-  // The body's locals are dropped at the end of every round.
+  // The body's locals are dropped at the end of every round; with no value
+  // above them, a plain Pop does it.
   [Fact]
   public void BindInsideAWhile_MakesALocalOfTheBody()
   {
     Assert.Equal(
-      ["Constant false", "JumpIfFalse 7", "Constant 1", "Constant none", "PopUnder 1", "Pop", "Jump 0"],
+      ["Constant false", "JumpIfFalse 5", "Constant 1", "Pop", "Jump 0"],
       Code("while false { 1 -> a }"));
   }
 
@@ -723,8 +725,8 @@ public class CompilerTests
   {
     Assert.Equal(
       [
-        "Constant 0", "GetLocal 0", "Constant 3", "Less", "JumpIfFalse 12",
-        "GetLocal 0", "Constant 1", "Add", "SetLocal 0", "Constant none", "Pop", "Jump 1",
+        "Constant 0", "GetLocal 0", "Constant 3", "Less", "JumpIfFalse 10",
+        "GetLocal 0", "Constant 1", "Add", "SetLocal 0", "Jump 1",
         "Constant none", "PopUnder 1", "Pop",
       ],
       Code("{ 0 -> mut i\nwhile i < 3 { i + 1 => i } }"));
@@ -837,7 +839,7 @@ public class CompilerTests
   [InlineData("break 5", new[] { "Constant 5", "Pop" })]
   [InlineData(
     "while true { break 5 }",
-    new[] { "Constant true", "JumpIfFalse 7", "Constant 5", "Pop", "Constant none", "Pop", "Jump 0" })]
+    new[] { "Constant true", "JumpIfFalse 5", "Constant 5", "Pop", "Jump 0" })]
   public void FailedNode_KeepsTheStackBalanced(string source, string[] expected)
   {
     var (chunk, diagnostics) = CompileWithDiagnostics(source);
@@ -897,15 +899,15 @@ public class CompilerTests
   }
 
   // break jumps to the loop's end, continue back to its condition. The
-  // body ends in a statement, so the dead code after the jump still pushes
-  // the block's none.
+  // body ends in a statement, so it leaves no value: the only dead code
+  // after the jump is the jump back.
   [Theory]
   [InlineData(
     "while true { break }",
-    new[] { "Constant true", "JumpIfFalse 6", "Jump 6", "Constant none", "Pop", "Jump 0" })]
+    new[] { "Constant true", "JumpIfFalse 4", "Jump 4", "Jump 0" })]
   [InlineData(
     "while true { continue }",
-    new[] { "Constant true", "JumpIfFalse 6", "Jump 0", "Constant none", "Pop", "Jump 0" })]
+    new[] { "Constant true", "JumpIfFalse 4", "Jump 0", "Jump 0" })]
   public void BreakAndContinue_JumpToTheEndAndTheStart(string source, string[] expected)
   {
     Assert.Equal(expected, Code(source));
@@ -917,8 +919,8 @@ public class CompilerTests
   {
     Assert.Equal(
       [
-        "Constant true", "JumpIfFalse 13", "Constant true", "JumpIfFalse 7", "Jump 13", "Constant none",
-        "Jump 8", "Constant none", "Pop", "Jump 13", "Constant none", "Pop", "Jump 0",
+        "Constant true", "JumpIfFalse 11", "Constant true", "JumpIfFalse 7", "Jump 11", "Constant none",
+        "Jump 8", "Constant none", "Pop", "Jump 11", "Jump 0",
       ],
       Code("while true { if true { break }\nbreak }"));
   }
@@ -929,7 +931,7 @@ public class CompilerTests
   public void Break_PopsTheBodysLocals()
   {
     Assert.Equal(
-      ["Constant true", "JumpIfFalse 9", "Constant 1", "Pop", "Jump 9", "Constant none", "PopUnder 1", "Pop", "Jump 0"],
+      ["Constant true", "JumpIfFalse 7", "Constant 1", "Pop", "Jump 7", "Pop", "Jump 0"],
       Code("while true { 1 -> a\nbreak }"));
   }
 
@@ -951,8 +953,8 @@ public class CompilerTests
   {
     Assert.Equal(
       [
-        "Constant 1", "Constant true", "JumpIfFalse 10", "Constant 2", "Pop", "Jump 10", "Constant none",
-        "PopUnder 1", "Pop", "Jump 1", "Constant none", "PopUnder 1", "Pop",
+        "Constant 1", "Constant true", "JumpIfFalse 8", "Constant 2", "Pop", "Jump 8",
+        "Pop", "Jump 1", "Constant none", "PopUnder 1", "Pop",
       ],
       Code("{ 1 -> a\nwhile true { 2 -> b\nbreak } }"));
   }
@@ -973,8 +975,8 @@ public class CompilerTests
   {
     Assert.Equal(
       [
-        "Constant true", "JumpIfFalse 12", "Constant true", "JumpIfFalse 8", "Jump 8", "Constant none",
-        "Pop", "Jump 2", "Jump 12", "Constant none", "Pop", "Jump 0",
+        "Constant true", "JumpIfFalse 8", "Constant true", "JumpIfFalse 6", "Jump 6", "Jump 2",
+        "Jump 8", "Jump 0",
       ],
       Code("while true { while true { break }\nbreak }"));
   }
@@ -1061,20 +1063,19 @@ public class CompilerTests
   }
 
   // The list (slot 0), the index (slot 1) and the buffer (slot 2) sit in
-  // hidden slots below the loop variable (slot 3). Each round checks the
-  // index, pushes the item as n, appends the body's value, pops n and adds 1
-  // to the index; at the end the buffer becomes the list and the list and
-  // index are dropped from under it.
+  // hidden slots below the loop variable (slot 3). Each round, ForNext
+  // pushes the item as n and counts the index on (or jumps to the end once
+  // the items run out), the body's value is appended and n popped; at the
+  // end the buffer becomes the list and the list and index are dropped
+  // from under it.
   [Fact]
   public void For_CollectsTheBodysValues()
   {
     Assert.Equal(
       [
         "Constant 1", "MakeList 1", "Constant 0", "NewBuffer",
-        "GetLocal 1", "GetLocal 0", "Length", "Less", "JumpIfFalse 20",
-        "GetLocal 0", "GetLocal 1", "GetItem",
-        "GetLocal 3", "Append 2", "Pop",
-        "GetLocal 1", "Constant 1", "Add", "SetLocal 1", "Jump 4",
+        "ForNext 9",
+        "GetLocal 3", "Append 2", "Pop", "Jump 4",
         "FinishList", "PopUnder 2", "Pop",
       ],
       Code("[1] >> for n { n }"));
@@ -1088,10 +1089,8 @@ public class CompilerTests
     Assert.Equal(
       [
         "Constant 10", "Constant 1", "MakeList 1", "Constant 0", "NewBuffer",
-        "GetLocal 2", "GetLocal 1", "Length", "Less", "JumpIfFalse 21",
-        "GetLocal 1", "GetLocal 2", "GetItem",
-        "GetLocal 4", "Append 3", "Pop",
-        "GetLocal 2", "Constant 1", "Add", "SetLocal 2", "Jump 5",
+        "ForNext 10",
+        "GetLocal 4", "Append 3", "Pop", "Jump 5",
         "FinishList", "PopUnder 2", "Add", "Pop",
       ],
       Code("10 + ([1] >> for n { n })"));
@@ -1107,7 +1106,8 @@ public class CompilerTests
     Assert.Equal("GetLocal 0", code[1]);
   }
 
-  // The inner for's hidden slots and variable sit above the outer for's.
+  // The inner for's hidden slots and variable sit above the outer for's:
+  // the outer one's in slots 0 to 3 (xs), the inner one's in 4 to 7 (x).
   [Fact]
   public void NestedFor_UsesItsOwnSlots()
   {
@@ -1116,25 +1116,22 @@ public class CompilerTests
     Assert.Equal(
       ["Append 6", "Append 2"],
       code.Where(line => line.StartsWith("Append")));
-    Assert.Equal(
-      ["SetLocal 5", "SetLocal 1"],
-      code.Where(line => line.StartsWith("SetLocal")));
+    Assert.Equal(["GetLocal 3", "Constant 0", "NewBuffer"], code[6..9]);
+    Assert.Equal("GetLocal 7", code[10]);
   }
 
-  // A continue pops n and jumps to the index increment, skipping the
-  // Append. The code after it is dead but still compiled: the block's none
-  // is appended and n popped as usual.
+  // A continue pops n and jumps back to ForNext, which has already counted
+  // the index on, skipping the Append. The body ends in a statement, so it
+  // leaves no value to append: the dead code after the jump only pops n.
   [Fact]
-  public void ContinueInAFor_JumpsToTheIncrement()
+  public void ContinueInAFor_JumpsBackToForNext()
   {
     Assert.Equal(
       [
         "Constant 1", "MakeList 1", "Constant 0", "NewBuffer",
-        "GetLocal 1", "GetLocal 0", "Length", "Less", "JumpIfFalse 22",
-        "GetLocal 0", "GetLocal 1", "GetItem",
-        "Pop", "Jump 17",
-        "Constant none", "Append 2", "Pop",
-        "GetLocal 1", "Constant 1", "Add", "SetLocal 1", "Jump 4",
+        "ForNext 9",
+        "Pop", "Jump 4",
+        "Pop", "Jump 4",
         "FinishList", "PopUnder 2", "Pop",
       ],
       Code("[1] >> for n { continue }"));
@@ -1147,8 +1144,8 @@ public class CompilerTests
   {
     var code = Code("[1] >> for n { break }");
 
-    Assert.Equal(["Pop", "Jump 22"], code[12..14]);
-    Assert.Equal("FinishList", code[22]);
+    Assert.Equal(["Pop", "Jump 9"], code[5..7]);
+    Assert.Equal("FinishList", code[9]);
   }
 
   // break x appends x first, then pops n and leaves like a plain break.
@@ -1157,8 +1154,8 @@ public class CompilerTests
   {
     var code = Code("[1] >> for n { break n }");
 
-    Assert.Equal(["GetLocal 3", "Append 2", "Pop", "Jump 24"], code[12..16]);
-    Assert.Equal("FinishList", code[24]);
+    Assert.Equal(["GetLocal 3", "Append 2", "Pop", "Jump 11"], code[5..9]);
+    Assert.Equal("FinishList", code[11]);
   }
 
   // The body's locals are above the loop's level too, so they are popped
@@ -1168,8 +1165,8 @@ public class CompilerTests
   {
     var code = Code("[1] >> for n { 1 -> a\ncontinue }");
 
-    Assert.Equal(["Constant 1", "Pop", "Pop", "Jump 20"], code[12..16]);
-    Assert.Equal("GetLocal 1", code[20]);
+    Assert.Equal(["Constant 1", "Pop", "Pop", "Jump 4"], code[5..9]);
+    Assert.Equal("ForNext 12", code[4]);
   }
 
   // break and continue belong to the innermost loop, whichever kind it is.
@@ -1236,16 +1233,16 @@ public class CompilerTests
     Assert.Empty(CompileWithDiagnostics("[1] >> for n { n } -> xs\nxs >> for x { x } >> print").Diagnostics);
   }
 
-  // A non-list iterable fails at Length, so the error underlines the
+  // A non-list iterable fails at ForNext, so the error underlines the
   // iterable rather than the whole loop.
   [Fact]
-  public void Length_HasTheIterablesSpan()
+  public void ForNext_HasTheIterablesSpan()
   {
     const string source = "[1, 2] >> for n { n }";
     var chunk = Compile(source);
-    var length = chunk.Instructions.ToList().FindIndex(i => i.Op == OpCode.Length);
+    var forNext = chunk.Instructions.ToList().FindIndex(i => i.Op == OpCode.ForNext);
 
-    Assert.Equal("[1, 2]", Covered(source, chunk.Spans[length]));
+    Assert.Equal("[1, 2]", Covered(source, chunk.Spans[forNext]));
   }
 
   [Fact]
@@ -1459,7 +1456,7 @@ public class CompilerTests
   {
     var code = FunctionCode("fn f(xs: [int]): [int] { xs >> for x { x } }", "f");
 
-    Assert.Equal(["GetLocal 1", "Constant 0", "NewBuffer", "GetLocal 3", "GetLocal 2"], code[..5]);
+    Assert.Equal(["GetLocal 1", "Constant 0", "NewBuffer", "ForNext 8", "GetLocal 5"], code[..5]);
     Assert.Contains("Append 4", code);
     Assert.Equal(["FinishList", "PopUnder 2", "Return"], code[^3..]);
   }

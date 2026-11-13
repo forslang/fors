@@ -572,7 +572,7 @@ public class BytecodeFileTests
   [Fact]
   public void AJumpTargetOutsideTheChunk_IsDamaged()
   {
-    foreach (var op in new[] { OpCode.Jump, OpCode.JumpIfFalse })
+    foreach (var op in new[] { OpCode.Jump, OpCode.JumpIfFalse, OpCode.ForNext })
     {
       foreach (var target in new[] { int.MinValue, -1, 4, 5, int.MaxValue })
       {
@@ -589,7 +589,7 @@ public class BytecodeFileTests
   [Fact]
   public void AJumpTargetInsideTheChunkOrAtItsEnd_IsAccepted()
   {
-    foreach (var op in new[] { OpCode.Jump, OpCode.JumpIfFalse })
+    foreach (var op in new[] { OpCode.Jump, OpCode.JumpIfFalse, OpCode.ForNext })
     {
       foreach (var target in new[] { 0, 1, 2, 3 })
       {

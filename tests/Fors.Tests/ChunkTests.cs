@@ -142,6 +142,7 @@ public class ChunkTests
   [Theory]
   [InlineData(nameof(OpCode.Jump))]
   [InlineData(nameof(OpCode.JumpIfFalse))]
+  [InlineData(nameof(OpCode.ForNext))]
   public void Patch_SetsTheJumpTarget(string op)
   {
     var chunk = new Chunk();

@@ -1097,34 +1097,25 @@ internal partial class Compiler
   private void CompileFor(ForExpression e)
   {
     var traced = IsTraced(e);
-    CompileExpression(e.Iterable); // <iterable>
+    CompileExpression(e.Iterable);
     if (traced)
     {
       TraceHead(e.Iterable);
     }
 
-    var listSlot = _stackHeight - 1;
-
-    EmitConstant(Value.Int(0), e.Span); // Constant 0
-    var indexSlot = _stackHeight - 1;
-
-    Emit(OpCode.NewBuffer, e.Span); // Buff / NewBuffer
+    // Three hidden slots: the iterable, the index of the next item and the
+    // buffer collecting the result.
+    EmitConstant(Value.Int(0), e.Span);
+    Emit(OpCode.NewBuffer, e.Span);
     var bufferSlot = _stackHeight - 1;
 
-    var start = _chunk.Count; // start:
-    Emit(OpCode.GetLocal, e.Span, indexSlot);
-    Emit(OpCode.GetLocal, e.Span, listSlot);
-
-    Emit(OpCode.Length, e.Iterable.Span);
-    Emit(OpCode.Less, e.Span);
-    var toEnd = Emit(OpCode.JumpIfFalse, e.Span);
+    // Each round, ForNext pushes the next item and counts the index on, so
+    // a continue simply jumps back to it; when the items run out, it jumps
+    // to the end with the stack at the loop's level.
     var breaks = new List<int>();
     var continues = new List<int>();
     _loops.Push(new Loop(_stackHeight, breaks, continues, bufferSlot));
-
-    Emit(OpCode.GetLocal, e.Span, listSlot);
-    Emit(OpCode.GetLocal, e.Span, indexSlot);
-    Emit(OpCode.GetItem, e.Span);
+    var start = Emit(OpCode.ForNext, e.Iterable.Span);
     var localIndex = _locals.Count;
     var itemLocals = 1;
     if (e.Pattern is { } pattern)
@@ -1137,8 +1128,11 @@ internal partial class Compiler
       _locals.Add(new Local(e.Variable, _stackHeight - 1, false, _blockDepth, e.VariableSpan, "bound by 'for'"));
     }
 
-    CompileBlock(e.Body);
-    Emit(OpCode.Append, e.Body.Span, bufferSlot);
+    if (CompileBlock(e.Body, valueNeeded: false))
+    {
+      Emit(OpCode.Append, e.Body.Span, bufferSlot);
+    }
+
     for (var i = 0; i < itemLocals; i++)
     {
       Emit(OpCode.Pop, e.Span);
@@ -1146,14 +1140,8 @@ internal partial class Compiler
 
     _locals.RemoveRange(localIndex, _locals.Count - localIndex);
 
-    var next = _chunk.Count;
-    Emit(OpCode.GetLocal, e.Span, indexSlot);
-    EmitConstant(Value.Int(1), e.Span);
-    Emit(OpCode.Add, e.Span);
-    Emit(OpCode.SetLocal, e.Span, indexSlot);
-
     Emit(OpCode.Jump, e.Span, start);
-    _chunk.Patch(toEnd, _chunk.Count);
+    _chunk.Patch(start, _chunk.Count);
     foreach (var b in breaks)
     {
       _chunk.Patch(b, _chunk.Count);
@@ -1161,7 +1149,7 @@ internal partial class Compiler
 
     foreach (var c in continues)
     {
-      _chunk.Patch(c, next);
+      _chunk.Patch(c, start);
     }
 
     _loops.Pop();
@@ -1409,8 +1397,11 @@ internal partial class Compiler
     var breaks = new List<int>();
     var continues = new List<int>();
     _loops.Push(new Loop(_stackHeight, breaks, continues, null));
-    CompileBlock(s.Body);
-    Emit(OpCode.Pop, s.Body.Span);
+    if (CompileBlock(s.Body, valueNeeded: false))
+    {
+      Emit(OpCode.Pop, s.Body.Span);
+    }
+
     Emit(OpCode.Jump, s.Body.Span, start);
     _chunk.Patch(toEnd, _chunk.Count);
     foreach (var b in breaks)
@@ -1483,7 +1474,13 @@ internal partial class Compiler
     _chunk.Patch(toEnd, _chunk.Count);
   }
 
-  private void CompileBlock(BlockExpression block)
+  private void CompileBlock(BlockExpression block) => CompileBlock(block, valueNeeded: true);
+
+  // Leaves the block's value on the stack. A loop body throws its value away
+  // (a for skips a none), so with valueNeeded false a body ending in a
+  // statement pushes no none for it; the result says whether a value was
+  // pushed.
+  private bool CompileBlock(BlockExpression block, bool valueNeeded)
   {
     _blockDepth++;
     // Compile all statements except the last one, which is treated as an expression if it's an expression statement.
@@ -1493,6 +1490,7 @@ internal partial class Compiler
     }
 
     var lastStatement = block.Statements.Count == 0 ? null : block.Statements[^1];
+    var pushed = true;
     if (lastStatement is ExpressionStatement e)
     {
       CompileExpression(e.Expression);
@@ -1500,12 +1498,23 @@ internal partial class Compiler
     else if (lastStatement is not null)
     {
       CompileStatement(lastStatement);
-      EmitConstant(Value.None, lastStatement.Span);
+      if (valueNeeded)
+      {
+        EmitConstant(Value.None, lastStatement.Span);
+      }
+      else
+      {
+        pushed = false;
+      }
     }
-    else
+    else if (valueNeeded)
     {
       // If the block is empty, push None onto the stack.
       EmitConstant(Value.None, block.Span);
+    }
+    else
+    {
+      pushed = false;
     }
 
     // this block's locals are the last entries, since inner blocks have already removed theirs
@@ -1516,12 +1525,20 @@ internal partial class Compiler
       removedLocals++;
     }
 
-    if (removedLocals > 0)
+    if (removedLocals > 0 && pushed)
     {
       Emit(OpCode.PopUnder, block.Span, removedLocals);
     }
+    else
+    {
+      for (var i = 0; i < removedLocals; i++)
+      {
+        Emit(OpCode.Pop, block.Span);
+      }
+    }
 
     _blockDepth--;
+    return pushed;
   }
 
   private void CompileUses(IReadOnlyList<UseDeclaration> uses)
@@ -2118,6 +2135,7 @@ internal partial class Compiler
     OpCode.JumpIfFalse => -1,
     OpCode.JumpIfNotNone => -1,
     OpCode.JumpIfNone => 0,
+    OpCode.ForNext => +1, // counted for going on: a jump to the end pushes nothing
     OpCode.Pop => -1,
     OpCode.GetGlobal or OpCode.GetLocal => +1,
     OpCode.SetGlobal or OpCode.SetLocal => -1,
