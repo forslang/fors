@@ -8,7 +8,7 @@ use std.time.times
 use std.time.times.Time
 
 # A date and a time of day, without a time zone.
-pub struct DateTime {
+pub struct DateTime: Ordered {
   date: Date
   time: Time
 }

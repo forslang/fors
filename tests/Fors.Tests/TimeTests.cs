@@ -428,4 +428,29 @@ public class TimeTests
     Assert.DoesNotContain(analysis.ModuleMembers, m => m.Name == "floor_div");
     Assert.Equal("string", analysis.Symbols.Single(s => s.Name == "today" && s.Kind == SymbolKind.Variable).Type);
   }
+
+  // Every time type is ordered: dates, times, date-times, timestamps and
+  // durations by when they are, weekdays and months in the calendar's order.
+  [Fact]
+  public void TheTimeTypes_AreOrdered()
+  {
+    const string code = """
+      use std.time.{dates, date_times, times, durations, timestamps}
+      use std.lists
+      dates.new(2026, 3, 1) ?? dates.today() -> a
+      dates.new(2025, 12, 31) ?? dates.today() -> b
+      (a > b) >> print
+      [a, b] >> lists.sort >> lists.first ?>> dates.format >> print
+      [dates.Friday, dates.Monday, dates.Sunday] >> lists.max >> print
+      [dates.March, dates.January] >> lists.min >> print
+      (durations.seconds(59) < durations.minutes(1)) >> print
+      (times.midnight < Time(hour: 0, minute: 0, second: 0, nanosecond: 1)) >> print
+      (date_times.at(b, Time(hour: 23, minute: 59, second: 59)) < date_times.at(a, times.midnight)) >> print
+      (timestamps.from_utc(date_times.at(b, times.midnight)) < timestamps.from_utc(date_times.at(a, times.midnight)))
+        >> print
+      """;
+
+    Assert.Equal(["true", "2025-12-31", "Sunday", "January", "true", "true", "true", "true"],
+      Lines(code.Replace("Time(", "times.Time(")));
+  }
 }

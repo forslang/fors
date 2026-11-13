@@ -2,7 +2,7 @@
 # `timestamps.since(start)`.
 
 # An amount of time, in nanoseconds (negative when it goes backwards).
-pub struct Duration {
+pub struct Duration: Ordered {
   nanoseconds: int
 }
 

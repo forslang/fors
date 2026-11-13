@@ -2,7 +2,7 @@
 # For example `dates.new(2026, 11, 12)` or `date >> dates.add_months(1)`.
 
 # A calendar date without a time or a time zone: `2026-11-12`.
-pub struct Date {
+pub struct Date: Ordered {
   year: int
   # From 1 (January) to 12 (December).
   month: int
@@ -10,10 +10,10 @@ pub struct Date {
 }
 
 # The days of the week, from Monday, as ISO 8601 counts them.
-pub enum Weekday { Monday, Tuesday, Wednesday, Thursday, Friday, Saturday, Sunday }
+pub enum Weekday: Ordered { Monday, Tuesday, Wednesday, Thursday, Friday, Saturday, Sunday }
 
 # The months of the year.
-pub enum Month {
+pub enum Month: Ordered {
   January, February, March, April, May, June,
   July, August, September, October, November, December,
 }

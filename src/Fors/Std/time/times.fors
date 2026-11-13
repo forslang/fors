@@ -2,7 +2,7 @@
 # `times.new(14, 30, 0)` or `"14:30" >> times.parse`.
 
 # A time of day without a date or a time zone: `14:30:00`.
-pub struct Time {
+pub struct Time: Ordered {
   hour: int
   minute: int
   second: int
