@@ -1018,7 +1018,8 @@ internal partial class LanguageServer(MessageTransport transport, TextWriter log
     if (TryGetUseListModule(before, out var module))
     {
       var inside = $"{module}.";
-      return
+      var written = NamesInUseList(before, text, offset);
+      CompletionItem[] offered =
       [
         .. Pipeline.Builtins.Where(b => b.Module == module)
           .Select(BuiltinItem),
@@ -1030,6 +1031,7 @@ internal partial class LanguageServer(MessageTransport transport, TextWriter log
         .. Analyze(text).ModuleMembers.Where(m => m.Prefix == module || m.Module == module)
           .Select(MemberItem).DistinctBy(i => i.Label),
       ];
+      return [.. offered.Where(i => !written.Contains(i.Label))];
     }
 
     var path = PathBeforeCursor(before);
@@ -1664,6 +1666,25 @@ internal partial class LanguageServer(MessageTransport transport, TextWriter log
         _ => CompletionItemKind.Variable,
       }, m.Detail,
       m.Documentation == "" ? null : new MarkupContent(m.Documentation));
+
+  // The names a `use … .{` list on this line already holds, before and
+  // after the cursor, leaving out the one being typed, so completion doesn't
+  // offer them again.
+  private static HashSet<string> NamesInUseList(string before, string text, int offset)
+  {
+    var open = before.IndexOf(".{", StringComparison.Ordinal);
+    var lineEnd = text.IndexOf('\n', Math.Min(offset, text.Length));
+    var after = text[Math.Min(offset, text.Length)..(lineEnd < 0 ? text.Length : lineEnd)];
+    var close = after.IndexOf('}');
+    var earlier = before[(open + 2)..].Split(',')[..^1];
+    var later = (close < 0 ? after : after[..close]).Split(',')[1..];
+    return
+    [
+      .. earlier.Concat(later)
+        .Select(item => item.Split("->")[0].Trim())
+        .Where(name => name != ""),
+    ];
+  }
 
   private static bool TryGetUseListModule(string before, [NotNullWhen(true)] out string? module)
   {

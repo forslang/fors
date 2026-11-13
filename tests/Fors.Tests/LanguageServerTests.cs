@@ -1600,7 +1600,7 @@ public class LanguageServerTests
 
   [Theory]
   [InlineData("use std.strings.{", new[] { "chars", "code", "contains", "count", "ends_with", "from_code", "index_of", "ints", "is_digit", "is_letter", "is_space", "join", "lines", "lower", "pad_left", "pad_right", "repeat", "replace", "reverse", "split", "split_once", "starts_with", "trim", "trim_end", "trim_start", "upper", "words" })]
-  [InlineData("use std.strings.{ split, tr", new[] { "chars", "code", "contains", "count", "ends_with", "from_code", "index_of", "ints", "is_digit", "is_letter", "is_space", "join", "lines", "lower", "pad_left", "pad_right", "repeat", "replace", "reverse", "split", "split_once", "starts_with", "trim", "trim_end", "trim_start", "upper", "words" })]
+  [InlineData("use std.strings.{ split, tr", new[] { "chars", "code", "contains", "count", "ends_with", "from_code", "index_of", "ints", "is_digit", "is_letter", "is_space", "join", "lines", "lower", "pad_left", "pad_right", "repeat", "replace", "reverse", "split_once", "starts_with", "trim", "trim_end", "trim_start", "upper", "words" })]
   [InlineData("  use std.maps.{", new[] { "entries", "filter", "from_entries", "keys", "map_values", "merge", "update", "values" })]
   [InlineData("use std.nope.{", new string[0])]
   public void CompletionInAUseList_OffersTheModulesMembers(string text, string[] expected)
@@ -3525,5 +3525,20 @@ public class LanguageServerTests
     const string impl = "impl Show for Pos { fn show(p: Pos): string { \"p\" } }\n";
 
     Assert.Equal([label], SignatureLabels(SignatureHelpAt(Traits + impl + marked)));
+  }
+
+  // Names a use list already holds, before or after the cursor and renamed
+  // or not, aren't offered again; the one being typed is.
+  [Theory]
+  [InlineData("use std.strings.{trim, split -> cut, ^}", new[] { "trim", "split" }, "words")]
+  [InlineData("use std.strings.{^, trim}", new[] { "trim" }, "split")]
+  [InlineData("use std.strings.{trim, tr^}", new[] { "trim" }, "trim_end")]
+  [InlineData("use std.strings.{tri^m, words}", new[] { "words" }, "trim")]
+  public void AUseList_DoesntOfferWhatItHolds(string marked, string[] left, string kept)
+  {
+    var labels = LabelsAt(marked);
+
+    Assert.All(left, name => Assert.DoesNotContain(name, labels));
+    Assert.Contains(kept, labels);
   }
 }
