@@ -170,11 +170,25 @@ public class SetTests
     Assert.StartsWith("can't use <fn f> as a map key", Assert.Single(diagnostics).Message);
   }
 
-  // A program's own type named Set is that type.
-  [Fact]
-  public void AProgramsOwnSet_IsItsOwn()
+  // A program's own struct, enum or case named Set is that, not the prelude's
+  // Set, as a program's own function replaces a built-in.
+  [Theory]
+  [InlineData("struct Set { n: int }\nfn f(s: Set): Set { s }\nSet(n: 1) >> f >> print", "Set(n: 1)")]
+  [InlineData("enum E { Set(int), Other }\nSet(5) >> print", "Set(5)")]
+  [InlineData("enum E { Set(int), Other }\nSet(6) >> match { Set(n) { n } Other { 0 } } >> print", "6")]
+  [InlineData("enum E { Set(int), Other }\n[1, 2] >> std.lists.map(Set) >> print", "[Set(1), Set(2)]")]
+  [InlineData("enum G { Set, Gone }\nSet >> print", "Set")]
+  public void AProgramsOwnSet_IsItsOwn(string code, string expected)
   {
-    Assert.Equal("Set(n: 1)\n", Run("struct Set { n: int }\nfn f(s: Set): Set { s }\nSet(n: 1) >> f >> print"));
+    Assert.Equal($"{expected}\n", Run(code));
+  }
+
+  [Fact]
+  public void AProgramsOwnStructNamedSet_IsntAValue()
+  {
+    var (_, diagnostics) = RunWithDiagnostics("struct Set { n: int }\nSet -> _s");
+
+    Assert.Equal("'Set' is a struct, not a value", Assert.Single(diagnostics).Message);
   }
 
   [Fact]

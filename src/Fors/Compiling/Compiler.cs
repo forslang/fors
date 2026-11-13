@@ -877,7 +877,11 @@ internal partial class Compiler
           break;
         }
 
-        if (!_globals.TryGetValue(e.Name, out var global))
+        // A built-in (the prelude's `Set`) gives way to the program's own
+        // case, struct or enum of that name.
+        if (!_globals.TryGetValue(e.Name, out var global)
+            || (global.IsBuiltin
+                && (_cases.ContainsKey(e.Name) || _structs.ContainsKey(e.Name) || _enums.ContainsKey(e.Name))))
         {
           if (_modules.ContainsKey(e.Name) || e.Name == Modules.Root)
           {

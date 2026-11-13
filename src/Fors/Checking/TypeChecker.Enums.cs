@@ -325,7 +325,7 @@ internal partial class TypeChecker
   // name hides it.
   private EnumCaseInfo? CaseCreatedBy(CallExpression e) => e.Callee switch
   {
-    NameExpression name when Lookup(name.Name) is null => FindCase(name.Name),
+    NameExpression name when IsFreeForType(name.Name) => FindCase(name.Name),
     FieldExpression field when CalleeName(field) is { } path && Lookup(path[..path.IndexOf('.')]) is null
       => FindCase(path),
     _ => null,
@@ -487,7 +487,7 @@ internal partial class TypeChecker
 
   private EnumCaseInfo? CaseNamed(Expression expression) => expression switch
   {
-    NameExpression name when Lookup(name.Name) is null => FindCase(name.Name),
+    NameExpression name when IsFreeForType(name.Name) => FindCase(name.Name),
     FieldExpression field when CalleeName(field) is { } path && Lookup(path[..path.IndexOf('.')]) is null
       => FindCase(path),
     _ => null,

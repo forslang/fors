@@ -580,6 +580,11 @@ internal partial class TypeChecker(
           return FindCase(e.Name) is { } info ? CheckCaseName(info, e.Span, null) : TypeSymbol.Unknown;
         }
 
+        if (IsFreeForType(e.Name) && FindCase(e.Name) is { } shadowing)
+        {
+          return CheckCaseName(shadowing, e.Span, null);
+        }
+
         if (variable.TraitFunction is { } traitFunction && !ReferenceEquals(expression, _callee))
         {
           return CheckTraitFunctionValue(e, variable, traitFunction, null);
