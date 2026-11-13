@@ -112,4 +112,25 @@ public class TraitEditorTests
 
     public int GetHashCode((string Name, SymbolKind Kind, (string, string)[] Children) obj) => obj.Name.GetHashCode();
   }
+
+  // A struct or enum named in a type (a parameter's, a field's, a return
+  // type, a bind's) is a symbol of it.
+  [Theory]
+  [InlineData("fn f(p: Point^, s: [Shape]): Point { p }", "Point", SymbolKind.Struct)]
+  [InlineData("fn f(p: Point, s: [Shape^]): Point { p }", "Shape", SymbolKind.Enum)]
+  [InlineData("fn f(p: Point, s: [Shape]): Point^ { p }", "Point", SymbolKind.Struct)]
+  [InlineData("fn(q: Point^) { q } -> g", "Point", SymbolKind.Struct)]
+  [InlineData("Point(x: 1) -> pt: Point^", "Point", SymbolKind.Struct)]
+  [InlineData("struct Line { a: (Point^, int) }", "Point", SymbolKind.Struct)]
+  [InlineData("trait Make { fn make(p: Point^): Self }", "Point", SymbolKind.Struct)]
+  public void ATypesName_IsASymbol(string marked, string name, SymbolKind kind)
+  {
+    var source = "struct Point { x: int }\nenum Shape { Circle(int) }\n" + marked.Replace("^", "");
+    var at = "struct Point { x: int }\nenum Shape { Circle(int) }\n".Length + marked.IndexOf('^') - 1;
+    var analysis = Pipeline.Analyze(source);
+
+    var symbol = analysis.Symbols.Last(s => s.Span.Start.Index <= at && at < s.Span.End.Index);
+    Assert.Equal((name, kind), (symbol.Name, symbol.Kind));
+    Assert.Contains(analysis.Highlights, h => h.Span == symbol.Span);
+  }
 }

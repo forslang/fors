@@ -185,4 +185,20 @@ public sealed class TraitModuleTests : IDisposable
     Assert.Contains(analysis.Traits, t => t.Name == "Show");
     Assert.Contains(analysis.TraitFunctions, f => f.Name == "show");
   }
+
+  // A trait named on a `use` line is the trait there: hover, go-to-definition
+  // and its colour.
+  [Fact]
+  public void ATraitOnAUseLine_IsTheTrait()
+  {
+    var path = Path.Combine(_folder, "main.fors");
+    const string main = "use shapes.Show\nuse shapes.{Show -> S, Point}\n";
+    File.WriteAllText(path, main);
+    var analysis = Pipeline.Analyze(main, path);
+    string At(Span span) => main[span.Start.Index..span.End.Index];
+
+    Assert.Equal(["Show", "Show", "S"],
+      analysis.Highlights.Where(h => h.Kind == HighlightKind.Trait).Select(h => At(h.Span)));
+    Assert.Contains(analysis.Symbols, s => s is { Name: "Show", Kind: SymbolKind.Trait });
+  }
 }

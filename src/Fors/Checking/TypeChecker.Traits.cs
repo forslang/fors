@@ -111,6 +111,12 @@ internal partial class TypeChecker
         new Variable(TypeSymbol.Unknown, false, SymbolKind.Trait, declaration.NameSpan));
       foreach (var function in declaration.Functions)
       {
+        MarkTypeNames(function.ReturnType);
+        foreach (var parameter in function.Parameters)
+        {
+          MarkTypeNames(parameter.Type);
+        }
+
         var signature = FunctionType(function.Parameters, function.ReturnType, SelfOnly, _diagnostics, _structs,
           _enumTypes);
         if (!signature.Parameters.Append(signature.ReturnType).Any(MentionsSelf))
@@ -498,6 +504,16 @@ internal partial class TypeChecker
   {
     foreach (var impl in _program.Impls)
     {
+      MarkTypeNames(impl.Type);
+      foreach (var function in impl.Functions)
+      {
+        MarkTypeNames(function.ReturnType);
+        foreach (var parameter in function.Parameters)
+        {
+          MarkTypeNames(parameter.Type);
+        }
+      }
+
       var trait = LookupTrait(impl.Trait);
       var type = TypeSymbol.FromNode(impl.Type, NoTypeParameters, _diagnostics, _structs, _enumTypes);
       var selfBinding = new Dictionary<string, TypeSymbol> { ["Self"] = type };

@@ -766,6 +766,7 @@ internal partial class TypeChecker(
       var parameter = e.Parameters[i];
       if (parameter.Type is not InferredType)
       {
+        MarkTypeNames(parameter.Type);
         parameterTypes.Add(TypeSymbol.FromNode(parameter.Type, _typeParameters, _diagnostics, _structs, _enumTypes));
         continue;
       }
@@ -781,6 +782,7 @@ internal partial class TypeChecker(
       parameterTypes.Add(fromContext);
     }
 
+    MarkTypeNames(e.ReturnType);
     var declared = e.ReturnType is null
       ? null
       : TypeSymbol.FromNode(e.ReturnType, _typeParameters, _diagnostics, _structs, _enumTypes);
@@ -1817,7 +1819,9 @@ internal partial class TypeChecker(
     {
       variable = types.Structs.TryGetValue(name.Text, out var structType) ? StructVariable(structType)
         : types.Enums.TryGetValue(name.Text, out var enumType) ? EnumVariable(enumType)
-        : null;
+        : types.Traits.TryGetValue(name.Text, out var trait)
+          ? new Variable(TypeSymbol.Unknown, false, SymbolKind.Trait, trait.Declaration.NameSpan)
+          : null;
     }
 
     if (variable is null)
@@ -1902,16 +1906,33 @@ internal partial class TypeChecker(
   }
 
   // Looks up every struct a type names, so a `use` that only brings in a
-  // struct for annotations counts as used.
+  // struct for annotations counts as used, and records each struct and enum
+  // a type names as a symbol of it, for hover, go-to-definition and
+  // highlighting (`p: Point`, `-> s: [Shape]`).
   private void MarkTypeNames(TypeNode? node)
   {
     switch (node)
     {
       case NamedType named:
-        _ = ((IReadOnlyDictionary<string, StructDefinition>)_structs).TryGetValue(named.Name, out _);
+        if (((IReadOnlyDictionary<string, StructDefinition>)_structs).TryGetValue(named.Name, out var structType))
+        {
+          Record(named.Span, named.Name[(named.Name.LastIndexOf('.') + 1)..], StructVariable(structType));
+        }
+        else if (_enumTypes.TryGetValue(named.Name, out var enumType))
+        {
+          Record(named.Span, named.Name[(named.Name.LastIndexOf('.') + 1)..], EnumVariable(enumType));
+        }
+
         foreach (var argument in named.Arguments ?? [])
         {
           MarkTypeNames(argument);
+        }
+
+        break;
+      case TupleType tuple:
+        foreach (var element in tuple.Elements)
+        {
+          MarkTypeNames(element);
         }
 
         break;
