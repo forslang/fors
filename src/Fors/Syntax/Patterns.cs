@@ -21,5 +21,9 @@ public sealed record LiteralPattern(Expression Value, Span Span) : Pattern(Span)
 public sealed record CasePattern(string Name, Span NameSpan, IReadOnlyList<Pattern>? Arguments, Span Span)
   : Pattern(Span);
 
+// `width: w` inside a case pattern: the case's value of that name, matching
+// the pattern. A bare name, `Rect(width)`, is a BindingPattern of that name.
+public sealed record NamedPattern(string Name, Span NameSpan, Pattern Pattern, Span Span) : Pattern(Span);
+
 // `(a, _)`, `(0, y)`: a tuple of as many values, each matching its pattern.
 public sealed record TuplePattern(IReadOnlyList<Pattern> Elements, Span Span) : Pattern(Span);

@@ -33,7 +33,8 @@ public static partial class Pipeline
         e.NameSpan,
         [
           .. e.Cases.Select(c => Item(c.Name, SymbolKind.Case,
-            c.Types.Count == 0 ? "" : $"({string.Join(", ", c.Types.Select(t => Text(source, t.Span)))})",
+            c.Types.Count == 0 ? "" : $"({string.Join(", ", c.Types.Select((t, i) =>
+              (c.ValueNames is { } names ? $"{names[i].Text}: " : "") + Text(source, t.Span)))})",
             c.Span, c.NameSpan, []))
         ])),
       .. program.Traits.Select(t => Item(t.Name, SymbolKind.Trait, "", t.Span, t.NameSpan,

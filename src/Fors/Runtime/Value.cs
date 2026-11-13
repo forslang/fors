@@ -375,7 +375,9 @@ internal readonly struct Value : IEquatable<Value>
 
   private static string VariantText(VariantObject value) => value.Values.Count == 0
     ? value.Shape.Name
-    : $"{value.Shape.Name}({string.Join(", ", value.Values.Select(QuotedIfString))})";
+    : value.Shape.ValueNames is { } names && names.Count == value.Values.Count
+      ? $"{value.Shape.Name}({string.Join(", ", value.Values.Select((v, i) => $"{names[i]}: {QuotedIfString(v)}"))})"
+      : $"{value.Shape.Name}({string.Join(", ", value.Values.Select(QuotedIfString))})";
 
   internal static string QuotedIfString(Value value)
   {

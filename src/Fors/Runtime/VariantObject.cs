@@ -1,10 +1,19 @@
 namespace Fors.Runtime;
 
 // What a case is: its enum's name, its own name, its place among the enum's
-// cases and how many values it holds. Two shapes with the same enum, place
-// and name are the same case (a file read back may hold several copies).
-internal sealed class EnumCaseShape(string enumName, string name, int index, int arity)
+// cases and how many values it holds, with their names when it has them
+// (`Rect(width: int, height: int)`), for printing. Two shapes with the same
+// enum, place and name are the same case (a file read back may hold several
+// copies).
+internal sealed class EnumCaseShape(
+  string enumName,
+  string name,
+  int index,
+  int arity,
+  IReadOnlyList<string>? valueNames = null)
 {
+  public IReadOnlyList<string>? ValueNames { get; } = valueNames;
+
   public string EnumName { get; } = enumName;
 
   public string Name { get; } = name;

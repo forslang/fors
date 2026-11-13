@@ -130,7 +130,15 @@ public sealed record EnumDeclaration(
   public bool IsPublic { get; init; }
 }
 
-public sealed record EnumCase(string Name, Span NameSpan, IReadOnlyList<TypeNode> Types, Span Span);
+public sealed record EnumCase(string Name, Span NameSpan, IReadOnlyList<TypeNode> Types, Span Span)
+{
+  // `Rect(width: int, height: int)`: the values' names, one per type, or
+  // null for a case whose values are by position.
+  public IReadOnlyList<ValueName>? ValueNames { get; init; }
+}
+
+// A named value of a case, `width` in `Rect(width: int)`.
+public sealed record ValueName(string Text, Span Span);
 
 // `struct Point { x: int, y: int = 0 }`: a record of named fields, each
 // with a type and maybe a default (a literal, or a list or map of them).

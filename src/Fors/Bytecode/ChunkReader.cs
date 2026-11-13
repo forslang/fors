@@ -180,7 +180,7 @@ internal static class ChunkReader
 
         return Value.StructCreation(new StructCreation(new StructShape(name, fields), slots));
       }
-      case BytecodeFormat.ConstantTag.EnumCase:
+      case BytecodeFormat.ConstantTag.EnumCase or BytecodeFormat.ConstantTag.NamedEnumCase:
       {
         var enumName = reader.ReadString();
         var name = reader.ReadString();
@@ -191,7 +191,23 @@ internal static class ChunkReader
           throw new BadFileException("the file is damaged");
         }
 
-        return Value.EnumCase(new EnumCaseShape(enumName, name, index, arity));
+        string[]? valueNames = null;
+        if (tag == BytecodeFormat.ConstantTag.NamedEnumCase)
+        {
+          // a name is at least a byte, so a count past the file is damage
+          if (arity > reader.BaseStream.Length - reader.BaseStream.Position)
+          {
+            throw new BadFileException("the file is damaged");
+          }
+
+          valueNames = new string[arity];
+          for (var i = 0; i < arity; i++)
+          {
+            valueNames[i] = reader.ReadString();
+          }
+        }
+
+        return Value.EnumCase(new EnumCaseShape(enumName, name, index, arity, valueNames));
       }
       default:
         throw new BadFileException("unknown constant");

@@ -361,11 +361,17 @@ internal partial class TypeChecker
     var definition = info.Enum;
     var bindings = new Dictionary<string, TypeSymbol>();
     var declared = info.Types;
+    var valueNames = info.Declaration.ValueNames;
+    // Each argument's value's place in the case (by name for a case whose
+    // values have names), -1 for one that has none.
+    var places = valueNames is null
+      ? Enumerable.Range(0, e.Arguments.Count).Select(i => i < declared.Count ? i : -1).ToList()
+      : NamedPlaces(e, info, valueNames);
     if (declared.Count == 0)
     {
       _diagnostics.Report($"'{info.Name}' holds no values: write '{info.Name}'", e.Span);
     }
-    else if (e.Arguments.Count != declared.Count)
+    else if (valueNames is null && e.Arguments.Count != declared.Count)
     {
       _diagnostics.Report(
         $"'{info.Name}' takes {declared.Count} value{(declared.Count == 1 ? "" : "s")}, got {e.Arguments.Count}",
@@ -380,21 +386,26 @@ internal partial class TypeChecker
       var argument = e.Arguments[i];
       if (argument is NamedArgumentExpression named)
       {
-        _diagnostics.Report($"a case's values have no names: write {info.Name}(value)", named.NameSpan);
+        if (valueNames is null)
+        {
+          _diagnostics.Report($"a case's values have no names: write {info.Name}(value)", named.NameSpan);
+        }
+
         argument = named.Value;
       }
 
-      if (i >= declared.Count)
+      var place = places[i];
+      if (place < 0)
       {
         CheckExpression(argument);
         continue;
       }
 
-      var expectedValue = TypeSymbol.Substitute(declared[i],
+      var expectedValue = TypeSymbol.Substitute(declared[place],
         bindings.Concat(fromContext.Where(b => !bindings.ContainsKey(b.Key))).ToDictionary());
       var actual = CheckExpression(argument, expectedValue);
-      Unify(declared[i], actual, bindings);
-      checks.Add((declared[i], actual, argument.Span));
+      Unify(declared[place], actual, bindings);
+      checks.Add((declared[place], actual, argument.Span));
     }
 
     foreach (var (parameter, argument) in fromContext)
@@ -410,6 +421,57 @@ internal partial class TypeChecker
     var created = Instantiated(definition, bindings);
     Record(CalleeNameSpan(e.Callee) ?? e.Callee.Span, info.Name, CaseVariable(info, created));
     return created;
+  }
+
+  // `Rect(width: …, height: …)`
+  private static string NamedForm(EnumCaseInfo info, IReadOnlyList<ValueName> valueNames) =>
+    $"{info.Name}({string.Join(", ", valueNames.Select(n => $"{n.Text}: …"))})";
+
+  // `Rect(width: 3, height: 4)`: each argument's value's place, every value
+  // named once and none left out, as a struct's fields are.
+  private List<int> NamedPlaces(CallExpression e, EnumCaseInfo info, IReadOnlyList<ValueName> valueNames)
+  {
+    var names = valueNames.Select(n => n.Text).ToList();
+    var places = new List<int>();
+    var given = new HashSet<string>();
+    var reported = false;
+    foreach (var argument in e.Arguments)
+    {
+      if (argument is not NamedArgumentExpression named)
+      {
+        if (!reported)
+        {
+          _diagnostics.Report($"'{info.Name}' names its values: write {NamedForm(info, valueNames)}", argument.Span);
+          reported = true;
+        }
+
+        places.Add(-1);
+        continue;
+      }
+
+      var place = names.IndexOf(named.Name);
+      if (place < 0)
+      {
+        _diagnostics.Report($"'{info.Name}' has no value '{named.Name}'", named.NameSpan,
+          related: [new DiagnosticLabel(info.Declaration.Span, $"'{info.Name}' is declared here")]);
+      }
+      else if (!given.Add(named.Name))
+      {
+        _diagnostics.Report($"'{named.Name}' is given twice", named.NameSpan);
+        place = -1;
+      }
+
+      places.Add(place);
+    }
+
+    var missing = names.Where(n => !given.Contains(n)).Select(n => $"'{n}'").ToList();
+    if (missing.Count > 0 && e.Arguments.All(a => a is NamedArgumentExpression))
+    {
+      _diagnostics.Report($"{info.Name} is missing {JoinedWithAnd(missing)}", e.Span,
+        related: [new DiagnosticLabel(info.Declaration.Span, $"'{info.Name}' is declared here")]);
+    }
+
+    return places;
   }
 
   // A case named on its own: `Red` is a value of its enum, and a case
@@ -640,6 +702,12 @@ internal partial class TypeChecker
 
         Record(p.NameSpan, info.Name, CaseVariable(info, enumType));
         var values = enumType.ValueTypes(info);
+        if (info.Declaration.ValueNames is { } valueNames)
+        {
+          CheckNamedPattern(p, info, valueNames, values, names);
+          break;
+        }
+
         if (p.Arguments is null && values.Count > 0)
         {
           _diagnostics.Report(
@@ -660,11 +728,73 @@ internal partial class TypeChecker
 
         for (var i = 0; i < arguments.Count; i++)
         {
-          CheckPattern(arguments[i], i < values.Count ? values[i] : TypeSymbol.Unknown, names);
+          var argument = arguments[i];
+          if (argument is NamedPattern named)
+          {
+            _diagnostics.Report($"'{info.Name}' takes its values by position: match it as {info.Written}",
+              named.NameSpan);
+            argument = named.Pattern;
+          }
+
+          CheckPattern(argument, i < values.Count ? values[i] : TypeSymbol.Unknown, names);
         }
 
         break;
       }
+      case NamedPattern p:
+        // Only inside a case pattern, which handles it.
+        CheckPattern(p.Pattern, type, names);
+        break;
+    }
+  }
+
+  // `Rect(width: w)`, `Rect(width, height)`, `Rect`: the values it names,
+  // each once, the rest left out.
+  private void CheckNamedPattern(CasePattern p, EnumCaseInfo info, IReadOnlyList<ValueName> valueNames,
+    IReadOnlyList<TypeSymbol> values, List<(string Name, Span Span, TypeSymbol Type)> names)
+  {
+    var seen = new HashSet<string>();
+    var reported = false;
+    foreach (var argument in p.Arguments ?? [])
+    {
+      var (name, nameSpan, inner) = argument switch
+      {
+        NamedPattern n => (n.Name, n.NameSpan, n.Pattern),
+        BindingPattern b => (b.Name, b.Span, (Pattern)b),
+        _ => ((string?)null, argument.Span, argument),
+      };
+      if (name is null)
+      {
+        if (!reported)
+        {
+          _diagnostics.Report($"'{info.Name}' names its values: match them by name, as {NamedForm(info, valueNames)}",
+            argument.Span);
+          reported = true;
+        }
+
+        CheckPattern(inner, TypeSymbol.Unknown, names);
+        continue;
+      }
+
+      var index = valueNames.ToList().FindIndex(n => n.Text == name);
+      if (index < 0)
+      {
+        _diagnostics.Report($"'{info.Name}' has no value '{name}'", nameSpan,
+          hint: argument is BindingPattern
+            ? $"name the value it binds: {info.Name}({valueNames[0].Text}: {name})"
+            : null,
+          related: [new DiagnosticLabel(info.Declaration.Span, $"'{info.Name}' is declared here")]);
+        CheckPattern(inner, TypeSymbol.Unknown, names);
+        continue;
+      }
+
+      if (!seen.Add(name))
+      {
+        _diagnostics.Report($"'{name}' is matched twice", nameSpan);
+        continue;
+      }
+
+      CheckPattern(inner, values[index], names);
     }
   }
 }

@@ -148,6 +148,7 @@ public static class Printer
       LiteralPattern p => Print(p.Value),
       CasePattern { Arguments: null } p => p.Name,
       CasePattern p => Node(p.Name, p.Arguments.Select(Print)),
+      NamedPattern p => $"{p.Name}: {Print(p.Pattern)}",
       TuplePattern p => $"({string.Join(" ", p.Elements.Select(Print))})",
       _ => throw new Exception($"unknown pattern: {pattern.GetType().Name}")
     };
@@ -162,7 +163,9 @@ public static class Printer
     return Node(declaration.IsPublic ? "pub enum" : "enum", name,
       $"({string.Join(" ", declaration.Cases.Select(c => c.Types.Count == 0
         ? NameOrMissing(c.Name)
-        : Node(NameOrMissing(c.Name), c.Types.Select(Print))))})");
+        : c.ValueNames is { } names
+          ? Node(NameOrMissing(c.Name), c.Types.Select((t, i) => Node(names[i].Text, Print(t))))
+          : Node(NameOrMissing(c.Name), c.Types.Select(Print))))})");
   }
 
   public static string Print(MapEntry mapEntry)

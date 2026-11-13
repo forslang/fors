@@ -17,10 +17,16 @@ internal partial class TypeChecker
   private sealed record Shape(string? Key, string Shown, IReadOnlyList<Shape> Fields)
   {
     public static readonly Shape Wild = new(null, "_", []);
+
+    // The names of a case's values, when it has them, for writing it.
+    public IReadOnlyList<string>? Names { get; init; }
   }
 
   // A constructor of a type: its key, how it is written, its fields' types.
-  private sealed record Constructor(string Key, string Shown, IReadOnlyList<TypeSymbol> Fields);
+  private sealed record Constructor(string Key, string Shown, IReadOnlyList<TypeSymbol> Fields)
+  {
+    public IReadOnlyList<string>? Names { get; init; }
+  }
 
   // A type's constructors, and whether it has values beyond them (an int,
   // a string, or the inner values of an int?), which only a wildcard covers.
@@ -70,7 +76,12 @@ internal partial class TypeChecker
     {
       case EnumTypeSymbol enumType:
         return new Signature(
-          [.. enumType.Definition.Cases.Select(c => new Constructor(CaseKey(c.Name), c.Name, enumType.ValueTypes(c)))],
+          [
+            .. enumType.Definition.Cases.Select(c => new Constructor(CaseKey(c.Name), c.Name, enumType.ValueTypes(c))
+            {
+              Names = c.Declaration.ValueNames?.Select(n => n.Text).ToList(),
+            }),
+          ],
           false);
       case TupleTypeSymbol tuple:
         return new Signature([new Constructor(TupleKey, "", tuple.Elements)], false);
@@ -114,9 +125,12 @@ internal partial class TypeChecker
         var types = inner is EnumTypeSymbol enumType && ReferenceEquals(enumType.Definition, info.Enum)
           ? enumType.ValueTypes(info)
           : info.Types;
-        var arguments = p.Arguments ?? [];
+        var arguments = CasePatterns.ByPosition(p, info.Declaration) ?? p.Arguments ?? [];
         return new Shape(CaseKey(info.Name), info.Name,
-          [.. types.Select((t, i) => i < arguments.Count ? ShapeOf(arguments[i], t) : Shape.Wild)]);
+          [.. types.Select((t, i) => i < arguments.Count ? ShapeOf(arguments[i], t) : Shape.Wild)])
+        {
+          Names = info.Declaration.ValueNames?.Select(n => n.Text).ToList(),
+        };
       }
       default:
         return Shape.Wild;
@@ -178,7 +192,10 @@ internal partial class TypeChecker
       foreach (var witness in Witnesses(Specialize(rows, constructor.Key, arity), [.. constructor.Fields, .. rest],
                  limit - found.Count))
       {
-        found.Add([new Shape(constructor.Key, constructor.Shown, witness[..arity]), .. witness[arity..]]);
+        found.Add([
+          new Shape(constructor.Key, constructor.Shown, witness[..arity]) { Names = constructor.Names },
+          .. witness[arity..],
+        ]);
       }
 
       if (found.Count >= limit)
@@ -238,6 +255,11 @@ internal partial class TypeChecker
       { Key: null } => "_",
       { Key: TupleKey } => $"({string.Join(", ", shape.Fields.Select(Written))})",
       { Fields.Count: 0 } => shape.Shown,
+      // by name, the values nothing constrains left out: `Rect(width: 1)`
+      { Names: { } names } when shape.Fields.All(f => f.Key is null) => shape.Shown,
+      { Names: { } names } => $"{shape.Shown}({string.Join(", ", shape.Fields
+        .Select((f, i) => (Field: f, Name: names[i])).Where(p => p.Field.Key is not null)
+        .Select(p => $"{p.Name}: {Written(p.Field)}"))})",
       _ => $"{shape.Shown}({string.Join(", ", shape.Fields.Select(Written))})",
     };
 }

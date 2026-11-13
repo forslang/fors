@@ -13,6 +13,8 @@ internal static class BytecodeFormat
     EnumCase = 6,
     // A new tag needs no new version: older files never hold one.
     Float = 7,
+    // An enum case whose values have names: EnumCase's fields, then the names.
+    NamedEnumCase = 8,
   }
 
   public static ReadOnlySpan<byte> MagicBytes => "FORS"u8;

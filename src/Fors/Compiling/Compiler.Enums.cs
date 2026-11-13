@@ -45,12 +45,16 @@ internal partial class Compiler
       {
         var enumCase = declaration.Cases[i];
         cases.TryAdd(enumCase.Name,
-          new CompiledCase(new EnumCaseShape(declaration.Name, enumCase.Name, i, enumCase.Types.Count), enumCase));
+          new CompiledCase(ShapeOf(declaration, enumCase, i), enumCase));
       }
     }
 
     return cases;
   }
+
+  private static EnumCaseShape ShapeOf(EnumDeclaration declaration, EnumCase enumCase, int index) =>
+    new(declaration.Name, enumCase.Name, index, enumCase.Types.Count,
+      enumCase.ValueNames?.Select(n => n.Text).ToArray());
 
   // The type checker reports names declared twice; the first one wins here.
   private void RegisterEnums(IEnumerable<EnumDeclaration> enums)
@@ -67,7 +71,7 @@ internal partial class Compiler
         var enumCase = declaration.Cases[i];
         if (enumCase.Name != "" && !_structs.ContainsKey(enumCase.Name))
         {
-          var shape = new EnumCaseShape(declaration.Name, enumCase.Name, i, enumCase.Types.Count);
+          var shape = ShapeOf(declaration, enumCase, i);
           _cases.TryAdd(enumCase.Name, new CompiledCase(shape, enumCase));
         }
       }
@@ -93,6 +97,38 @@ internal partial class Compiler
   private void CompileCaseCreation(CallExpression e, CompiledCase created)
   {
     var traced = e.IsPiped && IsTraced(e);
+    if (NamedOrder(e, created) is { } order)
+    {
+      // The values run in the order written and are kept in a hidden
+      // tuple, then taken out in the case's order.
+      for (var i = 0; i < e.Arguments.Count; i++)
+      {
+        CompileExpression(((NamedArgumentExpression)e.Arguments[i]).Value);
+        if (i == 0 && traced)
+        {
+          TraceHead(e.Arguments[i]);
+        }
+      }
+
+      Emit(OpCode.MakeTuple, e.Span, e.Arguments.Count);
+      var tuple = _stackHeight - 1;
+      EmitConstant(Value.EnumCase(created.Shape), e.Span);
+      foreach (var written in order)
+      {
+        Emit(OpCode.GetLocal, e.Span, tuple);
+        Emit(OpCode.GetTupleItem, e.Span, written);
+      }
+
+      Emit(OpCode.MakeVariant, e.Span, e.Arguments.Count);
+      Emit(OpCode.PopUnder, e.Span, 1);
+      if (traced)
+      {
+        TraceStage(">>", e);
+      }
+
+      return;
+    }
+
     EmitConstant(Value.EnumCase(created.Shape), e.Span);
     for (var i = 0; i < e.Arguments.Count; i++)
     {
@@ -109,6 +145,32 @@ internal partial class Compiler
     {
       TraceStage(">>", e);
     }
+  }
+
+  // For a case whose values have names, created with them in another order
+  // than declared: for each value in the case's order, which argument gives
+  // it. Null when they come in the case's order, or when the creation is
+  // wrong (which the type checker reports, and nothing runs).
+  private static int[]? NamedOrder(CallExpression e, CompiledCase created)
+  {
+    if (created.Declaration.ValueNames is not { } names || e.Arguments.Count != names.Count)
+    {
+      return null;
+    }
+
+    var order = new int[names.Count];
+    for (var j = 0; j < names.Count; j++)
+    {
+      var written = e.Arguments.ToList().FindIndex(a => a is NamedArgumentExpression n && n.Name == names[j].Text);
+      if (written < 0)
+      {
+        return null;
+      }
+
+      order[j] = written;
+    }
+
+    return order.Distinct().Count() == order.Length && order.Where((w, j) => w != j).Any() ? order : null;
   }
 
   // A case named on its own: `Red` is a value, and a case holding values a
@@ -374,7 +436,7 @@ internal partial class Compiler
         EmitAccess(subject, path, p.Span);
         Emit(OpCode.IsCase, p.Span, _chunk.AddConstant(Value.EnumCase(compiled.Shape)));
         fails.Add(Emit(OpCode.JumpIfFalse, p.Span));
-        var arguments = p.Arguments ?? [];
+        var arguments = CasePatterns.ByPosition(p, compiled.Declaration) ?? p.Arguments ?? [];
         for (var i = 0; i < Math.Min(arguments.Count, compiled.Shape.Arity); i++)
         {
           CompileTest(arguments[i], subject, [.. path, i], fails);
@@ -388,6 +450,10 @@ internal partial class Compiler
           CompileTest(p.Elements[i], subject, [.. path, TupleStep(i)], fails);
         }
 
+        break;
+      case NamedPattern p:
+        // In a case taking its values by position, which the checker reports.
+        CompileTest(p.Pattern, subject, path, fails);
         break;
     }
   }
@@ -403,6 +469,27 @@ internal partial class Compiler
       case BindingPattern p:
         bindings.Add((p.Name, p.Span, path));
         break;
+      case CasePattern p when _cases.TryGetValue(p.Name, out var named)
+                              && named.Declaration.ValueNames is { } valueNames:
+      {
+        // By name: each value's place in the case, null for a name it
+        // doesn't have or one matched twice.
+        var taken = new HashSet<string>();
+        foreach (var argument in p.Arguments ?? [])
+        {
+          var (name, inner) = argument switch
+          {
+            NamedPattern n => (n.Name, n.Pattern),
+            BindingPattern b => (b.Name, (Pattern)b),
+            _ => ((string?)null, argument),
+          };
+          var place = name is null ? -1 : valueNames.ToList().FindIndex(n => n.Text == name);
+          var valid = path is not null && place >= 0 && taken.Add(name!);
+          CollectBindings(inner, valid ? [.. path!, place] : null, bindings);
+        }
+
+        break;
+      }
       case CasePattern p:
       {
         var arity = _cases.TryGetValue(p.Name, out var compiled) ? compiled.Shape.Arity : 0;
@@ -414,6 +501,9 @@ internal partial class Compiler
 
         break;
       }
+      case NamedPattern p:
+        CollectBindings(p.Pattern, path, bindings);
+        break;
       case TuplePattern p:
         for (var i = 0; i < p.Elements.Count; i++)
         {

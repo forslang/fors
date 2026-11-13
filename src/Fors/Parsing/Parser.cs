@@ -729,6 +729,7 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
         }
 
         var types = new List<TypeNode>();
+        var names = new List<ValueName?>();
         if (Match(TokenKind.LeftParen))
         {
           _openBrackets++;
@@ -739,14 +740,50 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
           }
           else
           {
-            types.AddRange(ParseCommaList(TokenKind.RightParen, ParseType));
+            // `width: int` names the value; a case names all its values or none.
+            types.AddRange(ParseCommaList(TokenKind.RightParen, () =>
+            {
+              if (Check(TokenKind.Identifier) && Peek(1).Kind == TokenKind.Colon)
+              {
+                var valueName = Advance();
+                Advance();
+                names.Add(new ValueName(valueName.Text, valueName.Span));
+              }
+              else
+              {
+                names.Add(null);
+              }
+
+              return ParseType();
+            }));
           }
 
           _ = Expect(TokenKind.RightParen, "expected ')'");
           _openBrackets--;
         }
 
-        cases.Add(new EnumCase(caseName.Text, caseName.Span, types, Span.Join(caseName.Span, Previous().Span)));
+        IReadOnlyList<ValueName>? valueNames = null;
+        if (names.Count > 0 && names.Any(n => n is not null))
+        {
+          if (names.Any(n => n is null))
+          {
+            ReportError("a case names all its values or none",
+              Span.Join(caseName.Span, Previous().Span));
+          }
+          else
+          {
+            valueNames = [.. names.Select(n => n!)];
+            foreach (var twice in valueNames.GroupBy(n => n.Text).Where(g => g.Count() > 1))
+            {
+              _diagnostics.Report($"'{twice.Key}' is named twice in '{caseName.Text}'", twice.Last().Span);
+            }
+          }
+        }
+
+        cases.Add(new EnumCase(caseName.Text, caseName.Span, types, Span.Join(caseName.Span, Previous().Span))
+        {
+          ValueNames = valueNames,
+        });
         if (!Check(TokenKind.Comma, TokenKind.Terminator, TokenKind.RightBrace))
         {
           ReportError("expected ',' or a new line after a case", Peek().Span);
@@ -835,8 +872,19 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
       if (Match(TokenKind.LeftParen))
       {
         _openBrackets++;
-        arguments = ParseCommaList(TokenKind.RightParen,
-          () => ParsePattern() ?? new WildcardPattern(Span.Empty(Previous().Span.End)));
+        arguments = ParseCommaList(TokenKind.RightParen, () =>
+        {
+          // `width: w`, the value of that name
+          if (Check(TokenKind.Identifier) && Peek(1).Kind == TokenKind.Colon)
+          {
+            var valueName = Advance();
+            Advance();
+            var inner = ParsePattern() ?? new WildcardPattern(Span.Empty(Previous().Span.End));
+            return new NamedPattern(valueName.Text, valueName.Span, inner, Span.Join(valueName.Span, inner.Span));
+          }
+
+          return ParsePattern() ?? new WildcardPattern(Span.Empty(Previous().Span.End));
+        });
         _ = Expect(TokenKind.RightParen, "expected ')'");
         _openBrackets--;
       }

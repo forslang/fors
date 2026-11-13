@@ -32,8 +32,11 @@ internal sealed record EnumCaseInfo(
   EnumCase Declaration,
   EnumDefinition Enum)
 {
-  // As a pattern that fits every value of the case: `Rect(_, _)`, `Red`.
-  public string Written => Types.Count == 0 ? Name : $"{Name}({string.Join(", ", Types.Select(_ => "_"))})";
+  // As a pattern that fits every value of the case: `Rect(_, _)`, `Red`,
+  // and `Rect` for one whose values have names, which leaves them all out.
+  public string Written => Types.Count == 0 || Declaration.ValueNames is not null
+    ? Name
+    : $"{Name}({string.Join(", ", Types.Select(_ => "_"))})";
 }
 
 // An enum type: a definition with a type argument for each of its type

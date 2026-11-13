@@ -396,7 +396,10 @@ public static partial class Pipeline
   private static string CaseDetail(EnumCaseInfo info, EnumTypeSymbol type)
   {
     var values = type.ValueTypes(info);
-    return values.Count == 0 ? $"{info.Name}: {type}" : $"{info.Name}({string.Join(", ", values)}): {type}";
+    var names = info.Declaration.ValueNames;
+    return values.Count == 0
+      ? $"{info.Name}: {type}"
+      : $"{info.Name}({string.Join(", ", values.Select((v, i) => names is null ? $"{v}" : $"{names[i].Text}: {v}"))}): {type}";
   }
 
   private static string EnumText(EnumDeclaration declaration, string source) =>

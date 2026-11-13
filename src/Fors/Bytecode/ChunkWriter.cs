@@ -148,11 +148,21 @@ internal static class ChunkWriter
       case ValueKind.EnumCase:
       {
         var shape = constant.AsEnumCase;
-        writer.Write((byte)BytecodeFormat.ConstantTag.EnumCase);
+        writer.Write((byte)(shape.ValueNames is null
+          ? BytecodeFormat.ConstantTag.EnumCase
+          : BytecodeFormat.ConstantTag.NamedEnumCase));
         writer.Write(shape.EnumName);
         writer.Write(shape.Name);
         writer.Write(shape.Index);
         writer.Write(shape.Arity);
+        if (shape.ValueNames is { } names)
+        {
+          foreach (var valueName in names)
+          {
+            writer.Write(valueName);
+          }
+        }
+
         break;
       }
       default:
