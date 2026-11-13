@@ -505,8 +505,9 @@ internal partial class LanguageServer(MessageTransport transport, TextWriter log
         return;
       }
 
-      IEnumerable<string?> uris = parameters.WorkspaceFolders is { } folders
-        ? folders.Select(f => f.Uri)
+      // read from JSON, so a folder's uri may be missing despite its type
+      string?[] uris = parameters.WorkspaceFolders is { } folders
+        ? [.. folders.Select(f => f.Uri)]
         : [parameters.RootUri];
       _workspaceFolders.AddRange(uris.OfType<string>().Select(PathOf).OfType<string>());
     }
