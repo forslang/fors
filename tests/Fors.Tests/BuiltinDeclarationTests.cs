@@ -83,7 +83,7 @@ public class BuiltinDeclarationTests
   [InlineData(null, "int", 2)]
   [InlineData(null, "print", 1)]
   [InlineData("std.lists", "sum", 2)]
-  [InlineData("std.lists", "sort", 2)]
+  [InlineData("std.lists", "sort", 3)]
   [InlineData("std.strings", "split", 1)]
   [InlineData("std.math", "abs", 1)]
   [InlineData("std.math", "clamp", 1)]

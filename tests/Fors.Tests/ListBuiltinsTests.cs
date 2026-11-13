@@ -569,17 +569,17 @@ public class ListBuiltinsTests
   // sort, min, max and sum take [int] or [string] (sum: [int] or range), so the
   // type checker reports any other argument before the program runs.
   [Theory]
-  [InlineData("\"cba\" >> std.lists.sort", "expected [int] or [string], found string", "\"cba\"")]
-  [InlineData("[1..2, 0..1] >> std.lists.sort", "expected [int] or [string], found [range]", "[1..2, 0..1]")]
-  [InlineData("[print, write] >> std.lists.sort", "expected [int] or [string], found [fn(unknown): none]", "[print, write]")]
-  [InlineData("[none, none] >> std.lists.sort", "expected [int] or [string], found [none]", "[none, none]")]
-  [InlineData("[[\"a\": 1], [:]] >> std.lists.sort", "expected [int] or [string], found [[string: int]]", "[[\"a\": 1], [:]]")]
-  [InlineData("[\"b\": 1] >> std.lists.sort", "expected [int] or [string], found [string: int]", "[\"b\": 1]")]
-  [InlineData("5 >> std.lists.sort", "expected [int] or [string], found int", "5")]
-  [InlineData("(1..3) >> std.lists.sort", "expected [int] or [string], found range", "(1..3)")]
-  [InlineData("[[2], [1]] >> std.lists.sort", "expected [int] or [string], found [[int]]", "[[2], [1]]")]
-  [InlineData("none >> std.lists.sort", "expected [int] or [string], found none", "none")]
-  [InlineData("[true, false] >> std.lists.sort", "expected [int] or [string], found [bool]", "[true, false]")]
+  [InlineData("\"cba\" >> std.lists.sort", "expected [int], [string] or [(A, B)], found string", "\"cba\"")]
+  [InlineData("[1..2, 0..1] >> std.lists.sort", "expected [int], [string] or [(A, B)], found [range]", "[1..2, 0..1]")]
+  [InlineData("[print, write] >> std.lists.sort", "expected [int], [string] or [(A, B)], found [fn(unknown): none]", "[print, write]")]
+  [InlineData("[none, none] >> std.lists.sort", "expected [int], [string] or [(A, B)], found [none]", "[none, none]")]
+  [InlineData("[[\"a\": 1], [:]] >> std.lists.sort", "expected [int], [string] or [(A, B)], found [[string: int]]", "[[\"a\": 1], [:]]")]
+  [InlineData("[\"b\": 1] >> std.lists.sort", "expected [int], [string] or [(A, B)], found [string: int]", "[\"b\": 1]")]
+  [InlineData("5 >> std.lists.sort", "expected [int], [string] or [(A, B)], found int", "5")]
+  [InlineData("(1..3) >> std.lists.sort", "expected [int], [string] or [(A, B)], found range", "(1..3)")]
+  [InlineData("[[2], [1]] >> std.lists.sort", "expected [int], [string] or [(A, B)], found [[int]]", "[[2], [1]]")]
+  [InlineData("none >> std.lists.sort", "expected [int], [string] or [(A, B)], found none", "none")]
+  [InlineData("[true, false] >> std.lists.sort", "expected [int], [string] or [(A, B)], found [bool]", "[true, false]")]
   [InlineData("5 >> std.lists.max", "expected [int] or [string], found int", "5")]
   [InlineData("[print, write] >> std.lists.min", "expected [int] or [string], found [fn(unknown): none]", "[print, write]")]
   [InlineData("[none, none] >> std.lists.max", "expected [int] or [string], found [none]", "[none, none]")]
@@ -782,5 +782,26 @@ public class ListBuiltinsTests
     Assert.Equal(
       "expected list, found range",
       RunError("none -> mut v\n(1..4) => v\nv >> std.lists.reverse").Message);
+  }
+
+  [Fact]
+  public void SortingPairs_OrdersByTheFirstItemsThenTheSecond()
+  {
+    Assert.Equal(
+      "[(1, \"z\"), (2, \"a\"), (2, \"b\")]",
+      Run("[(2, \"b\"), (1, \"z\"), (2, \"a\")] >> std.lists.sort >> print").TrimEnd());
+    Assert.Equal("[((1, 1), 9), ((1, 2), 5)]", Run("[((1, 2), 5), ((1, 1), 9)] >> std.lists.sort >> print").TrimEnd());
+  }
+
+  // A tuple's items are all checked before sorting, also behind a first
+  // item that already decides the order.
+  [Fact]
+  public void SortingPairsThatCantBeOrdered_IsARuntimeError()
+  {
+    const string source = "[(1, true), (2, false)] >> std.lists.sort";
+    var error = RunError(source);
+
+    Assert.Equal("can't order bool values", error.Message);
+    Assert.Equal(source, source[error.Span.Start.Index..error.Span.End.Index]);
   }
 }

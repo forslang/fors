@@ -1,3 +1,5 @@
+using System.Collections.Immutable;
+
 namespace Fors.Runtime.Natives;
 
 internal static class Lists
@@ -111,14 +113,41 @@ internal static class Lists
     return new NativeFunctionObject(name, arity, implementation, Module);
   }
 
-  private static int Compare(Value a, Value b)
+  // sort's order: ints by size, strings by character codes, and tuples
+  // item by item, the first difference deciding. Anything else is an error,
+  // as is a pair of values of different kinds. A tuple's items are all
+  // compared, also after the first difference, so comparing every item with
+  // the first before sorting finds any that can't be ordered (Array.Sort
+  // would wrap an exception thrown while sorting).
+  internal static int Compare(Value a, Value b)
   {
     return (a.Kind, b.Kind) switch
     {
       (ValueKind.Int, ValueKind.Int) => a.AsInt.CompareTo(b.AsInt),
       (ValueKind.String, ValueKind.String) => string.CompareOrdinal(a.AsString, b.AsString),
+      (ValueKind.Tuple, ValueKind.Tuple) => CompareTuples(a.AsTuple, b.AsTuple),
       _ when a.Kind == b.Kind => throw new RuntimeError($"can't order {a.Kind.Name()} values"),
       _ => throw new RuntimeError($"can't compare {a.Kind.Name()} with {b.Kind.Name()}")
     };
+  }
+
+  private static int CompareTuples(ImmutableArray<Value> a, ImmutableArray<Value> b)
+  {
+    if (a.Length != b.Length)
+    {
+      throw new RuntimeError($"can't compare a tuple of {a.Length} items with one of {b.Length}");
+    }
+
+    var result = 0;
+    for (var i = 0; i < a.Length; i++)
+    {
+      var item = Compare(a[i], b[i]);
+      if (result == 0)
+      {
+        result = item;
+      }
+    }
+
+    return result;
   }
 }

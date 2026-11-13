@@ -29,3 +29,13 @@ native fn read_line(): string?
 
 # Stops the program with `message` as its runtime error.
 native fn fail(message: string): never
+
+# Item `index` of the list, which the caller has made sure is there. Unlike
+# `get`, it gives the item itself rather than an optional, which can't tell
+# a missing item from a `none` one. An index outside the list is an error.
+native fn item[T](items: [T], index: int): T
+
+# -1, 0 or 1 as `left` comes before, together with or after `right` in
+# `sort`'s order: ints by size, text by character codes, tuples item by
+# item. Anything else is an error.
+native fn compare[T](left: T, right: T): int

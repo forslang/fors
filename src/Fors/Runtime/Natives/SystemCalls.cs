@@ -50,6 +50,21 @@ internal static class SystemCalls
 
     // Stops the program with a runtime error, for errors raised from Fors.
     Native("fail", 1, (_, arguments) => throw new RuntimeError(arguments[0].AsString)),
+
+    // An item the standard library knows is there: unlike get, it gives the
+    // item itself rather than an optional, which is ambiguous when the items
+    // are optional themselves.
+    Native("item", 2, (_, arguments) =>
+    {
+      var list = arguments[0].AsList;
+      var index = arguments[1].AsInt;
+      return index >= 0 && index < list.Length
+        ? list[(int)index]
+        : throw new RuntimeError($"index {index} is out of range for a list of {list.Length} items");
+    }),
+
+    // sort's order, for the standard library's functions that order by a key.
+    Native("compare", 2, (_, arguments) => Value.Int(Math.Sign(Lists.Compare(arguments[0], arguments[1])))),
   ];
 
   private static NativeFunctionObject Native(string name, int arity, NativeBody implementation) =>

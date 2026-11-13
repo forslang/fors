@@ -4,6 +4,11 @@
 native fn sort(items: [int]): [int]
 # Gives a new list sorted by character codes, so uppercase comes before lowercase.
 native fn sort(items: [string]): [string]
+# Gives a new list of pairs sorted by their first items, and pairs with equal
+# first items by their second. Each item must be an int, a text, or a tuple
+# of those, compared item by item: `[(2, "a"), (1, "b")] >> sort` is
+# [(1, "b"), (2, "a")].
+native fn sort[A, B](items: [(A, B)]): [(A, B)]
 
 # Gives the smallest number, or `none` for an empty list.
 native fn min(items: [int]): int?
@@ -55,3 +60,4 @@ fn any[T](items: [T], check: fn(T): bool): bool {
   }
   false
 }
+
