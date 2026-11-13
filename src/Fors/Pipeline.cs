@@ -618,9 +618,9 @@ public static partial class Pipeline
     var slot = 0;
     foreach (var module in loaded.Modules)
     {
-      var moduleCompiler = new Compiler(module.Parsed.Program, bag,
-        IsStandardLibraryFile(module.File) ? SourceKind.StandardLibrary : SourceKind.Program,
-        StandardFunctionsFor(module.Parsed, kind), modules, shared, slot, loaded.Root)
+      var moduleKind = IsStandardLibraryFile(module.File) ? SourceKind.StandardLibrary : SourceKind.Program;
+      var moduleCompiler = new Compiler(module.Parsed.Program, bag, moduleKind,
+        StandardFunctionsFor(module.Parsed), modules, shared, slot, loaded.Root)
       {
         TraceSource = trace ? module.Source : null,
         PreludeEnums = PreludeEnums,
@@ -633,7 +633,7 @@ public static partial class Pipeline
       slot = moduleCompiler.GlobalCount;
     }
 
-    var compiler = new Compiler(parsed.Program, bag, kind, StandardFunctionsFor(parsed, kind), modules, shared, slot,
+    var compiler = new Compiler(parsed.Program, bag, kind, StandardFunctionsFor(parsed), modules, shared, slot,
       loaded.Root ?? (path is null ? null : ModuleRoot(path)))
     {
       TraceSource = trace ? source : null,
@@ -660,14 +660,10 @@ public static partial class Pipeline
   // compiled into it: those whose name appears in it, and the ones their
   // bodies name in turn, in the order the files declare them. A program
   // that names none compiles as if they didn't exist. A standard library
-  // file defines them itself.
-  private static IReadOnlyList<StandardFunction> StandardFunctionsFor(ParseResult parsed, SourceKind kind)
+  // file gets them the same way, its own included: its own declarations are
+  // ordinary functions of the file, while these are reached by full path.
+  private static IReadOnlyList<StandardFunction> StandardFunctionsFor(ParseResult parsed)
   {
-    if (kind == SourceKind.StandardLibrary)
-    {
-      return [];
-    }
-
     var functions = StandardLibrary.Functions;
     var named = parsed.Tokens.Where(t => t.Kind == TokenKind.Identifier).Select(t => t.Text).ToHashSet();
     var included = new HashSet<StandardFunction>(ReferenceEqualityComparer.Instance);
@@ -701,6 +697,16 @@ public static partial class Pipeline
     return diagnostic is not null ? [diagnostic] : [];
   }
 
+  // The module a file of the standard library is, from its place under the
+  // Std folder (a folder is a namespace): std.time.dates, or null for the
+  // prelude.
+  private static string? StandardModuleOf(string path)
+  {
+    var relative = Path.ChangeExtension(Path.GetRelativePath(StandardLibraryFolder, path), null)
+      .Replace(Path.DirectorySeparatorChar, '.').Replace('/', '.');
+    return relative == "prelude" ? null : $"{Runtime.Modules.Root}.{relative}";
+  }
+
   private static StandardLibrary LoadStandardLibrary()
   {
     var moduleHeaders = new Dictionary<string, (string Documentation, string File)>();
@@ -723,9 +729,7 @@ public static partial class Pipeline
       foreach (var path in Directory.EnumerateFiles(folder, "*.fors", SearchOption.AllDirectories)
                  .Order(StringComparer.Ordinal))
       {
-        var relative = Path.ChangeExtension(Path.GetRelativePath(folder, path), null)
-          .Replace(Path.DirectorySeparatorChar, '.').Replace('/', '.');
-        var module = relative == "prelude" ? null : $"{Runtime.Modules.Root}.{relative}";
+        var module = StandardModuleOf(path);
 
         string source;
         try

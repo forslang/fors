@@ -27,3 +27,92 @@ native fn trim(text: string): string
 # Splits the text at runs of whitespace, dropping empty items,
 # for columns separated by any number of spaces.
 native fn words(text: string): [string]
+
+# Joins the texts into one with `separator` between them:
+# `["a", "b", "c"] >> strings.join(", ")` is "a, b, c".
+native fn join(items: [string], separator: string): string
+
+# Replaces every `old` in the text with `new`. An empty `old` is an error.
+native fn replace(text: string, old: string, new: string): string
+
+# The text in capitals, the same on every machine.
+native fn upper(text: string): string
+
+# The text in small letters, the same on every machine.
+native fn lower(text: string): string
+
+# Removes whitespace from the start of the text.
+native fn trim_start(text: string): string
+
+# Removes whitespace from the end of the text.
+native fn trim_end(text: string): string
+
+# The position of the first `part` in the text, counted in characters from
+# 0, as `slice` counts them, or `none` when it isn't there.
+native fn index_of(text: string, part: string): int?
+
+# Counts how many times `part` appears in the text, without overlaps:
+# `"aaaa" >> strings.count("aa")` is 2. An empty part is an error.
+native fn count(text: string, part: string): int
+
+# Every whole number written in the text, in order, a "-" right before the
+# digits making it negative: `"move 3 from -1 to 12" >> strings.ints` is
+# [3, -1, 12].
+native fn ints(text: string): [int]
+
+# Tells whether the text is made of the digits 0 to 9 only. An empty text
+# gives `false`.
+native fn is_digit(text: string): bool
+
+# Tells whether the text is made of letters only, in any alphabet. An empty
+# text gives `false`.
+native fn is_letter(text: string): bool
+
+# Tells whether the text is made of whitespace only. An empty text gives
+# `false`.
+native fn is_space(text: string): bool
+
+# The code of a one-character text, its Unicode code point: `"a" >>
+# strings.code` is 97. Any other text is an error.
+native fn code(character: string): int
+
+# The one-character text with the given Unicode code, the opposite of
+# `code`: `97 >> strings.from_code` is "a".
+native fn from_code(code: int): string
+
+# Repeats the text: `"ab" >> strings.repeat(3)` is "ababab". A negative
+# number of times is an error.
+fn repeat(text: string, times: int): string {
+  text >> std.lists.repeat(times) >> std.strings.join("")
+}
+
+# The text's characters in the opposite order.
+fn reverse(text: string): string {
+  text >> std.strings.chars >> std.lists.reverse >> std.strings.join("")
+}
+
+# Splits the text at the first `separator` into what comes before it and
+# after it, or `none` when it isn't there: `"key=value=x" >>
+# strings.split_once("=")` is ("key", "value=x"). An empty separator is an
+# error.
+fn split_once(text: string, separator: string): (string, string)? {
+  if separator == "" { std.system.fail("the separator can't be empty") }
+  text >> std.strings.index_of(separator) ?? return none -> at
+  (text >> slice(0..at), text >> slice(at + (separator >> length)..(text >> length)))
+}
+
+# Pads the text with `fill` in front up to `width` characters:
+# `"7" >> strings.pad_left(3, "0")` is "007". A text as wide or wider stays
+# as it is. `fill` must be one character.
+fn pad_left(text: string, width: int, fill: string): string {
+  if fill >> length != 1 { std.system.fail("the fill must be one character, not \"{fill}\"") }
+  (fill >> repeat(std.math.max(0, width - (text >> length)))) ++ text
+}
+
+# Pads the text with `fill` after it up to `width` characters:
+# `"ab" >> strings.pad_right(4, ".")` is "ab..". A text as wide or wider
+# stays as it is. `fill` must be one character.
+fn pad_right(text: string, width: int, fill: string): string {
+  if fill >> length != 1 { std.system.fail("the fill must be one character, not \"{fill}\"") }
+  text ++ (fill >> repeat(std.math.max(0, width - (text >> length))))
+}

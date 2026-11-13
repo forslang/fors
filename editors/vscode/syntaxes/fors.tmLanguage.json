@@ -134,7 +134,7 @@
       "patterns": [
         {
           "name": "support.function.builtin.fors",
-          "match": "\\b(print|write|length|chars|get|get_or|last|read_file|lines|split|trim|words|push|has|set|remove|keys|values|entries|sort|sum|min|max|abs|clamp|dbg|todo|exit|expect|parse_int|reverse|slice|starts_with|ends_with|contains|map|filter|all|any|first|enumerate|zip|unzip|windows|chunks|take|drop|take_while|drop_while|flatten|flat_map|find|index_of|count|fold|product|sort_by|max_by|min_by|group_by|partition|unique|frequencies|transpose|repeat|insert|path|read_line|arguments)\\b"
+          "match": "\\b(print|write|length|chars|get|get_or|last|read_file|lines|split|trim|words|push|has|set|remove|keys|values|entries|sort|sum|min|max|abs|clamp|dbg|todo|exit|expect|parse_int|reverse|slice|starts_with|ends_with|contains|map|filter|all|any|first|enumerate|zip|unzip|windows|chunks|take|drop|take_while|drop_while|flatten|flat_map|find|index_of|count|fold|product|sort_by|max_by|min_by|group_by|partition|unique|frequencies|transpose|repeat|insert|join|replace|upper|lower|trim_start|trim_end|ints|is_digit|is_letter|is_space|code|from_code|split_once|pad_left|pad_right|path|read_line|arguments)\\b"
         }
       ]
     },
