@@ -179,4 +179,30 @@ public class GenericFunctionTests
 
     Assert.Equal("[2, 4, 6]\n15\na\n[1, 2]\n", Run(source));
   }
+
+  // A program's own generic function can name its type parameters in a
+  // bind's type and in a lambda inside it, as the standard library does.
+  [Fact]
+  public void AGenericFunction_CanNameItsTypeParametersInItsBody()
+  {
+    const string source = """
+      fn pairs[T](items: [T]): [[T]] {
+        [] -> mut result: [[T]]
+        fn(item: T): [T] { [item, item] } -> double
+        items >> for item { result >> push(item >> double) => result }
+        result
+      }
+      [1, 2] >> pairs >> print
+      """;
+
+    Assert.Equal("[[1, 1], [2, 2]]\n", Run(source));
+  }
+
+  [Fact]
+  public void ABindsTypeInAGenericFunction_IsChecked()
+  {
+    Assert.Equal(
+      "expected T, found int",
+      Assert.Single(Pipeline.Run("fn f[T](x: T): T {\n  1 -> y: T\n  x\n}\nf(1)", new StringWriter())).Message);
+  }
 }

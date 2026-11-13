@@ -32,6 +32,10 @@ internal partial class TypeChecker(
 
   private static readonly IReadOnlySet<string> NoTypeParameters = new HashSet<string>();
 
+  // The type parameters of the function whose body is being checked, so a
+  // bind's annotation or a lambda inside it can name them.
+  private IReadOnlySet<string> _typeParameters = NoTypeParameters;
+
   // Every declaration of a program's own name and every use the checker
   // resolved, for hover (and later go-to-definition).
   private readonly List<CheckedSymbol> _symbols = [];
@@ -251,7 +255,9 @@ internal partial class TypeChecker(
     {
       var function = _program.Functions[i];
       _currentFunction = functionVariables[i];
+      _typeParameters = TypeParameterNames(function.TypeParameters);
       CheckFunctionBody(function.Parameters, signatures[i], function.Body, function.ReturnType, $"'{function.Name}'");
+      _typeParameters = NoTypeParameters;
       _currentFunction = null;
     }
 
@@ -398,7 +404,7 @@ internal partial class TypeChecker(
         // With an annotation, the value must fit it and the name has its type;
         // without one, a mut variable starting as none is meant to be filled
         // in later, so it is unknown rather than none.
-        var annotated = s.Type is null ? null : TypeSymbol.FromNode(s.Type, NoTypeParameters, _diagnostics, _structs, _enumTypes);
+        var annotated = s.Type is null ? null : TypeSymbol.FromNode(s.Type, _typeParameters, _diagnostics, _structs, _enumTypes);
         var valueType = CheckExpression(s.Value, annotated);
         if (annotated is not null)
         {
@@ -716,7 +722,7 @@ internal partial class TypeChecker(
       var parameter = e.Parameters[i];
       if (parameter.Type is not InferredType)
       {
-        parameterTypes.Add(TypeSymbol.FromNode(parameter.Type, NoTypeParameters, _diagnostics, _structs, _enumTypes));
+        parameterTypes.Add(TypeSymbol.FromNode(parameter.Type, _typeParameters, _diagnostics, _structs, _enumTypes));
         continue;
       }
 
@@ -733,7 +739,7 @@ internal partial class TypeChecker(
 
     var declared = e.ReturnType is null
       ? null
-      : TypeSymbol.FromNode(e.ReturnType, NoTypeParameters, _diagnostics, _structs, _enumTypes);
+      : TypeSymbol.FromNode(e.ReturnType, _typeParameters, _diagnostics, _structs, _enumTypes);
     var returnType = CheckFunctionBody(e.Parameters, parameterTypes, declared, e.Body, e.ReturnType, "the lambda");
     return new FunctionTypeSymbol(parameterTypes, returnType);
   }
