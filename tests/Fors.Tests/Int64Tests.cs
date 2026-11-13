@@ -26,7 +26,7 @@ public class Int64Tests
   [InlineData("10000000000 % 7", "4")]
   [InlineData("[3000000000, 3000000000] >> std.lists.sum", "6000000000")]
   [InlineData("(0..3000000000) >> length", "3000000000")]
-  [InlineData("(1..=100000) >> std.lists.sum", "5000050000")]
+  [InlineData("(1..=100000) >> std.math.sum_range", "5000050000")]
   [InlineData("(5000000000..5000000003) >> get(2) ?? 0", "5000000002")]
   [InlineData("\"8000000000\" >> int", "8000000000")]
   [InlineData("\"-8000000000\" >> parse_int ?? 0", "-8000000000")]
@@ -41,7 +41,7 @@ public class Int64Tests
   [InlineData("9223372036854775807 + 1")]
   [InlineData("-9223372036854775807 - 2")]
   [InlineData("5000000000 * 5000000000")]
-  [InlineData("(0..5000000000) >> std.lists.sum")]
+  [InlineData("(0..5000000000) >> std.math.sum_range")]
   public void PastSixtyFourBits_IsAnOverflow(string expression)
   {
     Assert.Equal("integer overflow", RunError($"{expression} >> print"));

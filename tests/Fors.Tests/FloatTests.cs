@@ -297,13 +297,13 @@ public class FloatTests
   [InlineData("2.0 >> floats.format(0)", "2")]
   [InlineData("2.5 >> floats.format(3)", "2.500")]
   [InlineData("(1.0 / 0.0) >> floats.format(2)", "inf")]
-  [InlineData("-3.5 >> floats.abs", "3.5")]
-  [InlineData("-0.0 >> floats.abs", "0.0")]
-  [InlineData("1.5 >> floats.min(0.5)", "0.5")]
-  [InlineData("1.5 >> floats.max(0.5)", "1.5")]
-  [InlineData("1.5 >> floats.clamp(0.0, 1.0)", "1.0")]
-  [InlineData("[1.5, 2.5] >> floats.sum", "4.0")]
-  [InlineData("[] >> floats.sum", "0.0")]
+  [InlineData("-3.5 >> std.math.abs", "3.5")]
+  [InlineData("-0.0 >> std.math.abs", "0.0")]
+  [InlineData("1.5 >> std.math.min(0.5)", "0.5")]
+  [InlineData("1.5 >> std.math.max(0.5)", "1.5")]
+  [InlineData("1.5 >> std.math.clamp(0.0, 1.0)", "1.0")]
+  [InlineData("[1.5, 2.5] >> std.lists.sum", "4.0")]
+  [InlineData("[1.5] >> slice(0..0) >> std.lists.sum", "0.0")]
   public void TheFloatsModule_GivesItsResults(string expression, string expected)
   {
     Assert.Equal(expected, Value(expression));
@@ -335,7 +335,7 @@ public class FloatTests
   [InlineData("(1.0 / 0.0) >> floats.round", "can't convert inf to int")]
   [InlineData("1e300 >> floats.floor", "can't convert 1e300 to int")]
   [InlineData("1.5 >> floats.format(-1)", "can't show -1 decimals (0 to 100)")]
-  [InlineData("1.5 >> floats.clamp(2.0, 1.0)", "low (2.0) is greater than high (1.0)")]
+  [InlineData("1.5 >> std.math.clamp(2.0, 1.0)", "low (2.0) is greater than high (1.0)")]
   public void TheFloatsModule_ReportsWhatItCantDo(string expression, string message)
   {
     Assert.Equal(message, Error($"use std.floats\n{expression} >> print").Message);

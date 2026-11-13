@@ -955,7 +955,7 @@ public class TypeCheckerTests
   // several shapes gives what they agree on, unknown for lists.max.
   [Theory]
   [InlineData("\"a\" >> std.strings.splitt(\",\")")]
-  [InlineData("(std.lists.sum(1..4)) + 1")]
+  [InlineData("(std.math.sum_range(1..4)) + 1")]
   [InlineData("\"a b\" >> std.strings.words >> for w { w ++ \"!\" }")]
   public void ModulePathsThatDontReport_AreClean(string source)
   {
@@ -1042,8 +1042,8 @@ public class TypeCheckerTests
   [InlineData("5 >> push(1)", "expected list, found int", "5")]
   [InlineData("[1] >> remove(0)", "expected map, found [int]", "[1]")]
   [InlineData("true >> length", "expected string, list, range or map, found bool", "true")]
-  [InlineData("[true] >> std.lists.sort", "expected [int], [string], [float] or [(A, B)], found [bool]", "[true]")]
-  [InlineData("[\"a\"] >> std.lists.sum", "expected [int] or range, found [string]", "[\"a\"]")]
+  [InlineData("true >> std.lists.sort", "expected list, found bool", "true")]
+  [InlineData("5 >> std.lists.sum", "expected list, found int", "5")]
   [InlineData("true >> int", "expected string, int or float, found bool", "true")]
   public void NoShapeThatFits_IsReportedAtTheFirstArgument(string source, string message, string covered)
   {

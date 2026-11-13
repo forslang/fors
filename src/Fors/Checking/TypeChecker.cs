@@ -585,13 +585,9 @@ internal partial class TypeChecker(
           return CheckTraitFunctionValue(e, variable, traitFunction, null);
         }
 
-        // Its traits' dictionaries are passed at each call, so it can't be a
-        // value of its own.
-        if (variable.Function is { } constrained && _functionConstraints.ContainsKey(constrained)
-                                                  && !ReferenceEquals(expression, _callee))
+        if (!ReferenceEquals(expression, _callee))
         {
-          _diagnostics.Report($"'{e.Name}' needs traits for its types, so it can only be called", e.Span,
-            hint: $"wrap it in a lambda: fn(x) {{ x >> {e.Name} }}");
+          ReportIfOnlyCallable(variable, e.Name, e.Span);
         }
 
         _reads.Add(variable.NarrowedFrom ?? variable);
@@ -654,6 +650,11 @@ internal partial class TypeChecker(
             {
               _nativeNames.Add(memberSpan);
             }
+          }
+
+          if (!ReferenceEquals(expression, _callee))
+          {
+            ReportIfOnlyCallable(found, name, e.Span);
           }
 
           return found.Type;
@@ -1054,7 +1055,10 @@ internal partial class TypeChecker(
     var index = PickShape(shapes, argumentTypes);
     if (index < 0)
     {
-      _diagnostics.Report($"expected {FirstParameters(shapes)}, found {argumentTypes[0]}", e.Arguments[0].Span);
+      _diagnostics.Report($"expected {FirstParameters(shapes)}, found {argumentTypes[0]}", e.Arguments[0].Span,
+        hint: argumentTypes[0] == TypeSymbol.Range && native.Declarations?[0].Name == "sum"
+          ? "sum a range with std.math.sum_range"
+          : null);
       return TypeSymbol.Unknown;
     }
 

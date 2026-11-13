@@ -492,7 +492,7 @@ public class ListBuiltinsTests
   [InlineData("9223372036854775807..-9223372036854775807 - 1", "0")]
   public void Sum_AddsTheNumbersOfARange(string range, string expected)
   {
-    Assert.Equal(expected + "\n", Run($"({range}) >> std.lists.sum >> print"));
+    Assert.Equal(expected + "\n", Run($"({range}) >> std.math.sum_range >> print"));
   }
 
   // The range is summed with Gauss's formula; it must agree with adding the
@@ -502,12 +502,13 @@ public class ListBuiltinsTests
   {
     const string source = """
       use std.lists.sum
+      use std.math.sum_range
       0 -> mut checked
       0 -> mut mismatches
       -40..=40 >> for a {
         0..=12 >> for n {
           a..(a + n) -> r
-          if (r >> sum) != (r >> for i { i } >> sum) { mismatches + 1 => mismatches }
+          if (r >> sum_range) != (r >> for i { i } >> sum) { mismatches + 1 => mismatches }
           checked + 1 => checked
         }
       }
@@ -542,11 +543,11 @@ public class ListBuiltinsTests
   [InlineData("[9223372036854775807, 1] >> std.lists.sum", "integer overflow")]
   [InlineData("[-9223372036854775807 - 1, -1] >> std.lists.sum", "integer overflow")]
   [InlineData("[9223372036854775807, 9223372036854775807, -9223372036854775807] >> std.lists.sum", "integer overflow")]
-  [InlineData("(0..10000000000) >> std.lists.sum", "integer overflow")]
-  [InlineData("(0..5000000000) >> std.lists.sum", "integer overflow")]
-  [InlineData("(-9223372036854775807 - 1..9223372036854775807) >> std.lists.sum", "integer overflow")]
-  [InlineData("(-5000000000..0) >> std.lists.sum", "integer overflow")]
-  [InlineData("(9223372036854775805..9223372036854775807) >> std.lists.sum", "integer overflow")]
+  [InlineData("(0..10000000000) >> std.math.sum_range", "integer overflow")]
+  [InlineData("(0..5000000000) >> std.math.sum_range", "integer overflow")]
+  [InlineData("(-9223372036854775807 - 1..9223372036854775807) >> std.math.sum_range", "integer overflow")]
+  [InlineData("(-5000000000..0) >> std.math.sum_range", "integer overflow")]
+  [InlineData("(9223372036854775805..9223372036854775807) >> std.math.sum_range", "integer overflow")]
   [InlineData("fn(a: unknown, b: unknown) { [a, b] }(1, \"a\") >> std.lists.sum", "expected int, found string")]
   [InlineData("[1] ++ (fn(a: unknown, b: unknown) { [a, b] }(2, none)) >> std.lists.sum", "expected int, found none")]
   [InlineData("[1] >> std.lists.sum(2)", "'std.lists.sum' takes 1 argument, got 2")]
@@ -559,42 +560,39 @@ public class ListBuiltinsTests
     Assert.Equal(source, source[error.Span.Start.Index..error.Span.End.Index]);
   }
 
+  // sum takes Number's dictionary at each call, so it can only be called.
   [Fact]
-  public void Sum_IsAValue()
+  public void Sum_CanOnlyBeCalled()
   {
-    Assert.Equal("<native fn std.lists.sum>\n", Run("std.lists.sum >> print"));
-    Assert.Equal("3\n", Run("std.lists.sum -> total\n[1, 2] >> total >> print"));
+    Assert.Equal("'std.lists.sum' needs traits for its types, so it can only be called",
+      RunError("std.lists.sum >> print").Message);
   }
 
-  // sort, min, max and sum take [int] or [string] (sum: [int] or range), so the
-  // type checker reports any other argument before the program runs.
+  // sort, min and max take a list of anything ordered, and sum a list of
+  // numbers, so the type checker reports anything else before the program runs.
   [Theory]
-  [InlineData("\"cba\" >> std.lists.sort", "expected [int], [string], [float] or [(A, B)], found string", "\"cba\"")]
-  [InlineData("[1..2, 0..1] >> std.lists.sort", "expected [int], [string], [float] or [(A, B)], found [range]", "[1..2, 0..1]")]
-  [InlineData("[print, write] >> std.lists.sort", "expected [int], [string], [float] or [(A, B)], found [fn(unknown): none]", "[print, write]")]
-  [InlineData("[none, none] >> std.lists.sort", "expected [int], [string], [float] or [(A, B)], found [none]", "[none, none]")]
-  [InlineData("[[\"a\": 1], [:]] >> std.lists.sort", "expected [int], [string], [float] or [(A, B)], found [[string: int]]", "[[\"a\": 1], [:]]")]
-  [InlineData("[\"b\": 1] >> std.lists.sort", "expected [int], [string], [float] or [(A, B)], found [string: int]", "[\"b\": 1]")]
-  [InlineData("5 >> std.lists.sort", "expected [int], [string], [float] or [(A, B)], found int", "5")]
-  [InlineData("(1..3) >> std.lists.sort", "expected [int], [string], [float] or [(A, B)], found range", "(1..3)")]
-  [InlineData("[[2], [1]] >> std.lists.sort", "expected [int], [string], [float] or [(A, B)], found [[int]]", "[[2], [1]]")]
-  [InlineData("none >> std.lists.sort", "expected [int], [string], [float] or [(A, B)], found none", "none")]
-  [InlineData("[true, false] >> std.lists.sort", "expected [int], [string], [float] or [(A, B)], found [bool]", "[true, false]")]
-  [InlineData("5 >> std.lists.max", "expected [int], [string] or [float], found int", "5")]
-  [InlineData("[print, write] >> std.lists.min", "expected [int], [string] or [float], found [fn(unknown): none]", "[print, write]")]
-  [InlineData("[none, none] >> std.lists.max", "expected [int], [string] or [float], found [none]", "[none, none]")]
-  [InlineData("(1..3) >> std.lists.max", "expected [int], [string] or [float], found range", "(1..3)")]
-  [InlineData("\"abc\" >> std.lists.max", "expected [int], [string] or [float], found string", "\"abc\"")]
-  [InlineData("[[1], [2]] >> std.lists.max", "expected [int], [string] or [float], found [[int]]", "[[1], [2]]")]
-  [InlineData("(1..3) >> std.lists.min", "expected [int], [string] or [float], found range", "(1..3)")]
-  [InlineData("[true, false] >> std.lists.min", "expected [int], [string] or [float], found [bool]", "[true, false]")]
-  [InlineData("[\"a\": 1] >> std.lists.min", "expected [int], [string] or [float], found [string: int]", "[\"a\": 1]")]
-  [InlineData("5 >> std.lists.sum", "expected [int] or range, found int", "5")]
-  [InlineData("[\"a\": 1] >> std.lists.sum", "expected [int] or range, found [string: int]", "[\"a\": 1]")]
-  [InlineData("none >> std.lists.sum", "expected [int] or range, found none", "none")]
-  [InlineData("[\"a\", \"b\"] >> std.lists.sum", "expected [int] or range, found [string]", "[\"a\", \"b\"]")]
-  [InlineData("\"abc\" >> std.lists.sum", "expected [int] or range, found string", "\"abc\"")]
-  [InlineData("[[1], [2]] >> std.lists.sum", "expected [int] or range, found [[int]]", "[[1], [2]]")]
+  [InlineData("\"cba\" >> std.lists.sort", "expected list, found string", "\"cba\"")]
+  [InlineData("[1..2, 0..1] >> std.lists.sort", "range isn't ordered, which 'sort' needs", "[1..2, 0..1]")]
+  [InlineData("[print, write] >> std.lists.sort", "fn(unknown): none isn't ordered, which 'sort' needs", "[print, write]")]
+  [InlineData("[none, none] >> std.lists.sort", "none isn't ordered, which 'sort' needs", "[none, none]")]
+  [InlineData("[[\"a\": 1], [:]] >> std.lists.sort", "[string: int] isn't ordered, which 'sort' needs", "[[\"a\": 1], [:]]")]
+  [InlineData("[\"b\": 1] >> std.lists.sort", "expected list, found [string: int]", "[\"b\": 1]")]
+  [InlineData("5 >> std.lists.sort", "expected list, found int", "5")]
+  [InlineData("(1..3) >> std.lists.sort", "expected list, found range", "(1..3)")]
+  [InlineData("none >> std.lists.sort", "expected list, found none", "none")]
+  [InlineData("5 >> std.lists.max", "expected list, found int", "5")]
+  [InlineData("[print, write] >> std.lists.min", "fn(unknown): none isn't ordered, which 'min' needs", "[print, write]")]
+  [InlineData("[none, none] >> std.lists.max", "none isn't ordered, which 'max' needs", "[none, none]")]
+  [InlineData("(1..3) >> std.lists.max", "expected list, found range", "(1..3)")]
+  [InlineData("\"abc\" >> std.lists.max", "expected list, found string", "\"abc\"")]
+  [InlineData("(1..3) >> std.lists.min", "expected list, found range", "(1..3)")]
+  [InlineData("[\"a\": 1] >> std.lists.min", "expected list, found [string: int]", "[\"a\": 1]")]
+  [InlineData("5 >> std.lists.sum", "expected list, found int", "5")]
+  [InlineData("[\"a\": 1] >> std.lists.sum", "expected list, found [string: int]", "[\"a\": 1]")]
+  [InlineData("none >> std.lists.sum", "expected list, found none", "none")]
+  [InlineData("[\"a\", \"b\"] >> std.lists.sum", "string doesn't implement Number, which 'sum' needs", "[\"a\", \"b\"]")]
+  [InlineData("\"abc\" >> std.lists.sum", "expected list, found string", "\"abc\"")]
+  [InlineData("[[1], [2]] >> std.lists.sum", "[int] doesn't implement Number, which 'sum' needs", "[[1], [2]]")]
   public void ListNatives_OfTheWrongTypes_AreACompileError(string source, string message, string covered)
   {
     var output = new StringWriter { NewLine = "\n" };
@@ -792,16 +790,14 @@ public class ListBuiltinsTests
     Assert.Equal("[((1, 1), 9), ((1, 2), 5)]", Run("[((1, 2), 5), ((1, 1), 9)] >> std.lists.sort >> print").TrimEnd());
   }
 
-  // A tuple's items are all checked before sorting, also behind a first
-  // item that already decides the order.
+  // A tuple with something unordered in it isn't ordered.
   [Fact]
-  public void SortingPairsThatCantBeOrdered_IsARuntimeError()
+  public void SortingPairsThatCantBeOrdered_IsAnError()
   {
     const string source = "[(1, [\"a\": 1]), (2, [:])] >> std.lists.sort";
     var error = RunError(source);
 
-    Assert.Equal("can't order map values", error.Message);
-    Assert.Equal(source, source[error.Span.Start.Index..error.Span.End.Index]);
+    Assert.Equal("(int, [string: int]) isn't ordered, which 'sort' needs", error.Message);
   }
 
   // The order of everything Ordered, reached through a variable the checker

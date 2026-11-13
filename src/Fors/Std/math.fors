@@ -1,24 +1,31 @@
-﻿# Arithmetic on numbers.
+﻿# Arithmetic on numbers: ints, and floats where it says so.
 
-# Gives the distance from zero.
-# The smallest int has no positive counterpart, so its `abs` is an error.
-fn abs(number: int): int {
-  if number < 0 { -number } else { number }
+# Adds up the numbers in the range without looping over them:
+# `(1..=100) >> math.sum_range` is 5050. An empty range gives 0.
+native fn sum_range(numbers: range): int
+
+# Gives the distance from zero, of an int or a float. The smallest int has
+# no positive counterpart, so its `abs` is an error.
+fn abs[T: Number](number: T): T {
+  zero() -> nothing: T
+  if number <= nothing { nothing - number } else { number }
 }
 
-# Gives the smaller of the two numbers.
-fn min(a: int, b: int): int {
+# Gives the smaller of the two, of anything ordered (`nan` counts as the
+# largest float).
+fn min[T: Ordered](a: T, b: T): T {
   if a < b { a } else { b }
 }
 
-# Gives the larger of the two numbers.
-fn max(a: int, b: int): int {
+# Gives the larger of the two, of anything ordered (`nan` counts as the
+# largest float).
+fn max[T: Ordered](a: T, b: T): T {
   if a > b { a } else { b }
 }
 
-# Gives `value`, or `low` or `high` when it lies outside them.
-# It's an error when `low` is greater than `high`.
-fn clamp(value: int, low: int, high: int): int {
+# Gives `value`, or `low` or `high` when it lies outside them, of anything
+# ordered. It's an error when `low` is greater than `high`.
+fn clamp[T: Ordered](value: T, low: T, high: T): T {
   if low > high { std.system.fail("low ({low}) is greater than high ({high})") }
   if value < low { low } else value > high { high } else { value }
 }

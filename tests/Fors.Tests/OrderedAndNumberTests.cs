@@ -174,4 +174,40 @@ public class OrderedAndNumberTests
   {
     Assert.Equal("42\n", Run("fn zero(): int { 42 }\nzero() >> print"));
   }
+
+  // The standard library on the traits: sort, min and max take anything
+  // ordered, sum any numbers, math's abs, min, max and clamp ints, floats
+  // and (for the ordered ones) anything ordered.
+  [Fact]
+  public void TheLibrary_TakesWhatTheTraitsAllow()
+  {
+    const string code = """
+      use std.lists
+      use std.math
+      [Pos(y: 2, x: 0), Pos(y: 1, x: 5)] >> lists.sort >> print
+      [Down, Up] >> lists.min >> print
+      ["b", "a"] >> lists.max >> print
+      [1.5, 2.25] >> lists.sum >> print
+      [Pos(y: 1, x: 2), Pos(y: 0, x: 9)] >> lists.sort_by(fn(p) { (p.x, p.y) }) >> print
+      math.max("pear", "apple") >> print
+      -1.5 >> math.abs >> print
+      Pos(y: 5, x: 5) >> math.clamp(Pos(y: 0, x: 0), Pos(y: 1, x: 1)) >> print
+      fn total[T: Number](xs: [T]): T { xs >> lists.sum }
+      [1, 2] >> total >> print
+      (1..=10) >> math.sum_range >> print
+      """;
+
+    Assert.Equal(
+      "[Pos(y: 1, x: 5), Pos(y: 2, x: 0)]\nUp\nb\n3.75\n[Pos(y: 1, x: 2), Pos(y: 0, x: 9)]\npear\n1.5\n"
+      + "Pos(y: 1, x: 1)\n3\n55\n",
+      Run(Types + code));
+  }
+
+  [Fact]
+  public void SummingARange_PointsToSumRange()
+  {
+    var error = Assert.Single(RunWithDiagnostics("(1..=3) >> std.lists.sum >> print").Diagnostics);
+
+    Assert.Equal("expected list, found range (sum a range with std.math.sum_range)", error.MessageWithHint);
+  }
 }

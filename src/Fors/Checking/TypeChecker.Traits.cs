@@ -393,6 +393,22 @@ internal partial class TypeChecker
     }
   }
 
+  // A function whose traits' dictionaries are passed at each call (all but
+  // Ordered's) can't be a value of its own.
+  private void ReportIfOnlyCallable(Variable variable, string name, Span span)
+  {
+    var needsDictionaries =
+      (variable.Function is { } function && _functionConstraints.TryGetValue(function, out var constraints)
+                                          && constraints.Any(c => !ReferenceEquals(c.Trait, _ordered)))
+      || (variable.Declarations?.Any(d => d.TypeParameters.Any(p => p.Constraints.Any(c => c.Name != "Ordered")))
+          ?? false);
+    if (needsDictionaries)
+    {
+      _diagnostics.Report($"'{name}' needs traits for its types, so it can only be called", span,
+        hint: $"wrap it in a lambda: fn(x) {{ x >> {name} }}");
+    }
+  }
+
   // Only Ordered can be derived.
   private bool CheckDerive(NamedType name)
   {
@@ -776,7 +792,7 @@ internal partial class TypeChecker
     }
 
     _diagnostics.Report($"{type} doesn't implement {trait.Name}, which '{function}' needs", span,
-      hint: $"write impl {trait.Name} for {type} {{ … }}");
+      hint: ReferenceEquals(trait, _number) ? "only ints and floats are numbers" : $"write impl {trait.Name} for {type} {{ … }}");
     return null;
   }
 }

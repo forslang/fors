@@ -1374,7 +1374,7 @@ public class LanguageServerTests
   [InlineData("std.strings.", new[] { "chars", "code", "contains", "count", "ends_with", "from_code", "index_of", "ints", "is_digit", "is_letter", "is_space", "join", "lines", "lower", "pad_left", "pad_right", "repeat", "replace", "reverse", "split", "split_once", "starts_with", "trim", "trim_end", "trim_start", "upper", "words" })]
   [InlineData("std.maps.", new[] { "entries", "filter", "from_entries", "keys", "map_values", "merge", "update", "values" })]
   [InlineData("std.io.", new[] { "read_file", "read_line" })]
-  [InlineData("std.math.", new[] { "abs", "clamp", "gcd", "lcm", "max", "min", "mod", "pow", "sign" })]
+  [InlineData("std.math.", new[] { "abs", "clamp", "gcd", "lcm", "max", "min", "mod", "pow", "sign", "sum_range" })]
   [InlineData("std.lists.", new[] { "all", "any", "chunks", "count", "drop", "drop_while", "enumerate", "filter", "find", "first", "flat_map", "flatten", "fold", "frequencies", "group_by", "index_of", "insert", "map", "max", "max_by", "min", "min_by", "partition", "product", "repeat", "reverse", "sort", "sort_by", "sum", "take", "take_while", "transpose", "unique", "unzip", "windows", "zip" })]
   [InlineData("x >> std.strings.", new[] { "chars", "code", "contains", "count", "ends_with", "from_code", "index_of", "ints", "is_digit", "is_letter", "is_space", "join", "lines", "lower", "pad_left", "pad_right", "repeat", "replace", "reverse", "split", "split_once", "starts_with", "trim", "trim_end", "trim_start", "upper", "words" })]
   [InlineData("use std.maps.", new[] { "entries", "filter", "from_entries", "keys", "map_values", "merge", "update", "values" })]
@@ -1543,8 +1543,8 @@ public class LanguageServerTests
   private const int VariableKind = 6;
 
   [Theory]
-  [InlineData("use std.math\nmath.", new[] { "abs", "clamp", "gcd", "lcm", "max", "min", "mod", "pow", "sign" })]
-  [InlineData("use std.math\n-235 >> math.", new[] { "abs", "clamp", "gcd", "lcm", "max", "min", "mod", "pow", "sign" })]
+  [InlineData("use std.math\nmath.", new[] { "abs", "clamp", "gcd", "lcm", "max", "min", "mod", "pow", "sign", "sum_range" })]
+  [InlineData("use std.math\n-235 >> math.", new[] { "abs", "clamp", "gcd", "lcm", "max", "min", "mod", "pow", "sign", "sum_range" })]
   [InlineData("use std.maps -> m\nm.", new[] { "entries", "filter", "from_entries", "keys", "map_values", "merge", "update", "values" })]
   [InlineData("use std.strings -> str\n\"a\" >> str.", new[] { "chars", "code", "contains", "count", "ends_with", "from_code", "index_of", "ints", "is_digit", "is_letter", "is_space", "join", "lines", "lower", "pad_left", "pad_right", "repeat", "replace", "reverse", "split", "split_once", "starts_with", "trim", "trim_end", "trim_start", "upper", "words" })]
   [InlineData("use std.strings -> str\n\"a\" >> str.sp", new[] { "chars", "code", "contains", "count", "ends_with", "from_code", "index_of", "ints", "is_digit", "is_letter", "is_space", "join", "lines", "lower", "pad_left", "pad_right", "repeat", "replace", "reverse", "split", "split_once", "starts_with", "trim", "trim_end", "trim_start", "upper", "words" })]
@@ -2248,7 +2248,7 @@ public class LanguageServerTests
   [InlineData("std.math.cl^amp(5, 0, 10)", "fn clamp(value: int, low: int, high: int): int")]
   [InlineData("std.io.read_f^ile(\"x\")", "fn read_file(path: string): string")]
   [InlineData("m >> std.maps.k^eys", "fn keys[K, V](entries: [K: V]): [K]")]
-  [InlineData("xs >> std.lists.su^m", "fn sum(items: [int]): int")]
+  [InlineData("xs >> std.lists.su^m", "fn sum[T: Number](numbers: [T]): T")]
   public void EveryModule_HasHover(string marked, string signature)
   {
     Assert.Contains($"```fors\n{signature}\n```\n", HoverMarkdown(HoverAt(marked)));
@@ -2290,7 +2290,7 @@ public class LanguageServerTests
   [InlineData("std.io", "Reading files and the program's input.")]
   [InlineData("std.lists", "Sorting, summing and transforming lists.")]
   [InlineData("std.maps", "Views of a map's keys, values and entries.")]
-  [InlineData("std.math", "Arithmetic on numbers.")]
+  [InlineData("std.math", "Arithmetic on numbers: ints, and floats where it says so.")]
   public void EveryModule_ShowsItsOwnHeader(string path, string header)
   {
     // The cursor on the module's last character.
@@ -2326,7 +2326,7 @@ public class LanguageServerTests
       + "- `std.io`: Reading files and the program's input.\n"
       + "- `std.lists`: Sorting, summing and transforming lists.\n"
       + "- `std.maps`: Views of a map's keys, values and entries.\n"
-      + "- `std.math`: Arithmetic on numbers.\n"
+      + "- `std.math`: Arithmetic on numbers: ints, and floats where it says so.\n"
       + "- `std.project`: Projects: their file, and paths inside them.\n"
       + "- `std.strings`: Taking text apart.\n"
       + "- `std.time`\n",
@@ -2549,7 +2549,7 @@ public class LanguageServerTests
   public void ANameUsedTwice_ShowsTheFirst()
   {
     Assert.Contains(
-      "fn max(a: int, b: int): int",
+      "fn max[T: Ordered](a: T, b: T): T",
       HoverMarkdown(HoverAt("use std.math.max\nuse std.lists.max\nma^x(1, 2)")));
   }
 
@@ -2730,7 +2730,7 @@ public class LanguageServerTests
     var path = new System.Uri(uri).LocalPath;
 
     Assert.Equal("math.fors", Path.GetFileName(path));
-    Assert.StartsWith("fn clamp(", File.ReadAllLines(path)[line][start..]);
+    Assert.StartsWith("fn clamp[", File.ReadAllLines(path)[line][start..]);
   }
 
   [Theory]
@@ -2867,23 +2867,23 @@ public class LanguageServerTests
   }
 
   [Theory]
-  [InlineData("std.math.clamp(^", 0)]
-  [InlineData("std.math.clamp(5^", 0)]
-  [InlineData("std.math.clamp(5,^", 1)]
-  [InlineData("std.math.clamp(5, 0, ^", 2)]
-  [InlineData("std.math.clamp(5, 0, 10^)", 2)]
-  [InlineData("std.math.clamp(f(1, 2), ^", 1)]
-  [InlineData("std.math.clamp([1, 2, 3], ^", 1)]
-  [InlineData("std.math.clamp([1, ^", 0)]
-  [InlineData("std.math.clamp(\"a, b\", ^", 1)]
-  [InlineData("std.math.clamp(\"a \\\" b\", ^", 1)]
-  [InlineData("std.math.clamp(5,\n  0,\n  ^", 2)]
-  [InlineData("std.math.clamp(5, # a, b\n  ^", 1)]
+  [InlineData("std.strings.replace(^", 0)]
+  [InlineData("std.strings.replace(5^", 0)]
+  [InlineData("std.strings.replace(5,^", 1)]
+  [InlineData("std.strings.replace(5, 0, ^", 2)]
+  [InlineData("std.strings.replace(5, 0, 10^)", 2)]
+  [InlineData("std.strings.replace(f(1, 2), ^", 1)]
+  [InlineData("std.strings.replace([1, 2, 3], ^", 1)]
+  [InlineData("std.strings.replace([1, ^", 0)]
+  [InlineData("std.strings.replace(\"a, b\", ^", 1)]
+  [InlineData("std.strings.replace(\"a \\\" b\", ^", 1)]
+  [InlineData("std.strings.replace(5,\n  0,\n  ^", 2)]
+  [InlineData("std.strings.replace(5, # a, b\n  ^", 1)]
   public void TheActiveParameter_CountsTheCommasOfThisCall(string marked, int active)
   {
     var help = SignatureHelpAt(marked);
 
-    Assert.Equal(["fn clamp(value: int, low: int, high: int): int"], SignatureLabels(help));
+    Assert.Equal(["fn replace(text: string, old: string, new: string): string"], SignatureLabels(help));
     Assert.Equal(active, ActiveParameter(help));
   }
 

@@ -150,8 +150,6 @@ public class ListFunctionTests
   [InlineData("1 >> lists.repeat(-1)", "can't repeat something -1 times")]
   [InlineData("[1] >> lists.insert(2, 5)", "can't insert at 2 in a list of length 1")]
   [InlineData("[1] >> lists.insert(-1, 5)", "can't insert at -1 in a list of length 1")]
-  [InlineData("[1, 2] >> lists.sort_by(fn(n) { [\"k\": n] })", "can't order map values")]
-  [InlineData("[1, 2] >> lists.max_by(fn(n) { [\"k\": n] })", "can't order map values")]
   public void Mistakes_AreRuntimeErrorsAtTheCall(string expression, string message)
   {
     Assert.Equal((message, expression), Error($"use std.lists\n{expression}"));
@@ -162,6 +160,8 @@ public class ListFunctionTests
   [InlineData("[1] >> lists.zip(5)", "expected [unknown], found int")]
   [InlineData("[1] >> lists.take(\"2\")", "expected int, found string")]
   [InlineData("[1] >> lists.index_of(\"1\")", "expected int, found string")]
+  [InlineData("[1, 2] >> lists.sort_by(fn(n) { [\"k\": n] })", "[string: int] isn't ordered, which 'sort_by' needs (ints, floats, text, bools, and tuples and lists of them are ordered)")]
+  [InlineData("[1, 2] >> lists.max_by(fn(n) { [\"k\": n] })", "[string: int] isn't ordered, which 'max_by' needs (ints, floats, text, bools, and tuples and lists of them are ordered)")]
   public void WrongArguments_AreCompileErrors(string expression, string message)
   {
     Assert.Equal(message, Error($"use std.lists\n{expression}").Message);

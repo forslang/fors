@@ -127,7 +127,7 @@ public class ModuleInfoTests
   [InlineData("std.io", "Reading files and the program's input.")]
   [InlineData("std.lists", "Sorting, summing and transforming lists.")]
   [InlineData("std.maps", "Views of a map's keys, values and entries.")]
-  [InlineData("std.math", "Arithmetic on numbers.")]
+  [InlineData("std.math", "Arithmetic on numbers: ints, and floats where it says so.")]
   [InlineData("std.strings", "Taking text apart. After `use std.strings`, write `text >> strings.lines`.")]
   public void EachModule_IsDocumentedByItsHeader(string path, string documentation)
   {

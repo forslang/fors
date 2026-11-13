@@ -172,7 +172,7 @@ public class MathBuiltinsTests
   public void ABareMinOrMax_SuggestsBothModules(string source, string name)
   {
     Assert.Equal(
-      $"'{name}' is not defined (did you mean 'std.floats.{name}' or 'std.lists.{name}' or 'std.math.{name}'?)",
+      $"'{name}' is not defined (did you mean 'std.lists.{name}' or 'std.math.{name}'?)",
       RunError(source).MessageWithHint);
   }
 
@@ -287,14 +287,14 @@ public class MathBuiltinsTests
   [Fact]
   public void Clamp_ChecksTypesBeforeTheBounds()
   {
-    Assert.Equal("expected int, found string", RunError("std.math.clamp(\"x\", 10, 0)").Message);
+    Assert.Equal("expected int, found string", RunError("std.math.clamp(5, \"10\", 0)").Message);
   }
 
   [Fact]
   public void ABareClamp_SuggestsStdMath()
   {
     Assert.Equal(
-      "'clamp' is not defined (did you mean 'std.floats.clamp' or 'std.math.clamp'?)",
+      "'clamp' is not defined (did you mean 'std.math.clamp'?)",
       RunError("5 >> clamp(0, 10)").MessageWithHint);
   }
 
@@ -304,28 +304,30 @@ public class MathBuiltinsTests
     Assert.Equal("<fn clamp>\n", Run("std.math.clamp >> print"));
   }
 
+  // abs takes Number's dictionary at each call, so it can only be called;
+  // clamp only needs Ordered, which takes none, so it is a value.
   [Fact]
-  public void Abs_IsAValue()
+  public void Abs_CanOnlyBeCalled()
   {
-    Assert.Equal("<fn abs>\n", Run("std.math.abs >> print"));
-    Assert.Equal("3\n", Run("std.math.abs -> size\n-3 >> size >> print"));
+    Assert.Equal("'std.math.abs' needs traits for its types, so it can only be called",
+      RunError("std.math.abs >> print").Message);
   }
 
-  // These natives have one shape, so the type checker knows what they take
-  // and reports anything else at the argument before the program runs.
+  // These take a number or anything ordered, so the type checker reports
+  // anything else at the argument before the program runs.
   [Theory]
-  [InlineData("std.math.max(none, 1)", "expected int, found none", "none")]
-  [InlineData("std.math.max(\"5\", 2)", "expected int, found string", "\"5\"")]
+  [InlineData("std.math.max(none, none)", "none isn't ordered, which 'max' needs", "none")]
+  [InlineData("std.math.max(\"5\", 2)", "expected string, found int", "2")]
   [InlineData("std.math.min(1, [2])", "expected int, found [int]", "[2]")]
   [InlineData("std.math.clamp(5, 0, [10])", "expected int, found [int]", "[10]")]
-  [InlineData("std.math.clamp(\"5\", 0, 10)", "expected int, found string", "\"5\"")]
-  [InlineData("(1..3) >> std.math.clamp(0, 10)", "expected int, found range", "(1..3)")]
+  [InlineData("std.math.clamp(\"5\", \"0\", 10)", "expected string, found int", "10")]
+  [InlineData("(1..3) >> std.math.clamp(1..2, 2..3)", "range isn't ordered, which 'clamp' needs", "(1..3)")]
   [InlineData("std.math.clamp(5, none, 10)", "expected int, found none", "none")]
-  [InlineData("\"5\" >> std.math.abs", "expected int, found string", "\"5\"")]
-  [InlineData("[3, -4] >> std.math.abs", "expected int, found [int]", "[3, -4]")]
-  [InlineData("true >> std.math.abs", "expected int, found bool", "true")]
-  [InlineData("none >> std.math.abs", "expected int, found none", "none")]
-  [InlineData("(1..3) >> std.math.abs", "expected int, found range", "(1..3)")]
+  [InlineData("\"5\" >> std.math.abs", "string doesn't implement Number, which 'abs' needs", "\"5\"")]
+  [InlineData("[3, -4] >> std.math.abs", "[int] doesn't implement Number, which 'abs' needs", "[3, -4]")]
+  [InlineData("true >> std.math.abs", "bool doesn't implement Number, which 'abs' needs", "true")]
+  [InlineData("none >> std.math.abs", "none doesn't implement Number, which 'abs' needs", "none")]
+  [InlineData("(1..3) >> std.math.abs", "range doesn't implement Number, which 'abs' needs", "(1..3)")]
   public void MathNatives_WithTheWrongArgumentTypes_AreACompileError(string source, string message, string covered)
   {
     var output = new StringWriter { NewLine = "\n" };

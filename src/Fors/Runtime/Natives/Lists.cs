@@ -67,38 +67,6 @@ internal static class Lists
       return best;
     }),
 
-    Native("sum", 1, (_, arguments) =>
-    {
-      var collection = arguments[0];
-      switch (collection.Kind)
-      {
-        case ValueKind.List:
-        {
-          var sum = 0L;
-          foreach (var item in collection.AsList)
-          {
-            sum = checked(sum + item.AsInt);
-          }
-
-          return Value.Int(sum);
-        }
-        case ValueKind.Range:
-        {
-          var range = collection.AsRange;
-          if (range.End <= range.Start)
-          {
-            return Value.Int(0);
-          }
-
-          // In 128 bits, so only a sum that doesn't fit an int is an overflow.
-          var count = (Int128)range.End - range.Start;
-          var sum = count * ((Int128)range.Start + range.End - 1) / 2;
-          return Value.Int(checked((long)sum));
-        }
-        default:
-          throw new RuntimeError($"expected list or range, found {collection.Kind.Name()}");
-      }
-    }),
   ];
 
   private static NativeFunctionObject Native(string name, int arity, NativeBody implementation)

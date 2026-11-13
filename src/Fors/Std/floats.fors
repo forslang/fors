@@ -2,7 +2,8 @@
 # program: `1.0 / 0.0` is `inf` and `0.0 / 0.0` is `nan`. Unlike in IEEE,
 # `nan` equals itself and orders after everything else, so floats sort and
 # work as map keys. Turn an int into a float with `float(n)`, and back with
-# `int(x)`, `floats.floor`, `floats.ceil` or `floats.round`.
+# `int(x)`, `floats.floor`, `floats.ceil` or `floats.round`. `std.math`'s
+# `abs`, `min`, `max` and `clamp` and `std.lists`' `sum` take floats too.
 
 # Gives the square root; `nan` for a negative number.
 native fn sqrt(number: float): float
@@ -73,35 +74,6 @@ native fn is_finite(number: float): bool
 # `3.14159 >> floats.format(2)` is "3.14". `inf` and `nan` show as they are.
 native fn format(number: float, decimals: int): string
 
-# Gives the distance from zero.
-fn abs(number: float): float {
-  if number <= 0.0 { 0.0 - number } else { number }
-}
-
-# Gives the smaller of the two numbers. `nan` counts as the largest.
-fn min(a: float, b: float): float {
-  if a < b { a } else { b }
-}
-
-# Gives the larger of the two numbers. `nan` counts as the largest.
-fn max(a: float, b: float): float {
-  if a > b { a } else { b }
-}
-
-# Gives `value`, or `low` or `high` when it lies outside them.
-# It's an error when `low` is greater than `high`.
-fn clamp(value: float, low: float, high: float): float {
-  if low > high { std.system.fail("low ({low}) is greater than high ({high})") }
-  if value < low { low } else value > high { high } else { value }
-}
-
-# Adds up the numbers. An empty list gives 0.0.
-fn sum(numbers: [float]): float {
-  0.0 -> mut total
-  numbers >> for number { total + number => total }
-  total
-}
-
 # Tells whether two numbers are equal but for rounding: `0.1 + 0.2 == 0.3`
 # is `false`, `(0.1 + 0.2) >> floats.close(0.3)` is `true`. They are close
 # when they differ by at most a billionth of the larger one, or by 1e-12
@@ -109,5 +81,5 @@ fn sum(numbers: [float]): float {
 fn close(a: float, b: float): bool {
   if a == b { return true }
   if !(a >> std.floats.is_finite) || !(b >> std.floats.is_finite) { return false }
-  abs(a - b) <= max(1e-9 * max(abs(a), abs(b)), 1e-12)
+  std.math.abs(a - b) <= std.math.max(1e-9 * std.math.max(std.math.abs(a), std.math.abs(b)), 1e-12)
 }

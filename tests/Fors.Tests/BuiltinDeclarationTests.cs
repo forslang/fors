@@ -51,13 +51,14 @@ public class BuiltinDeclarationTests
   [Fact]
   public void TheLastDeclarationInAFile_GetsItsDeclaration()
   {
-    var clamp = Declaration("std.math", "clamp");
+    var mod = Declaration("std.math", "mod");
 
-    Assert.Equal("fn clamp(value: int, low: int, high: int): int", clamp.Signature);
+    Assert.Equal("fn mod(number: int, divisor: int): int", mod.Signature);
     Assert.Equal(
-      "Gives `value`, or `low` or `high` when it lies outside them.\n"
-      + "It's an error when `low` is greater than `high`.",
-      clamp.Documentation);
+      "The remainder of dividing by `divisor`, never negative, unlike `%`, which\n"
+      + "takes the number's sign: `-1 >> math.mod(5)` is 4, for wrapping around a\n"
+      + "grid or a clock. A divisor of 0 is an error.",
+      mod.Documentation);
   }
 
   [Fact]
@@ -82,8 +83,8 @@ public class BuiltinDeclarationTests
   [InlineData(null, "set", 2)]
   [InlineData(null, "int", 3)]
   [InlineData(null, "print", 1)]
-  [InlineData("std.lists", "sum", 2)]
-  [InlineData("std.lists", "sort", 4)]
+  [InlineData("std.lists", "sum", 1)]
+  [InlineData("std.lists", "sort", 1)]
   [InlineData("std.strings", "split", 1)]
   [InlineData("std.math", "abs", 1)]
   [InlineData("std.math", "clamp", 1)]
@@ -114,8 +115,8 @@ public class BuiltinDeclarationTests
   [Theory]
   [InlineData(null, "print", "Writes the value followed by a line break.")]
   [InlineData("std.strings", "chars", "Splits the text into characters, one string each. An emoji stays whole.")]
-  [InlineData("std.math", "abs",
-    "Gives the distance from zero.\nThe smallest int has no positive counterpart, so its `abs` is an error.")]
+  [InlineData("std.math", "sum_range",
+    "Adds up the numbers in the range without looping over them:\n`(1..=100) >> math.sum_range` is 5050. An empty range gives 0.")]
   public void TheFirstDeclaration_DoesNotGetTheHeader(string? module, string name, string documentation)
   {
     Assert.Equal(documentation, Builtin(module, name).Declarations[0].Documentation);
