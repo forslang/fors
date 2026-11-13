@@ -94,7 +94,15 @@ public class FmtCommand : Command
     {
       var bytes = File.ReadAllBytes(file);
       byteOrderMark = bytes.AsSpan().StartsWith(Encoding.UTF8.Preamble);
-      source = File.ReadAllText(file);
+      // Strictly: File.ReadAllText would turn bytes that aren't UTF-8 into
+      // U+FFFD, which writing the file back would make for good.
+      var text = byteOrderMark ? bytes.AsSpan(Encoding.UTF8.Preamble.Length) : bytes.AsSpan();
+      source = new UTF8Encoding(false, throwOnInvalidBytes: true).GetString(text);
+    }
+    catch (DecoderFallbackException)
+    {
+      ConsoleWriter.Fail($"'{shown}' isn't UTF-8 text, so it was left as it was");
+      return false;
     }
     catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
     {

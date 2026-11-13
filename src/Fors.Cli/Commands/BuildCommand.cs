@@ -74,6 +74,15 @@ public class BuildCommand : Command
       return ConsoleWriter.Fail($"'{output}' is a directory, not a file");
     }
 
+    // A built program written over a source file would destroy it.
+    if (output.EndsWith(FileExtensions.Source, StringComparison.OrdinalIgnoreCase)
+        || Path.GetFileName(output) == "fors.project"
+        || SamePath(output, path))
+    {
+      return ConsoleWriter.Fail(
+        $"won't write the built program over '{output}', a source file; give -o a {FileExtensions.Compiled} file");
+    }
+
     var build = Pipeline.Build(source, path);
     if (build.Diagnostics.Any() || build.Warnings.Any())
     {
@@ -112,14 +121,18 @@ public class BuildCommand : Command
     }
   }
 
+  // One file, ignoring case except on Linux, as the file systems do.
+  private static bool SamePath(string a, string b) =>
+    string.Equals(Path.GetFullPath(a), Path.GetFullPath(b),
+      OperatingSystem.IsLinux() ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase);
+
   // Where a project's file is built to, as a path from the current folder.
   private static string InBuildFolder(string path, string root, ProjectFile project)
   {
     var full = Path.GetFullPath(path);
     var buildFolder = Path.Combine(root, BuildFolder);
     var isMain = project.Main is { } main && project.Name is not null
-                 && string.Equals(full, Path.GetFullPath(Path.Combine(root, main)),
-                   OperatingSystem.IsLinux() ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase);
+                 && SamePath(full, Path.Combine(root, main));
     var built = isMain
       ? Path.Combine(buildFolder, project.Name + FileExtensions.Compiled)
       : Path.Combine(buildFolder, Path.ChangeExtension(Path.GetRelativePath(root, full), FileExtensions.Compiled));
