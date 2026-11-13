@@ -1375,7 +1375,7 @@ public class LanguageServerTests
   [InlineData("std.maps.", new[] { "entries", "keys", "values" })]
   [InlineData("std.io.", new[] { "read_file", "read_line" })]
   [InlineData("std.math.", new[] { "abs", "clamp", "max", "min" })]
-  [InlineData("std.lists.", new[] { "all", "any", "filter", "map", "max", "min", "reverse", "sort", "sum" })]
+  [InlineData("std.lists.", new[] { "all", "any", "chunks", "count", "drop", "drop_while", "enumerate", "filter", "find", "first", "flat_map", "flatten", "fold", "frequencies", "group_by", "index_of", "insert", "map", "max", "max_by", "min", "min_by", "partition", "product", "repeat", "reverse", "sort", "sort_by", "sum", "take", "take_while", "transpose", "unique", "unzip", "windows", "zip" })]
   [InlineData("x >> std.strings.", new[] { "chars", "contains", "ends_with", "lines", "split", "starts_with", "trim", "words" })]
   [InlineData("use std.maps.", new[] { "entries", "keys", "values" })]
   public void CompletionAfterAModule_OffersItsMembers(string text, string[] expected)

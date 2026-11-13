@@ -38,9 +38,11 @@ fn map[T, U](items: [T], run: fn(T): U): [U] {
 
 # Gives the items `keep` says `true` to, in their order.
 fn filter[T](items: [T], keep: fn(T): bool): [T] {
+  [] -> mut kept: [T]
   items >> for item {
-    if item >> keep { item } else { continue }
+    if item >> keep { kept >> push(item) => kept }
   }
+  kept
 }
 
 # Tells whether `check` says `true` to every item. An empty list gives `true`.
@@ -61,3 +63,263 @@ fn any[T](items: [T], check: fn(T): bool): bool {
   false
 }
 
+# Gives the first item, or `none` for an empty list (`last` gives the last).
+fn first[T](items: [T]): T? {
+  items >> get(0)
+}
+
+# Pairs every item with its position, counting from 0:
+# `["a", "b"] >> lists.enumerate` is [(0, "a"), (1, "b")].
+fn enumerate[T](items: [T]): [(int, T)] {
+  0..(items >> length) >> for i { (i, items >> std.system.item(i)) }
+}
+
+# Pairs the items of two lists by position, stopping at the end of the
+# shorter one: `[1, 2, 3] >> lists.zip(["a", "b"])` is [(1, "a"), (2, "b")].
+fn zip[A, B](left: [A], right: [B]): [(A, B)] {
+  0..std.math.min(left >> length, right >> length) >> for i {
+    (left >> std.system.item(i), right >> std.system.item(i))
+  }
+}
+
+# Splits pairs into the list of their first items and the list of their
+# second, the opposite of `zip`: `[(1, "a"), (2, "b")] >> lists.unzip` is
+# ([1, 2], ["a", "b"]).
+fn unzip[A, B](pairs: [(A, B)]): ([A], [B]) {
+  [] -> mut firsts: [A]
+  [] -> mut seconds: [B]
+  pairs >> for (first_item, second_item) {
+    firsts >> push(first_item) => firsts
+    seconds >> push(second_item) => seconds
+  }
+  (firsts, seconds)
+}
+
+# Gives every run of `size` items next to each other, in order:
+# `[1, 2, 3, 4] >> lists.windows(2)` is [[1, 2], [2, 3], [3, 4]]. A list
+# shorter than `size` has none. `size` must be at least 1.
+fn windows[T](items: [T], size: int): [[T]] {
+  if size < 1 { std.system.fail("a window holds at least 1 item, not {size}") }
+  0..(items >> length) - size + 1 >> for start { items >> slice(start..start + size) }
+}
+
+# Gives the items in runs of `size`, the last one shorter when they don't
+# divide evenly: `[1, 2, 3, 4, 5] >> lists.chunks(2)` is [[1, 2], [3, 4], [5]].
+# `size` must be at least 1.
+fn chunks[T](items: [T], size: int): [[T]] {
+  if size < 1 { std.system.fail("a chunk holds at least 1 item, not {size}") }
+  0..((items >> length) + size - 1) / size >> for i { items >> slice(i * size..(i + 1) * size) }
+}
+
+# Gives the first `amount` items, or all of them when there are fewer.
+fn take[T](items: [T], amount: int): [T] {
+  if amount < 0 { std.system.fail("can't take {amount} items") }
+  items >> slice(0..amount)
+}
+
+# Gives the items after the first `amount`, or none when there are fewer.
+fn drop[T](items: [T], amount: int): [T] {
+  if amount < 0 { std.system.fail("can't drop {amount} items") }
+  items >> slice(amount..(items >> length))
+}
+
+# Gives the items from the start for as long as `keep` says `true`:
+# `[1, 2, 5, 1] >> lists.take_while(fn(n) { n < 3 })` is [1, 2].
+fn take_while[T](items: [T], keep: fn(T): bool): [T] {
+  0 -> mut taken
+  items >> for item {
+    if !(item >> keep) { break }
+    taken + 1 => taken
+  }
+  items >> slice(0..taken)
+}
+
+# Gives the items from the first one `skip` says `false` to:
+# `[1, 2, 5, 1] >> lists.drop_while(fn(n) { n < 3 })` is [5, 1].
+fn drop_while[T](items: [T], skip: fn(T): bool): [T] {
+  0 -> mut dropped
+  items >> for item {
+    if !(item >> skip) { break }
+    dropped + 1 => dropped
+  }
+  items >> slice(dropped..(items >> length))
+}
+
+# Gives the items of every list, one list after another:
+# `[[1, 2], [], [3]] >> lists.flatten` is [1, 2, 3].
+fn flatten[T](groups: [[T]]): [T] {
+  [] -> mut items: [T]
+  groups >> for group { items ++ group => items }
+  items
+}
+
+# Gives `run` applied to every item, its lists joined into one:
+# `[1, 2] >> lists.flat_map(fn(n) { [n, n * 10] })` is [1, 10, 2, 20].
+fn flat_map[T, U](items: [T], run: fn(T): [U]): [U] {
+  items >> map(run) >> flatten
+}
+
+# Gives the first item `check` says `true` to, or `none` when there is none.
+# It stops at that item.
+fn find[T](items: [T], check: fn(T): bool): T? {
+  items >> for item {
+    if item >> check { return item }
+  }
+  none
+}
+
+# Gives the position of the first item equal to `item`, counting from 0,
+# or `none` when there is none.
+fn index_of[T](items: [T], item: T): int? {
+  0..(items >> length) >> for i {
+    if items >> std.system.item(i) == item { return i }
+  }
+  none
+}
+
+# Counts the items `check` says `true` to.
+fn count[T](items: [T], check: fn(T): bool): int {
+  0 -> mut total
+  items >> for item {
+    if item >> check { total + 1 => total }
+  }
+  total
+}
+
+# Combines the items into one value, starting from `start` and taking each
+# item in turn: `[1, 2, 3] >> lists.fold(0, fn(sum, n) { sum + n })` is 6.
+fn fold[T, A](items: [T], start: A, combine: fn(A, T): A): A {
+  start -> mut result
+  items >> for item { combine(result, item) => result }
+  result
+}
+
+# Multiplies the numbers. An empty list gives 1.
+fn product(numbers: [int]): int {
+  1 -> mut result
+  numbers >> for number { result * number => result }
+  result
+}
+
+# Gives a new list sorted by the key `key` gives each item, items with equal
+# keys keeping their order. A key is an int, a text or a tuple of those,
+# compared item by item: `words >> lists.sort_by(length)` sorts by length,
+# `points >> lists.sort_by(fn(p) { (p.y, p.x) })` by row, then column.
+fn sort_by[T, K](items: [T], key: fn(T): K): [T] {
+  [] -> mut sorted: [T]
+  0..(items >> length) >> for i { (items >> std.system.item(i) >> key, i) }
+    >> std.lists.sort
+    >> for (_, i) { sorted >> push(items >> std.system.item(i)) => sorted }
+  sorted
+}
+
+# Gives the item with the largest key, the first of them when several share
+# it, or `none` for an empty list. A key is an int, a text or a tuple of
+# those: `words >> lists.max_by(length)` is the longest word.
+fn max_by[T, K](items: [T], key: fn(T): K): T? {
+  if items >> length == 0 { return none }
+  0 -> mut best
+  items >> std.system.item(0) >> key -> mut best_key
+  1..(items >> length) >> for i {
+    items >> std.system.item(i) >> key -> candidate
+    if std.system.compare(candidate, best_key) > 0 {
+      i => best
+      candidate => best_key
+    }
+  }
+  items >> std.system.item(best)
+}
+
+# Gives the item with the smallest key, the first of them when several
+# share it, or `none` for an empty list. A key is an int, a text or a tuple
+# of those: `words >> lists.min_by(length)` is the shortest word.
+fn min_by[T, K](items: [T], key: fn(T): K): T? {
+  if items >> length == 0 { return none }
+  0 -> mut best
+  items >> std.system.item(0) >> key -> mut best_key
+  1..(items >> length) >> for i {
+    items >> std.system.item(i) >> key -> candidate
+    if std.system.compare(candidate, best_key) < 0 {
+      i => best
+      candidate => best_key
+    }
+  }
+  items >> std.system.item(best)
+}
+
+# Puts the items in lists by the key `key` gives them, each list keeping
+# the items' order: `["ab", "c", "de"] >> lists.group_by(length)` is
+# [1: ["c"], 2: ["ab", "de"]].
+fn group_by[T, K](items: [T], key: fn(T): K): [K: [T]] {
+  [:] -> mut groups: [K: [T]]
+  items >> for item {
+    item >> key -> group
+    groups >> set(group, groups >> get_or(group, []) >> push(item)) => groups
+  }
+  groups
+}
+
+# Splits the items in two, those `keep` says `true` to and the rest, each
+# keeping their order: `[1, 2, 3, 4] >> lists.partition(fn(n) { n % 2 == 0 })`
+# is ([2, 4], [1, 3]).
+fn partition[T](items: [T], keep: fn(T): bool): ([T], [T]) {
+  [] -> mut kept: [T]
+  [] -> mut rest: [T]
+  items >> for item {
+    if item >> keep { kept >> push(item) => kept } else { rest >> push(item) => rest }
+  }
+  (kept, rest)
+}
+
+# Gives the items without repeats, each where it first appears:
+# `[3, 1, 3, 2, 1] >> lists.unique` is [3, 1, 2].
+fn unique[T](items: [T]): [T] {
+  [:] -> mut seen: [T: bool]
+  [] -> mut kept: [T]
+  items >> for item {
+    if !(seen >> has(item)) {
+      seen >> set(item, true) => seen
+      kept >> push(item) => kept
+    }
+  }
+  kept
+}
+
+# Counts how many times each item appears:
+# `["a", "b", "a"] >> lists.frequencies` is ["a": 2, "b": 1].
+fn frequencies[T](items: [T]): [T: int] {
+  [:] -> mut counts: [T: int]
+  items >> for item { counts >> set(item, (counts >> get_or(item, 0)) + 1) => counts }
+  counts
+}
+
+# Turns rows into columns: `[[1, 2, 3], [4, 5, 6]] >> lists.transpose` is
+# [[1, 4], [2, 5], [3, 6]]. There are as many columns as the shortest row
+# has items; longer rows lose the rest.
+fn transpose[T](rows: [[T]]): [[T]] {
+  rows >> for row { row >> length } >> std.lists.min ?? 0 -> width
+  0..width >> for column {
+    [] -> mut cells: [T]
+    rows >> for row { cells >> push(row >> std.system.item(column)) => cells }
+    cells
+  }
+}
+
+# Gives a list of `item` repeated `times` times: `0 >> lists.repeat(3)` is
+# [0, 0, 0].
+fn repeat[T](item: T, times: int): [T] {
+  if times < 0 { std.system.fail("can't repeat something {times} times") }
+  [] -> mut items: [T]
+  0..times >> for _ { items >> push(item) => items }
+  items
+}
+
+# Gives a new list with `item` at `index`, the items from there on one
+# place further: `[1, 3] >> lists.insert(1, 2)` is [1, 2, 3]. `index` may be
+# the list's length, which adds the item at the end.
+fn insert[T](items: [T], index: int, item: T): [T] {
+  if index < 0 || index > items >> length {
+    std.system.fail("can't insert at {index} in a list of length {items >> length}")
+  }
+  (items >> slice(0..index)) ++ [item] ++ (items >> slice(index..(items >> length)))
+}
