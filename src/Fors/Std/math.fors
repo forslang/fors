@@ -13,3 +13,51 @@ native fn max(a: int, b: int): int
 # Gives `value`, or `low` or `high` when it lies outside them.
 # It's an error when `low` is greater than `high`.
 native fn clamp(value: int, low: int, high: int): int
+
+# Raises `base` to the power `exponent`: `2 >> math.pow(10)` is 1024. A
+# negative exponent is an error, as is a result too large for an int.
+fn pow(base: int, exponent: int): int {
+  if exponent < 0 { std.system.fail("can't raise to a negative power, {exponent}") }
+  1 -> mut result
+  base -> mut factor
+  exponent -> mut rest
+  while rest > 0 {
+    if rest % 2 == 1 { result * factor => result }
+    rest / 2 => rest
+    if rest > 0 { factor * factor => factor }
+  }
+  result
+}
+
+# The greatest common divisor, the largest number dividing both; never
+# negative. Both 0 gives 0.
+fn gcd(a: int, b: int): int {
+  std.math.abs(a) -> mut x
+  std.math.abs(b) -> mut y
+  while y != 0 {
+    y -> rest
+    x % y => y
+    rest => x
+  }
+  x
+}
+
+# The least common multiple, the smallest positive number both divide; 0
+# when either is 0.
+fn lcm(a: int, b: int): int {
+  if a == 0 || b == 0 { return 0 }
+  std.math.abs(a / gcd(a, b) * b)
+}
+
+# Gives -1 for a negative number, 0 for 0 and 1 for a positive one.
+fn sign(number: int): int {
+  if number < 0 { -1 } else number > 0 { 1 } else { 0 }
+}
+
+# The remainder of dividing by `divisor`, never negative, unlike `%`, which
+# takes the number's sign: `-1 >> math.mod(5)` is 4, for wrapping around a
+# grid or a clock. A divisor of 0 is an error.
+fn mod(number: int, divisor: int): int {
+  number % divisor -> rest
+  if rest < 0 { rest + std.math.abs(divisor) } else { rest }
+}

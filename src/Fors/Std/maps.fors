@@ -9,3 +9,43 @@ native fn values[K, V](entries: [K: V]): [V]
 # Gives each entry as a `(key, value)` tuple, in the order of the keys:
 # `ages >> maps.entries >> for (name, age) { … }`.
 native fn entries[K, V](entries: [K: V]): [(K, V)]
+
+# Builds a map from `(key, value)` pairs, a later pair winning over an
+# earlier one with the same key: the opposite of `entries`.
+fn from_entries[K, V](pairs: [(K, V)]): [K: V] {
+  [:] -> mut result: [K: V]
+  pairs >> for (key, value) { result >> set(key, value) => result }
+  result
+}
+
+# Gives the map with the value under `key` changed by `change`, which gets
+# the value there, or `fallback` when the key is missing: counting is
+# `counts >> maps.update(word, 0, fn(n) { n + 1 })`.
+fn update[K, V](entries: [K: V], key: K, fallback: V, change: fn(V): V): [K: V] {
+  entries >> set(key, entries >> get_or(key, fallback) >> change)
+}
+
+# Gives one map with the entries of both, `right`'s value winning where
+# both have a key.
+fn merge[K, V](left: [K: V], right: [K: V]): [K: V] {
+  left -> mut result
+  right >> std.maps.entries >> for (key, value) { result >> set(key, value) => result }
+  result
+}
+
+# Gives the entries `keep` says `true` to, given each key and value.
+fn filter[K, V](entries: [K: V], keep: fn(K, V): bool): [K: V] {
+  [:] -> mut result: [K: V]
+  entries >> std.maps.entries >> for (key, value) {
+    if keep(key, value) { result >> set(key, value) => result }
+  }
+  result
+}
+
+# Gives the map with `run` applied to every value, the keys kept:
+# `prices >> maps.map_values(fn(p) { p * 2 })`.
+fn map_values[K, V, W](entries: [K: V], run: fn(V): W): [K: W] {
+  [:] -> mut result: [K: W]
+  entries >> std.maps.entries >> for (key, value) { result >> set(key, value >> run) => result }
+  result
+}

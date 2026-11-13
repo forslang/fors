@@ -131,7 +131,7 @@ public class StandardFunctionTests
   [Fact]
   public void ABareName_SuggestsTheModule()
   {
-    Assert.Equal(("'filter' is not defined (did you mean 'std.lists.filter'?)", "filter"),
+    Assert.Equal(("'filter' is not defined (did you mean 'std.lists.filter' or 'std.maps.filter'?)", "filter"),
       Error("fn odd(n: int): bool { n % 2 == 1 }\n[1] >> filter(odd)"));
   }
 
