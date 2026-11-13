@@ -1041,10 +1041,28 @@ internal partial class LanguageServer(MessageTransport transport, TextWriter log
       IEnumerable<string> keywords = afterPipe ? ["for", "then"] : Pipeline.Keywords;
 
       var analysis = Analyze(text);
+
+      // Where a type or a trait belongs, only those.
+      var wordStart = offset - path.Length;
+      var place = PlaceAfter([
+        .. Pipeline.Parse(text).Tokens.Where(t => t.Kind != Lexing.TokenKind.EOF && t.Span.End.Index <= wordStart)
+      ]);
+      if (place == Place.Type)
+      {
+        return [.. TypeItems(program, analysis, offset).DistinctBy(i => i.Label)];
+      }
+
+      if (place == Place.Trait)
+      {
+        return [.. TraitItems(program, analysis).DistinctBy(i => i.Label)];
+      }
+
       CompletionItem[] all =
       [
         .. LocalNames(analysis, offset),
         .. FileNames(program, analysis),
+        .. analysis.TraitFunctions.Select(f => new CompletionItem(f.Name, CompletionItemKind.Function, f.Detail,
+          f.Documentation == "" ? null : new MarkupContent(f.Documentation))),
         .. analysis.Enums.Select(e => new CompletionItem(e.Name, CompletionItemKind.Enum, e.Detail,
           e.Documentation == "" ? null : new MarkupContent(e.Documentation))),
         .. analysis.Cases.Select(c => new CompletionItem(c.Name, CompletionItemKind.EnumMember, c.Detail,
@@ -1079,8 +1097,19 @@ internal partial class LanguageServer(MessageTransport transport, TextWriter log
       return [.. fields.Select(f => new CompletionItem(f.Name, CompletionItemKind.Field, f.Detail))];
     }
 
-    // `common.`: the pub names of a module of the program's own.
-    var members = analyzed.ModuleMembers.Where(m => m.Prefix == path[..dot]).ToList();
+    // `common.`: the pub names of a module of the program's own; where a
+    // type or trait goes, only those.
+    var pathPlace = PlaceAfter([
+      .. Pipeline.Parse(text).Tokens.Where(t => t.Kind != Lexing.TokenKind.EOF && t.Span.End.Index <= offset - path.Length)
+    ]);
+    var members = analyzed.ModuleMembers.Where(m => m.Prefix == path[..dot])
+      .Where(m => pathPlace switch
+      {
+        Place.Trait => m.Kind == SymbolKind.Trait,
+        Place.Type => m.Kind is SymbolKind.Struct or SymbolKind.Enum,
+        _ => m.Kind != SymbolKind.Trait,
+      })
+      .ToList();
     if (members.Count > 0)
     {
       return

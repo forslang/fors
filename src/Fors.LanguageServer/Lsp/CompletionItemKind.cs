@@ -11,5 +11,6 @@ internal enum CompletionItemKind
   Keyword = 14,
   Snippet = 15,
   EnumMember = 20,
-  Struct = 22
+  Struct = 22,
+  TypeParameter = 25
 }

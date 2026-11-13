@@ -46,14 +46,34 @@ public class TraitEditorTests
     Assert.Equal("Show", At(SymbolAt("Show](xs").Definition));
   }
 
+  // At a call, the function for this call's type, and the impl it goes to.
   [Fact]
-  public void ACallToATraitsFunction_ShowsItsSignatureThere()
+  public void ACallToATraitsFunction_ShowsItForItsType()
   {
     var symbol = SymbolAt("show -> text");
 
-    Assert.Equal("fn show(value: Self): string", symbol.Detail);
-    Assert.Equal("Gives the value as text.", symbol.Documentation);
+    Assert.Equal("fn show(value: Point): string", symbol.Detail);
+    Assert.Equal("Gives the value as text.\n\nFrom `impl Show for Point`.", symbol.Documentation);
     Assert.Equal(Source.IndexOf("show(value", StringComparison.Ordinal), symbol.Definition.Start.Index);
+  }
+
+  // Inside a generic function, for its T.
+  [Fact]
+  public void ACallInAGenericFunction_ShowsItForItsTypeParameter()
+  {
+    Assert.Equal("fn show(value: T): string", SymbolAt("show }) }").Detail);
+  }
+
+  [Fact]
+  public void TheFilesTraitsAndTheirFunctions_AreListed()
+  {
+    var analysis = Pipeline.Analyze(Source);
+
+    Assert.Contains(analysis.Traits, t => t.Name == "Show" && t.Documentation == "Things that can be shown.");
+    Assert.Contains(analysis.Traits, t => t.Name == "Ordered");
+    Assert.Contains(analysis.TraitFunctions,
+      f => f.Name == "show" && f.Detail == "fn show(value: Self): string" && f.Documentation == "Gives the value as text.");
+    Assert.Contains(analysis.TraitFunctions, f => f.Name == "zero" && f.Detail == "fn zero(): Self");
   }
 
   [Fact]

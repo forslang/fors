@@ -195,6 +195,12 @@ public static partial class Pipeline
       .Where(c => c.Function.TypeParameters.Count > 0)
       .ToDictionary(c => c.Span);
 
+    // At a call to a trait's function, hover shows it for the type of this
+    // call, and which impl it goes to.
+    var traitCalls = checker.TraitCalls
+      .GroupBy(c => c.Span)
+      .ToDictionary(g => g.Key, g => g.Last());
+
     return new AnalysisResult(
     [
       .. checker.Symbols.Select(s => new SymbolInfo(
@@ -207,8 +213,12 @@ public static partial class Pipeline
         genericCalls.TryGetValue(s.Span, out var call)
           ? InstantiatedSignature(call.Function.Name, call.Function.TypeParameters, call.Function.Parameters,
             call.Signature, call.Bindings).Label
-          : Detail(s, FileOf(s.Definition).Source, FileOf(s.Definition).Parsed.Program),
-        SymbolDocumentation(s, FileOf(s.Definition).Parsed)))
+          : traitCalls.TryGetValue(s.Span, out var traitCall)
+            ? TraitCallSignature(traitCall).Label
+            : Detail(s, FileOf(s.Definition).Source, FileOf(s.Definition).Parsed.Program),
+        traitCalls.TryGetValue(s.Span, out var documentedCall)
+          ? TraitCallDocumentation(documentedCall, SymbolDocumentation(s, FileOf(s.Definition).Parsed), FileOf)
+          : SymbolDocumentation(s, FileOf(s.Definition).Parsed)))
     ],
     [
       .. checker.NativeCalls.Select(c => new NativeCallInfo(
@@ -219,7 +229,14 @@ public static partial class Pipeline
     [
       .. checker.NativeCallSites.Select(CallSite),
       .. checker.FunctionCallSites.Select(s =>
-        FunctionCallSite(s, FileOf(s.Function.Span).Source, FileOf(s.Function.Span).Parsed.Comments))
+        FunctionCallSite(s, FileOf(s.Function.Span).Source, FileOf(s.Function.Span).Parsed.Comments)),
+      .. checker.TraitCalls.Select(c =>
+      {
+        var (label, parameters) = TraitCallSignature(c);
+        var file = FileOf(c.Function.Span).Parsed;
+        return new CallSite(c.Span, [new CallSignature(label, parameters,
+          TraitFunctionDocumentation(c.Function, file))], 0);
+      })
     ],
     [
       .. checker.Stages
@@ -251,6 +268,19 @@ public static partial class Pipeline
       ],
       Outline = Outline(source, parsed.Program, checker.Symbols),
       Highlights = Highlights(source, parsed, checker, modules.Select(m => m.Path)),
+      Traits =
+      [
+        .. checker.TraitNames.Select(t => new TraitInfo(t.Name,
+          FileOf(t.Trait.Declaration.Span).Source[t.Trait.Declaration.Span.Start.Index..t.Trait.Declaration.Span.End.Index],
+          DocumentationComments.Above(FileOf(t.Trait.Declaration.Span).Parsed.Comments,
+            t.Trait.Declaration.Span.Start.Line)))
+      ],
+      TraitFunctions =
+      [
+        .. checker.TraitFunctionNames.Select(f => new TraitMemberInfo(f.Name,
+          Text(FileOf(f.Function.Span).Source, f.Function.Span),
+          TraitFunctionDocumentation(f.Function, FileOf(f.Function.Span).Parsed)))
+      ],
       FileModules = FileModules(modules),
       BindHints =
       [
@@ -381,10 +411,25 @@ public static partial class Pipeline
           yield return new ModuleMemberInfo(prefix, name, SymbolKind.Function, file.Source[start..end].TrimEnd(),
             DocumentationComments.Above(file.Parsed.Comments, function.Span.Start.Line));
         }
+        else if (variable.TraitFunction is { } traitFunction && file is not null)
+        {
+          var declaration = traitFunction.Trait.Declaration.Functions.First(f => f.Name == name);
+          yield return new ModuleMemberInfo(prefix, name, SymbolKind.Function,
+            file.Source[declaration.Span.Start.Index..declaration.Span.End.Index],
+            TraitFunctionDocumentation(declaration, file.Parsed));
+        }
         else
         {
           yield return new ModuleMemberInfo(prefix, name, variable.Kind, $"{name}: {variable.Type}", "");
         }
+      }
+
+      foreach (var (name, trait) in module.Traits)
+      {
+        var file = fileOf(trait.Declaration.Span);
+        var span = trait.Declaration.Span;
+        yield return new ModuleMemberInfo(prefix, name, SymbolKind.Trait, file.Source[span.Start.Index..span.End.Index],
+          DocumentationComments.Above(file.Parsed.Comments, span.Start.Line));
       }
 
       foreach (var (name, definition) in module.Structs)
@@ -438,6 +483,40 @@ public static partial class Pipeline
   // far give its type parameters, as natives are; any other is its
   // declaration as written up to the body, each parameter where its
   // `name: type` sits.
+  // A trait's function with what the call gave its Self (`fn show(value:
+  // Pos): string`), or as declared while that isn't known.
+  private static (string Label, IReadOnlyList<(int Start, int End)> Parameters) TraitCallSignature(
+    CheckedTraitCall call)
+  {
+    var bindings = new Dictionary<string, TypeSymbol>(call.Bindings);
+    if (!bindings.TryGetValue("Self", out var self) || self == TypeSymbol.Unknown)
+    {
+      bindings["Self"] = new TypeParameterSymbol("Self");
+    }
+
+    return InstantiatedSignature(call.Function.Name, [], call.Function.Parameters, call.Signature, bindings);
+  }
+
+  // A trait's function's comments, and for a call the impl it goes to.
+  private static string TraitCallDocumentation(CheckedTraitCall call, string documentation,
+    Func<Span, LoadedModule> fileOf)
+  {
+    if (call.Impl is not { } impl)
+    {
+      return documentation;
+    }
+
+    var source = fileOf(impl.Span).Source;
+    var from = $"From `impl {Text(source, impl.Trait.Span)} for {Text(source, impl.Type.Span)}`.";
+    return documentation == "" ? from : $"{documentation}\n\n{from}";
+  }
+
+  private static string TraitFunctionDocumentation(TraitFunction function, ParseResult file) =>
+    file.Program.Traits.FirstOrDefault(t => t.Functions.Contains(function)) is { } trait
+    && function.NameSpan.Start.Line != trait.Span.Start.Line
+      ? DocumentationComments.AboveAlone(file.Comments, file.Tokens, function.NameSpan.Start.Line)
+      : "";
+
   private static CallSite FunctionCallSite(CheckedFunctionCallSite site, string source, IReadOnlyList<Token> comments)
   {
     var function = site.Function;

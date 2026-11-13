@@ -37,7 +37,20 @@ public sealed record AnalysisResult(
 
   // What each name in the file is, in source order, for semantic highlighting.
   public IReadOnlyList<Highlight> Highlights { get; init; } = [];
+
+  // The traits the file can name bare (its own, the prelude's and those a
+  // `use` brought in), for completion.
+  public IReadOnlyList<TraitInfo> Traits { get; init; } = [];
+
+  // The traits' functions the file can call bare, for completion.
+  public IReadOnlyList<TraitMemberInfo> TraitFunctions { get; init; } = [];
 }
+
+// A trait by the name the file uses, Detail its declaration.
+public sealed record TraitInfo(string Name, string Detail, string Documentation);
+
+// A trait's function, Detail its signature in the trait.
+public sealed record TraitMemberInfo(string Name, string Detail, string Documentation);
 
 // A case by the name the file uses, Detail as hover shows it: `Circle(int): Shape`.
 public sealed record CaseInfo(string Name, string Detail, string Documentation);

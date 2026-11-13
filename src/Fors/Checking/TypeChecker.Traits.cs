@@ -56,6 +56,24 @@ internal partial class TypeChecker
   internal IReadOnlyDictionary<CallExpression, IReadOnlyList<DictionarySource>> TraitDictionaries =>
     _traitDictionaries;
 
+  private readonly List<CheckedTraitCall> _traitCalls = [];
+
+  // Every call to a trait's function, finished or not, for hover and
+  // signature help: what it is for this call.
+  internal IReadOnlyList<CheckedTraitCall> TraitCalls => _traitCalls;
+
+  // The traits the file can name bare, and its trait functions, for
+  // completion.
+  internal IEnumerable<(string Name, TraitDefinition Trait)> TraitNames =>
+    _traits.Where(t => !t.Key.Contains('.')).Select(t => (t.Key, t.Value));
+
+  internal IEnumerable<(string Name, TraitFunction Function)> TraitFunctionNames =>
+    Globals.Where(g => g.Value.TraitFunction is not null)
+      .Select(g => (g.Key, TraitFunctionDeclaration(g.Value.TraitFunction!)));
+
+  private static TraitFunction TraitFunctionDeclaration(TraitFunctionInfo info) =>
+    info.Trait.Declaration.Functions.First(f => f.Name == info.Trait.Functions[info.Index].Name);
+
   // The callee of the call being checked, so a trait's function named there
   // isn't taken as a value.
   private Expression? _callee;
@@ -600,6 +618,18 @@ internal partial class TypeChecker
     var name = info.Trait.Functions[info.Index].Name;
     if (e.Arguments.Count != signature.Parameters.Count)
     {
+      if (CalleeNameSpan(e.Callee) is { } siteSpan)
+      {
+        var partial = new Dictionary<string, TypeSymbol>();
+        for (var i = 0; i < argumentTypes.Count && i < signature.Parameters.Count; i++)
+        {
+          Unify(signature.Parameters[i], argumentTypes[i], partial);
+        }
+
+        _traitCalls.Add(new CheckedTraitCall(siteSpan, info.Trait.Name, TraitFunctionDeclaration(info), signature,
+          partial, null));
+      }
+
       var argText = signature.Parameters.Count == 1 ? "argument" : "arguments";
       _diagnostics.Report($"'{name}' takes {signature.Parameters.Count} {argText}, got {e.Arguments.Count}", e.Span);
       return TypeSymbol.Unknown;
@@ -625,6 +655,13 @@ internal partial class TypeChecker
     if (TraitTargetFor(info, self, e.Callee.Span) is { } target)
     {
       _traitTargets[e.Callee] = target;
+    }
+
+    if (CalleeNameSpan(e.Callee) is { } span)
+    {
+      var impl = ImplKey(self) is { } key && info.Trait.Impls.TryGetValue(key, out var found) ? found.Declaration : null;
+      _traitCalls.Add(new CheckedTraitCall(span, info.Trait.Name, TraitFunctionDeclaration(info), signature, bindings,
+        impl));
     }
 
     return TypeSymbol.Substitute(signature.ReturnType, bindings);

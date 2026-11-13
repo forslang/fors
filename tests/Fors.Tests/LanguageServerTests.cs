@@ -3439,4 +3439,91 @@ public class LanguageServerTests
 
     Assert.EndsWith("/Std/prelude.fors", uri);
   }
+
+  // Completion offers what belongs where the cursor is: types where a type
+  // goes, traits where a trait goes, values (trait functions among them)
+  // everywhere else.
+
+  private const string Traits = "trait Show { fn show(value: Self): string }\nstruct Pos { x: int }\n";
+
+  [Theory]
+  [InlineData("fn f[T: ^](x: T) {}")]
+  [InlineData("fn f[T: Show + ^](x: T) {}")]
+  [InlineData("struct Q: ^ { y: int }")]
+  [InlineData("struct Q[T]: ^ { y: T }")]
+  [InlineData("impl ^ for Pos {}")]
+  public void WhereATraitGoes_TraitsAreOffered(string marked)
+  {
+    var labels = LabelsAt(Traits + marked);
+
+    Assert.Contains("Show", labels);
+    Assert.Contains("Ordered", labels);
+    Assert.Contains("Number", labels);
+    Assert.DoesNotContain("Pos", labels);
+    Assert.DoesNotContain("print", labels);
+  }
+
+  [Theory]
+  [InlineData("1.5 -> f: ^")]
+  [InlineData("1.5 -> mut f: ^")]
+  [InlineData("fn f(a: ^) {}")]
+  [InlineData("fn f(a: int, b: ^) {}")]
+  [InlineData("fn f(): ^ {}")]
+  [InlineData("fn(a: ^) { a }")]
+  [InlineData("struct Q { y: ^ }")]
+  [InlineData("struct Q {\n  x: int\n  y: ^\n}")]
+  [InlineData("1.5 -> f: [^]")]
+  [InlineData("1.5 -> f: [string: ^]")]
+  [InlineData("fn f(a: fn(^)) {}")]
+  [InlineData("impl Show for ^ {}")]
+  public void WhereATypeGoes_TypesAreOffered(string marked)
+  {
+    var labels = LabelsAt(Traits + marked);
+
+    Assert.Contains("float", labels);
+    Assert.Contains("int", labels);
+    Assert.Contains("Pos", labels);
+    Assert.DoesNotContain("print", labels);
+    Assert.DoesNotContain("Show", labels);
+  }
+
+  [Theory]
+  [InlineData("fn f[T](a: ^) {}", "T")]
+  [InlineData("struct Box[T] { value: ^ }", "T")]
+  [InlineData("trait Make { fn make(): ^ }", "Self")]
+  public void ATypesOwnParameters_AreOfferedInIt(string marked, string label)
+  {
+    Assert.Contains(label, LabelsAt(Traits + marked));
+  }
+
+  // Named arguments and map values are values.
+  [Theory]
+  [InlineData("Pos(x: ^)")]
+  [InlineData("[\"a\": ^]")]
+  [InlineData("Pos(x: 1) >> ^")]
+  public void WhereAValueGoes_ValuesAreOffered(string marked)
+  {
+    var labels = LabelsAt(Traits + marked);
+
+    Assert.Contains("print", labels);
+    Assert.Contains("show", labels);
+    Assert.Contains("zero", labels);
+    Assert.DoesNotContain("Ordered", labels);
+  }
+
+  [Fact]
+  public void ATraitsFunction_HasItsSignatureAsDetail()
+  {
+    Assert.Equal("fn show(value: Self): string", Item(Traits + "sh", "show").GetProperty("detail").GetString());
+  }
+
+  [Theory]
+  [InlineData("show(^Pos(x: 1))", "fn show(value: Pos): string")]
+  [InlineData("show(^", "fn show(value: Self): string")]
+  public void SignatureHelp_ForATraitsFunction_UsesTheCallsType(string marked, string label)
+  {
+    const string impl = "impl Show for Pos { fn show(p: Pos): string { \"p\" } }\n";
+
+    Assert.Equal([label], SignatureLabels(SignatureHelpAt(Traits + impl + marked)));
+  }
 }

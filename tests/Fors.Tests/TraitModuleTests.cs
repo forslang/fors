@@ -168,4 +168,21 @@ public sealed class TraitModuleTests : IDisposable
 
     Assert.Equal(["can't tell which 'show' this is: the type it is for isn't known"], errors.Select(e => e.Message));
   }
+
+  // A module's pub trait is among its names for completion, and its trait's
+  // functions are described by their signatures there.
+  [Fact]
+  public void AModulesTraitAndItsFunctions_AreItsNames()
+  {
+    var path = Path.Combine(_folder, "main.fors");
+    const string main = "use shapes\nuse shapes.Show\n";
+    File.WriteAllText(path, main);
+    var analysis = Pipeline.Analyze(main, path);
+
+    Assert.Contains(analysis.ModuleMembers, m => m is { Prefix: "shapes", Name: "Show", Kind: SymbolKind.Trait });
+    Assert.Contains(analysis.ModuleMembers,
+      m => m is { Prefix: "shapes", Name: "show", Detail: "fn show(value: Self): string" });
+    Assert.Contains(analysis.Traits, t => t.Name == "Show");
+    Assert.Contains(analysis.TraitFunctions, f => f.Name == "show");
+  }
 }
