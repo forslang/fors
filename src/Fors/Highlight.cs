@@ -16,6 +16,7 @@ public enum HighlightKind
   Variable,
   Field,
   Function,
+  Trait,
 }
 
 [Flags]

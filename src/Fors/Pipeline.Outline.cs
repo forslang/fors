@@ -36,6 +36,18 @@ public static partial class Pipeline
             c.Types.Count == 0 ? "" : $"({string.Join(", ", c.Types.Select(t => Text(source, t.Span)))})",
             c.Span, c.NameSpan, []))
         ])),
+      .. program.Traits.Select(t => Item(t.Name, SymbolKind.Trait, "", t.Span, t.NameSpan,
+        [
+          .. t.Functions.Select(f => Item(f.Name, SymbolKind.Function, Between(source, f.NameSpan.End, f.Span.End),
+            f.Span, f.NameSpan, []))
+        ])),
+      // `impl Show for Point`, its functions inside.
+      .. program.Impls.Select(i => Item($"impl {Text(source, i.Trait.Span)} for {Text(source, i.Type.Span)}",
+        SymbolKind.Trait, "", i.Span, i.Trait.Span,
+        [
+          .. i.Functions.Select(f => Item(f.Name, SymbolKind.Function, Between(source, f.NameSpan.End, f.Body.Span.Start),
+            f.Span, f.NameSpan, []))
+        ])),
       .. program.Statements.OfType<BindStatement>().Select(b => Item(b.Name, SymbolKind.Variable,
         VariableDetail(b, declared), b.Span, b.NameSpan, [])),
       .. program.Statements.OfType<TupleBindStatement>().SelectMany(b => PatternNames(b.Pattern)

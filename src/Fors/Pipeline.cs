@@ -263,6 +263,20 @@ public static partial class Pipeline
       return DocumentationComments.Above(file.Comments, structDeclaration.Span.Start.Line);
     }
 
+    if (symbol.Kind == SymbolKind.Trait
+        && file.Program.Traits.FirstOrDefault(t => t.NameSpan == symbol.Definition) is { } traitDeclaration)
+    {
+      return DocumentationComments.Above(file.Comments, traitDeclaration.Span.Start.Line);
+    }
+
+    // A trait's function on its own line is documented by the comments above it.
+    if (file.Program.Traits.SelectMany(t => t.Functions.Select(f => (Trait: t, Function: f)))
+          .FirstOrDefault(p => p.Function.NameSpan == symbol.Definition) is { Trait: { } traitOwner, Function: { } member }
+        && member.NameSpan.Start.Line != traitOwner.Span.Start.Line)
+    {
+      return DocumentationComments.AboveAlone(file.Comments, file.Tokens, member.NameSpan.Start.Line);
+    }
+
     // A field on its own line is documented by the comments above it.
     if (symbol.Kind == SymbolKind.Field
         && file.Program.Structs.SelectMany(s => s.Fields.Select(f => (Struct: s, Field: f)))
@@ -487,6 +501,20 @@ public static partial class Pipeline
         && program.Enums.FirstOrDefault(e => e.NameSpan == symbol.Definition) is { } enumDeclaration)
     {
       return EnumText(enumDeclaration, source);
+    }
+
+    // A trait shows its declaration, a trait's function its signature there.
+    if (symbol.Kind == SymbolKind.Trait
+        && program.Traits.FirstOrDefault(t => t.NameSpan == symbol.Definition) is { } trait)
+    {
+      return source[trait.Span.Start.Index..trait.Span.End.Index];
+    }
+
+    if (symbol.Function is null
+        && program.Traits.SelectMany(t => t.Functions).FirstOrDefault(f => f.NameSpan == symbol.Definition) is
+          { } traitFunction)
+    {
+      return source[traitFunction.Span.Start.Index..traitFunction.Span.End.Index];
     }
 
     // A case used as a value is a function that makes one: described the same.

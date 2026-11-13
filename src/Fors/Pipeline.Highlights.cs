@@ -90,6 +90,7 @@ public static partial class Pipeline
       SymbolKind.Field => HighlightKind.Field,
       SymbolKind.Enum => HighlightKind.Enum,
       SymbolKind.Case => HighlightKind.Case,
+      SymbolKind.Trait => HighlightKind.Trait,
       _ => HighlightKind.Variable,
     };
 

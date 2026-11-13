@@ -142,7 +142,7 @@ internal partial class LanguageServer
     var capital = char.IsAsciiLetterUpper(name[0]);
     return kind switch
     {
-      SymbolKind.Struct or SymbolKind.Enum or SymbolKind.Case when !capital =>
+      SymbolKind.Struct or SymbolKind.Enum or SymbolKind.Case or SymbolKind.Trait when !capital =>
         $"'{name}' must start with a capital letter, as a {KindName(kind)}'s name does",
       SymbolKind.Variable or SymbolKind.Parameter or SymbolKind.Function or SymbolKind.Field when capital =>
         $"'{name}' must start with a small letter or '_', as a {KindName(kind)}'s name does",
@@ -155,6 +155,7 @@ internal partial class LanguageServer
     {
       SymbolKind.Case => "case",
       SymbolKind.Enum => "enum",
+      SymbolKind.Trait => "trait",
       SymbolKind.Struct => "struct",
       SymbolKind.Field => "field",
       SymbolKind.Function => "function",

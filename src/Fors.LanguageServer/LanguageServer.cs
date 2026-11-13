@@ -490,6 +490,7 @@ internal partial class LanguageServer(MessageTransport transport, TextWriter log
       SymbolKind.Field => Lsp.SymbolKind.Field,
       SymbolKind.Enum => Lsp.SymbolKind.Enum,
       SymbolKind.Case => Lsp.SymbolKind.EnumMember,
+      SymbolKind.Trait => Lsp.SymbolKind.Interface,
       _ => Lsp.SymbolKind.Variable,
     };
 
@@ -632,7 +633,7 @@ internal partial class LanguageServer(MessageTransport transport, TextWriter log
   // Fors's own (as in rust-analyzer); the rest are the LSP's standard names,
   // which themes colour.
   private static readonly string[] TokenTypes =
-    ["namespace", "struct", "enum", "enumMember", "parameter", "variable", "property", "function"];
+    ["namespace", "struct", "enum", "enumMember", "parameter", "variable", "property", "function", "interface"];
 
   private static readonly string[] TokenModifiers = ["declaration", "defaultLibrary", "mutable"];
 
@@ -1628,6 +1629,7 @@ internal partial class LanguageServer(MessageTransport transport, TextWriter log
         SymbolKind.Struct => CompletionItemKind.Struct,
         SymbolKind.Enum => CompletionItemKind.Enum,
         SymbolKind.Case => CompletionItemKind.EnumMember,
+        SymbolKind.Trait => CompletionItemKind.Interface,
         _ => CompletionItemKind.Variable,
       }, m.Detail,
       m.Documentation == "" ? null : new MarkupContent(m.Documentation));

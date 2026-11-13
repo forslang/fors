@@ -674,7 +674,7 @@ public class LanguageServerTests
       .GetProperty("semanticTokensProvider");
 
     Assert.True(provider.GetProperty("full").GetBoolean());
-    Assert.Equal(["namespace", "struct", "enum", "enumMember", "parameter", "variable", "property", "function"],
+    Assert.Equal(["namespace", "struct", "enum", "enumMember", "parameter", "variable", "property", "function", "interface"],
       provider.GetProperty("legend").GetProperty("tokenTypes").EnumerateArray().Select(t => t.GetString()));
     Assert.Equal(["declaration", "defaultLibrary", "mutable"],
       provider.GetProperty("legend").GetProperty("tokenModifiers").EnumerateArray().Select(t => t.GetString()));

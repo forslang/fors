@@ -5,6 +5,7 @@ internal enum CompletionItemKind
   Function = 3,
   Field = 5,
   Variable = 6,
+  Interface = 8,
   Module = 9,
   Enum = 13,
   Keyword = 14,
