@@ -90,8 +90,9 @@ internal readonly struct Value : IEquatable<Value>
     ? (NativeFunctionObject)_ref!
     : throw new UnreachableException($"expected function, found {_kind.Name()}");
 
-  public ImmutableArray<Value> AsList => IsList
-    ? ImmutableCollectionsMarshal.AsImmutableArray((Value[])_ref!)
+  // The list's items: its length's worth of its storage.
+  public ReadOnlySpan<Value> AsList => IsList
+    ? ((ListStorage)_ref!).Items.AsSpan(0, (int)_number)
     : throw new RuntimeError($"expected list, found {_kind.Name()}");
 
   public bool IsTuple => _kind is ValueKind.Tuple;
@@ -106,7 +107,32 @@ internal readonly struct Value : IEquatable<Value>
 
   public static Value Bool(bool value) => new(ValueKind.Bool, value ? 1 : 0, null);
 
-  public static Value List(Value[] values) => new(ValueKind.List, 0, values);
+  // Takes the array over: nothing may change it afterwards.
+  public static Value List(Value[] values) => new(ValueKind.List, values.Length, new ListStorage(values, values.Length));
+
+  // The list with the items added at its end. It writes them into the
+  // list's own storage when nobody has added to it yet and there is room,
+  // so adding to a list one item at a time is cheap; otherwise it copies
+  // into new storage with room to grow (see ListStorage).
+  public static Value Append(Value list, ReadOnlySpan<Value> items)
+  {
+    var storage = list.IsList
+      ? (ListStorage)list._ref!
+      : throw new RuntimeError($"expected list, found {list._kind.Name()}");
+    var length = (int)list._number;
+    var newLength = checked(length + items.Length);
+    if (length == storage.Used && newLength <= storage.Items.Length)
+    {
+      items.CopyTo(storage.Items.AsSpan(length));
+      storage.Used = newLength;
+      return new Value(ValueKind.List, newLength, storage);
+    }
+
+    var grown = new Value[Math.Max(newLength, Math.Max(4, length * 2))];
+    storage.Items.AsSpan(0, length).CopyTo(grown);
+    items.CopyTo(grown.AsSpan(length));
+    return new Value(ValueKind.List, newLength, new ListStorage(grown, newLength));
+  }
 
   // Takes the array over: nothing may change it afterwards.
   public static Value Tuple(Value[] items) => new(ValueKind.Tuple, 0, items);
@@ -281,7 +307,7 @@ internal readonly struct Value : IEquatable<Value>
       ValueKind.Int => _number.ToString(CultureInfo.InvariantCulture),
       ValueKind.String => (string)_ref!,
       ValueKind.Bool => _number != 0 ? "true" : "false",
-      ValueKind.List => $"[{string.Join(", ", AsList.Select(QuotedIfString))}]",
+      ValueKind.List => $"[{string.Join(", ", AsList.ToArray().Select(QuotedIfString))}]",
       ValueKind.Tuple => $"({string.Join(", ", AsTuple.Select(QuotedIfString))})",
       ValueKind.Range =>
         $"{AsRange.Start.ToString(CultureInfo.InvariantCulture)}..{AsRange.End.ToString(CultureInfo.InvariantCulture)}",

@@ -14,7 +14,7 @@ internal static class Lists
         return arguments[0];
       }
 
-      foreach (var value in list.Skip(1))
+      foreach (var value in list[1..])
       {
         _ = Compare(list[0], value);
       }
@@ -34,7 +34,7 @@ internal static class Lists
       }
 
       var best = list[0];
-      foreach (var value in list.Skip(1))
+      foreach (var value in list[1..])
       {
         if (Compare(best, value) > 0)
         {
@@ -54,7 +54,7 @@ internal static class Lists
       }
 
       var best = list[0];
-      foreach (var value in list.Skip(1))
+      foreach (var value in list[1..])
       {
         if (Compare(best, value) < 0)
         {
@@ -72,8 +72,13 @@ internal static class Lists
       {
         case ValueKind.List:
         {
-          var list = collection.AsList;
-          return Value.Int(list.Select(x => x.AsInt).Sum());
+          var sum = 0L;
+          foreach (var item in collection.AsList)
+          {
+            sum = checked(sum + item.AsInt);
+          }
+
+          return Value.Int(sum);
         }
         case ValueKind.Range:
         {

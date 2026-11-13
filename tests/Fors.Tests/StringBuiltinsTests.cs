@@ -16,7 +16,7 @@ public class StringBuiltinsTests
     Builtins.Functions.Single(f => f.Name == name)
       .Implementation(NoContext, [.. arguments.Select(Value.String)]);
 
-  private static string[] Strings(Value list) => [.. list.AsList.Select(v => v.AsString)];
+  private static string[] Strings(Value list) => [.. list.AsList.ToArray().Select(v => v.AsString)];
 
   private static string CallError(string name, params string[] arguments) =>
     Assert.Throws<RuntimeError>(() => Call(name, arguments)).Message;

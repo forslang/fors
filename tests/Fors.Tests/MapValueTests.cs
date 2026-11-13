@@ -72,7 +72,7 @@ public class MapValueTests
   public void OtherAsX_OnAMap_NameTheMap()
   {
     Assert.Equal("expected int, found map", Assert.Throws<RuntimeError>(() => Value.EmptyMap.AsInt).Message);
-    Assert.Equal("expected list, found map", Assert.Throws<RuntimeError>(() => Value.EmptyMap.AsList).Message);
+    Assert.Equal("expected list, found map", Assert.Throws<RuntimeError>(() => Value.EmptyMap.AsList.Length).Message);
   }
 
   // A dictionary made without MapKeyComparer would fall back to a default

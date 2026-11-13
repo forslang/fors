@@ -304,9 +304,8 @@ internal static class Prelude
 
     new("push", 2, (_, arguments) =>
     {
-      var list = arguments[0].AsList;
-      var value = arguments[1];
-      return Value.List([.. list, value]);
+      // in place when nothing has been added to the list since it was made
+      return Value.Append(arguments[0], [arguments[1]]);
     }),
 
     new("remove", 2, (_, arguments) =>

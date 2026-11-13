@@ -206,7 +206,7 @@ public class ValueTests
       ValueKind.Int => Value.Int(v.AsInt),
       ValueKind.String => Value.String(new string(v.AsString.ToCharArray())),
       ValueKind.Bool => Value.Bool(v.AsBool),
-      ValueKind.List => Value.List([.. v.AsList.Select(Copy)]),
+      ValueKind.List => Value.List([.. v.AsList.ToArray().Select(Copy)]),
       ValueKind.Range => Value.Range(v.AsRange.Start, v.AsRange.End),
       _ => Value.None,
     };
@@ -255,15 +255,15 @@ public class ValueTests
   [Fact]
   public void EmptyList_HasNoItems()
   {
-    Assert.Empty(Value.List([]).AsList);
+    Assert.Equal(0, Value.List([]).AsList.Length);
   }
 
   [Fact]
   public void AsList_OnAnotherKind_IsARuntimeErrorNamingBothTypes()
   {
-    Assert.Equal("expected list, found int", Assert.Throws<RuntimeError>(() => Value.Int(1).AsList).Message);
-    Assert.Equal("expected list, found string", Assert.Throws<RuntimeError>(() => Value.String("[]").AsList).Message);
-    Assert.Equal("expected list, found none", Assert.Throws<RuntimeError>(() => Value.None.AsList).Message);
+    Assert.Equal("expected list, found int", Assert.Throws<RuntimeError>(() => Value.Int(1).AsList.Length).Message);
+    Assert.Equal("expected list, found string", Assert.Throws<RuntimeError>(() => Value.String("[]").AsList.Length).Message);
+    Assert.Equal("expected list, found none", Assert.Throws<RuntimeError>(() => Value.None.AsList.Length).Message);
   }
 
   [Fact]
@@ -498,7 +498,7 @@ public class ValueTests
   {
     Assert.Equal("expected range, found int", Assert.Throws<RuntimeError>(() => Value.Int(1).AsRange).Message);
     Assert.Equal("expected range, found list", Assert.Throws<RuntimeError>(() => Value.List([]).AsRange).Message);
-    Assert.Equal("expected list, found range", Assert.Throws<RuntimeError>(() => Value.Range(1, 3).AsList).Message);
+    Assert.Equal("expected list, found range", Assert.Throws<RuntimeError>(() => Value.Range(1, 3).AsList.Length).Message);
   }
 
   private static FunctionObject NewFunction(string name, int arity = 0) => new(name, arity, new Fors.Bytecode.Chunk());

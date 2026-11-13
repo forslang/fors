@@ -112,12 +112,7 @@ internal class VirtualMachine
             }
             else if (a.IsList)
             {
-              var left = a.AsList;
-              var right = b.AsList;
-              var list = new Value[left.Length + right.Length];
-              left.CopyTo(list, 0);
-              right.CopyTo(list, left.Length);
-              Push(Value.List(list));
+              Push(Value.Append(a, b.AsList));
             }
             else
             {

@@ -172,7 +172,7 @@ internal sealed class MapKeyComparer : IComparer<Value>
       ValueKind.Int => true,
       ValueKind.Bool => true,
       ValueKind.String => true,
-      ValueKind.List => key.AsList.All(CanBeKey),
+      ValueKind.List => key.AsList.ToArray().All(CanBeKey),
       ValueKind.Range => true,
       ValueKind.Map => key.AsMap.All(entry => CanBeKey(entry.Key) && CanBeKey(entry.Value)),
       ValueKind.None => true,
