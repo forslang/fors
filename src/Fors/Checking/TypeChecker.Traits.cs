@@ -502,6 +502,34 @@ internal partial class TypeChecker
   private readonly List<(ImplDeclaration Declaration, FunctionDeclaration Function, FunctionTypeSymbol Signature)>
     _implFunctions = [];
 
+  private readonly List<FunctionDeclaration> _defaultImplFunctions = [];
+
+  // The functions an impl gets from its trait's default bodies: each one
+  // calls the default with the impl's own dictionary, so the default's calls
+  // to the trait's functions go to this impl's. The compiler compiles them
+  // as the impl's functions.
+  internal IReadOnlyList<FunctionDeclaration> DefaultImplFunctions => _defaultImplFunctions;
+
+  // `fn describe(value: Point): string { describe[Self: Show](value) }`, as
+  // nodes: the call's callee is the default and its dictionary this impl's.
+  private FunctionDeclaration DefaultImplFunction(ImplDeclaration impl, TraitFunction function,
+    FunctionDeclaration defaultBody)
+  {
+    var span = impl.Trait.Span;
+    var callee = new NameExpression(function.Name, span);
+    var call = new CallExpression(callee,
+      [.. function.Parameters.Select(p => new NameExpression(p.Name, span))], span);
+    _traitTargets[callee] = new ImplTarget(defaultBody);
+    var wrapper = new FunctionDeclaration(function.Name, span, [], function.Parameters, function.ReturnType,
+      new BlockExpression([new ExpressionStatement(call, span)], span), span);
+    _defaultImplFunctions.Add(wrapper);
+    _defaultCalls[wrapper] = call;
+    return wrapper;
+  }
+
+  private readonly Dictionary<FunctionDeclaration, CallExpression> _defaultCalls =
+    new(ReferenceEqualityComparer.Instance);
+
   // Each impl: its trait and type, the orphan rule, and that it gives every
   // function of the trait with the trait's signature for that type.
   private void RegisterImpls()
@@ -604,6 +632,27 @@ internal partial class TypeChecker
         }
       }
 
+      // What the impl leaves out, its trait's default bodies give.
+      var defaultCalls = new List<CallExpression>();
+      for (var i = 0; i < functions.Length; i++)
+      {
+        if (functions[i] is null
+            && trait.Declaration.Functions.FirstOrDefault(f => f.Name == trait.Functions[i].Name) is
+              { Default: { } defaultBody } traitFunction)
+        {
+          functions[i] = DefaultImplFunction(impl, traitFunction, defaultBody);
+          defaultCalls.Add(_defaultCalls[functions[i]!]);
+        }
+      }
+
+      if (functions.All(f => f is not null))
+      {
+        foreach (var call in defaultCalls)
+        {
+          _traitDictionaries[call] = [new ImplDictionary([.. functions.Select(f => f!)])];
+        }
+      }
+
       var missing = trait.Functions.Where((_, i) => functions[i] is null).Select(f => $"'{f.Name}'").ToList();
       if (missing.Count > 0)
       {
@@ -612,6 +661,24 @@ internal partial class TypeChecker
       }
 
       trait.Impls[key] = new ImplInfo(trait, type, impl, functions);
+    }
+  }
+
+  // A trait's default bodies, each checked once as a generic function,
+  // `fn describe[Self: Show](value: Self): string`, so its calls to the
+  // trait's functions go to the dictionary it is given.
+  private void CheckDefaultBodies()
+  {
+    foreach (var function in _program.Traits.SelectMany(t => t.Functions).Select(f => f.Default).OfType<FunctionDeclaration>())
+    {
+      var signature = FunctionType(function.Parameters, function.ReturnType,
+        TypeParameterNames(function.TypeParameters), _diagnostics, _structs, _enumTypes);
+      _typeParameters = TypeParameterNames(function.TypeParameters);
+      RegisterConstraints(function);
+      EnterConstraints(function);
+      CheckFunctionBody(function.Parameters, signature, function.Body, function.ReturnType, $"'{function.Name}'");
+      _constraints = [];
+      _typeParameters = NoTypeParameters;
     }
   }
 

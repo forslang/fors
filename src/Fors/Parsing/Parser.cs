@@ -1159,14 +1159,20 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
         var fnToken = Advance();
         var functionName = Expect(TokenKind.Identifier, "expected a function name");
         var (parameters, returnType) = ParseParametersAndReturnType();
+        FunctionDeclaration? defaultBody = null;
         if (Check(TokenKind.LeftBrace))
         {
-          ReportError("a trait's function has no body here; write it in an impl", Peek().Span);
-          _ = ParseBlock();
+          var body = ParseBlock();
+          var self = new TypeParameter("Self", functionName.Span)
+          {
+            Constraints = [new NamedType(name.Text, name.Span)],
+          };
+          defaultBody = new FunctionDeclaration(functionName.Text, functionName.Span, [self], parameters, returnType,
+            body, Span.Join(fnToken.Span, Previous().Span));
         }
 
         functions.Add(new TraitFunction(functionName.Text, functionName.Span, parameters, returnType,
-          Span.Join(fnToken.Span, Previous().Span)));
+          Span.Join(fnToken.Span, Previous().Span)) { Default = defaultBody });
         if (!Check(TokenKind.Terminator, TokenKind.RightBrace))
         {
           ReportError("expected a new line after a trait's function", Peek().Span);

@@ -117,8 +117,11 @@ public static class Printer
   public static string Print(TraitDeclaration declaration)
   {
     return Node(declaration.IsPublic ? "pub trait" : "trait", NameOrMissing(declaration.Name),
-      $"({string.Join(" ", declaration.Functions.Select(f => Node("fn", NameOrMissing(f.Name),
-        $"({string.Join(" ", f.Parameters.Select(Print))})", ReturnTypeOrNone(f.ReturnType))))})");
+      $"({string.Join(" ", declaration.Functions.Select(f => f.Default is { } body
+        ? Node("fn", NameOrMissing(f.Name), $"({string.Join(" ", f.Parameters.Select(Print))})",
+          ReturnTypeOrNone(f.ReturnType), Print(body.Body))
+        : Node("fn", NameOrMissing(f.Name), $"({string.Join(" ", f.Parameters.Select(Print))})",
+          ReturnTypeOrNone(f.ReturnType))))})");
   }
 
   public static string Print(ImplDeclaration declaration)

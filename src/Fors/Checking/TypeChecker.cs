@@ -284,6 +284,7 @@ internal partial class TypeChecker(
     }
 
     CheckImplBodies();
+    CheckDefaultBodies();
 
     WarnAboutUnusedNames();
     if (!library)

@@ -18,6 +18,10 @@ internal partial class Compiler
   internal IReadOnlyDictionary<CallExpression, IReadOnlyList<DictionarySource>> TraitDictionaries { get; init; } =
     new Dictionary<CallExpression, IReadOnlyList<DictionarySource>>();
 
+  // The functions the file's impls get from their traits' default bodies,
+  // which the type checker made.
+  internal IReadOnlyList<FunctionDeclaration> DefaultImplFunctions { get; init; } = [];
+
   // What the standard library's functions' bodies resolve to, for compiling
   // them into a program; only worked out when one is.
   internal Lazy<StandardResolutions>? StandardResolutions { get; init; }
@@ -51,11 +55,17 @@ internal partial class Compiler
       }
     }
 
-    foreach (var impl in _program.Impls)
+    // A trait's default bodies are hidden globals too, taking the impl's
+    // dictionary as their Self's; and so are the functions an impl gets
+    // from them, which call them.
+    var defaults = _program.Traits.SelectMany(t => t.Functions).Select(f => f.Default)
+      .OfType<FunctionDeclaration>();
+    foreach (var function in _program.Impls.SelectMany(i => i.Functions).Concat(defaults).Concat(DefaultImplFunctions))
     {
-      foreach (var function in impl.Functions)
       {
-        var fnObj = new FunctionObject(function.Name, function.Parameters.Count, new Chunk());
+        // a default body takes the impl's dictionary after its parameters
+        var fnObj = new FunctionObject(function.Name, function.Parameters.Count + DictionaryCount(function),
+          new Chunk());
         var slot = _globalCount;
         _globalCount++;
         _implSlots[function] = new Global(slot, false, true, false, function.NameSpan, "declared");

@@ -36,6 +36,8 @@ public class TraitParserTests
   [InlineData("trait Empty {}", "(trait Empty ())")]
   [InlineData("trait Empty {\n}", "(trait Empty ())")]
   [InlineData("pub trait Show { fn show(value: Self): string }", "(pub trait Show ((fn show ((value Self)) string)))")]
+  [InlineData("trait Show {\n  fn show(value: Self): string\n  fn shout(value: Self): string { value >> show }\n}",
+    "(trait Show ((fn show ((value Self)) string) (fn shout ((value Self)) string (block (call show value)))))")]
   public void ATrait_ListsItsFunctions(string source, string expected)
   {
     Assert.Equal(expected, Parse(source));
@@ -84,8 +86,6 @@ public class TraitParserTests
   }
 
   [Theory]
-  [InlineData("trait Show { fn show(value: Self): string { \"x\" } }",
-    "a trait's function has no body here; write it in an impl", "{")]
   [InlineData("trait Show { 1 }", "a trait holds only functions: 'fn name(value: Self): type'", "1")]
   [InlineData("impl Show for Point { 1 }", "an impl holds only the trait's functions", "1")]
   [InlineData("impl Show Point {}", "expected 'for' after the trait's name: impl Show for Point", "Point")]

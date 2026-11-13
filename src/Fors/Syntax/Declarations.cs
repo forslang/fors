@@ -95,7 +95,13 @@ public sealed record TraitFunction(
   Span NameSpan,
   IReadOnlyList<ParameterDeclaration> Parameters,
   TypeNode? ReturnType,
-  Span Span);
+  Span Span)
+{
+  // A body written in the trait, which an impl leaving the function out
+  // gets: the function as a generic one, `fn name[Self: Trait](…)`, so its
+  // calls to the trait's functions go to the impl's.
+  public FunctionDeclaration? Default { get; init; }
+}
 
 // `impl Show for Point { fn show(p: Point): string { … } }`: the bodies of
 // a trait's functions for one type.
