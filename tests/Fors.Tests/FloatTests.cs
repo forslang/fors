@@ -310,6 +310,28 @@ public class FloatTests
   }
 
   [Theory]
+  [InlineData("0.1 + 0.2", "0.3", true)]
+  [InlineData("1.0", "1.0", true)]
+  [InlineData("1.0", "1.0000000001", true)]
+  [InlineData("1.0", "1.0000001", false)]
+  [InlineData("1e20", "1e20 + 1e5", true)]
+  [InlineData("1e20", "1.0000001e20", false)]
+  [InlineData("0.1 + 0.2 - 0.3", "0.0", true)]
+  [InlineData("0.0", "1e-6", false)]
+  [InlineData("-0.0", "0.0", true)]
+  [InlineData("-1.0", "1.0", false)]
+  [InlineData("1.0 / 0.0", "1.0 / 0.0", true)]
+  [InlineData("1.0 / 0.0", "1e308", false)]
+  [InlineData("1.0 / 0.0", "-1.0 / 0.0", false)]
+  [InlineData("0.0 / 0.0", "0.0 / 0.0", true)]
+  [InlineData("0.0 / 0.0", "1.0", false)]
+  public void Close_IgnoresRoundingOnly(string a, string b, bool expected)
+  {
+    Assert.Equal(expected ? "true" : "false", Value($"floats.close({a}, {b})"));
+    Assert.Equal(expected ? "true" : "false", Value($"floats.close({b}, {a})"));
+  }
+
+  [Theory]
   [InlineData("(1.0 / 0.0) >> floats.round", "can't convert inf to int")]
   [InlineData("1e300 >> floats.floor", "can't convert 1e300 to int")]
   [InlineData("1.5 >> floats.format(-1)", "can't show -1 decimals (0 to 100)")]

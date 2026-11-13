@@ -101,3 +101,13 @@ fn sum(numbers: [float]): float {
   numbers >> for number { total + number => total }
   total
 }
+
+# Tells whether two numbers are equal but for rounding: `0.1 + 0.2 == 0.3`
+# is `false`, `(0.1 + 0.2) >> floats.close(0.3)` is `true`. They are close
+# when they differ by at most a billionth of the larger one, or by 1e-12
+# near zero. `inf` is close only to `inf`, and `nan` only to `nan`.
+fn close(a: float, b: float): bool {
+  if a == b { return true }
+  if !(a >> std.floats.is_finite) || !(b >> std.floats.is_finite) { return false }
+  abs(a - b) <= max(1e-9 * max(abs(a), abs(b)), 1e-12)
+}
