@@ -23,6 +23,8 @@ internal enum ValueKind
   Tuple,
   // A 64-bit IEEE double, kept bit for bit in the value's number.
   Float,
+  // Each value at most once, in the order of map keys: Set[T].
+  Set,
 }
 
 internal static class ValueKindExtensions
@@ -39,6 +41,7 @@ internal static class ValueKindExtensions
       ValueKind.List => "list",
       ValueKind.Range => "range",
       ValueKind.Map => "map",
+      ValueKind.Set => "set",
       ValueKind.Function or ValueKind.NativeFunction => "function",
       ValueKind.Buffer => "buffer",
       ValueKind.Struct => "struct",

@@ -25,7 +25,7 @@ public class ModuleInfoTests
   {
     Assert.Equal(
       [
-        "std", "std.env", "std.floats", "std.io", "std.lists", "std.maps", "std.math", "std.project", "std.strings", "std.system",
+        "std", "std.env", "std.floats", "std.io", "std.lists", "std.maps", "std.math", "std.project", "std.sets", "std.strings", "std.system",
         "std.time", "std.time.date_times", "std.time.dates", "std.time.durations", "std.time.times", "std.time.timestamps",
       ],
       Pipeline.Modules.Select(m => m.Path));

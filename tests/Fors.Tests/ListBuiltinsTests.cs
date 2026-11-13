@@ -156,10 +156,10 @@ public class ListBuiltinsTests
   // push has one shape, so the type checker knows it takes a list and
   // reports anything else at the argument before the program runs.
   [Theory]
-  [InlineData("(1..3) >> push(4)", "expected list, found range", "(1..3)")]
-  [InlineData("\"ab\" >> push(\"c\")", "expected list, found string", "\"ab\"")]
-  [InlineData("none >> push(1)", "expected list, found none", "none")]
-  [InlineData("5 >> push(1)", "expected list, found int", "5")]
+  [InlineData("(1..3) >> push(4)", "expected list or set, found range", "(1..3)")]
+  [InlineData("\"ab\" >> push(\"c\")", "expected list or set, found string", "\"ab\"")]
+  [InlineData("none >> push(1)", "expected list or set, found none", "none")]
+  [InlineData("5 >> push(1)", "expected list or set, found int", "5")]
   public void PushOnANonList_IsACompileError(string source, string message, string covered)
   {
     var (output, diagnostics) = RunWithDiagnostics(source);
@@ -632,7 +632,7 @@ public class ListBuiltinsTests
   [InlineData("(1..3)", "std.lists.max", "expected list, found range")]
   [InlineData("[\"a\", \"b\"]", "std.lists.sum", "expected int, found string")]
   [InlineData("[[1], [2]]", "std.lists.sum", "expected int, found list")]
-  [InlineData("5", "std.lists.sum", "expected list or range, found int")]
+  [InlineData("5", "std.lists.sum", "expected list, range or set, found int")]
   public void ListNatives_OnKindsTheyCantHandle_AreARuntimeError(string value, string call, string message)
   {
     var source = $"none -> mut v\n{value} => v\nv >> {call}";

@@ -233,6 +233,8 @@ internal partial class TypeChecker
         return tuple.Elements.All(e => IsOrdered(e, visiting));
       case ListTypeSymbol list:
         return IsOrdered(list.Element, visiting);
+      case SetTypeSymbol set:
+        return IsOrdered(set.Element, visiting);
       case TypeParameterSymbol parameter:
         return HasConstraint(parameter.Name, _ordered) || HasConstraint(parameter.Name, _number);
       case StructTypeSymbol s when Derives(s.Definition.Declaration.Derives):
@@ -276,6 +278,7 @@ internal partial class TypeChecker
   {
     TypeParameterSymbol { Name: "Self" } => true,
     ListTypeSymbol t => MentionsSelf(t.Element),
+    SetTypeSymbol t => MentionsSelf(t.Element),
     MapTypeSymbol t => MentionsSelf(t.Key) || MentionsSelf(t.Value),
     OptionalTypeSymbol t => MentionsSelf(t.Inner),
     TupleTypeSymbol t => t.Elements.Any(MentionsSelf),
@@ -455,6 +458,7 @@ internal partial class TypeChecker
   {
     TypeParameterSymbol => true,
     ListTypeSymbol t => MentionsTypeParameter(t.Element),
+    SetTypeSymbol t => MentionsTypeParameter(t.Element),
     MapTypeSymbol t => MentionsTypeParameter(t.Key) || MentionsTypeParameter(t.Value),
     OptionalTypeSymbol t => MentionsTypeParameter(t.Inner),
     TupleTypeSymbol t => t.Elements.Any(MentionsTypeParameter),

@@ -82,7 +82,7 @@ public class SliceAndSearchTests
   [Fact]
   public void HasOnAString_IsStillAnError()
   {
-    Assert.Equal("expected list, map or range, found string", Error("\"abc\" >> has(\"b\")").Message);
+    Assert.Equal("expected list, map, range or set, found string", Error("\"abc\" >> has(\"b\")").Message);
   }
 
   [Theory]

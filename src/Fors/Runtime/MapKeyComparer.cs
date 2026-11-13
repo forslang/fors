@@ -70,6 +70,23 @@ internal sealed class MapKeyComparer : IComparer<Value>
 
         return xTuple.Length.CompareTo(yTuple.Length);
       }
+      case ValueKind.Set:
+      {
+        // Item by item in their order, a smaller one first when one holds
+        // the start of the other.
+        var xSet = x.AsSet;
+        var ySet = y.AsSet;
+        foreach (var (xItem, yItem) in xSet.Zip(ySet))
+        {
+          var comparison = Compare(xItem, yItem);
+          if (comparison != 0)
+          {
+            return comparison;
+          }
+        }
+
+        return xSet.Count.CompareTo(ySet.Count);
+      }
       case ValueKind.Map:
       {
         var xMap = x.AsMap;
@@ -164,6 +181,7 @@ internal sealed class MapKeyComparer : IComparer<Value>
       ValueKind.Variant => 8,
       ValueKind.Tuple => 9,
       ValueKind.Float => 10,
+      ValueKind.Set => 11,
       _ => throw new UnreachableException($"unhandled value kind {value.Kind}")
     };
   }
@@ -183,6 +201,8 @@ internal sealed class MapKeyComparer : IComparer<Value>
       ValueKind.Struct => key.AsStruct.Fields.All(CanBeKey),
       ValueKind.Variant => key.AsVariant.Values.All(CanBeKey),
       ValueKind.Tuple => key.AsTuple.All(CanBeKey),
+      // Only what can be a key gets into a set.
+      ValueKind.Set => true,
       _ => false,
     };
   }

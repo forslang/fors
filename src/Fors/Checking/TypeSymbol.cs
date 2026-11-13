@@ -132,6 +132,8 @@ internal abstract record TypeSymbol
     {
       case (ListTypeSymbol e, ListTypeSymbol a):
         return IsAssignable(e.Element, a.Element);
+      case (SetTypeSymbol e, SetTypeSymbol a):
+        return IsAssignable(e.Element, a.Element);
       case (TupleTypeSymbol e, TupleTypeSymbol a):
         return e.Elements.Count == a.Elements.Count
                && e.Elements.Zip(a.Elements).All(p => IsAssignable(p.First, p.Second));
@@ -164,6 +166,7 @@ internal abstract record TypeSymbol
     {
       TypeParameterSymbol t => bindings.GetValueOrDefault(t.Name, Unknown),
       ListTypeSymbol t => new ListTypeSymbol(Substitute(t.Element, bindings)),
+      SetTypeSymbol t => new SetTypeSymbol(Substitute(t.Element, bindings)),
       TupleTypeSymbol t => new TupleTypeSymbol([.. t.Elements.Select(e => Substitute(e, bindings))]),
       MapTypeSymbol t => new MapTypeSymbol(Substitute(t.Key, bindings), Substitute(t.Value, bindings)),
       FunctionTypeSymbol t => new FunctionTypeSymbol([.. t.Parameters.Select(p => Substitute(p, bindings))],
@@ -217,6 +220,13 @@ internal abstract record TypeSymbol
           var arguments = TypeArguments(named, enumDefinition.Name, enumDefinition.TypeParameters, typeParameters,
             diagnostics, structs, enums);
           return new EnumTypeSymbol(enumDefinition, arguments);
+        }
+
+        // The built-in Set[T], unless the program declares a type of that name.
+        if (named.Name == "Set")
+        {
+          var arguments = TypeArguments(named, "Set", ["T"], typeParameters, diagnostics, structs, enums);
+          return new SetTypeSymbol(arguments[0]);
         }
 
         diagnostics.Report($"unknown type '{named.Name}'", named.Span);

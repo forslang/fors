@@ -15,5 +15,6 @@ internal static class Builtins
     .. StdFloats.Functions,
     .. Project.Functions,
     .. SystemCalls.Functions,
+    .. Sets.Functions,
   ];
 }

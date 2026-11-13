@@ -1143,6 +1143,7 @@ internal partial class TypeChecker(
     return type switch
     {
       ListTypeSymbol { Element: TypeParameterSymbol } => "list",
+      SetTypeSymbol { Element: TypeParameterSymbol } => "set",
       MapTypeSymbol { Key: TypeParameterSymbol, Value: TypeParameterSymbol } => "map",
       FunctionTypeSymbol => "function",
       _ => type.ToString(),
@@ -1256,12 +1257,14 @@ internal partial class TypeChecker(
     {
       case ListTypeSymbol list:
         return list.Element;
+      case SetTypeSymbol set:
+        return set.Element;
       case PrimitiveTypeSymbol t when t == TypeSymbol.Range:
         return TypeSymbol.Int;
       case PrimitiveTypeSymbol t when t == TypeSymbol.Unknown || t == TypeSymbol.Never:
         return TypeSymbol.Unknown;
       default:
-        _diagnostics.Report($"expected list or range, found {iterable}", span);
+        _diagnostics.Report($"expected list, range or set, found {iterable}", span);
         return TypeSymbol.Unknown;
     }
   }
@@ -2130,6 +2133,9 @@ internal partial class TypeChecker(
 
         break;
       case (ListTypeSymbol p, ListTypeSymbol a):
+        Unify(p.Element, a.Element, bindings);
+        break;
+      case (SetTypeSymbol p, SetTypeSymbol a):
         Unify(p.Element, a.Element, bindings);
         break;
       case (TupleTypeSymbol p, TupleTypeSymbol a) when p.Elements.Count == a.Elements.Count:

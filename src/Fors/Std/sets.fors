@@ -1,0 +1,24 @@
+# Making sets and combining them. A set holds each value at most once, in
+# the order maps keep their keys, so it prints and loops the same every run.
+# Grow, shrink, ask and count one with the prelude's `push`, `remove`, `has`
+# and `length`, and loop over it with `for`:
+# `[(0, 0)] >> sets.from_list -> mut seen`, then `seen >> push(p) => seen`.
+
+# Gives a set of the list's items, each once: `[3, 1, 3] >> sets.from_list` is
+# `Set([1, 3])`.
+native fn from_list[T](items: [T]): Set[T]
+
+# Gives the set's items as a list, in order.
+native fn to_list[T](items: Set[T]): [T]
+
+# Gives a set of the items in either set.
+native fn union[T](items: Set[T], other: Set[T]): Set[T]
+
+# Gives a set of the items in both sets.
+native fn intersection[T](items: Set[T], other: Set[T]): Set[T]
+
+# Gives a set of the items in `items` but not in `other`.
+native fn difference[T](items: Set[T], other: Set[T]): Set[T]
+
+# Tells whether every item of `items` is also in `other`.
+native fn is_subset[T](items: Set[T], other: Set[T]): bool

@@ -44,6 +44,8 @@ internal readonly struct Value : IEquatable<Value>
 
   public bool IsMap => _kind is ValueKind.Map;
 
+  public bool IsSet => _kind is ValueKind.Set;
+
   public bool IsFunction => _kind is ValueKind.Function;
 
   public bool IsNativeFunction => _kind is ValueKind.NativeFunction;
@@ -84,6 +86,9 @@ internal readonly struct Value : IEquatable<Value>
     IsMap
       ? (ImmutableSortedDictionary<Value, Value>)_ref!
       : throw new RuntimeError($"expected map, found {_kind.Name()}");
+
+  public ImmutableSortedSet<Value> AsSet =>
+    IsSet ? (ImmutableSortedSet<Value>)_ref! : throw new RuntimeError($"expected set, found {_kind.Name()}");
 
   public FunctionObject AsFunction =>
     IsFunction ? (FunctionObject)_ref! : throw new RuntimeError($"expected function, found {_kind.Name()}");
@@ -158,6 +163,20 @@ internal readonly struct Value : IEquatable<Value>
 
   public static readonly Value EmptyMap = Map(EmptyDictionary);
 
+  // A set's items are kept by the map keys' order, so a set prints and
+  // loops the same every run and only holds what can be a map key.
+  public static Value Set(ImmutableSortedSet<Value> items)
+  {
+    if (!ReferenceEquals(items.KeyComparer, MapKeyComparer.Instance))
+    {
+      throw new UnreachableException("a set must use MapKeyComparer (build it from EmptySet)");
+    }
+
+    return new Value(ValueKind.Set, 0, items);
+  }
+
+  public static readonly Value EmptySet = Set(ImmutableSortedSet.Create<Value>(MapKeyComparer.Instance));
+
   public static Value Function(FunctionObject func) => new(ValueKind.Function, 0, func);
 
   public static Value NativeFunction(NativeFunctionObject native) => new(ValueKind.NativeFunction, 0, native);
@@ -188,6 +207,7 @@ internal readonly struct Value : IEquatable<Value>
       ValueKind.List => AsList.SequenceEqual(other.AsList),
       ValueKind.Tuple => AsTuple.SequenceEqual(other.AsTuple),
       ValueKind.Map => MapEquals(other),
+      ValueKind.Set => AsSet.Count == other.AsSet.Count && AsSet.SequenceEqual(other.AsSet),
       ValueKind.Range => AsRange.Equals(other.AsRange),
       ValueKind.Function or ValueKind.NativeFunction => ReferenceEquals(_ref, other._ref),
       ValueKind.Struct => AsStruct.Shape.Name == other.AsStruct.Shape.Name
@@ -278,6 +298,17 @@ internal readonly struct Value : IEquatable<Value>
 
         return hash.ToHashCode();
       }
+      case ValueKind.Set:
+      {
+        var hash = new HashCode();
+        hash.Add(ValueKind.Set);
+        foreach (var item in AsSet)
+        {
+          hash.Add(item);
+        }
+
+        return hash.ToHashCode();
+      }
       case ValueKind.Range:
         return AsRange.GetHashCode();
       case ValueKind.Float:
@@ -325,6 +356,7 @@ internal readonly struct Value : IEquatable<Value>
       ValueKind.Map => AsMap.IsEmpty
         ? "[:]"
         : $"[{string.Join(", ", AsMap.Select(entry => $"{QuotedIfString(entry.Key)}: {QuotedIfString(entry.Value)}"))}]",
+      ValueKind.Set => $"Set([{string.Join(", ", AsSet.Select(QuotedIfString))}])",
       ValueKind.Function => $"<fn {AsFunction.Name}>",
       ValueKind.NativeFunction => $"<native fn {AsNativeFunction.FullPath}>",
       // As it is written, so it can be pasted back as code.

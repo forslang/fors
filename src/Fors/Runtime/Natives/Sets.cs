@@ -1,0 +1,39 @@
+using System.Collections.Immutable;
+
+namespace Fors.Runtime.Natives;
+
+// std.sets: making sets and combining them. Growing, shrinking, asking and
+// counting are the prelude's push, remove, has and length.
+internal static class Sets
+{
+  private const string Module = Modules.Sets;
+
+  public static readonly IReadOnlyList<NativeFunctionObject> Functions =
+  [
+    Native("from_list", 1, (_, arguments) =>
+    {
+      var items = arguments[0].AsList;
+      var builder = Value.EmptySet.AsSet.ToBuilder();
+      foreach (var item in items)
+      {
+        MapKeyComparer.EnsureKey(item);
+        builder.Add(item);
+      }
+
+      return Value.Set(builder.ToImmutable());
+    }),
+
+    Native("to_list", 1, (_, arguments) => Value.List([.. arguments[0].AsSet])),
+
+    Native("union", 2, (_, arguments) => Value.Set(arguments[0].AsSet.Union(arguments[1].AsSet))),
+
+    Native("intersection", 2, (_, arguments) => Value.Set(arguments[0].AsSet.Intersect(arguments[1].AsSet))),
+
+    Native("difference", 2, (_, arguments) => Value.Set(arguments[0].AsSet.Except(arguments[1].AsSet))),
+
+    Native("is_subset", 2, (_, arguments) => Value.Bool(arguments[0].AsSet.IsSubsetOf(arguments[1].AsSet))),
+  ];
+
+  private static NativeFunctionObject Native(string name, int arity, NativeBody implementation) =>
+    new(name, arity, implementation, Module);
+}

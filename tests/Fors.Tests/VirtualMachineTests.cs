@@ -1304,9 +1304,9 @@ public class VirtualMachineTests
   }
 
   [Theory]
-  [InlineData("5 >> for n { n }", "5", "expected list or range, found int")]
-  [InlineData("\"abc\" >> for c { c }", "\"abc\"", "expected list or range, found string")]
-  [InlineData("none >> for n { n }", "none", "expected list or range, found none")]
+  [InlineData("5 >> for n { n }", "5", "expected list, range or set, found int")]
+  [InlineData("\"abc\" >> for c { c }", "\"abc\"", "expected list, range or set, found string")]
+  [InlineData("none >> for n { n }", "none", "expected list, range or set, found none")]
   public void ForOverANonList_IsARuntimeErrorAtTheIterable(string source, string iterable, string message)
   {
     var error = RunError(source);

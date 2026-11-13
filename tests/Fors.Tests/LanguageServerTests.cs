@@ -1277,7 +1277,7 @@ public class LanguageServerTests
   private const int ModuleKind = 9;
   private const int KeywordKind = 14;
 
-  private static readonly string[] StdModules = ["env", "floats", "io", "lists", "maps", "math", "project", "strings", "time"];
+  private static readonly string[] StdModules = ["env", "floats", "io", "lists", "maps", "math", "project", "sets", "strings", "time"];
 
   [Fact]
   public void Initialize_AdvertisesCompletionAfterADotAndASpace()
@@ -2360,6 +2360,7 @@ public class LanguageServerTests
       + "- `std.maps`: Views of a map's keys, values and entries.\n"
       + "- `std.math`: Arithmetic on numbers: ints, and floats where it says so.\n"
       + "- `std.project`: Projects: their file, and paths inside them.\n"
+      + "- `std.sets`: Making sets and combining them.\n"
       + "- `std.strings`: Taking text apart.\n"
       + "- `std.time`\n",
       HoverMarkdown(HoverAt("s^td.strings.split(x, \",\")")));
@@ -3483,6 +3484,7 @@ public class LanguageServerTests
     Assert.Contains("float", labels);
     Assert.Contains("int", labels);
     Assert.Contains("Pos", labels);
+    Assert.Contains("Set", labels);
     Assert.DoesNotContain("print", labels);
     Assert.DoesNotContain("Show", labels);
   }

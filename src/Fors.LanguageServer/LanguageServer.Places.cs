@@ -241,6 +241,7 @@ internal partial class LanguageServer
       ? [new CompletionItem("Self", CompletionItemKind.TypeParameter, "the type the trait is for")]
       : Array.Empty<CompletionItem>(),
     .. BuiltinTypes.Select(t => new CompletionItem(t, CompletionItemKind.Keyword)),
+    new CompletionItem("Set", CompletionItemKind.Struct, "Set[T]: each value at most once"),
     .. analysis.Structs.Where(s => !s.Name.Contains('.'))
       .Select(s => new CompletionItem(s.Name, CompletionItemKind.Struct)),
     .. analysis.Enums.Select(e => new CompletionItem(e.Name, CompletionItemKind.Enum, e.Detail,

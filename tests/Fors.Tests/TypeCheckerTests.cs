@@ -576,12 +576,12 @@ public class TypeCheckerTests
 
   // Only lists and ranges can be looped over, as at runtime.
   [Theory]
-  [InlineData("\"abc\" >> for c { c }", "expected list or range, found string", "\"abc\"")]
-  [InlineData("5 >> for n { n }", "expected list or range, found int", "5")]
-  [InlineData("true >> for b { b }", "expected list or range, found bool", "true")]
-  [InlineData("none >> for x { x }", "expected list or range, found none", "none")]
-  [InlineData("fn f(m: [string: int]): none { m >> for e { e } }", "expected list or range, found [string: int]", "m")]
-  [InlineData("fn g(): none { }\ng >> for x { x }", "expected list or range, found fn(): none", "g")]
+  [InlineData("\"abc\" >> for c { c }", "expected list, range or set, found string", "\"abc\"")]
+  [InlineData("5 >> for n { n }", "expected list, range or set, found int", "5")]
+  [InlineData("true >> for b { b }", "expected list, range or set, found bool", "true")]
+  [InlineData("none >> for x { x }", "expected list, range or set, found none", "none")]
+  [InlineData("fn f(m: [string: int]): none { m >> for e { e } }", "expected list, range or set, found [string: int]", "m")]
+  [InlineData("fn g(): none { }\ng >> for x { x }", "expected list, range or set, found fn(): none", "g")]
   public void ForOverSomethingElse_IsAnError(string source, string message, string covered)
   {
     AssertError(source, message, covered);
@@ -749,7 +749,7 @@ public class TypeCheckerTests
   [InlineData("[:] + 1", "expected int, found [unknown: unknown]")]
   [InlineData("[[1]: [\"k\": true]] + 1", "expected int, found [[int]: [string: bool]]")]
   [InlineData("[\"a\": 1] == [1: \"a\"]", "expected [string: int], found [int: string]")]
-  [InlineData("[\"a\": 1] >> for e { e }", "expected list or range, found [string: int]")]
+  [InlineData("[\"a\": 1] >> for e { e }", "expected list, range or set, found [string: int]")]
   public void AMapLiteral_HasItsKeyAndValueTypes(string source, string message)
   {
     Assert.Equal(message, Assert.Single(Check(source)).Message);
@@ -1039,9 +1039,9 @@ public class TypeCheckerTests
   // by kind for shapes that take any list or map.
   [Theory]
   [InlineData("5 >> get(0)", "expected list, range or map, found int", "5")]
-  [InlineData("5 >> push(1)", "expected list, found int", "5")]
-  [InlineData("[1] >> remove(0)", "expected map, found [int]", "[1]")]
-  [InlineData("true >> length", "expected string, list, range or map, found bool", "true")]
+  [InlineData("5 >> push(1)", "expected list or set, found int", "5")]
+  [InlineData("[1] >> remove(0)", "expected map or set, found [int]", "[1]")]
+  [InlineData("true >> length", "expected string, list, range, map or set, found bool", "true")]
   [InlineData("true >> std.lists.sort", "expected list, found bool", "true")]
   [InlineData("5 >> std.lists.sum", "expected list, found int", "5")]
   [InlineData("true >> int", "expected string, int or float, found bool", "true")]

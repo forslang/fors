@@ -41,10 +41,10 @@ public class BuiltinDeclarationTests
   [Fact]
   public void APreludeNative_GetsItsDeclaration()
   {
-    var push = Declaration(null, "push");
+    var print = Declaration(null, "print");
 
-    Assert.Equal("fn push[T](items: [T], item: T): [T]", push.Signature);
-    Assert.StartsWith("Gives a new list with `item` added at the end.", push.Documentation);
+    Assert.Equal("fn print[T](value: T): none", print.Signature);
+    Assert.Equal("Writes the value followed by a line break.", print.Documentation);
   }
 
   // The last declaration of a file, which ends without a line break.
@@ -76,10 +76,10 @@ public class BuiltinDeclarationTests
   }
 
   [Theory]
-  [InlineData(null, "length", 4)]
+  [InlineData(null, "length", 5)]
   [InlineData(null, "get", 3)]
   [InlineData(null, "get_or", 3)]
-  [InlineData(null, "has", 3)]
+  [InlineData(null, "has", 4)]
   [InlineData(null, "set", 2)]
   [InlineData(null, "int", 3)]
   [InlineData(null, "print", 1)]

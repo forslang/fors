@@ -94,6 +94,7 @@ internal static class Lists
         throw new RuntimeError($"can't compare a tuple of {a.AsTuple.Length} items with one of {b.AsTuple.Length}"),
       (ValueKind.Tuple, ValueKind.Tuple) => CompareItems(a.AsTuple.AsSpan(), b.AsTuple.AsSpan()),
       (ValueKind.List, ValueKind.List) => CompareItems(a.AsList, b.AsList),
+      (ValueKind.Set, ValueKind.Set) => CompareItems([.. a.AsSet], [.. b.AsSet]),
       (ValueKind.Struct, ValueKind.Struct) when a.AsStruct.Shape.Name == b.AsStruct.Shape.Name =>
         CompareItems(a.AsStruct.CopyFields(), b.AsStruct.CopyFields()),
       (ValueKind.Variant, ValueKind.Variant) when a.AsVariant.Shape.EnumName == b.AsVariant.Shape.EnumName =>

@@ -20,6 +20,7 @@ internal partial class TypeChecker
       StructTypeSymbol s => Named(Origin(s.Definition, s.Definition.Declaration.Span) + s.Name, s.TypeArguments),
       EnumTypeSymbol e => Named(Origin(e.Definition, e.Definition.Declaration.Span) + e.Definition.Name, e.TypeArguments),
       ListTypeSymbol l => $"[{Qualified(l.Element)}]",
+      SetTypeSymbol l => $"Set[{Qualified(l.Element)}]",
       MapTypeSymbol m => $"[{Qualified(m.Key)}: {Qualified(m.Value)}]",
       OptionalTypeSymbol { Inner: FunctionTypeSymbol } o => $"({Qualified(o.Inner)})?",
       OptionalTypeSymbol o => $"{Qualified(o.Inner)}?",

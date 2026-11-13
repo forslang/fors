@@ -16,6 +16,8 @@ internal static class Modules
 
   public const string Floats = $"{Root}.floats";
 
+  public const string Sets = $"{Root}.sets";
+
   public const string Project = $"{Root}.project";
 
   // The operating system's primitives, only for the standard library.

@@ -103,7 +103,7 @@ public class GenericFunctionTests
   [InlineData("fn f[T](x: T): T { x ++ x }", "expected string or list, found T", "x")]
   [InlineData("fn f[T](x: T): bool { x == 1 }", "expected T, found int", "1")]
   [InlineData("fn f[T](x: T): bool { !x }", "expected bool, found T", "x")]
-  [InlineData("fn f[T](x: T): none { x >> for y { y } }", "expected list or range, found T", "x")]
+  [InlineData("fn f[T](x: T): none { x >> for y { y } }", "expected list, range or set, found T", "x")]
   [InlineData("fn f[T, U](x: T, y: U): bool { x == y }", "expected T, found U", "y")]
   [InlineData("fn f[T](x: T): none { x >> std.strings.trim }", "expected string, found T", "x")]
   public void ABody_CanOnlyDoWhatWorksForEveryType(string source, string message, string covered)

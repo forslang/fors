@@ -29,7 +29,8 @@ internal static class Prelude
         ValueKind.Range => Value.Int(Math.Max(0, checked(value.AsRange.End - value.AsRange.Start))),
         ValueKind.String => Value.Int(value.AsString.EnumerateRunes().Count()),
         ValueKind.Map => Value.Int(value.AsMap.Count),
-        _ => throw new RuntimeError($"expected string, list, map or range, found {value.Kind.Name()}")
+        ValueKind.Set => Value.Int(value.AsSet.Count),
+        _ => throw new RuntimeError($"expected string, list, map, range or set, found {value.Kind.Name()}")
       };
     }),
 
@@ -282,6 +283,9 @@ internal static class Prelude
 
           return Value.Bool(collection.AsMap.ContainsKey(item));
         }
+        // What can't be a key is never in a set.
+        case ValueKind.Set:
+          return Value.Bool(MapKeyComparer.CanBeKey(item) && collection.AsSet.Contains(item));
         case ValueKind.List:
         {
           var list = collection.AsList;
@@ -299,7 +303,7 @@ internal static class Prelude
           return Value.Bool(range.Start <= index && index < range.End);
         }
         default:
-          throw new RuntimeError($"expected list, map or range, found {collection.Kind.Name()}");
+          throw new RuntimeError($"expected list, map, range or set, found {collection.Kind.Name()}");
       }
     }),
 
@@ -336,14 +340,30 @@ internal static class Prelude
 
     new("push", 2, (_, arguments) =>
     {
+      // A set gets the item once; one already there leaves it as it was.
+      if (arguments[0].IsSet)
+      {
+        MapKeyComparer.EnsureKey(arguments[1]);
+        return Value.Set(arguments[0].AsSet.Add(arguments[1]));
+      }
+
       // in place when nothing has been added to the list since it was made
-      return Value.Append(arguments[0], [arguments[1]]);
+      return arguments[0].IsList
+        ? Value.Append(arguments[0], [arguments[1]])
+        : throw new RuntimeError($"expected list or set, found {arguments[0].Kind.Name()}");
     }),
 
     new("remove", 2, (_, arguments) =>
     {
-      var map = arguments[0].AsMap;
       var key = arguments[1];
+      if (arguments[0].IsSet)
+      {
+        return MapKeyComparer.CanBeKey(key) ? Value.Set(arguments[0].AsSet.Remove(key)) : arguments[0];
+      }
+
+      var map = arguments[0].IsMap
+        ? arguments[0].AsMap
+        : throw new RuntimeError($"expected map or set, found {arguments[0].Kind.Name()}");
       if (!MapKeyComparer.CanBeKey(key))
       {
         return arguments[0];

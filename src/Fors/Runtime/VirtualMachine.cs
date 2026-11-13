@@ -346,6 +346,14 @@ internal class VirtualMachine
             var iterable = _stack[_top - 3];
             var index = _stack[_top - 2].AsInt;
             Value item;
+            if (iterable.IsSet)
+            {
+              // A set's items in their order, taken once: the hidden slot
+              // holds the list from then on.
+              iterable = Value.List([.. iterable.AsSet]);
+              _stack[_top - 3] = iterable;
+            }
+
             if (iterable.IsList)
             {
               var list = iterable.AsList;
@@ -370,7 +378,7 @@ internal class VirtualMachine
             }
             else
             {
-              throw new RuntimeError($"expected list or range, found {iterable.Kind.Name()}");
+              throw new RuntimeError($"expected list, range or set, found {iterable.Kind.Name()}");
             }
 
             _stack[_top - 2] = Value.Int(index + 1);
