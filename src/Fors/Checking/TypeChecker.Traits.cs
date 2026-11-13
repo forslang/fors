@@ -80,6 +80,13 @@ internal partial class TypeChecker
         continue;
       }
 
+      if (!IsPreludeFile && _prelude?.Traits.Any(t => t.Name == declaration.Name) == true)
+      {
+        _diagnostics.Report($"'{declaration.Name}' is the standard library's trait", declaration.NameSpan,
+          hint: "give yours another name");
+        continue;
+      }
+
       var trait = new TraitDefinition(declaration.Name, declaration);
       _traits[declaration.Name] = trait;
       Record(declaration.NameSpan, declaration.Name,
@@ -109,6 +116,136 @@ internal partial class TypeChecker
         Record(function.NameSpan, function.Name, variable);
       }
     }
+  }
+
+  private readonly ProgramNode? _prelude = prelude;
+
+  // The prelude's Ordered, which a type has by its kind or by deriving it,
+  // never by an impl, and Number, which only ints and floats implement.
+  private TraitDefinition? _ordered;
+
+  private TraitDefinition? _number;
+
+  // Checking the prelude file itself (parsed again, by a test or the
+  // editor), whose traits are its own.
+  private bool IsPreludeFile =>
+    _prelude is not null && library && _prelude.Traits.Count > 0
+    && _prelude.Traits.All(t => _program.Traits.Any(p => p.Name == t.Name));
+
+  // The prelude's traits and impls, visible everywhere as its natives are; a
+  // function of the program's own may take a trait function's name.
+  private void RegisterPreludeTraits()
+  {
+    if (_prelude is null)
+    {
+      return;
+    }
+
+    var own = IsPreludeFile;
+    foreach (var declaration in _prelude.Traits)
+    {
+      if (own)
+      {
+        _ordered = declaration.Name == "Ordered" ? _traits.GetValueOrDefault("Ordered") : _ordered;
+        _number = declaration.Name == "Number" ? _traits.GetValueOrDefault("Number") : _number;
+        continue;
+      }
+
+      var trait = new TraitDefinition(declaration.Name, declaration);
+      _traits.TryAdd(declaration.Name, trait);
+      foreach (var function in declaration.Functions)
+      {
+        var signature = FunctionType(function.Parameters, function.ReturnType, SelfOnly, new DiagnosticBag());
+        var index = trait.Functions.Count;
+        trait.Functions.Add((function.Name, signature));
+        Globals.TryAdd(function.Name, new Variable((FunctionTypeSymbol)TypeSymbol.Substitute(signature, NoBindings),
+          false, SymbolKind.Function, function.NameSpan, Signature: signature,
+          TraitFunction: new TraitFunctionInfo(trait, index)));
+      }
+
+      _ordered = declaration.Name == "Ordered" ? trait : _ordered;
+      _number = declaration.Name == "Number" ? trait : _number;
+    }
+
+    if (own)
+    {
+      return;
+    }
+
+    foreach (var impl in _prelude.Impls)
+    {
+      if (!_traits.TryGetValue(impl.Trait.Name, out var trait) || !_prelude.Traits.Contains(trait.Declaration))
+      {
+        continue;
+      }
+
+      var type = TypeSymbol.FromNode(impl.Type, NoTypeParameters, new DiagnosticBag());
+      if (ImplKey(type) is not { } key)
+      {
+        continue;
+      }
+
+      var functions = trait.Functions.Select(f => impl.Functions.FirstOrDefault(i => i.Name == f.Name)).ToList();
+      trait.Impls[key] = new ImplInfo(trait, type, impl, functions);
+    }
+  }
+
+  // Whether a type has an order: by its kind, as a type parameter with
+  // Ordered or Number, or as a struct or enum deriving Ordered whose fields
+  // or cases' values have one. Unknown never reports.
+  private bool IsOrdered(TypeSymbol type) => IsOrdered(type, new HashSet<object>(ReferenceEqualityComparer.Instance));
+
+  private bool IsOrdered(TypeSymbol type, HashSet<object> visiting)
+  {
+    if (type == TypeSymbol.Int || type == TypeSymbol.Float || type == TypeSymbol.String || type == TypeSymbol.Bool
+        || type == TypeSymbol.Unknown || type == TypeSymbol.Never)
+    {
+      return true;
+    }
+
+    switch (type)
+    {
+      case TupleTypeSymbol tuple:
+        return tuple.Elements.All(e => IsOrdered(e, visiting));
+      case ListTypeSymbol list:
+        return IsOrdered(list.Element, visiting);
+      case TypeParameterSymbol parameter:
+        return HasConstraint(parameter.Name, _ordered) || HasConstraint(parameter.Name, _number);
+      case StructTypeSymbol s when Derives(s.Definition.Declaration.Derives):
+        return !visiting.Add(s.Definition) || s.Fields.All(f => IsOrdered(f.Type, visiting));
+      case EnumTypeSymbol e when Derives(e.Definition.Declaration.Derives):
+        return !visiting.Add(e.Definition)
+               || e.Definition.Cases.All(c => e.ValueTypes(c).All(t => IsOrdered(t, visiting)));
+      default:
+        return false;
+    }
+  }
+
+  private static bool Derives(IReadOnlyList<NamedType> derives) => derives.Any(d => d.Name == "Ordered");
+
+  private bool HasConstraint(string typeParameter, TraitDefinition? trait) =>
+    trait is not null && _constraints.TryGetValue(typeParameter, out var traits)
+                      && traits.Any(t => ReferenceEquals(t.Trait, trait));
+
+  // A type parameter whose values are numbers: arithmetic works on it.
+  private bool IsNumberParameter(TypeSymbol type) =>
+    type is TypeParameterSymbol parameter && HasConstraint(parameter.Name, _number);
+
+  private void ReportUnordered(TypeSymbol type, Span span, string? needs = null)
+  {
+    var derives = type switch
+    {
+      StructTypeSymbol s => (bool?)Derives(s.Definition.Declaration.Derives),
+      EnumTypeSymbol e => Derives(e.Definition.Declaration.Derives),
+      _ => null,
+    };
+    _diagnostics.Report($"{type} isn't ordered{(needs is null ? "" : $", which '{needs}' needs")}", span,
+      hint: derives switch
+      {
+        true => "it derives Ordered, but what it holds isn't ordered",
+        false => $"derive it: {(type is StructTypeSymbol ? "struct" : "enum")} {type}: Ordered",
+        null => "ints, floats, text, bools, and tuples and lists of them are ordered",
+      });
   }
 
   private static bool MentionsSelf(TypeSymbol type) => type switch
@@ -222,16 +359,70 @@ internal partial class TypeChecker
       _diagnostics.Report("only a function's type parameters can have traits", parameter.Constraints[0].Span);
     }
 
-    var derives = _program.Structs.SelectMany(d => d.Derives).Concat(_program.Enums.SelectMany(d => d.Derives));
-    foreach (var name in derives)
+    foreach (var declaration in _program.Structs)
     {
-      if (LookupTrait(name) is not null)
+      foreach (var name in declaration.Derives)
       {
-        _diagnostics.Report($"'{name.Name}' can't be derived", name.Span,
-          hint: $"write an impl {name.Name} for the type instead");
+        if (CheckDerive(name) && _structs.GetValueOrDefault(declaration.Name) is { } definition)
+        {
+          foreach (var field in definition.Fields.Where(f => !MentionsTypeParameter(f.Type) && !IsOrdered(f.Type)))
+          {
+            _diagnostics.Report($"{declaration.Name} can't derive Ordered: its field '{field.Name}' is {field.Type}, "
+                                + "which isn't ordered", field.NameSpan);
+          }
+        }
+      }
+    }
+
+    foreach (var declaration in _program.Enums)
+    {
+      foreach (var name in declaration.Derives)
+      {
+        if (CheckDerive(name) && _enumTable.GetValueOrDefault(declaration.Name) is { } definition)
+        {
+          foreach (var info in definition.Cases)
+          {
+            foreach (var type in info.Types.Where(t => !MentionsTypeParameter(t) && !IsOrdered(t)))
+            {
+              _diagnostics.Report($"{declaration.Name} can't derive Ordered: its case '{info.Name}' holds {type}, "
+                                  + "which isn't ordered", info.Declaration.NameSpan);
+            }
+          }
+        }
       }
     }
   }
+
+  // Only Ordered can be derived.
+  private bool CheckDerive(NamedType name)
+  {
+    if (LookupTrait(name) is not { } trait)
+    {
+      return false;
+    }
+
+    if (ReferenceEquals(trait, _ordered))
+    {
+      return true;
+    }
+
+    _diagnostics.Report($"'{name.Name}' can't be derived", name.Span,
+      hint: $"write an impl {name.Name} for the type instead");
+    return false;
+  }
+
+  private static bool MentionsTypeParameter(TypeSymbol type) => type switch
+  {
+    TypeParameterSymbol => true,
+    ListTypeSymbol t => MentionsTypeParameter(t.Element),
+    MapTypeSymbol t => MentionsTypeParameter(t.Key) || MentionsTypeParameter(t.Value),
+    OptionalTypeSymbol t => MentionsTypeParameter(t.Inner),
+    TupleTypeSymbol t => t.Elements.Any(MentionsTypeParameter),
+    FunctionTypeSymbol t => t.Parameters.Any(MentionsTypeParameter) || MentionsTypeParameter(t.ReturnType),
+    StructTypeSymbol t => t.TypeArguments.Any(MentionsTypeParameter),
+    EnumTypeSymbol t => t.TypeArguments.Any(MentionsTypeParameter),
+    _ => false,
+  };
 
   // The constraints of the function whose body is checked, by type parameter.
   private void EnterConstraints(FunctionDeclaration function)
@@ -287,6 +478,19 @@ internal partial class TypeChecker
 
       if (trait is null || type == TypeSymbol.Unknown)
       {
+        continue;
+      }
+
+      if (ReferenceEquals(trait, _ordered))
+      {
+        _diagnostics.Report("Ordered isn't written by hand", impl.Trait.Span,
+          hint: $"derive it, struct {type}: Ordered, or sort by something else with sort_by");
+        continue;
+      }
+
+      if (ReferenceEquals(trait, _number) && !IsPreludeFile)
+      {
+        _diagnostics.Report("Number is only for int and float", impl.Trait.Span);
         continue;
       }
 
@@ -483,12 +687,30 @@ internal partial class TypeChecker
       return;
     }
 
+    RecordDictionaries(e, function.Name, constraints, bindings);
+  }
+
+  // Ordered takes no dictionary: it is only checked.
+  private void RecordDictionaries(CallExpression e, string function,
+    IEnumerable<(string TypeParameter, TraitDefinition Trait, string Written)> constraints,
+    IReadOnlyDictionary<string, TypeSymbol> bindings)
+  {
     var sources = new List<DictionarySource>();
     foreach (var (typeParameter, trait, _) in constraints)
     {
       var type = bindings.GetValueOrDefault(typeParameter, TypeSymbol.Unknown);
       var span = e.Arguments.Count > 0 ? e.Arguments[0].Span : e.Span;
-      if (DictionaryFor(trait, type, typeParameter, function.Name, span) is not { } source)
+      if (ReferenceEquals(trait, _ordered))
+      {
+        if (!IsOrdered(type))
+        {
+          ReportUnordered(type, span, function);
+        }
+
+        continue;
+      }
+
+      if (DictionaryFor(trait, type, typeParameter, function, span) is not { } source)
       {
         return;
       }
@@ -496,12 +718,38 @@ internal partial class TypeChecker
       sources.Add(source);
     }
 
-    _traitDictionaries[e] = sources;
+    if (sources.Count > 0)
+    {
+      _traitDictionaries[e] = sources;
+    }
+  }
+
+  // A native's or standard function's traits: Ordered checked, and others'
+  // dictionaries passed to a standard function written in Fors.
+  private void RecordNativeDictionaries(CallExpression e, NativeFunctionDeclaration declaration,
+    IReadOnlyDictionary<string, TypeSymbol> bindings)
+  {
+    var constraints = declaration.TypeParameters
+      .SelectMany(p => p.Constraints.Select(c => (p.Name, Trait: _traits.GetValueOrDefault(c.Name), c.Name)))
+      .Where(c => c.Trait is not null)
+      .Select(c => (c.Item1, c.Trait!, c.Item3))
+      .ToList();
+    if (constraints.Count > 0)
+    {
+      RecordDictionaries(e, declaration.Name, constraints, bindings);
+    }
   }
 
   private DictionarySource? DictionaryFor(TraitDefinition trait, TypeSymbol type, string typeParameter,
     string function, Span span)
   {
+    // A number of a type nothing tells is an int, as Haskell defaults to
+    // Integer: `[] -> mut xs` and pushes, then `xs >> sum`.
+    if ((type == TypeSymbol.Unknown || type == TypeSymbol.Never) && ReferenceEquals(trait, _number))
+    {
+      type = TypeSymbol.Int;
+    }
+
     if (type == TypeSymbol.Unknown || type == TypeSymbol.Never)
     {
       _diagnostics.Report($"can't tell which {trait.Name} '{function}' should use: the type of its {typeParameter} "

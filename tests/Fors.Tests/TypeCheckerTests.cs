@@ -51,7 +51,8 @@ public class TypeCheckerTests
     AssertClean(source);
   }
 
-  // Arithmetic and ordering take ints, at the operand that doesn't fit.
+  // Arithmetic takes ints (or floats), and ordering two values of one
+  // Ordered type, reported at the operand that doesn't fit.
   [Theory]
   [InlineData("1 + \"a\"", "expected int, found string", "\"a\"")]
   [InlineData("\"a\" - 1", "expected int, found string", "\"a\"")]
@@ -59,22 +60,27 @@ public class TypeCheckerTests
   [InlineData("none / 2", "expected int, found none", "none")]
   [InlineData("5 % \"x\"", "expected int, found string", "\"x\"")]
   [InlineData("1 < \"a\"", "expected int, found string", "\"a\"")]
-  [InlineData("true > 1", "expected int, found bool", "true")]
+  [InlineData("true > 1", "expected bool, found int", "1")]
   [InlineData("1 <= none", "expected int, found none", "none")]
-  [InlineData("\"a\" >= 1", "expected int, found string", "\"a\"")]
+  [InlineData("\"a\" >= 1", "expected string, found int", "1")]
+  [InlineData("[1] < [\"a\"]", "expected [int], found [string]", "[\"a\"]")]
+  [InlineData("print < print", "fn(unknown): none isn't ordered", "print")]
+  [InlineData("[1: 2] < [1: 2]", "[int: int] isn't ordered", "[1: 2]")]
   public void ArithmeticAndOrdering_NeedInts(string source, string message, string covered)
   {
     AssertError(source, message, covered);
   }
 
-  // Strings aren't ordered with < (the VM can't compare them either).
-  [Fact]
-  public void OrderingStrings_ReportsBothSides()
+  // Anything Ordered compares with <: text by character codes, bools,
+  // tuples and lists item by item.
+  [Theory]
+  [InlineData("\"a\" < \"b\"")]
+  [InlineData("false < true")]
+  [InlineData("(1, \"b\") <= (1, \"c\")")]
+  [InlineData("[1, 2] > [1]")]
+  public void OrderedValues_Compare(string source)
   {
-    var errors = Check("\"a\" < \"b\"");
-
-    Assert.Equal(2, errors.Length);
-    Assert.All(errors, e => Assert.Equal("expected int, found string", e.Message));
+    AssertClean(source);
   }
 
   [Theory]

@@ -61,6 +61,9 @@ public static partial class Pipeline
 
   internal static IReadOnlyList<EnumDeclaration> PreludeEnums => StandardLibrary.Enums;
 
+  // The prelude file's declarations, for its traits and their impls.
+  internal static ProgramNode? PreludeProgram => StandardLibrary.Prelude?.Parsed.Program;
+
   private static IReadOnlyList<string> StandardModulePaths =>
     [.. StandardLibrary.Modules.Where(m => !m.IsNamespace).Select(m => m.Path)];
 
@@ -94,13 +97,13 @@ public static partial class Pipeline
     foreach (var module in loaded.Modules)
     {
       var moduleChecker = new TypeChecker(module.Parsed.Program, NativeDeclarations, new DiagnosticBag(),
-        library: IsStandardLibraryFile(module.File), imports: types, preludeEnums: PreludeEnums);
+        library: IsStandardLibraryFile(module.File), imports: types, preludeEnums: PreludeEnums, prelude: PreludeProgram);
       moduleChecker.Check();
       types[module.Path] = moduleChecker.Exports();
     }
 
     var checker = new TypeChecker(parsed.Program, NativeDeclarations, new DiagnosticBag(), imports: types,
-      preludeEnums: PreludeEnums);
+      preludeEnums: PreludeEnums, prelude: PreludeProgram);
     checker.Check();
     return Describe(source, parsed, checker, loaded.Modules, loaded.Modules, types);
   }
@@ -114,7 +117,7 @@ public static partial class Pipeline
     {
       Structs = [.. StandardLibrary.Structs.Values],
     };
-    var checker = new TypeChecker(program, NativeDeclarations, new DiagnosticBag(), preludeEnums: PreludeEnums);
+    var checker = new TypeChecker(program, NativeDeclarations, new DiagnosticBag(), preludeEnums: PreludeEnums, prelude: PreludeProgram);
     checker.Check();
 
     // The files the structs are declared in, to describe them from.
@@ -627,7 +630,7 @@ public static partial class Pipeline
       // warnings aren't the program's.
       var standard = IsStandardLibraryFile(module.File);
       var moduleChecker = new TypeChecker(module.Parsed.Program, NativeDeclarations, bag, library: standard,
-        imports: types, preludeEnums: PreludeEnums);
+        imports: types, preludeEnums: PreludeEnums, prelude: PreludeProgram);
       moduleChecker.Check();
       resultOperators[module.Path] = moduleChecker.ResultOperators;
       traitTargets[module.Path] = moduleChecker.TraitTargets;
@@ -640,7 +643,7 @@ public static partial class Pipeline
     }
 
     var checker = new TypeChecker(parsed.Program, NativeDeclarations, bag, library: kind == SourceKind.StandardLibrary,
-      imports: types, preludeEnums: PreludeEnums);
+      imports: types, preludeEnums: PreludeEnums, prelude: PreludeProgram);
     checker.Check();
     found.AddRange(checker.Warnings);
     warnings = Sorted(found);

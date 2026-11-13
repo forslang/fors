@@ -122,3 +122,26 @@ native fn todo(message: string): never
 # Stops the program at once with the exit code: 0 says it worked, anything
 # else that it failed. It fits wherever a value is expected, as `todo` does.
 native fn exit(code: int): never
+
+# Values that have an order, for `<`, `<=`, `>` and `>=`, `sort`, `min`,
+# `max` and the keys of `sort_by`: ints, floats, text (by character codes),
+# bools (`false` first), and tuples and lists of ordered values, item by
+# item. A struct or enum gets it by deriving, `struct Pos: Ordered { … }`,
+# and is then ordered field by field, or by its cases' order and then their
+# values. It can't be written by hand; sort by anything else with `sort_by`.
+trait Ordered {}
+
+# Ints and floats, for arithmetic in generic code: a `fn f[T: Number]` may
+# use `+`, `-`, `*`, `/`, `%` and `<` on its T, and `zero()` where it starts.
+trait Number {
+  # Zero of the type: `0` or `0.0`.
+  fn zero(): Self
+}
+
+impl Number for int {
+  fn zero(): int { 0 }
+}
+
+impl Number for float {
+  fn zero(): float { 0.0 }
+}

@@ -1033,7 +1033,7 @@ internal partial class Compiler
     {
       TraceSource = TraceSource, _cases = _cases, _caseFunctions = _caseFunctions, ResultOperators = ResultOperators,
       TraitTargets = TraitTargets, TraitDictionaries = TraitDictionaries, _implSlots = _implSlots,
-      _traitFunctionNames = _traitFunctionNames,
+      _traitFunctionNames = _traitFunctionNames, _standardImplFunctions = _standardImplFunctions,
     };
 
   // A generic function with traits takes their dictionaries after its own
@@ -1092,7 +1092,7 @@ internal partial class Compiler
     {
       TraceSource = TraceSource, _cases = _cases, _caseFunctions = _caseFunctions, ResultOperators = ResultOperators,
       TraitTargets = TraitTargets, TraitDictionaries = TraitDictionaries, _implSlots = _implSlots,
-      _traitFunctionNames = _traitFunctionNames,
+      _traitFunctionNames = _traitFunctionNames, _standardImplFunctions = _standardImplFunctions,
     };
     compiler.CompileFunction(e.Parameters, e.ReturnType, e.Body, e.Span, inferReturn: true);
 

@@ -13,7 +13,8 @@ internal partial class TypeChecker(
   DiagnosticBag diagnostics,
   bool library = false,
   IReadOnlyDictionary<string, ModuleTypes>? imports = null,
-  IReadOnlyList<EnumDeclaration>? preludeEnums = null)
+  IReadOnlyList<EnumDeclaration>? preludeEnums = null,
+  ProgramNode? prelude = null)
 {
   // Definition is where the name was declared, null for natives, which
   // the editor describes from the standard library's files instead.
@@ -219,6 +220,7 @@ internal partial class TypeChecker(
     RegisterStructs();
     RegisterEnumCases();
     RegisterTraits();
+    RegisterPreludeTraits();
     CheckTypeTraits();
 
     // The file's own native declarations only have their signatures checked
@@ -244,7 +246,8 @@ internal partial class TypeChecker(
       var type = (FunctionTypeSymbol)TypeSymbol.Substitute(signature, NoBindings);
       var variable = new Variable(type, false, SymbolKind.Function, function.NameSpan, function,
         Signature: signature);
-      if (Globals.GetValueOrDefault(function.Name) is { TraitFunction: not null, Definition: { } traitFunction })
+      if (Globals.GetValueOrDefault(function.Name) is { TraitFunction: { } info, Definition: { } traitFunction }
+          && _program.Traits.Contains(info.Trait.Declaration))
       {
         _diagnostics.Report($"'{function.Name}' is already defined", function.NameSpan,
           related: [new DiagnosticLabel(traitFunction, "a trait's function here")]);
@@ -1072,6 +1075,11 @@ internal partial class TypeChecker(
       _nativeCalls.Add(new CheckedNativeCall(span, declarations[index], shape, bindings));
     }
 
+    if (native.Declarations is { } shapeDeclarations)
+    {
+      RecordNativeDictionaries(e, shapeDeclarations[index], bindings);
+    }
+
     return TypeSymbol.Substitute(shape.ReturnType, bindings);
   }
 
@@ -1314,9 +1322,9 @@ internal partial class TypeChecker(
       case UnaryOperator.Negate:
       {
         var operand = CheckExpression(e.Operand);
-        if (operand == TypeSymbol.Float)
+        if (operand == TypeSymbol.Float || IsNumberParameter(operand))
         {
-          return TypeSymbol.Float;
+          return operand;
         }
 
         Expect(TypeSymbol.Int, operand, e.Operand.Span);
@@ -1406,7 +1414,7 @@ internal partial class TypeChecker(
       case BinaryOperator.Greater:
       case BinaryOperator.LessEqual:
       case BinaryOperator.GreaterEqual:
-        _ = CheckNumbers(e, left, right);
+        CheckOrder(e, left, right);
         return TypeSymbol.Bool;
       case BinaryOperator.And:
       case BinaryOperator.Or:
@@ -1437,6 +1445,15 @@ internal partial class TypeChecker(
   // sides could be either.
   private TypeSymbol CheckNumbers(BinaryExpression e, TypeSymbol left, TypeSymbol right)
   {
+    // A T with Number: both sides that T.
+    if (IsNumberParameter(left) || (left == TypeSymbol.Unknown && IsNumberParameter(right)))
+    {
+      var parameter = IsNumberParameter(left) ? left : right;
+      Expect(parameter, left, e.Left.Span);
+      Expect(parameter, right, e.Right.Span);
+      return parameter;
+    }
+
     var number = left == TypeSymbol.Float || (left != TypeSymbol.Int && right == TypeSymbol.Float)
       ? TypeSymbol.Float
       : TypeSymbol.Int;
@@ -1457,6 +1474,44 @@ internal partial class TypeChecker(
     }
 
     return number;
+  }
+
+  // `<` and its kind take two values of one Ordered type: numbers as for
+  // arithmetic (no int with a float), anything else ordered by its kind or
+  // by deriving Ordered.
+  private void CheckOrder(BinaryExpression e, TypeSymbol left, TypeSymbol right)
+  {
+    bool IsNumber(TypeSymbol t) => t == TypeSymbol.Int || t == TypeSymbol.Float || IsNumberParameter(t);
+    if (IsNumber(left) || (left == TypeSymbol.Unknown && (IsNumber(right) || right == TypeSymbol.Unknown)))
+    {
+      _ = CheckNumbers(e, left, right);
+      return;
+    }
+
+    if (left == TypeSymbol.Unknown)
+    {
+      if (!IsOrdered(right))
+      {
+        ReportUnordered(right, e.Right.Span);
+      }
+
+      return;
+    }
+
+    // A value that may be none: compare the value once it is known not to be.
+    if (left is OptionalTypeSymbol optional)
+    {
+      Expect(optional.Inner, left, e.Left.Span);
+      return;
+    }
+
+    if (!IsOrdered(left))
+    {
+      ReportUnordered(left, e.Left.Span);
+      return;
+    }
+
+    Expect(left, right, e.Right.Span);
   }
 
   private TypeSymbol CheckConcat(BinaryExpression e, TypeSymbol left, TypeSymbol right)

@@ -73,20 +73,46 @@ internal partial class Compiler
   }
 
   // A function's hidden parameters: a dictionary per trait of its type
-  // parameters, in their order and then as written.
+  // parameters, in their order and then as written. Ordered has nothing to
+  // pass: it is only checked.
   private static IEnumerable<ParameterDeclaration> DictionaryParameters(FunctionDeclaration function) =>
-    function.TypeParameters.SelectMany(t => t.Constraints.Select(c =>
+    function.TypeParameters.SelectMany(t => t.Constraints.Where(c => c.Name != "Ordered").Select(c =>
       new ParameterDeclaration(TraitNames.DictionaryParameter(t.Name, c.Name), new ErrorType(c.Span), c.Span)));
 
   private static int DictionaryCount(FunctionDeclaration function) =>
-    function.TypeParameters.Sum(t => t.Constraints.Count);
+    function.TypeParameters.Sum(t => t.Constraints.Count(c => c.Name != "Ordered"));
+
+  // The standard library's impl functions (zero for int), compiled the
+  // first time a program uses them and kept as constants.
+  private Dictionary<FunctionDeclaration, FunctionObject> _standardImplFunctions =
+    new(ReferenceEqualityComparer.Instance);
+
+  private void EmitImplFunction(FunctionDeclaration function, Span span)
+  {
+    if (_implSlots.TryGetValue(function, out var global))
+    {
+      EmitGlobal(function.Name, global, span);
+      return;
+    }
+
+    if (!_standardImplFunctions.TryGetValue(function, out var compiled))
+    {
+      compiled = new FunctionObject(function.Name, function.Parameters.Count, new Chunk());
+      _standardImplFunctions[function] = compiled;
+      var compiler = new Compiler(_globals, _modules, _diagnostics, compiled.Chunk, [], hideSpans: true,
+        mayUseSystem: true);
+      compiler.CompileFunction(function);
+    }
+
+    EmitConstant(Value.Function(compiled), span);
+  }
 
   private void EmitTraitTarget(TraitTarget target, Span span)
   {
     switch (target)
     {
-      case ImplTarget(var function) when _implSlots.TryGetValue(function, out var global):
-        EmitGlobal(function.Name, global, span);
+      case ImplTarget(var function):
+        EmitImplFunction(function, span);
         break;
       case DictionaryTarget(var typeParameter, var trait, var index):
         CompileExpression(new NameExpression(TraitNames.DictionaryParameter(typeParameter, trait), span));
@@ -114,7 +140,7 @@ internal partial class Compiler
         case ImplDictionary(var functions):
           foreach (var function in functions)
           {
-            EmitGlobal(function.Name, _implSlots[function], call.Span);
+            EmitImplFunction(function, call.Span);
           }
 
           Emit(OpCode.MakeTuple, call.Span, functions.Count);
