@@ -177,6 +177,21 @@ internal class VirtualMachine
               break;
             }
 
+            // anything else Ordered: strings, tuples, lists, derived structs
+            if (_top >= 2 && !_stack[_top - 2].IsInt)
+            {
+              var y = Pop();
+              var order = Natives.Lists.Compare(Pop(), y);
+              Push(Value.Bool(instruction.Op switch
+              {
+                OpCode.Less => order < 0,
+                OpCode.LessEqual => order <= 0,
+                OpCode.Greater => order > 0,
+                _ => order >= 0,
+              }));
+              break;
+            }
+
             var b = Pop().AsInt;
             var a = Pop().AsInt;
             Push(Value.Bool(instruction.Op switch

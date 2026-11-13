@@ -150,8 +150,8 @@ public class ListFunctionTests
   [InlineData("1 >> lists.repeat(-1)", "can't repeat something -1 times")]
   [InlineData("[1] >> lists.insert(2, 5)", "can't insert at 2 in a list of length 1")]
   [InlineData("[1] >> lists.insert(-1, 5)", "can't insert at -1 in a list of length 1")]
-  [InlineData("[true, false] >> lists.sort_by(fn(b) { b })", "can't order bool values")]
-  [InlineData("[true, false] >> lists.max_by(fn(b) { b })", "can't order bool values")]
+  [InlineData("[1, 2] >> lists.sort_by(fn(n) { [\"k\": n] })", "can't order map values")]
+  [InlineData("[1, 2] >> lists.max_by(fn(n) { [\"k\": n] })", "can't order map values")]
   public void Mistakes_AreRuntimeErrorsAtTheCall(string expression, string message)
   {
     Assert.Equal((message, expression), Error($"use std.lists\n{expression}"));

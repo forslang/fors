@@ -106,12 +106,14 @@ internal static class Lists
     return new NativeFunctionObject(name, arity, implementation, Module);
   }
 
-  // sort's order: ints by size, strings by character codes, and tuples
-  // item by item, the first difference deciding. Anything else is an error,
-  // as is a pair of values of different kinds. A tuple's items are all
-  // compared, also after the first difference, so comparing every item with
-  // the first before sorting finds any that can't be ordered (Array.Sort
-  // would wrap an exception thrown while sorting).
+  // The order of everything Ordered, for `<` and its kind, sort, min and
+  // max: ints and floats by size, strings by character codes, false before
+  // true, and tuples, lists, structs and enum values item by item, the
+  // first difference deciding (a shorter list first; an enum's earlier case
+  // first). Anything else is an error, as is a pair of values of different
+  // kinds. Items are all compared, also after the first difference, so
+  // comparing every item with the first before sorting finds any that can't
+  // be ordered (Array.Sort would wrap an exception thrown while sorting).
   internal static int Compare(Value a, Value b)
   {
     return (a.Kind, b.Kind) switch
@@ -119,21 +121,30 @@ internal static class Lists
       (ValueKind.Int, ValueKind.Int) => a.AsInt.CompareTo(b.AsInt),
       (ValueKind.Float, ValueKind.Float) => Floats.Compare(a.AsFloat, b.AsFloat),
       (ValueKind.String, ValueKind.String) => string.CompareOrdinal(a.AsString, b.AsString),
-      (ValueKind.Tuple, ValueKind.Tuple) => CompareTuples(a.AsTuple, b.AsTuple),
+      (ValueKind.Bool, ValueKind.Bool) => a.AsBool.CompareTo(b.AsBool),
+      (ValueKind.Tuple, ValueKind.Tuple) when a.AsTuple.Length != b.AsTuple.Length =>
+        throw new RuntimeError($"can't compare a tuple of {a.AsTuple.Length} items with one of {b.AsTuple.Length}"),
+      (ValueKind.Tuple, ValueKind.Tuple) => CompareItems(a.AsTuple.AsSpan(), b.AsTuple.AsSpan()),
+      (ValueKind.List, ValueKind.List) => CompareItems(a.AsList, b.AsList),
+      (ValueKind.Struct, ValueKind.Struct) when a.AsStruct.Shape.Name == b.AsStruct.Shape.Name =>
+        CompareItems(a.AsStruct.CopyFields(), b.AsStruct.CopyFields()),
+      (ValueKind.Variant, ValueKind.Variant) when a.AsVariant.Shape.EnumName == b.AsVariant.Shape.EnumName =>
+        CompareVariants(a.AsVariant, b.AsVariant),
+      (ValueKind.Struct, ValueKind.Struct) =>
+        throw new RuntimeError($"can't compare {a.AsStruct.Shape.Name} with {b.AsStruct.Shape.Name}"),
+      (ValueKind.Variant, ValueKind.Variant) =>
+        throw new RuntimeError($"can't compare {a.AsVariant.Shape.EnumName} with {b.AsVariant.Shape.EnumName}"),
       _ when a.Kind == b.Kind => throw new RuntimeError($"can't order {a.Kind.Name()} values"),
       _ => throw new RuntimeError($"can't compare {a.Kind.Name()} with {b.Kind.Name()}")
     };
   }
 
-  private static int CompareTuples(ImmutableArray<Value> a, ImmutableArray<Value> b)
+  // Item by item, then a shorter one first.
+  private static int CompareItems(ReadOnlySpan<Value> a, ReadOnlySpan<Value> b)
   {
-    if (a.Length != b.Length)
-    {
-      throw new RuntimeError($"can't compare a tuple of {a.Length} items with one of {b.Length}");
-    }
-
     var result = 0;
-    for (var i = 0; i < a.Length; i++)
+    var length = Math.Min(a.Length, b.Length);
+    for (var i = 0; i < length; i++)
     {
       var item = Compare(a[i], b[i]);
       if (result == 0)
@@ -142,6 +153,12 @@ internal static class Lists
       }
     }
 
-    return result;
+    return result != 0 ? result : a.Length.CompareTo(b.Length);
   }
+
+  // By the cases' order, then a case's values.
+  private static int CompareVariants(VariantObject a, VariantObject b) =>
+    a.Shape.Index != b.Shape.Index
+      ? a.Shape.Index.CompareTo(b.Shape.Index)
+      : CompareItems([.. a.Values], [.. b.Values]);
 }

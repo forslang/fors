@@ -626,12 +626,11 @@ public class ListBuiltinsTests
   [InlineData("[print, write]", "std.lists.sort", "can't order function values")]
   [InlineData("[none, none]", "std.lists.sort", "can't order none values")]
   [InlineData("[[\"a\": 1], [:]]", "std.lists.sort", "can't order map values")]
-  [InlineData("[[2], [1]]", "std.lists.sort", "can't order list values")]
-  [InlineData("[true, false]", "std.lists.sort", "can't order bool values")]
+  [InlineData("[[print], [write]]", "std.lists.sort", "can't order function values")]
   [InlineData("\"cba\"", "std.lists.sort", "expected list, found string")]
   [InlineData("[print, write]", "std.lists.min", "can't order function values")]
   [InlineData("[none, none]", "std.lists.max", "can't order none values")]
-  [InlineData("[true, false]", "std.lists.min", "can't order bool values")]
+  [InlineData("[[\"a\": 1], [:]]", "std.lists.min", "can't order map values")]
   [InlineData("(1..3)", "std.lists.max", "expected list, found range")]
   [InlineData("[\"a\", \"b\"]", "std.lists.sum", "expected int, found string")]
   [InlineData("[[1], [2]]", "std.lists.sum", "expected int, found list")]
@@ -798,10 +797,36 @@ public class ListBuiltinsTests
   [Fact]
   public void SortingPairsThatCantBeOrdered_IsARuntimeError()
   {
-    const string source = "[(1, true), (2, false)] >> std.lists.sort";
+    const string source = "[(1, [\"a\": 1]), (2, [:])] >> std.lists.sort";
     var error = RunError(source);
 
-    Assert.Equal("can't order bool values", error.Message);
+    Assert.Equal("can't order map values", error.Message);
     Assert.Equal(source, source[error.Span.Start.Index..error.Span.End.Index]);
+  }
+
+  // The order of everything Ordered, reached through a variable the checker
+  // can't type: false before true, lists item by item and a shorter one
+  // first, structs field by field, enum values by their cases' order and
+  // then their values.
+  [Theory]
+  [InlineData("[true, false, true]", "[false, true, true]")]
+  [InlineData("[[2], [1, 5], [1], []]", "[[], [1], [1, 5], [2]]")]
+  [InlineData("[P(x: 2, y: 1), P(x: 1, y: 9), P(x: 1, y: 2)]", "[P(x: 1, y: 2), P(x: 1, y: 9), P(x: 2, y: 1)]")]
+  [InlineData("[Big(1), Small, Big(0)]", "[Small, Big(0), Big(1)]")]
+  public void EveryOrderedKind_Sorts(string value, string expected)
+  {
+    var source = $"struct P {{ x: int, y: int }}\nenum E {{ Small, Big(int) }}\nnone -> mut v\n{value} => v\n"
+                 + "v >> std.lists.sort >> print";
+
+    Assert.Equal($"{expected}\n", Run(source));
+  }
+
+  [Fact]
+  public void DifferentStructs_CantBeCompared()
+  {
+    var source = "struct P { x: int }\nstruct Q { x: int }\n"
+                 + "fn(a: unknown, b: unknown) { [a, b] }(P(x: 1), Q(x: 1)) >> std.lists.sort";
+
+    Assert.Equal("can't compare P with Q", RunError(source).Message);
   }
 }
