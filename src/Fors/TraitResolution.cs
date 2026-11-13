@@ -1,0 +1,32 @@
+using Fors.Syntax;
+
+namespace Fors;
+
+// What the type checker worked out about traits, for the compiler, which
+// doesn't see types.
+
+// Where a use of a trait's function goes.
+internal abstract record TraitTarget;
+
+// The function of the impl for the type the call was checked with.
+internal sealed record ImplTarget(FunctionDeclaration Function) : TraitTarget;
+
+// Inside a generic function, the function at Index of the dictionary its
+// hidden parameter for `TypeParameter: Trait` holds (Trait as written there).
+internal sealed record DictionaryTarget(string TypeParameter, string Trait, int Index) : TraitTarget;
+
+// A dictionary a call to a generic function passes for one of its
+// constraints: an impl's functions in the trait's order, or the caller's
+// own dictionary for one of its type parameters.
+internal abstract record DictionarySource;
+
+internal sealed record ImplDictionary(IReadOnlyList<FunctionDeclaration> Functions) : DictionarySource;
+
+internal sealed record ParameterDictionary(string TypeParameter, string Trait) : DictionarySource;
+
+internal static class TraitNames
+{
+  // The hidden parameter holding the dictionary for `T: Show`: a name no
+  // program can write, so it can't clash with one.
+  public static string DictionaryParameter(string typeParameter, string trait) => $"{typeParameter}:{trait}";
+}

@@ -284,7 +284,7 @@ internal partial class Compiler
       else
       {
         var chunk = new Chunk();
-        var fnObj = new FunctionObject(func.Name, func.Parameters.Count, chunk);
+        var fnObj = new FunctionObject(func.Name, func.Parameters.Count + DictionaryCount(func), chunk);
         var slot = _globalCount;
         _globalCount++;
         _globals[func.Name] = new Global(slot, false, true, false, func.NameSpan, "declared");
@@ -304,6 +304,8 @@ internal partial class Compiler
         _diagnostics.Report("native functions can only be declared in the standard library", nativeFunction.Span);
       }
     }
+
+    RegisterImpls();
 
     for (var i = 0; i < _program.Statements.Count; i++)
     {
@@ -348,14 +350,12 @@ internal partial class Compiler
     {
       var func = globalFuncs[i];
       var funcDecl = globalFuncDeclarations[i];
-      var compiler = new Compiler(_globals, _modules, _diagnostics, func.Chunk, _structs,
-        usedModules: _usedModules, imports: _imports, useInsertion: _useInsertion, mayUseSystem: _mayUseSystem)
-      {
-        TraceSource = TraceSource, _cases = _cases, _caseFunctions = _caseFunctions, ResultOperators = ResultOperators,
-      };
+      var compiler = FunctionCompiler(func.Chunk);
       compiler.CompileFunction(funcDecl);
       bodyUses[_globals[funcDecl.Name].Slot] = compiler._usedGlobals;
     }
+
+    CompileImplBodies(bodyUses);
 
     foreach (var use in _functionUses)
     {
@@ -818,7 +818,8 @@ internal partial class Compiler
           }
         }
 
-        Emit(OpCode.Call, e.Span, e.Arguments.Count);
+        var dictionaries = EmitDictionaries(e);
+        Emit(OpCode.Call, e.Span, e.Arguments.Count + dictionaries);
         if (traced)
         {
           TraceStage(">>", e);
@@ -828,6 +829,12 @@ internal partial class Compiler
       }
       case NameExpression e:
       {
+        if (TraitTargets.TryGetValue(e, out var target))
+        {
+          EmitTraitTarget(target, e.Span);
+          break;
+        }
+
         if (_locals.LastOrDefault(l => l.Name == e.Name) is { } local)
         {
           Emit(OpCode.GetLocal, e.Span, local.Slot);
@@ -875,6 +882,10 @@ internal partial class Compiler
           {
             _diagnostics.Report($"'{e.Name}' is a struct, not a value", e.Span,
               hint: $"create one with {e.Name}(field: value)");
+          }
+          else if (_traitFunctionNames.Contains(e.Name))
+          {
+            // a trait's function the type checker couldn't resolve, and said so
           }
           else
           {
@@ -1006,9 +1017,21 @@ internal partial class Compiler
     _stackHeight = height;
   }
 
+  // A compiler for the body of one of the file's functions.
+  private Compiler FunctionCompiler(Chunk chunk) =>
+    new(_globals, _modules, _diagnostics, chunk, _structs, usedModules: _usedModules, imports: _imports,
+      useInsertion: _useInsertion, mayUseSystem: _mayUseSystem)
+    {
+      TraceSource = TraceSource, _cases = _cases, _caseFunctions = _caseFunctions, ResultOperators = ResultOperators,
+      TraitTargets = TraitTargets, TraitDictionaries = TraitDictionaries, _implSlots = _implSlots,
+      _traitFunctionNames = _traitFunctionNames,
+    };
+
+  // A generic function with traits takes their dictionaries after its own
+  // parameters.
   private void CompileFunction(FunctionDeclaration e)
   {
-    CompileFunction(e.Parameters, e.ReturnType, e.Body, e.Span);
+    CompileFunction([.. e.Parameters, .. DictionaryParameters(e)], e.ReturnType, e.Body, e.Span);
   }
 
   // A declared function without a return type returns none; a lambda
@@ -1059,6 +1082,8 @@ internal partial class Compiler
       _usedModules, _imports, _useInsertion, _mayUseSystem)
     {
       TraceSource = TraceSource, _cases = _cases, _caseFunctions = _caseFunctions, ResultOperators = ResultOperators,
+      TraitTargets = TraitTargets, TraitDictionaries = TraitDictionaries, _implSlots = _implSlots,
+      _traitFunctionNames = _traitFunctionNames,
     };
     compiler.CompileFunction(e.Parameters, e.ReturnType, e.Body, e.Span, inferReturn: true);
 

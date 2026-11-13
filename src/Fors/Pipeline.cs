@@ -591,6 +591,8 @@ public static partial class Pipeline
     var found = new List<Diagnostic>();
     var types = new Dictionary<string, ModuleTypes>();
     var resultOperators = new Dictionary<string, IReadOnlyDictionary<Expression, bool>>();
+    var traitTargets = new Dictionary<string, IReadOnlyDictionary<Expression, TraitTarget>>();
+    var traitDictionaries = new Dictionary<string, IReadOnlyDictionary<CallExpression, IReadOnlyList<DictionarySource>>>();
     foreach (var module in loaded.Modules)
     {
       // A standard module is checked as the standard library, and its
@@ -600,6 +602,8 @@ public static partial class Pipeline
         imports: types, preludeEnums: PreludeEnums);
       moduleChecker.Check();
       resultOperators[module.Path] = moduleChecker.ResultOperators;
+      traitTargets[module.Path] = moduleChecker.TraitTargets;
+      traitDictionaries[module.Path] = moduleChecker.TraitDictionaries;
       types[module.Path] = moduleChecker.Exports();
       if (!standard)
       {
@@ -627,6 +631,8 @@ public static partial class Pipeline
         StandardModules = StandardModulePaths,
         StandardModuleNames = StandardLibrary.ModuleNames,
         ResultOperators = resultOperators[module.Path],
+        TraitTargets = traitTargets[module.Path],
+        TraitDictionaries = traitDictionaries[module.Path],
       };
       moduleCompiler.Compile();
       modules[module.Path] = moduleCompiler.Exports();
@@ -641,6 +647,8 @@ public static partial class Pipeline
       StandardModules = StandardModulePaths,
       StandardModuleNames = StandardLibrary.ModuleNames,
       ResultOperators = checker.ResultOperators,
+      TraitTargets = checker.TraitTargets,
+      TraitDictionaries = checker.TraitDictionaries,
     };
     var compiled = compiler.Compile();
     if (bag.Any())

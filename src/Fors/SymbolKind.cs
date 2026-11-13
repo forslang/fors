@@ -9,4 +9,5 @@ public enum SymbolKind
   Field,
   Enum,
   Case,
+  Trait,
 }

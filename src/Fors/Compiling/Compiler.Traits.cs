@@ -1,0 +1,120 @@
+using Fors.Bytecode;
+using Fors.Runtime;
+using Fors.Syntax;
+
+namespace Fors.Compiling;
+
+// Traits, as the type checker resolved them: each impl's functions are
+// hidden globals; a generic function takes a dictionary (a tuple of an
+// impl's functions in the trait's order) as a hidden parameter per trait
+// of its type parameters, after its own; a call to one passes them; and a
+// use of a trait's function becomes the impl's function, or the item of
+// the dictionary it was resolved to.
+internal partial class Compiler
+{
+  internal IReadOnlyDictionary<Expression, TraitTarget> TraitTargets { get; init; } =
+    new Dictionary<Expression, TraitTarget>();
+
+  internal IReadOnlyDictionary<CallExpression, IReadOnlyList<DictionarySource>> TraitDictionaries { get; init; } =
+    new Dictionary<CallExpression, IReadOnlyList<DictionarySource>>();
+
+  // Each impl function's global, shared by every compiler of the file.
+  private Dictionary<FunctionDeclaration, Global> _implSlots = new(ReferenceEqualityComparer.Instance);
+
+  // The names of the file's traits' functions, which have no value of
+  // their own: a use the checker couldn't resolve was reported there.
+  private HashSet<string> _traitFunctionNames = [];
+
+  private readonly List<(FunctionObject Function, FunctionDeclaration Declaration)> _implFunctions = [];
+
+  private void RegisterImpls()
+  {
+    foreach (var trait in _program!.Traits)
+    {
+      foreach (var function in trait.Functions)
+      {
+        _traitFunctionNames.Add(function.Name);
+      }
+    }
+
+    foreach (var impl in _program.Impls)
+    {
+      foreach (var function in impl.Functions)
+      {
+        var fnObj = new FunctionObject(function.Name, function.Parameters.Count, new Chunk());
+        var slot = _globalCount;
+        _globalCount++;
+        _implSlots[function] = new Global(slot, false, true, false, function.NameSpan, "declared");
+        EmitConstant(Value.Function(fnObj), function.Span);
+        Emit(OpCode.SetGlobal, function.Span, slot);
+        _implFunctions.Add((fnObj, function));
+      }
+    }
+  }
+
+  private void CompileImplBodies(Dictionary<int, HashSet<int>> bodyUses)
+  {
+    foreach (var (fnObj, declaration) in _implFunctions)
+    {
+      var compiler = FunctionCompiler(fnObj.Chunk);
+      compiler.CompileFunction(declaration);
+      bodyUses[_implSlots[declaration].Slot] = compiler._usedGlobals;
+    }
+  }
+
+  // A function's hidden parameters: a dictionary per trait of its type
+  // parameters, in their order and then as written.
+  private static IEnumerable<ParameterDeclaration> DictionaryParameters(FunctionDeclaration function) =>
+    function.TypeParameters.SelectMany(t => t.Constraints.Select(c =>
+      new ParameterDeclaration(TraitNames.DictionaryParameter(t.Name, c.Name), new ErrorType(c.Span), c.Span)));
+
+  private static int DictionaryCount(FunctionDeclaration function) =>
+    function.TypeParameters.Sum(t => t.Constraints.Count);
+
+  private void EmitTraitTarget(TraitTarget target, Span span)
+  {
+    switch (target)
+    {
+      case ImplTarget(var function) when _implSlots.TryGetValue(function, out var global):
+        EmitGlobal(function.Name, global, span);
+        break;
+      case DictionaryTarget(var typeParameter, var trait, var index):
+        CompileExpression(new NameExpression(TraitNames.DictionaryParameter(typeParameter, trait), span));
+        Emit(OpCode.GetTupleItem, span, index);
+        break;
+      default:
+        EmitConstant(Value.None, span);
+        break;
+    }
+  }
+
+  // The dictionaries a call to a generic function passes after its
+  // arguments; how many.
+  private int EmitDictionaries(CallExpression call)
+  {
+    if (!TraitDictionaries.TryGetValue(call, out var sources))
+    {
+      return 0;
+    }
+
+    foreach (var source in sources)
+    {
+      switch (source)
+      {
+        case ImplDictionary(var functions):
+          foreach (var function in functions)
+          {
+            EmitGlobal(function.Name, _implSlots[function], call.Span);
+          }
+
+          Emit(OpCode.MakeTuple, call.Span, functions.Count);
+          break;
+        case ParameterDictionary(var typeParameter, var trait):
+          CompileExpression(new NameExpression(TraitNames.DictionaryParameter(typeParameter, trait), call.Span));
+          break;
+      }
+    }
+
+    return sources.Count;
+  }
+}

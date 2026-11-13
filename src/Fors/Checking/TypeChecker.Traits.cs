@@ -1,0 +1,481 @@
+using Fors.Syntax;
+
+namespace Fors.Checking;
+
+// A trait: the functions a type can have, written over Self.
+internal sealed class TraitDefinition(string name, TraitDeclaration declaration)
+{
+  public string Name { get; } = name;
+
+  public TraitDeclaration Declaration { get; } = declaration;
+
+  // Each function's signature, Self being a type parameter.
+  public List<(string Name, FunctionTypeSymbol Signature)> Functions { get; } = [];
+
+  // The impls, by the type they are for: a built-in type's name, or a
+  // struct's or enum's definition.
+  public Dictionary<object, ImplInfo> Impls { get; } = [];
+}
+
+// `impl Show for Point`: its functions in the trait's order, null for one
+// it leaves out.
+internal sealed record ImplInfo(TraitDefinition Trait, TypeSymbol Type, ImplDeclaration Declaration,
+  IReadOnlyList<FunctionDeclaration?> Functions);
+
+// A trait's function as a name: which trait, and its place there.
+internal sealed record TraitFunctionInfo(TraitDefinition Trait, int Index);
+
+// Traits: `trait Show { fn show(value: Self): string }` declares functions
+// a type can have, `impl Show for Point { … }` gives their bodies for
+// Point, and `fn f[T: Show](x: T)` may call them on its T. A call is
+// resolved here: to an impl when the type is known, or, inside a generic
+// function, to the dictionary of functions its caller passes for T.
+internal partial class TypeChecker
+{
+  private readonly Dictionary<string, TraitDefinition> _traits = [];
+
+  // The constraints of each of the program's own generic functions, in
+  // the order of their type parameters and then as written: what a call
+  // must pass dictionaries for.
+  private readonly Dictionary<FunctionDeclaration, List<(string TypeParameter, TraitDefinition Trait, string Written)>>
+    _functionConstraints = new(ReferenceEqualityComparer.Instance);
+
+  // While a generic function's body is checked: the traits each of its type
+  // parameters has, with their names as written.
+  private Dictionary<string, List<(TraitDefinition Trait, string Written)>> _constraints = [];
+
+  private readonly Dictionary<Expression, TraitTarget> _traitTargets = new(ReferenceEqualityComparer.Instance);
+
+  private readonly Dictionary<CallExpression, IReadOnlyList<DictionarySource>> _traitDictionaries =
+    new(ReferenceEqualityComparer.Instance);
+
+  // Where each use of a trait's function goes.
+  internal IReadOnlyDictionary<Expression, TraitTarget> TraitTargets => _traitTargets;
+
+  // The dictionaries each call to a generic function with traits passes.
+  internal IReadOnlyDictionary<CallExpression, IReadOnlyList<DictionarySource>> TraitDictionaries =>
+    _traitDictionaries;
+
+  // The callee of the call being checked, so a trait's function named there
+  // isn't taken as a value.
+  private Expression? _callee;
+
+  private static readonly IReadOnlySet<string> SelfOnly = new HashSet<string> { "Self" };
+
+  // Every trait and its functions' signatures, after the types, so a
+  // signature may name any of them; each function is a name of the file.
+  private void RegisterTraits()
+  {
+    foreach (var declaration in _program.Traits)
+    {
+      if (declaration.Name == "")
+      {
+        continue;
+      }
+
+      if (_traits.ContainsKey(declaration.Name) || _structs.ContainsKey(declaration.Name)
+                                                 || _enumTypes.ContainsKey(declaration.Name))
+      {
+        _diagnostics.Report($"'{declaration.Name}' is already defined", declaration.NameSpan);
+        continue;
+      }
+
+      var trait = new TraitDefinition(declaration.Name, declaration);
+      _traits[declaration.Name] = trait;
+      Record(declaration.NameSpan, declaration.Name,
+        new Variable(TypeSymbol.Unknown, false, SymbolKind.Trait, declaration.NameSpan));
+      foreach (var function in declaration.Functions)
+      {
+        var signature = FunctionType(function.Parameters, function.ReturnType, SelfOnly, _diagnostics, _structs,
+          _enumTypes);
+        if (!signature.Parameters.Append(signature.ReturnType).Any(MentionsSelf))
+        {
+          _diagnostics.Report($"'{function.Name}' doesn't use Self, so no type could be told from it",
+            function.NameSpan, hint: "give it a parameter or return type of type Self");
+        }
+
+        if (Globals.ContainsKey(function.Name) && Globals[function.Name].Declarations is null)
+        {
+          _diagnostics.Report($"'{function.Name}' is already defined", function.NameSpan);
+          continue;
+        }
+
+        var index = trait.Functions.Count;
+        trait.Functions.Add((function.Name, signature));
+        var variable = new Variable((FunctionTypeSymbol)TypeSymbol.Substitute(signature, NoBindings), false,
+          SymbolKind.Function, function.NameSpan, Signature: signature,
+          TraitFunction: new TraitFunctionInfo(trait, index));
+        Globals[function.Name] = variable;
+        Record(function.NameSpan, function.Name, variable);
+      }
+    }
+  }
+
+  private static bool MentionsSelf(TypeSymbol type) => type switch
+  {
+    TypeParameterSymbol { Name: "Self" } => true,
+    ListTypeSymbol t => MentionsSelf(t.Element),
+    MapTypeSymbol t => MentionsSelf(t.Key) || MentionsSelf(t.Value),
+    OptionalTypeSymbol t => MentionsSelf(t.Inner),
+    TupleTypeSymbol t => t.Elements.Any(MentionsSelf),
+    FunctionTypeSymbol t => t.Parameters.Any(MentionsSelf) || MentionsSelf(t.ReturnType),
+    StructTypeSymbol t => t.TypeArguments.Any(MentionsSelf),
+    EnumTypeSymbol t => t.TypeArguments.Any(MentionsSelf),
+    _ => false,
+  };
+
+  private TraitDefinition? LookupTrait(NamedType name)
+  {
+    if (_traits.TryGetValue(name.Name, out var trait))
+    {
+      Record(name.Span, name.Name, new Variable(TypeSymbol.Unknown, false, SymbolKind.Trait,
+        trait.Declaration.NameSpan));
+      return trait;
+    }
+
+    _diagnostics.Report($"unknown trait '{name.Name}'", name.Span);
+    return null;
+  }
+
+  // A generic function's traits, checked to exist and kept for its calls.
+  private void RegisterConstraints(FunctionDeclaration function)
+  {
+    var constraints = new List<(string, TraitDefinition, string)>();
+    foreach (var parameter in function.TypeParameters)
+    {
+      foreach (var name in parameter.Constraints)
+      {
+        if (LookupTrait(name) is { } trait)
+        {
+          constraints.Add((parameter.Name, trait, name.Name));
+        }
+      }
+    }
+
+    if (constraints.Count > 0)
+    {
+      _functionConstraints[function] = constraints;
+    }
+  }
+
+  // Structs and enums may only take traits on their type parameters once
+  // a use for it exists; deriving comes with the standard library's traits.
+  private void CheckTypeTraits()
+  {
+    var typeParameters = _program.Structs.SelectMany(d => d.TypeParameters)
+      .Concat(_program.Enums.SelectMany(d => d.TypeParameters));
+    foreach (var parameter in typeParameters.Where(p => p.Constraints.Count > 0))
+    {
+      _diagnostics.Report("only a function's type parameters can have traits", parameter.Constraints[0].Span);
+    }
+
+    var derives = _program.Structs.SelectMany(d => d.Derives).Concat(_program.Enums.SelectMany(d => d.Derives));
+    foreach (var name in derives)
+    {
+      if (LookupTrait(name) is not null)
+      {
+        _diagnostics.Report($"'{name.Name}' can't be derived", name.Span,
+          hint: $"write an impl {name.Name} for the type instead");
+      }
+    }
+  }
+
+  // The constraints of the function whose body is checked, by type parameter.
+  private void EnterConstraints(FunctionDeclaration function)
+  {
+    _constraints = [];
+    if (!_functionConstraints.TryGetValue(function, out var constraints))
+    {
+      return;
+    }
+
+    foreach (var (typeParameter, trait, written) in constraints)
+    {
+      if (!_constraints.TryGetValue(typeParameter, out var list))
+      {
+        list = [];
+        _constraints[typeParameter] = list;
+      }
+
+      list.Add((trait, written));
+    }
+  }
+
+  // What an impl is keyed by: a built-in type's name, or a struct's or
+  // enum's definition (whatever its type arguments); null for any other.
+  private static object? ImplKey(TypeSymbol type) => type switch
+  {
+    PrimitiveTypeSymbol p when p != TypeSymbol.Unknown && p != TypeSymbol.Never => p.Name,
+    StructTypeSymbol s => s.Definition,
+    EnumTypeSymbol e => e.Definition,
+    _ => null,
+  };
+
+  private readonly List<(ImplDeclaration Declaration, FunctionDeclaration Function, FunctionTypeSymbol Signature)>
+    _implFunctions = [];
+
+  // Each impl: its trait and type, the orphan rule, and that it gives every
+  // function of the trait with the trait's signature for that type.
+  private void RegisterImpls()
+  {
+    foreach (var impl in _program.Impls)
+    {
+      var trait = LookupTrait(impl.Trait);
+      var type = TypeSymbol.FromNode(impl.Type, NoTypeParameters, _diagnostics, _structs, _enumTypes);
+      var selfBinding = new Dictionary<string, TypeSymbol> { ["Self"] = type };
+      var signatures = impl.Functions
+        .Select(f => (FunctionTypeSymbol)TypeSymbol.Substitute(
+          FunctionType(f.Parameters, f.ReturnType, SelfOnly, _diagnostics, _structs, _enumTypes), selfBinding))
+        .ToList();
+      for (var i = 0; i < impl.Functions.Count; i++)
+      {
+        _implFunctions.Add((impl, impl.Functions[i], signatures[i]));
+      }
+
+      if (trait is null || type == TypeSymbol.Unknown)
+      {
+        continue;
+      }
+
+      if (ImplKey(type) is not { } key)
+      {
+        _diagnostics.Report($"an impl is for a struct, an enum or a built-in type such as int, not {type}",
+          impl.Type.Span);
+        continue;
+      }
+
+      var traitHere = _program.Traits.Contains(trait.Declaration);
+      var typeHere = type switch
+      {
+        StructTypeSymbol s => _program.Structs.Contains(s.Definition.Declaration),
+        EnumTypeSymbol e => _program.Enums.Contains(e.Definition.Declaration),
+        _ => false,
+      };
+      if (!traitHere && !typeHere)
+      {
+        _diagnostics.Report($"impl {trait.Name} for {type} must be next to {trait.Name} or {type}", impl.Trait.Span,
+          notes: ["an impl lives in the module that declares the trait or the type, so two modules can't give "
+                  + "different ones"]);
+        continue;
+      }
+
+      if (trait.Impls.TryGetValue(key, out var earlier))
+      {
+        _diagnostics.Report($"{type} already implements {trait.Name}", impl.Trait.Span,
+          related: [new DiagnosticLabel(earlier.Declaration.Trait.Span, "first implemented here")]);
+        continue;
+      }
+
+      var functions = new FunctionDeclaration?[trait.Functions.Count];
+      for (var i = 0; i < impl.Functions.Count; i++)
+      {
+        var function = impl.Functions[i];
+        var index = trait.Functions.FindIndex(f => f.Name == function.Name);
+        if (index < 0)
+        {
+          _diagnostics.Report($"'{function.Name}' is not a function of {trait.Name}", function.NameSpan);
+          continue;
+        }
+
+        if (functions[index] is not null)
+        {
+          _diagnostics.Report($"'{function.Name}' is already defined", function.NameSpan);
+          continue;
+        }
+
+        functions[index] = function;
+        var expected = (FunctionTypeSymbol)TypeSymbol.Substitute(trait.Functions[index].Signature, selfBinding);
+        if (expected != signatures[i])
+        {
+          _diagnostics.Report($"'{function.Name}' must be {expected} here, as {trait.Name} declares it",
+            function.NameSpan,
+            related: [new DiagnosticLabel(trait.Declaration.Functions[index].NameSpan, "declared here")]);
+        }
+      }
+
+      var missing = trait.Functions.Where((_, i) => functions[i] is null).Select(f => $"'{f.Name}'").ToList();
+      if (missing.Count > 0)
+      {
+        _diagnostics.Report(
+          $"impl {trait.Name} for {type} is missing {string.Join(" and ", missing)}", impl.Trait.Span);
+      }
+
+      trait.Impls[key] = new ImplInfo(trait, type, impl, functions);
+    }
+  }
+
+  // The impls' bodies, checked as functions of their own.
+  private void CheckImplBodies()
+  {
+    foreach (var (_, function, signature) in _implFunctions)
+    {
+      _constraints = [];
+      var variable = new Variable(signature, false, SymbolKind.Function, function.NameSpan, function,
+        Signature: signature);
+      Record(function.NameSpan, function.Name, variable);
+      CheckFunctionBody(function.Parameters, signature, function.Body, function.ReturnType, $"'{function.Name}'");
+    }
+  }
+
+  // A call to a trait's function, `p >> show`: Self comes from the
+  // arguments, or else from the type expected of the result (`zero() ->
+  // total: int`), and decides which impl is called.
+  private TypeSymbol CheckTraitCall(CallExpression e, Variable callee, TraitFunctionInfo info,
+    List<TypeSymbol> argumentTypes, TypeSymbol? expected)
+  {
+    var signature = callee.Signature!;
+    var name = info.Trait.Functions[info.Index].Name;
+    if (e.Arguments.Count != signature.Parameters.Count)
+    {
+      var argText = signature.Parameters.Count == 1 ? "argument" : "arguments";
+      _diagnostics.Report($"'{name}' takes {signature.Parameters.Count} {argText}, got {e.Arguments.Count}", e.Span);
+      return TypeSymbol.Unknown;
+    }
+
+    var bindings = new Dictionary<string, TypeSymbol>();
+    for (var i = 0; i < argumentTypes.Count; i++)
+    {
+      Unify(signature.Parameters[i], argumentTypes[i], bindings);
+    }
+
+    if (!bindings.ContainsKey("Self") && expected is not null)
+    {
+      Unify(signature.ReturnType, expected, bindings);
+    }
+
+    for (var i = 0; i < argumentTypes.Count; i++)
+    {
+      Expect(TypeSymbol.Substitute(signature.Parameters[i], bindings), argumentTypes[i], e.Arguments[i].Span);
+    }
+
+    var self = bindings.GetValueOrDefault("Self", TypeSymbol.Unknown);
+    if (TraitTargetFor(info, self, e.Callee.Span) is { } target)
+    {
+      _traitTargets[e.Callee] = target;
+    }
+
+    return TypeSymbol.Substitute(signature.ReturnType, bindings);
+  }
+
+  // A trait's function used as a value, `xs >> map(show)`: Self comes from
+  // the function type expected there.
+  private TypeSymbol CheckTraitFunctionValue(NameExpression e, Variable variable, TraitFunctionInfo info,
+    TypeSymbol? expected)
+  {
+    Record(e.Span, e.Name, variable);
+    RecordFunctionRead(variable);
+    var bindings = new Dictionary<string, TypeSymbol>();
+    if (expected is FunctionTypeSymbol function)
+    {
+      Unify(variable.Signature!, function, bindings);
+    }
+
+    if (!bindings.TryGetValue("Self", out var self) || self == TypeSymbol.Unknown)
+    {
+      _diagnostics.Report($"can't tell which '{e.Name}' this is", e.Span,
+        hint: $"call it in a lambda, fn(x) {{ x >> {e.Name} }}, or where its type is known");
+      return variable.Type;
+    }
+
+    if (TraitTargetFor(info, self, e.Span) is { } target)
+    {
+      _traitTargets[e] = target;
+    }
+
+    return TypeSymbol.Substitute(variable.Signature!, bindings);
+  }
+
+  // Which function a use of a trait's function with this Self goes to.
+  private TraitTarget? TraitTargetFor(TraitFunctionInfo info, TypeSymbol self, Span span)
+  {
+    var trait = info.Trait;
+    var name = trait.Functions[info.Index].Name;
+    if (self == TypeSymbol.Unknown || self == TypeSymbol.Never)
+    {
+      _diagnostics.Report($"can't tell which '{name}' this is: the type it is for isn't known", span,
+        hint: "give the value a type, such as with a bind's annotation: -> x: Point");
+      return null;
+    }
+
+    if (self is TypeParameterSymbol parameter)
+    {
+      if (_constraints.TryGetValue(parameter.Name, out var traits)
+          && traits.FirstOrDefault(t => ReferenceEquals(t.Trait, trait)) is { Trait: not null } found)
+      {
+        return new DictionaryTarget(parameter.Name, found.Written, info.Index);
+      }
+
+      _diagnostics.Report($"'{parameter.Name}' doesn't have {trait.Name}", span,
+        hint: $"write [{parameter.Name}: {trait.Name}] to require it");
+      return null;
+    }
+
+    if (ImplKey(self) is { } key && trait.Impls.TryGetValue(key, out var impl))
+    {
+      return impl.Functions[info.Index] is { } function ? new ImplTarget(function) : null;
+    }
+
+    _diagnostics.Report($"{self} doesn't implement {trait.Name}", span,
+      hint: $"write impl {trait.Name} for {self} {{ … }}");
+    return null;
+  }
+
+  // The dictionaries a call to a generic function with traits passes, one
+  // per constraint, for the types its type parameters got.
+  private void RecordDictionaries(CallExpression e, FunctionDeclaration function,
+    IReadOnlyDictionary<string, TypeSymbol> bindings)
+  {
+    if (!_functionConstraints.TryGetValue(function, out var constraints))
+    {
+      return;
+    }
+
+    var sources = new List<DictionarySource>();
+    foreach (var (typeParameter, trait, _) in constraints)
+    {
+      var type = bindings.GetValueOrDefault(typeParameter, TypeSymbol.Unknown);
+      var span = e.Arguments.Count > 0 ? e.Arguments[0].Span : e.Span;
+      if (DictionaryFor(trait, type, typeParameter, function.Name, span) is not { } source)
+      {
+        return;
+      }
+
+      sources.Add(source);
+    }
+
+    _traitDictionaries[e] = sources;
+  }
+
+  private DictionarySource? DictionaryFor(TraitDefinition trait, TypeSymbol type, string typeParameter,
+    string function, Span span)
+  {
+    if (type == TypeSymbol.Unknown || type == TypeSymbol.Never)
+    {
+      _diagnostics.Report($"can't tell which {trait.Name} '{function}' should use: the type of its {typeParameter} "
+                          + "isn't known", span, hint: "give the value a type, such as with a bind's annotation");
+      return null;
+    }
+
+    if (type is TypeParameterSymbol parameter)
+    {
+      if (_constraints.TryGetValue(parameter.Name, out var traits)
+          && traits.FirstOrDefault(t => ReferenceEquals(t.Trait, trait)) is { Trait: not null } found)
+      {
+        return new ParameterDictionary(parameter.Name, found.Written);
+      }
+
+      _diagnostics.Report($"'{parameter.Name}' doesn't have {trait.Name}, which '{function}' needs", span,
+        hint: $"write [{parameter.Name}: {trait.Name}] to require it");
+      return null;
+    }
+
+    if (ImplKey(type) is { } key && trait.Impls.TryGetValue(key, out var impl))
+    {
+      return impl.Functions.All(f => f is not null) ? new ImplDictionary([.. impl.Functions!]) : null;
+    }
+
+    _diagnostics.Report($"{type} doesn't implement {trait.Name}, which '{function}' needs", span,
+      hint: $"write impl {trait.Name} for {type} {{ … }}");
+    return null;
+  }
+}

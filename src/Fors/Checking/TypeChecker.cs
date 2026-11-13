@@ -26,7 +26,8 @@ internal partial class TypeChecker(
     IReadOnlyList<FunctionTypeSymbol>? Shapes = null,
     IReadOnlyList<NativeFunctionDeclaration>? Declarations = null,
     FunctionTypeSymbol? Signature = null,
-    Variable? NarrowedFrom = null);
+    Variable? NarrowedFrom = null,
+    TraitFunctionInfo? TraitFunction = null);
 
   private static readonly IReadOnlyDictionary<string, TypeSymbol> NoBindings = new Dictionary<string, TypeSymbol>();
 
@@ -212,6 +213,8 @@ internal partial class TypeChecker(
     RegisterEnumNames();
     RegisterStructs();
     RegisterEnumCases();
+    RegisterTraits();
+    CheckTypeTraits();
 
     // The file's own native declarations only have their signatures checked
     // (an unknown type name): what they mean comes from the loaded standard
@@ -236,6 +239,13 @@ internal partial class TypeChecker(
       var type = (FunctionTypeSymbol)TypeSymbol.Substitute(signature, NoBindings);
       var variable = new Variable(type, false, SymbolKind.Function, function.NameSpan, function,
         Signature: signature);
+      if (Globals.GetValueOrDefault(function.Name) is { TraitFunction: not null, Definition: { } traitFunction })
+      {
+        _diagnostics.Report($"'{function.Name}' is already defined", function.NameSpan,
+          related: [new DiagnosticLabel(traitFunction, "a trait's function here")]);
+      }
+
+      RegisterConstraints(function);
       Globals[function.Name] = variable;
       functionVariables.Add(variable);
       Record(function.NameSpan, function.Name, variable);
@@ -245,6 +255,8 @@ internal partial class TypeChecker(
         MarkTypeNames(parameter.Type);
       }
     }
+
+    RegisterImpls();
 
     foreach (var statement in _program.Statements)
     {
@@ -256,10 +268,14 @@ internal partial class TypeChecker(
       var function = _program.Functions[i];
       _currentFunction = functionVariables[i];
       _typeParameters = TypeParameterNames(function.TypeParameters);
+      EnterConstraints(function);
       CheckFunctionBody(function.Parameters, signatures[i], function.Body, function.ReturnType, $"'{function.Name}'");
+      _constraints = [];
       _typeParameters = NoTypeParameters;
       _currentFunction = null;
     }
+
+    CheckImplBodies();
 
     WarnAboutUnusedNames();
     if (!library)
@@ -556,6 +572,20 @@ internal partial class TypeChecker(
           return FindCase(e.Name) is { } info ? CheckCaseName(info, e.Span, null) : TypeSymbol.Unknown;
         }
 
+        if (variable.TraitFunction is { } traitFunction && !ReferenceEquals(expression, _callee))
+        {
+          return CheckTraitFunctionValue(e, variable, traitFunction, null);
+        }
+
+        // Its traits' dictionaries are passed at each call, so it can't be a
+        // value of its own.
+        if (variable.Function is { } constrained && _functionConstraints.ContainsKey(constrained)
+                                                  && !ReferenceEquals(expression, _callee))
+        {
+          _diagnostics.Report($"'{e.Name}' needs traits for its types, so it can only be called", e.Span,
+            hint: $"wrap it in a lambda: fn(x) {{ x >> {e.Name} }}");
+        }
+
         _reads.Add(variable.NarrowedFrom ?? variable);
         if (variable.Kind == SymbolKind.Function)
         {
@@ -699,6 +729,9 @@ internal partial class TypeChecker(
       MatchExpression e => CheckMatch(e, expected),
       CallExpression e when CaseCreatedBy(e) is { } info => CaseCreationStage(e, info, expected),
       NameExpression e when CaseNamed(e) is { } info => CheckCaseName(info, e.Span, expected),
+      NameExpression e when Lookup(e.Name) is { TraitFunction: { } info } variable =>
+        CheckTraitFunctionValue(e, variable, info, expected),
+      CallExpression e => CheckCallExpected(e, expected),
       ParenthesizedExpression e => CheckExpression(e.Inner, expected),
       BlockExpression e => CheckBlock(e, expected),
       // Each item gets its own expected type, so a lambda in a tuple is inferred.
@@ -794,7 +827,20 @@ internal partial class TypeChecker(
     return type;
   }
 
-  private TypeSymbol CheckCall(CallExpression e)
+  // A call where a type is expected: a trait's function may take its Self
+  // from it (`zero() -> total: int`).
+  private TypeSymbol CheckCallExpected(CallExpression e, TypeSymbol expected)
+  {
+    var callType = CheckCall(e, expected);
+    if (e.IsPiped)
+    {
+      RecordStage(e.Span, callType);
+    }
+
+    return callType;
+  }
+
+  private TypeSymbol CheckCall(CallExpression e, TypeSymbol? expected = null)
   {
     if (CaseCreatedBy(e) is { } info)
     {
@@ -816,7 +862,10 @@ internal partial class TypeChecker(
       return CheckCallTo(e, lambdaType, null, immediateArguments);
     }
 
+    var outerCallee = _callee;
+    _callee = e.Callee;
     var calleeType = CheckExpression(e.Callee);
+    _callee = outerCallee;
     var callee = NativeOf(e.Callee);
 
     // In order, so a lambda argument knows what the ones before it decided.
@@ -825,13 +874,15 @@ internal partial class TypeChecker(
     {
       // A lambda, a case used as a function, or a tuple holding either
       // takes its types from here.
-      var expected = argument is LambdaExpression or TupleExpression || CaseNamed(argument) is { Types.Count: > 0 }
+      var argumentExpected = argument is LambdaExpression or TupleExpression
+                             || CaseNamed(argument) is { Types.Count: > 0 }
+                             || (argument is NameExpression n && Lookup(n.Name) is { TraitFunction: not null })
         ? ExpectedArgument(callee, calleeType, argumentTypes, argumentTypes.Count, e.Arguments.Count)
         : null;
-      argumentTypes.Add(CheckExpression(argument, expected));
+      argumentTypes.Add(CheckExpression(argument, argumentExpected));
     }
 
-    return CheckCallTo(e, calleeType, callee, argumentTypes);
+    return CheckCallTo(e, calleeType, callee, argumentTypes, expected);
   }
 
   // The type of the value a `?>>` stage is checked with, innermost last.
@@ -882,8 +933,13 @@ internal partial class TypeChecker(
     expression is ParenthesizedExpression p ? Unparenthesized(p.Inner) : expression;
 
   private TypeSymbol CheckCallTo(CallExpression e, TypeSymbol calleeType, Variable? callee,
-    List<TypeSymbol> argumentTypes)
+    List<TypeSymbol> argumentTypes, TypeSymbol? expected = null)
   {
+    if (callee is { TraitFunction: { } traitFunction })
+    {
+      return CheckTraitCall(e, callee, traitFunction, argumentTypes, expected);
+    }
+
     // A todo is unfinished code: a warning, so it is easy to find before it
     // stops the program.
     if (_todo is not null && ReferenceEquals(callee, _todo))
@@ -978,6 +1034,8 @@ internal partial class TypeChecker(
     {
       _functionCalls.Add(new CheckedFunctionCall(span, function, signature, bindings));
     }
+
+    RecordDictionaries(e, function, bindings);
 
     return TypeSymbol.Substitute(signature.ReturnType, bindings);
   }
