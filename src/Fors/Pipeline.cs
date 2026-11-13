@@ -268,6 +268,25 @@ public static partial class Pipeline
       ],
       Outline = Outline(source, parsed.Program, checker.Symbols),
       Highlights = Highlights(source, parsed, checker, modules.Select(m => m.Path)),
+      Implementations =
+      [
+        .. checker.FileImpls.Select(info => new ImplementationInfo(info.Trait.Declaration.NameSpan,
+          info.Declaration.Type.Span,
+          info.Trait.Declaration.Functions.Where(f => f.Name != "").DistinctBy(f => f.Name)
+            .ToDictionary(f => f.Name, f => f.NameSpan),
+          info.Trait.Functions.Select(f => (f.Name, Function: TypeChecker.ImplFunction(info, f.Name)))
+            .Where(f => f.Function is not null)
+            .ToDictionary(f => f.Name, f => f.Function!.NameSpan)))
+      ],
+      ImplCalls =
+      [
+        .. checker.TraitCalls
+          .Where(c => c.Impl is not null)
+          .Select(c => (c.Span, Function: c.Impl!.Functions.FirstOrDefault(f => f.Name == c.Function.Name)
+                                         ?? c.Function.Default))
+          .Where(c => c.Function is not null)
+          .Select(c => new ImplCallInfo(c.Span, c.Function!.NameSpan))
+      ],
       Traits =
       [
         .. checker.TraitNames.Select(t => new TraitInfo(t.Name,

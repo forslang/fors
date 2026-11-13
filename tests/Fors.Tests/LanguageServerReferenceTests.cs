@@ -354,4 +354,105 @@ public sealed class LanguageServerReferenceTests : IDisposable
 
     Assert.Equal([("new_name", 12, null, uri)], symbols);
   }
+
+  // Go-to-implementation: from a call whose type is known, the function it
+  // goes to (the impl's, or the trait's default body); from a trait or its
+  // function, every impl in the project.
+
+  private const string Shapes = """
+    pub trait Show {
+      fn show(value: Self): string
+      fn shout(value: Self): string { (value >> show) ++ "!" }
+    }
+    pub struct Point { x: int }
+    impl Show for Point {
+      fn show(p: Point): string { "P" }
+    }
+    """;
+
+  private const string Main = """
+    use shapes
+    use shapes.Show
+    struct Pet { name: string }
+    impl Show for Pet {
+      fn show(p: Pet): string { p.name }
+    }
+    Pet(name: "Rex") >> show >> print
+    Pet(name: "Rex") >> shout >> print
+    fn all[T: Show](xs: [T]): [string] { xs >> std.lists.map(fn(x) { x >> show }) }
+    """;
+
+  private static (string, int, int, int)[] Sorted(params (string, int, int, int)[] places) =>
+    [.. places.OrderBy(p => p.Item1, StringComparer.Ordinal).ThenBy(p => p.Item2).ThenBy(p => p.Item3)];
+
+  private static string Implementation(string uri, int line, int character) =>
+    Request(23, "implementation", uri, line, character);
+
+  private (string Shapes, string Main) WriteShapes() => (Write("shapes.fors", Shapes), Write("main.fors", Main));
+
+  [Fact]
+  public void FromACall_GoesToTheImplsFunction()
+  {
+    var (_, main) = WriteShapes();
+
+    var places = Places(Response(23, Initialize, DidOpen(main, Main), Implementation(main, 6, 22))
+      .GetProperty("result"));
+
+    Assert.Equal([(main, 4, 5, 9)], places);
+  }
+
+  [Fact]
+  public void FromACallToADefault_GoesToTheDefaultBody()
+  {
+    var (shapes, main) = WriteShapes();
+
+    var places = Places(Response(23, Initialize, DidOpen(main, Main), Implementation(main, 7, 22))
+      .GetProperty("result"));
+
+    Assert.Equal([(shapes, 2, 5, 10)], places);
+  }
+
+  [Fact]
+  public void FromATrait_ListsEveryImplInTheProject()
+  {
+    var (shapes, main) = WriteShapes();
+
+    var places = Places(Response(23, Initialize, DidOpen(shapes, Shapes), Implementation(shapes, 0, 11))
+      .GetProperty("result"));
+
+    Assert.Equal(Sorted((main, 3, 14, 17), (shapes, 5, 14, 19)), places);
+  }
+
+  [Fact]
+  public void FromATraitsFunction_ListsEveryImplsVersion()
+  {
+    var (shapes, main) = WriteShapes();
+
+    var places = Places(Response(23, Initialize, DidOpen(shapes, Shapes), Implementation(shapes, 1, 6))
+      .GetProperty("result"));
+
+    Assert.Equal(Sorted((main, 4, 5, 9), (shapes, 6, 5, 9)), places);
+  }
+
+  // On a T the call could go to any impl, so all are listed.
+  [Fact]
+  public void FromACallOnAT_ListsEveryImpl()
+  {
+    var (shapes, main) = WriteShapes();
+
+    var places = Places(Response(23, Initialize, DidOpen(main, Main), Implementation(main, 8, 71))
+      .GetProperty("result"));
+
+    Assert.Equal(Sorted((main, 4, 5, 9), (shapes, 6, 5, 9)), places);
+  }
+
+  [Fact]
+  public void AnythingElse_HasNoImplementation()
+  {
+    var (_, main) = WriteShapes();
+
+    var result = Response(23, Initialize, DidOpen(main, Main), Implementation(main, 2, 8)).GetProperty("result");
+
+    Assert.Equal(JsonValueKind.Null, result.ValueKind);
+  }
 }

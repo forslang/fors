@@ -110,6 +110,9 @@ internal partial class LanguageServer(MessageTransport transport, TextWriter log
       case "textDocument/references":
         HandleReferences(id, envelope);
         break;
+      case "textDocument/implementation":
+        HandleImplementation(id, envelope);
+        break;
       case "textDocument/prepareRename":
         HandlePrepareRename(id, envelope);
         break;
@@ -375,7 +378,8 @@ internal partial class LanguageServer(MessageTransport transport, TextWriter log
       ReferencesProvider: true,
       new RenameOptions(PrepareProvider: true),
       new CodeActionOptions(["quickfix"]),
-      WorkspaceSymbolProvider: true);
+      WorkspaceSymbolProvider: true,
+      ImplementationProvider: true);
     var result = new InitializeResult(capabilities);
     var response = new Response<InitializeResult>(id, result);
     Send(response, LspJsonContext.Default.ResponseInitializeResult);

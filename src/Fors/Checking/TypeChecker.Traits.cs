@@ -661,8 +661,20 @@ internal partial class TypeChecker
       }
 
       trait.Impls[key] = new ImplInfo(trait, type, impl, functions);
+      _fileImpls.Add(trait.Impls[key]);
     }
   }
+
+  private readonly List<ImplInfo> _fileImpls = [];
+
+  // The file's own impls, registered.
+  internal IReadOnlyList<ImplInfo> FileImpls => _fileImpls;
+
+  // The function an impl's name goes to: the impl's own, or its trait's
+  // default body; null when it has neither.
+  internal static FunctionDeclaration? ImplFunction(ImplInfo info, string name) =>
+    info.Declaration.Functions.FirstOrDefault(f => f.Name == name)
+    ?? info.Trait.Declaration.Functions.FirstOrDefault(f => f.Name == name)?.Default;
 
   // A trait's default bodies, each checked once as a generic function,
   // `fn describe[Self: Show](value: Self): string`, so its calls to the

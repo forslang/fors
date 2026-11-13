@@ -236,6 +236,72 @@ internal partial class LanguageServer
     }
   }
 
+  private void HandleImplementation(JsonElement id, Envelope envelope)
+  {
+    var locations = TryGetPositionRequest(envelope, "implementation", out var uri, out var text, out var position)
+      ? GetImplementations(uri, text, position)
+      : null;
+    Send(new Response<Location[]?>(id, locations), LspJsonContext.Default.ResponseLocationArray);
+  }
+
+  // From a call to a trait's function whose type is known, the function
+  // it goes to; from a trait, every impl of it in the project; from a
+  // trait's function (or a call to it on a T), every impl's version of it.
+  private Location[]? GetImplementations(string uri, string text, Lsp.Position position)
+  {
+    var path = PathOf(uri);
+    var analysis = Pipeline.Analyze(text, path, ReadOpen);
+    if (analysis.ImplCalls.LastOrDefault(c => c.Call.Start.File is null && Contains(c.Call, position)) is { } call)
+    {
+      return [LocationOf(call.Target, uri)];
+    }
+
+    if (analysis.Symbols.LastOrDefault(s => s.Span.Start.File is null && Contains(s.Span, position)) is not
+        { Kind: SymbolKind.Trait or SymbolKind.Function } symbol)
+    {
+      return null;
+    }
+
+    var declaration = DeclarationOf(symbol, uri, path);
+    var found = new List<Location>();
+    foreach (var (documentUri, documentPath, documentText) in ProjectDocuments(uri, text))
+    {
+      var document = documentUri == uri ? analysis : Pipeline.Analyze(documentText, documentPath, ReadOpen);
+      foreach (var impl in document.Implementations)
+      {
+        if (symbol.Kind == SymbolKind.Trait)
+        {
+          if (SameDeclaration(DeclarationAt(impl.Trait, documentUri, documentPath), declaration))
+          {
+            found.Add(LocationOf(impl.Type, documentUri));
+          }
+
+          continue;
+        }
+
+        foreach (var (name, traitFunction) in impl.TraitFunctions)
+        {
+          if (SameDeclaration(DeclarationAt(traitFunction, documentUri, documentPath), declaration)
+              && impl.Functions.TryGetValue(name, out var target))
+          {
+            found.Add(LocationOf(target, documentUri));
+          }
+        }
+      }
+    }
+
+    return found.Count == 0 ? null : [.. found.DistinctBy(l => (l.Uri, l.Range.Start.Line, l.Range.Start.Character))];
+  }
+
+  private static Declaration DeclarationAt(Span span, string uri, string? path)
+  {
+    var file = span.Start.File ?? path;
+    return new Declaration(file is null ? uri : Path.GetFullPath(file), span.Start.Index);
+  }
+
+  private static Location LocationOf(Span span, string uri) =>
+    new(span.Start.File is { } file ? FileUri(file) : uri, ToRange(span));
+
   private static bool SameDeclaration(Declaration a, Declaration b) =>
     a.Index == b.Index && PathComparer.Equals(a.File, b.File);
 

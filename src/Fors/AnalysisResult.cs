@@ -44,7 +44,26 @@ public sealed record AnalysisResult(
 
   // The traits' functions the file can call bare, for completion.
   public IReadOnlyList<TraitMemberInfo> TraitFunctions { get; init; } = [];
+
+  // The file's own impls, for go-to-implementation.
+  public IReadOnlyList<ImplementationInfo> Implementations { get; init; } = [];
+
+  // Each call to a trait's function whose impl is known, and the function
+  // it goes to: the impl's, or the trait's default body.
+  public IReadOnlyList<ImplCallInfo> ImplCalls { get; init; } = [];
 }
+
+// `impl Show for Point`: Trait is the trait's name where it is declared,
+// Type the impl's type as written, TraitFunctions where each of the trait's
+// functions is, and Functions the function each name goes to for this impl
+// (its own, or the trait's default body).
+public sealed record ImplementationInfo(
+  Span Trait,
+  Span Type,
+  IReadOnlyDictionary<string, Span> TraitFunctions,
+  IReadOnlyDictionary<string, Span> Functions);
+
+public sealed record ImplCallInfo(Span Call, Span Target);
 
 // A trait by the name the file uses, Detail its declaration.
 public sealed record TraitInfo(string Name, string Detail, string Documentation);
