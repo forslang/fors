@@ -2,6 +2,8 @@ using System.Collections.Immutable;
 using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
+using System.Runtime.CompilerServices;
+using System.Text;
 using System.Runtime.InteropServices;
 
 namespace Fors.Runtime;
@@ -192,12 +194,28 @@ internal readonly struct Value : IEquatable<Value>
 
   public static Value EnumCase(EnumCaseShape shape) => new(ValueKind.EnumCase, 0, shape);
 
+  // Lists, tuples, structs and enum values may hold one another to any
+  // depth (a linked list as an enum), and equality, hashing, printing and
+  // ordering walk them by recursion. The CLI runs on a large stack; on a
+  // smaller one this stops with a catchable exception, which the VM reports
+  // as "a value is nested too deeply", before .NET's stack overflow, which
+  // ends the process.
+  internal void EnsureStackFor()
+  {
+    if (_ref is not (null or string))
+    {
+      RuntimeHelpers.EnsureSufficientExecutionStack();
+    }
+  }
+
   public bool Equals(Value other)
   {
     if (_kind != other._kind)
     {
       return false;
     }
+
+    EnsureStackFor();
 
     return _kind switch
     {
@@ -264,6 +282,7 @@ internal readonly struct Value : IEquatable<Value>
 
   public override int GetHashCode()
   {
+    EnsureStackFor();
     switch (_kind)
     {
       case ValueKind.List:
@@ -343,41 +362,160 @@ internal readonly struct Value : IEquatable<Value>
 
   public override string ToString()
   {
-    return _kind switch
+    if (_kind is ValueKind.String)
     {
-      ValueKind.Int => _number.ToString(CultureInfo.InvariantCulture),
-      ValueKind.Float => Floats.Format(AsFloat),
-      ValueKind.String => (string)_ref!,
-      ValueKind.Bool => _number != 0 ? "true" : "false",
-      ValueKind.List => $"[{string.Join(", ", AsList.ToArray().Select(QuotedIfString))}]",
-      ValueKind.Tuple => $"({string.Join(", ", AsTuple.Select(QuotedIfString))})",
-      ValueKind.Range =>
-        $"{AsRange.Start.ToString(CultureInfo.InvariantCulture)}..{AsRange.End.ToString(CultureInfo.InvariantCulture)}",
-      ValueKind.Map => AsMap.IsEmpty
-        ? "[:]"
-        : $"[{string.Join(", ", AsMap.Select(entry => $"{QuotedIfString(entry.Key)}: {QuotedIfString(entry.Value)}"))}]",
-      ValueKind.Set => $"Set([{string.Join(", ", AsSet.Select(QuotedIfString))}])",
-      ValueKind.Function => $"<fn {AsFunction.Name}>",
-      ValueKind.NativeFunction => $"<native fn {AsNativeFunction.FullPath}>",
-      // As it is written, so it can be pasted back as code.
-      ValueKind.Struct => StructText(AsStruct),
-      ValueKind.StructCreation => $"<struct {AsStructCreation.Shape.Name}>",
-      ValueKind.Variant => VariantText(AsVariant),
-      ValueKind.EnumCase => $"<case {AsEnumCase.EnumName}.{AsEnumCase.Name}>",
-      ValueKind.None => "none",
-      _ => throw new UnreachableException($"unhandled value kind: '{_kind.Name()}'")
-    };
+      return (string)_ref!;
+    }
+
+    var text = new StringBuilder();
+    Write(text);
+    return text.ToString();
   }
 
-  private static string StructText(StructObject value) =>
-    $"{value.Shape.Name}({string.Join(", ",
-      value.Shape.FieldNames.Select((name, i) => $"{name}: {QuotedIfString(value.Fields[i])}"))})";
+  // Into one builder, so a value nested n deep prints in time proportional
+  // to its length, not to n times it.
+  private void Write(StringBuilder text)
+  {
+    EnsureStackFor();
+    switch (_kind)
+    {
+      case ValueKind.Int:
+        text.Append(_number.ToString(CultureInfo.InvariantCulture));
+        break;
+      case ValueKind.Float:
+        text.Append(Floats.Format(AsFloat));
+        break;
+      case ValueKind.String:
+        text.Append((string)_ref!);
+        break;
+      case ValueKind.Bool:
+        text.Append(_number != 0 ? "true" : "false");
+        break;
+      case ValueKind.List:
+        text.Append('[');
+        WriteItems(text, AsList);
+        text.Append(']');
+        break;
+      case ValueKind.Tuple:
+        text.Append('(');
+        WriteItems(text, AsTuple.AsSpan());
+        text.Append(')');
+        break;
+      case ValueKind.Range:
+        text.Append(AsRange.Start.ToString(CultureInfo.InvariantCulture)).Append("..")
+          .Append(AsRange.End.ToString(CultureInfo.InvariantCulture));
+        break;
+      case ValueKind.Map when AsMap.IsEmpty:
+        text.Append("[:]");
+        break;
+      case ValueKind.Map:
+      {
+        text.Append('[');
+        var first = true;
+        foreach (var entry in AsMap)
+        {
+          if (!first)
+          {
+            text.Append(", ");
+          }
 
-  private static string VariantText(VariantObject value) => value.Values.Count == 0
-    ? value.Shape.Name
-    : value.Shape.ValueNames is { } names && names.Count == value.Values.Count
-      ? $"{value.Shape.Name}({string.Join(", ", value.Values.Select((v, i) => $"{names[i]}: {QuotedIfString(v)}"))})"
-      : $"{value.Shape.Name}({string.Join(", ", value.Values.Select(QuotedIfString))})";
+          first = false;
+          WriteQuoted(text, entry.Key);
+          text.Append(": ");
+          WriteQuoted(text, entry.Value);
+        }
+
+        text.Append(']');
+        break;
+      }
+      case ValueKind.Set:
+        text.Append("Set([");
+        WriteItems(text, [.. AsSet]);
+        text.Append("])");
+        break;
+      case ValueKind.Function:
+        text.Append("<fn ").Append(AsFunction.Name).Append('>');
+        break;
+      case ValueKind.NativeFunction:
+        text.Append("<native fn ").Append(AsNativeFunction.FullPath).Append('>');
+        break;
+      // As it is written, so it can be pasted back as code.
+      case ValueKind.Struct:
+      {
+        var value = AsStruct;
+        text.Append(value.Shape.Name).Append('(');
+        for (var i = 0; i < value.Fields.Count; i++)
+        {
+          text.Append(i > 0 ? ", " : "").Append(value.Shape.FieldNames[i]).Append(": ");
+          WriteQuoted(text, value.Fields[i]);
+        }
+
+        text.Append(')');
+        break;
+      }
+      case ValueKind.StructCreation:
+        text.Append("<struct ").Append(AsStructCreation.Shape.Name).Append('>');
+        break;
+      case ValueKind.Variant:
+      {
+        var value = AsVariant;
+        text.Append(value.Shape.Name);
+        if (value.Values.Count == 0)
+        {
+          break;
+        }
+
+        var names = value.Shape.ValueNames is { } n && n.Count == value.Values.Count ? n : null;
+        text.Append('(');
+        for (var i = 0; i < value.Values.Count; i++)
+        {
+          text.Append(i > 0 ? ", " : "");
+          if (names is not null)
+          {
+            text.Append(names[i]).Append(": ");
+          }
+
+          WriteQuoted(text, value.Values[i]);
+        }
+
+        text.Append(')');
+        break;
+      }
+      case ValueKind.EnumCase:
+        text.Append("<case ").Append(AsEnumCase.EnumName).Append('.').Append(AsEnumCase.Name).Append('>');
+        break;
+      case ValueKind.None:
+        text.Append("none");
+        break;
+      default:
+        throw new UnreachableException($"unhandled value kind: '{_kind.Name()}'");
+    }
+  }
+
+  private static void WriteItems(StringBuilder text, ReadOnlySpan<Value> items)
+  {
+    for (var i = 0; i < items.Length; i++)
+    {
+      if (i > 0)
+      {
+        text.Append(", ");
+      }
+
+      WriteQuoted(text, items[i]);
+    }
+  }
+
+  private static void WriteQuoted(StringBuilder text, Value value)
+  {
+    if (value.IsString)
+    {
+      text.Append(QuotedIfString(value));
+    }
+    else
+    {
+      value.Write(text);
+    }
+  }
 
   internal static string QuotedIfString(Value value)
   {

@@ -8,7 +8,8 @@ internal static class DocumentationComments
   {
     var byLine = comments
       .Where(c => c.Span.Start.Column == 1)
-      .ToDictionary(c => c.Span.Start.Line);
+      .GroupBy(c => c.Span.Start.Line)
+      .ToDictionary(g => g.Key, g => g.First());
 
     var lines = new List<string>();
     for (var n = line - 1; byLine.TryGetValue(n, out var comment); n--)
@@ -32,7 +33,8 @@ internal static class DocumentationComments
       .ToHashSet();
     var byLine = comments
       .Where(c => !codeLines.Contains(c.Span.Start.Line))
-      .ToDictionary(c => c.Span.Start.Line);
+      .GroupBy(c => c.Span.Start.Line)
+      .ToDictionary(g => g.Key, g => g.First());
 
     var lines = new List<string>();
     for (var n = line - 1; byLine.TryGetValue(n, out var comment); n--)
@@ -49,7 +51,8 @@ internal static class DocumentationComments
   {
     var byLine = comments
       .Where(c => c.Span.Start.Column == 1)
-      .ToDictionary(c => c.Span.Start.Line);
+      .GroupBy(c => c.Span.Start.Line)
+      .ToDictionary(g => g.Key, g => g.First());
 
     var lines = new List<string>();
     var n = 1;

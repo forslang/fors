@@ -657,6 +657,7 @@ internal partial class Compiler
 
   private void CompileExpression(Expression expression)
   {
+    System.Runtime.CompilerServices.RuntimeHelpers.EnsureSufficientExecutionStack();
     switch (expression)
     {
       case IntLiteralExpression e:

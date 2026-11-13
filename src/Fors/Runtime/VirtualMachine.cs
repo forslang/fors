@@ -653,6 +653,11 @@ internal class VirtualMachine
     {
       return new Diagnostic("division by zero", ErrorSpan());
     }
+
+    catch (InsufficientExecutionStackException)
+    {
+      return new Diagnostic("a value is nested too deeply for this thread's stack", ErrorSpan());
+    }
   }
 
   // Where an error is reported: the current instruction, or, inside a

@@ -22,7 +22,17 @@ internal static class Lists
       }
 
       var sorted = list.ToArray();
-      sorted.Sort(Compare);
+      try
+      {
+        sorted.Sort(Compare);
+      }
+      catch (InvalidOperationException e) when (e.InnerException is RuntimeError or InsufficientExecutionStackException)
+      {
+        // Array.Sort wraps what the comparison throws; the check above
+        // compares with the first item only, so a pair deeper in the list
+        // (`[[], [1], ["a"]]`) can still fail here.
+        System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(e.InnerException);
+      }
 
       return Value.List(sorted);
     }),
@@ -84,6 +94,7 @@ internal static class Lists
   // be ordered (Array.Sort would wrap an exception thrown while sorting).
   internal static int Compare(Value a, Value b)
   {
+    a.EnsureStackFor();
     return (a.Kind, b.Kind) switch
     {
       (ValueKind.Int, ValueKind.Int) => a.AsInt.CompareTo(b.AsInt),

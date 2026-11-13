@@ -41,13 +41,33 @@ internal partial class LanguageServer(MessageTransport transport, TextWriter log
       Log(MessageType.Log, envelope.Id is { } requestId
         ? $"received {envelope.Method} (id {requestId}, {size} bytes)"
         : $"received {envelope.Method} ({size} bytes)");
-      if (envelope.Id is not { } id)
+      // A bug in handling one message mustn't end the editor's session:
+      // it is logged, a request is answered with an error, and the server
+      // goes on with the next message.
+      try
       {
-        HandleNotification(envelope);
-        continue;
-      }
+        if (envelope.Id is not { } id)
+        {
+          HandleNotification(envelope);
+          continue;
+        }
 
-      HandleRequest(id, envelope);
+        try
+        {
+          HandleRequest(id, envelope);
+        }
+        catch (Exception e) when (e is not OutOfMemoryException)
+        {
+          Log(MessageType.Error, $"{envelope.Method} failed: {e}");
+          var result = new ErrorResult(JsonRpcConstants.ErrorCodes.InternalError,
+            $"internal error in {envelope.Method}: {e.Message}");
+          Send(new ResponseError(id, result), LspJsonContext.Default.ResponseError);
+        }
+      }
+      catch (Exception e) when (e is not OutOfMemoryException)
+      {
+        Log(MessageType.Error, $"{envelope.Method} failed: {e}");
+      }
     }
 
     return _exitCode ?? (_shutdown ? 0 : 1);

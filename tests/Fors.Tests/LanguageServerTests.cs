@@ -3558,4 +3558,38 @@ public class LanguageServerTests
     Assert.Equal(3, item.GetProperty("kind").GetInt32());
     Assert.Equal("fn twice(n: int): int", item.GetProperty("detail").GetString());
   }
+
+  // A bug in handling one request is answered as an internal error, and the
+  // server goes on: a completion at a negative character still throws.
+  [Fact]
+  public void AFailingRequest_IsAnInternalError_AndTheServerGoesOn()
+  {
+    var session = Run(Initialize, DidOpen("1 -> x"), CompletionRequest(0, -1), HoverRequest(0, 5), Shutdown, Exit);
+
+    var failed = session.Responses.Single(r => r.TryGetProperty("id", out var id) && id.ToString() == "9");
+    Assert.Equal(-32603, ErrorCode(failed));
+    Assert.Equal(JsonValueKind.Object, HoverIn(session).ValueKind);
+    Assert.Equal(0, session.ExitCode);
+  }
+
+  // A lone \r doesn't end a comment, so `# a\r# b` is one comment and the
+  // documentation lookups never see two on one line.
+  [Fact]
+  public void TwoCommentsSplitByALoneCarriageReturn_AreOne()
+  {
+    var hover = HoverAt("enum E {\n  # a\r# b\n  Aa\n}\nA^a -> v\nv >> print\n");
+
+    Assert.Contains("a\r# b", HoverMarkdown(hover));
+  }
+
+  [Fact]
+  public void AFileNestedTooDeeply_GetsOneErrorAndTheServerGoesOn()
+  {
+    var text = new string('(', 3000) + "1" + new string(')', 3000) + " >> print\n";
+    var session = Run(Initialize, DidOpen(text), HoverRequest(0, 3001), Shutdown, Exit);
+
+    var diagnostics = Published(session).Single().GetProperty("diagnostics");
+    Assert.StartsWith("this is nested too deeply", diagnostics.EnumerateArray().Single().GetProperty("message").GetString());
+    Assert.Equal(0, session.ExitCode);
+  }
 }

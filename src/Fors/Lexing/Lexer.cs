@@ -410,9 +410,12 @@ internal class Lexer(string source, DiagnosticBag diagnostics, string? file = nu
     }
   }
 
+  // To the end of the line: a `\n`, or a `\r\n` without the `\r`. A lone
+  // `\r` stays in the comment, since lines are counted at `\n` only, so
+  // that a second `#` after it isn't a second comment on the same line.
   private void ReadComment()
   {
-    while (Peek() != '\n' && Peek() != '\r' && !IsAtEnd)
+    while (Peek() != '\n' && !(Peek() == '\r' && _current + 1 < _source.Length && _source[_current + 1] == '\n') && !IsAtEnd)
     {
       _ = Advance();
     }

@@ -106,12 +106,15 @@ public class TypeParameterTests
     Assert.Equal("(fn f ((x int)) none (block))", Printer.Print(function));
   }
 
-  // Two parameters with one name are for the type checker to report, like
-  // two ordinary parameters with one name.
+  // A name given twice is reported, and the repeat dropped, so later stages
+  // see each name once (a struct's or enum's crashed the checker).
   [Fact]
-  public void DuplicateNames_AreLeftForALaterStage()
+  public void ADuplicateName_IsReportedAndDropped()
   {
-    Assert.Equal("(fn f [T T] ((x T)) none (block))", Printer.Print(ParseFunction("fn f[T, T](x: T) {}")));
+    var result = Pipeline.Parse("fn f[T, T](x: T) {}");
+
+    Assert.Equal("'T' is a type parameter already", Assert.Single(result.Diagnostics).Message);
+    Assert.Equal("(fn f [T] ((x T)) none (block))", Printer.Print(result.Program.Functions[0]));
   }
 
   [Fact]

@@ -12,6 +12,7 @@ internal sealed class MapKeyComparer : IComparer<Value>
 
   public int Compare(Value x, Value y)
   {
+    x.EnsureStackFor();
     var xRank = Rank(x);
     var yRank = Rank(y);
     if (xRank != yRank)
@@ -188,6 +189,7 @@ internal sealed class MapKeyComparer : IComparer<Value>
 
   internal static bool CanBeKey(Value key)
   {
+    key.EnsureStackFor();
     return key.Kind switch
     {
       ValueKind.Int => true,

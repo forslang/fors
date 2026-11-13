@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Runtime.CompilerServices;
 using Fors.Lexing;
 using Fors.Syntax;
 
@@ -30,9 +31,54 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
 
   private readonly List<ImplDeclaration> _impls = [];
 
+  // How deep a tree may get: each nested expression, type or pattern counts
+  // one, and so does each link of a chain built in a loop (`a + b + c`,
+  // `f(1)(2)`, `x >> f >> g`), since every later stage walks the tree by
+  // recursion. Past it, the file is "nested too deeply", rather than a .NET
+  // stack overflow, which can't be caught and ends the process (the editor's
+  // server with it). Python stops at 200 nested parentheses.
+  internal const int MaxDepth = 1000;
+
+  private int _depth;
+
+  // Thrown past the limit, or when the thread's stack runs short first, and
+  // caught in Parse, which reports it once and gives what was parsed.
+  private sealed class NestedTooDeeplyException(Token at) : Exception
+  {
+    public Token At { get; } = at;
+  }
+
+  private void Enter()
+  {
+    if (++_depth > MaxDepth || !RuntimeHelpers.TryEnsureSufficientExecutionStack())
+    {
+      throw new NestedTooDeeplyException(Peek());
+    }
+  }
+
+  // One more link of a chain whose earlier links are `links`.
+  private void Link(ref int links)
+  {
+    if (_depth + ++links > MaxDepth)
+    {
+      throw new NestedTooDeeplyException(Peek());
+    }
+  }
+
   public ProgramNode Parse()
   {
-    var statements = ParseStatements(TokenKind.EOF, topLevel: true);
+    IReadOnlyList<Statement> statements;
+    try
+    {
+      statements = ParseStatements(TokenKind.EOF, topLevel: true);
+    }
+    catch (NestedTooDeeplyException e)
+    {
+      _diagnostics.Report($"this is nested too deeply (more than {MaxDepth} levels)", e.At.Span,
+        hint: "split it up, binding parts to names");
+      statements = [];
+    }
+
     return new ProgramNode([.. _uses], [.. _functions], [.. _nativeFunctions], statements) { Structs = [.. _structs], Enums = [.. _enums], Traits = [.. _traits], Impls = [.. _impls] };
   }
 
@@ -261,7 +307,21 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
     return ParseIfRest(t.Span.Start);
   }
 
+  // An else chain is an if nested in the else branch, one level deeper each.
   private Expression ParseIfRest(Position start)
+  {
+    Enter();
+    try
+    {
+      return ParseIfRestInner(start);
+    }
+    finally
+    {
+      _depth--;
+    }
+  }
+
+  private Expression ParseIfRestInner(Position start)
   {
     var condition = ParseCondition("if");
 
@@ -305,14 +365,24 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
 
   private Expression ParseExpression()
   {
-    return ParseOr();
+    Enter();
+    try
+    {
+      return ParseOr();
+    }
+    finally
+    {
+      _depth--;
+    }
   }
 
   private Expression ParseMultiplicative()
   {
     var left = ParseUnary();
+    var links = 0;
     while (Check(TokenKind.Star, TokenKind.Slash, TokenKind.Percent))
     {
+      Link(ref links);
       var op = Advance();
       var right = ParseUnary();
       left = new BinaryExpression(ToBinaryOperator(op.Kind), left, right, Span.Join(left.Span, right.Span));
@@ -324,8 +394,10 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
   private Expression ParseAdditive()
   {
     var left = ParseMultiplicative();
+    var links = 0;
     while (Check(TokenKind.Plus, TokenKind.Minus, TokenKind.PlusPlus))
     {
+      Link(ref links);
       var op = Advance();
       var right = ParseMultiplicative();
       left = new BinaryExpression(ToBinaryOperator(op.Kind), left, right, Span.Join(left.Span, right.Span));
@@ -339,8 +411,16 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
     if (Check(TokenKind.Minus, TokenKind.Bang))
     {
       var op = Advance();
-      var operand = ParseUnary();
-      return new UnaryExpression(ToUnaryOperator(op.Kind), operand, Span.Join(op.Span, operand.Span));
+      Enter();
+      try
+      {
+        var operand = ParseUnary();
+        return new UnaryExpression(ToUnaryOperator(op.Kind), operand, Span.Join(op.Span, operand.Span));
+      }
+      finally
+      {
+        _depth--;
+      }
     }
 
     return ParseCall();
@@ -370,8 +450,14 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
   // doubling. A fallback is an operand (`a ?? (b >> f)` needs the parentheses).
   private Expression ParsePipeTail(Expression left)
   {
+    var links = 0;
     while (true)
     {
+      if (Check(TokenKind.QuestionQuestion, TokenKind.Pipe, TokenKind.QuestionPipe))
+      {
+        Link(ref links);
+      }
+
       if (Match(TokenKind.QuestionQuestion))
       {
         // A jump as the fallback leaves the loop or function when the value
@@ -558,8 +644,10 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
   private Expression ParseAnd()
   {
     var left = ParseComparison();
+    var links = 0;
     while (Check(TokenKind.AmpAmp))
     {
+      Link(ref links);
       var op = Advance();
       var right = ParseComparison();
       left = new BinaryExpression(ToBinaryOperator(op.Kind), left, right, Span.Join(left.Span, right.Span));
@@ -571,8 +659,10 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
   private Expression ParseOr()
   {
     var left = ParseAnd();
+    var links = 0;
     while (Check(TokenKind.BarBar))
     {
+      Link(ref links);
       var op = Advance();
       var right = ParseAnd();
       left = new BinaryExpression(ToBinaryOperator(op.Kind), left, right, Span.Join(left.Span, right.Span));
@@ -586,9 +676,11 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
   private Expression ParseCall(bool pipeTarget = false)
   {
     var exp = ParsePrimary();
+    var links = 0;
     while (Check(TokenKind.LeftParen, TokenKind.Dot) || (Check(TokenKind.With) && Peek(1).Kind == TokenKind.LeftParen)
            || (!pipeTarget && Check(TokenKind.Question)))
     {
+      Link(ref links);
       var t = Advance();
       if (t.Kind == TokenKind.Question)
       {
@@ -839,6 +931,19 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
   // its values; null, reported, when none starts here.
   private Pattern? ParsePattern()
   {
+    Enter();
+    try
+    {
+      return ParsePatternInner();
+    }
+    finally
+    {
+      _depth--;
+    }
+  }
+
+  private Pattern? ParsePatternInner()
+  {
     var t = Peek();
     if (Match(TokenKind.Identifier))
     {
@@ -1004,13 +1109,24 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
   // an optional list.
   private TypeNode ParseType()
   {
-    var type = ParseTypeWithoutQuestion();
-    while (Match(TokenKind.Question))
+    Enter();
+    try
     {
-      type = new OptionalType(type, Span.Join(type.Span, Previous().Span));
-    }
+      var type = ParseTypeWithoutQuestion();
+      var links = 0;
+      while (Check(TokenKind.Question))
+      {
+        Link(ref links);
+        Advance();
+        type = new OptionalType(type, Span.Join(type.Span, Previous().Span));
+      }
 
-    return type;
+      return type;
+    }
+    finally
+    {
+      _depth--;
+    }
   }
 
   private TypeNode ParseTypeWithoutQuestion()
@@ -1141,7 +1257,23 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
     _ = Expect(TokenKind.RightBracket, "expected ']'");
     _openBrackets--;
 
-    return typeParameters;
+    // A name given twice is reported and the repeat dropped, so every later
+    // stage sees each name once.
+    var seen = new HashSet<string>();
+    var unique = new List<TypeParameter>();
+    foreach (var parameter in typeParameters)
+    {
+      if (parameter.Name == "" || seen.Add(parameter.Name))
+      {
+        unique.Add(parameter);
+      }
+      else
+      {
+        _diagnostics.Report($"'{parameter.Name}' is a type parameter already", parameter.Span);
+      }
+    }
+
+    return unique;
   }
 
   private TypeParameter ParseTypeParameter()

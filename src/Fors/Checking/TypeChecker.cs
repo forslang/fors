@@ -740,6 +740,9 @@ internal partial class TypeChecker(
   // leaves out. Anything else is checked as usual.
   private TypeSymbol CheckExpression(Expression expression, TypeSymbol? expected)
   {
+    // The parser bounds a tree's depth; on a small stack, this stops first
+    // (see Pipeline.TooDeep).
+    System.Runtime.CompilerServices.RuntimeHelpers.EnsureSufficientExecutionStack();
     return expression switch
     {
       _ when expected is null => CheckExpression(expression),

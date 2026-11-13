@@ -127,6 +127,19 @@ public static partial class Pipeline
   // module that doesn't parse is still checked as far as it goes.
   public static AnalysisResult Analyze(string source, string? path = null, Func<string, string?>? readFile = null)
   {
+    try
+    {
+      return AnalyzeInner(source, path, readFile);
+    }
+    catch (InsufficientExecutionStackException)
+    {
+      // Nothing to say about a file too deep for this thread's stack.
+      return AnalyzeInner("", null, null);
+    }
+  }
+
+  private static AnalysisResult AnalyzeInner(string source, string? path, Func<string, string?>? readFile)
+  {
     var parsed = ExpandNamespaceUses(Parse(source), RootOf(path));
     var loaded = LoadModules(parsed, path, readFile);
     var types = new Dictionary<string, ModuleTypes>();
@@ -767,6 +780,34 @@ public static partial class Pipeline
   // The program's own modules are checked and compiled first, each before
   // the files that use it, into the same chunk.
   private static bool TryCompile(string source, SourceKind kind, string? path, Func<string, string?>? readFile,
+    [NotNullWhen(true)] out Chunk? chunk, [NotNullWhen(false)] out IReadOnlyList<Diagnostic>? diagnostics,
+    out IReadOnlyList<Diagnostic> warnings, bool trace = false)
+  {
+    try
+    {
+      return TryCompileInner(source, kind, path, readFile, out chunk, out diagnostics, out warnings, trace);
+    }
+    catch (InsufficientExecutionStackException)
+    {
+      chunk = null;
+      warnings = [];
+      diagnostics = [TooDeep()];
+      return false;
+    }
+  }
+
+  // The parser keeps a tree within Parser.MaxDepth, which the CLI's and the
+  // server's stacks hold; a host running the pipeline on a smaller stack
+  // (1 MB is usual) may run short before that, and gets this instead of a
+  // .NET stack overflow, which ends the process.
+  internal static Diagnostic TooDeep()
+  {
+    var start = new Position(0, 1, 1);
+    return new Diagnostic("this program is nested too deeply to compile on this thread's stack",
+      new Span(start, start));
+  }
+
+  private static bool TryCompileInner(string source, SourceKind kind, string? path, Func<string, string?>? readFile,
     [NotNullWhen(true)] out Chunk? chunk, [NotNullWhen(false)] out IReadOnlyList<Diagnostic>? diagnostics,
     out IReadOnlyList<Diagnostic> warnings, bool trace = false)
   {
