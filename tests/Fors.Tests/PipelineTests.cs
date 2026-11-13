@@ -181,7 +181,7 @@ public class PipelineTests
   [InlineData("\"before\" >> print\n1 / 0 >> print")]
   [InlineData("fn f(n: int): int { 10 / n }\n0 >> f")]
   [InlineData("\"later\" >> todo")]
-  [InlineData("fn down(n: int): int { down(n + 1) }\n0 >> down")]
+  [InlineData("fn down(n: int): int { 1 + down(n + 1) }\n0 >> down")]
   public void RunBytecode_GivesTheRuntimeErrorRunGives(string program)
   {
     var fromSource = new StringWriter { NewLine = "\n" };

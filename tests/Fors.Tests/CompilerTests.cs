@@ -65,6 +65,7 @@ public class CompilerTests
       case OpCode.MakeRange:
       case OpCode.Append:
       case OpCode.Call:
+      case OpCode.TailCall:
         return $"{instruction.Op} {instruction.Operand}";
       default:
         return instruction.Op.ToString();
@@ -1506,7 +1507,7 @@ public class CompilerTests
   public void FunctionBody_CanCallItself()
   {
     Assert.Equal(
-      ["GetGlobal 0", "GetLocal 1", "Call 1", "Return"],
+      ["GetGlobal 0", "GetLocal 1", "TailCall 1", "Return"],
       FunctionCode("fn f(n: int): int { f(n) }", "f"));
   }
 

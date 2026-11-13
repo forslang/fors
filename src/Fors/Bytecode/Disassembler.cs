@@ -38,7 +38,7 @@ internal static class Disassembler
         case OpCode.MakeRange:
           builder.Append(instruction.Operand != 0 ? "inclusive" : "exclusive");
           break;
-        case OpCode.Call:
+        case OpCode.Call or OpCode.TailCall:
           builder.Append($"args {instruction.Operand}");
           break;
         case OpCode.GetCapture:

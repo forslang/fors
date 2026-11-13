@@ -836,7 +836,7 @@ internal partial class Compiler
         }
 
         var dictionaries = EmitDictionaries(e);
-        Emit(OpCode.Call, e.Span, e.Arguments.Count + dictionaries);
+        Emit(IsTailCall(e, traced) ? OpCode.TailCall : OpCode.Call, e.Span, e.Arguments.Count + dictionaries);
         if (traced)
         {
           TraceStage(">>", e);
@@ -1021,6 +1021,7 @@ internal partial class Compiler
     var height = _stackHeight;
     if (s.Value is not null)
     {
+      MarkTailCalls(s.Value);
       CompileExpression(s.Value);
     }
     else
@@ -1059,8 +1060,59 @@ internal partial class Compiler
   // parameters.
   private void CompileFunction(FunctionDeclaration e)
   {
+    _functionName = e.Name;
     CompileFunction([.. e.Parameters, .. DictionaryParameters(e)], e.ReturnType, e.Body, e.Span);
   }
+
+  // Tail calls: the calls whose value is the function's own (its body's
+  // last expression, through blocks, an if's branches, a match's arms and a
+  // then's body, and a return's value), which reuse the frame. In a function
+  // returning none, whose value is dropped, only a call to itself, which
+  // gives none too.
+  private readonly HashSet<CallExpression> _tailCalls = new(ReferenceEqualityComparer.Instance);
+
+  // The declared function being compiled, for telling a call to itself.
+  private string? _functionName;
+
+  private void MarkTailCalls(Expression expression)
+  {
+    switch (expression)
+    {
+      case BlockExpression { Statements: [.., ExpressionStatement last] }:
+        MarkTailCalls(last.Expression);
+        break;
+      case IfExpression e:
+        MarkTailCalls(e.Then);
+        if (e.Else is not null)
+        {
+          MarkTailCalls(e.Else);
+        }
+
+        break;
+      case ParenthesizedExpression e:
+        MarkTailCalls(e.Inner);
+        break;
+      case MatchExpression e:
+        foreach (var arm in e.Arms)
+        {
+          MarkTailCalls(arm.Body);
+        }
+
+        break;
+      case ThenExpression e:
+        MarkTailCalls(e.Body);
+        break;
+      case CallExpression e:
+        _tailCalls.Add(e);
+        break;
+    }
+  }
+
+  private bool IsTailCall(CallExpression e, bool traced) =>
+    !traced && _program is null && _tailCalls.Contains(e)
+    && (!_returnsNone || (e.Callee is NameExpression name && name.Name == _functionName
+                          && _locals.All(l => l.Name != name.Name)
+                          && (name.Name == _selfName || _globals.GetValueOrDefault(name.Name)?.IsFunction == true)));
 
   // A declared function without a return type returns none; a lambda
   // without one returns its body's value, whose type the checker infers.
@@ -1081,6 +1133,7 @@ internal partial class Compiler
       _locals.Add(new Local(parameter.Name, i + 1, false, 0, new Span(parameter.Span.Start, nameEnd), "a parameter"));
     }
 
+    MarkTailCalls(body);
     CompileBlock(body);
     if (_returnsNone)
     {
@@ -2279,7 +2332,7 @@ internal partial class Compiler
     OpCode.Length => 0,
     OpCode.GetItem => -1,
     OpCode.Return => -1,
-    OpCode.Call => -operand,
+    OpCode.Call or OpCode.TailCall => -operand,
     OpCode.MakeMap => 1 - 2 * operand,
     OpCode.GetCapture => 1,
     OpCode.MakeClosure => -operand,

@@ -71,4 +71,8 @@ internal enum OpCode
   // of the stack, pushes the item at the index and counts the index on, or
   // jumps to the operand when the items have run out.
   ForNext,
+  // A call that is the last thing a function does: as Call, but the callee
+  // and its arguments take the current frame's place instead of a new
+  // frame, so recursion in tail position runs in constant stack.
+  TailCall,
 }

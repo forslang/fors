@@ -446,6 +446,40 @@ internal class VirtualMachine
 
             break;
           }
+          case OpCode.TailCall:
+          {
+            var argCount = instruction.Operand;
+            var calleeSlot = _top - argCount - 1;
+            var callee = _stack[calleeSlot];
+            if (callee.IsNativeFunction)
+            {
+              // A native has no frame to reuse: call it, then return its
+              // value as Return does.
+              var nativeFn = callee.AsNativeFunction;
+              AssertArity(nativeFn.FullPath, nativeFn.Arity, argCount);
+              var args = _stack[(calleeSlot + 1).._top];
+              var result = nativeFn.Implementation(
+                new NativeContext(_writer, _debug, _chunk.Spans[_ip], _projectFolder, _input, _arguments), args);
+              _top = _base;
+              Push(result);
+              var frame = _frames.Pop();
+              _chunk = frame.Chunk;
+              _base = frame.Base;
+              next = frame.Ip;
+              break;
+            }
+
+            var fn = callee.AsFunction;
+            AssertArity(fn.Name, fn.Arity, argCount);
+
+            // The callee and its arguments move down to the frame's start,
+            // so the caller's frame, locals and all, is gone.
+            Array.Copy(_stack, calleeSlot, _stack, _base, argCount + 1);
+            _top = _base + argCount + 1;
+            _chunk = fn.Chunk;
+            next = 0;
+            break;
+          }
           case OpCode.Interpolate:
           {
             // Each part as print shows it, so strings as they are.

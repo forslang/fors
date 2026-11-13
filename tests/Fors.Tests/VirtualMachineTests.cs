@@ -1751,10 +1751,12 @@ public class VirtualMachineTests
       Run("fn depth(n: int): int { if n == 0 { 0 } else { 1 + depth(n - 1) } }\n10000 >> depth >> print"));
   }
 
+  // Recursion that has work left after the call; in tail position it is a
+  // loop, and an endless one never ends.
   [Fact]
   public void EndlessRecursion_IsAStackOverflowError()
   {
-    Assert.Equal("stack overflow", RunError("fn f(n: int): int { f(n + 1) }\nf(0)").Message);
+    Assert.Equal("stack overflow", RunError("fn f(n: int): int { 1 + f(n + 1) }\nf(0)").Message);
   }
 
   [Fact]

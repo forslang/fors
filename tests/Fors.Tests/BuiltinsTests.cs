@@ -197,11 +197,13 @@ public class BuiltinsTests
   }
 
   // It replaces the built-in inside its own body too, so a function named
-  // print that prints calls itself until the stack is full.
+  // print that prints calls itself until the stack is full (the call isn't
+  // its last, which would be a tail call and loop for ever instead).
   [Fact]
   public void FunctionNamedPrintThatPrints_CallsItself()
   {
-    Assert.Equal("stack overflow", RunError("fn print(s: string) { s >> print }\n\"hi\" >> print").Message);
+    Assert.Equal("stack overflow",
+      RunError("fn print(s: string) {\n  s >> print\n  none\n}\n\"hi\" >> print").Message);
   }
 
   [Fact]
