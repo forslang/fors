@@ -5,7 +5,7 @@ namespace Fors.Tests;
 // Floats, 64-bit IEEE doubles: literals, printing, arithmetic that never
 // stops the program (1.0 / 0.0 is inf, 0.0 / 0.0 nan), a total order in
 // which nan equals itself and comes last, no mixing with ints without a
-// conversion.
+// conversion, and std.floats.
 public class FloatTests
 {
   private static (string Output, IReadOnlyList<Diagnostic> Diagnostics) RunWithDiagnostics(string source)
@@ -22,7 +22,7 @@ public class FloatTests
     return output;
   }
 
-  private static string Value(string expression) => Run($"({expression}) >> print").TrimEnd('\n');
+  private static string Value(string expression) => Run($"use std.floats\n({expression}) >> print").TrimEnd('\n');
 
   private static (string Message, string Covered) Error(string source)
   {
@@ -267,6 +267,56 @@ public class FloatTests
     Assert.Equal(
       "Point(x: 1.5, y: -0.5)\n",
       Run("struct Point { x: float, y: float = -0.5 }\nPoint(x: 1.5) >> print"));
+  }
+
+  [Theory]
+  [InlineData("2.0 >> floats.sqrt", "1.4142135623730951")]
+  [InlineData("-1.0 >> floats.sqrt", "nan")]
+  [InlineData("0.0 >> floats.ln", "-inf")]
+  [InlineData("100.0 >> floats.log10", "2.0")]
+  [InlineData("8.0 >> floats.log2", "3.0")]
+  [InlineData("0.0 >> floats.exp", "1.0")]
+  [InlineData("0.0 >> floats.sin", "0.0")]
+  [InlineData("0.0 >> floats.cos", "1.0")]
+  [InlineData("floats.atan2(1.0, 0.0) * 2.0 == floats.pi()", "true")]
+  [InlineData("floats.pi()", "3.141592653589793")]
+  [InlineData("floats.e()", "2.718281828459045")]
+  [InlineData("2.0 >> floats.pow(10.0)", "1024.0")]
+  [InlineData("2.7 >> floats.floor", "2")]
+  [InlineData("-2.7 >> floats.floor", "-3")]
+  [InlineData("2.1 >> floats.ceil", "3")]
+  [InlineData("-2.7 >> floats.ceil", "-2")]
+  [InlineData("2.5 >> floats.round", "3")]
+  [InlineData("-2.5 >> floats.round", "-3")]
+  [InlineData("2.4 >> floats.round", "2")]
+  [InlineData("(0.0 / 0.0) >> floats.is_nan", "true")]
+  [InlineData("1.0 >> floats.is_nan", "false")]
+  [InlineData("(1.0 / 0.0) >> floats.is_finite", "false")]
+  [InlineData("1.0 >> floats.is_finite", "true")]
+  [InlineData("3.14159 >> floats.format(2)", "3.14")]
+  [InlineData("2.0 >> floats.format(0)", "2")]
+  [InlineData("2.5 >> floats.format(3)", "2.500")]
+  [InlineData("(1.0 / 0.0) >> floats.format(2)", "inf")]
+  [InlineData("-3.5 >> floats.abs", "3.5")]
+  [InlineData("-0.0 >> floats.abs", "0.0")]
+  [InlineData("1.5 >> floats.min(0.5)", "0.5")]
+  [InlineData("1.5 >> floats.max(0.5)", "1.5")]
+  [InlineData("1.5 >> floats.clamp(0.0, 1.0)", "1.0")]
+  [InlineData("[1.5, 2.5] >> floats.sum", "4.0")]
+  [InlineData("[] >> floats.sum", "0.0")]
+  public void TheFloatsModule_GivesItsResults(string expression, string expected)
+  {
+    Assert.Equal(expected, Value(expression));
+  }
+
+  [Theory]
+  [InlineData("(1.0 / 0.0) >> floats.round", "can't convert inf to int")]
+  [InlineData("1e300 >> floats.floor", "can't convert 1e300 to int")]
+  [InlineData("1.5 >> floats.format(-1)", "can't show -1 decimals (0 to 100)")]
+  [InlineData("1.5 >> floats.clamp(2.0, 1.0)", "low (2.0) is greater than high (1.0)")]
+  public void TheFloatsModule_ReportsWhatItCantDo(string expression, string message)
+  {
+    Assert.Equal(message, Error($"use std.floats\n{expression} >> print").Message);
   }
 
   [Theory]

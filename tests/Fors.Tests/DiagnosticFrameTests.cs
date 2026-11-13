@@ -236,7 +236,7 @@ public class DiagnosticFrameTests
 
   [Theory]
   [InlineData("\"a\" >> lines", "'lines' is not defined", "did you mean 'std.strings.lines'?")]
-  [InlineData("max(1, 2)", "'max' is not defined", "did you mean 'std.lists.max' or 'std.math.max'?")]
+  [InlineData("max(1, 2)", "'max' is not defined", "did you mean 'std.floats.max' or 'std.lists.max' or 'std.math.max'?")]
   [InlineData("fn(x) { x } -> f", "can't infer the type of 'x'", "write it as 'x: type'")]
   [InlineData("nope", "'nope' is not defined", null)]
   public void AHint_IsKeptApartFromTheMessage(string source, string message, string? hint)

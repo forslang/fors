@@ -1245,7 +1245,7 @@ public class LanguageServerTests
   private const int ModuleKind = 9;
   private const int KeywordKind = 14;
 
-  private static readonly string[] StdModules = ["env", "io", "lists", "maps", "math", "project", "strings", "time"];
+  private static readonly string[] StdModules = ["env", "floats", "io", "lists", "maps", "math", "project", "strings", "time"];
 
   [Fact]
   public void Initialize_AdvertisesCompletionAfterADotAndASpace()
@@ -2322,6 +2322,7 @@ public class LanguageServerTests
       "```fors\nnamespace std\n```\n"
       + "\n"
       + "- `std.env`: The program's environment: its environment variables and its arguments.\n"
+      + "- `std.floats`: Numbers with a fraction.\n"
       + "- `std.io`: Reading files and the program's input.\n"
       + "- `std.lists`: Sorting, summing and transforming lists.\n"
       + "- `std.maps`: Views of a map's keys, values and entries.\n"

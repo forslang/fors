@@ -1,0 +1,103 @@
+﻿# Numbers with a fraction. Arithmetic follows IEEE, so it never stops the
+# program: `1.0 / 0.0` is `inf` and `0.0 / 0.0` is `nan`. Unlike in IEEE,
+# `nan` equals itself and orders after everything else, so floats sort and
+# work as map keys. Turn an int into a float with `float(n)`, and back with
+# `int(x)`, `floats.floor`, `floats.ceil` or `floats.round`.
+
+# Gives the square root; `nan` for a negative number.
+native fn sqrt(number: float): float
+
+# Gives `e` raised to the number.
+native fn exp(number: float): float
+
+# Gives the natural logarithm; `-inf` for 0 and `nan` for a negative number.
+native fn ln(number: float): float
+
+# Gives the base-10 logarithm; `-inf` for 0 and `nan` for a negative number.
+native fn log10(number: float): float
+
+# Gives the base-2 logarithm; `-inf` for 0 and `nan` for a negative number.
+native fn log2(number: float): float
+
+# Gives the sine of an angle in radians.
+native fn sin(angle: float): float
+
+# Gives the cosine of an angle in radians.
+native fn cos(angle: float): float
+
+# Gives the tangent of an angle in radians.
+native fn tan(angle: float): float
+
+# Gives the angle in radians whose sine is the number; `nan` outside -1 to 1.
+native fn asin(number: float): float
+
+# Gives the angle in radians whose cosine is the number; `nan` outside -1 to 1.
+native fn acos(number: float): float
+
+# Gives the angle in radians whose tangent is the number.
+native fn atan(number: float): float
+
+# Gives the angle in radians from the x axis to the point (`x`, `y`), from
+# -pi to pi: `floats.atan2(1.0, 0.0)` is pi / 2.
+native fn atan2(y: float, x: float): float
+
+# Raises `base` to the power `exponent`: `2.0 >> floats.pow(0.5)` is the
+# square root of 2.
+native fn pow(base: float, exponent: float): float
+
+# The ratio of a circle's circumference to its diameter, 3.141592653589793.
+native fn pi(): float
+
+# The base of the natural logarithm, 2.718281828459045.
+native fn e(): float
+
+# Gives the largest int not above the number: `2.7` gives 2, `-2.7` gives -3.
+# `nan`, `inf` and numbers too large for an int are an error.
+native fn floor(number: float): int
+
+# Gives the smallest int not below the number: `2.1` gives 3, `-2.7` gives -2.
+# `nan`, `inf` and numbers too large for an int are an error.
+native fn ceil(number: float): int
+
+# Gives the nearest int, halfway rounding away from zero: `2.5` gives 3,
+# `-2.5` gives -3. `nan`, `inf` and numbers too large for an int are an error.
+native fn round(number: float): int
+
+# Tells whether the number is `nan`, the result of `0.0 / 0.0` and the like.
+native fn is_nan(number: float): bool
+
+# Tells whether the number is neither `inf`, `-inf` nor `nan`.
+native fn is_finite(number: float): bool
+
+# Shows the number with exactly `decimals` digits after the point, rounded:
+# `3.14159 >> floats.format(2)` is "3.14". `inf` and `nan` show as they are.
+native fn format(number: float, decimals: int): string
+
+# Gives the distance from zero.
+fn abs(number: float): float {
+  if number <= 0.0 { 0.0 - number } else { number }
+}
+
+# Gives the smaller of the two numbers. `nan` counts as the largest.
+fn min(a: float, b: float): float {
+  if a < b { a } else { b }
+}
+
+# Gives the larger of the two numbers. `nan` counts as the largest.
+fn max(a: float, b: float): float {
+  if a > b { a } else { b }
+}
+
+# Gives `value`, or `low` or `high` when it lies outside them.
+# It's an error when `low` is greater than `high`.
+fn clamp(value: float, low: float, high: float): float {
+  if low > high { std.system.fail("low ({low}) is greater than high ({high})") }
+  if value < low { low } else value > high { high } else { value }
+}
+
+# Adds up the numbers. An empty list gives 0.0.
+fn sum(numbers: [float]): float {
+  0.0 -> mut total
+  numbers >> for number { total + number => total }
+  total
+}

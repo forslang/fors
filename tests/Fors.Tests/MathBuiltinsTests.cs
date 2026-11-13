@@ -165,14 +165,14 @@ public class MathBuiltinsTests
     Assert.Equal("'max' is already defined", error.Message);
   }
 
-  // A bare max could mean either module, so the hint names both, in order.
+  // A bare max could mean any of the modules, so the hint names each, in order.
   [Theory]
   [InlineData("max(1, 2)", "max")]
   [InlineData("[1, 2] >> min", "min")]
   public void ABareMinOrMax_SuggestsBothModules(string source, string name)
   {
     Assert.Equal(
-      $"'{name}' is not defined (did you mean 'std.lists.{name}' or 'std.math.{name}'?)",
+      $"'{name}' is not defined (did you mean 'std.floats.{name}' or 'std.lists.{name}' or 'std.math.{name}'?)",
       RunError(source).MessageWithHint);
   }
 
@@ -294,7 +294,7 @@ public class MathBuiltinsTests
   public void ABareClamp_SuggestsStdMath()
   {
     Assert.Equal(
-      "'clamp' is not defined (did you mean 'std.math.clamp'?)",
+      "'clamp' is not defined (did you mean 'std.floats.clamp' or 'std.math.clamp'?)",
       RunError("5 >> clamp(0, 10)").MessageWithHint);
   }
 

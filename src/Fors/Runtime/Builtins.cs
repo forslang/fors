@@ -11,6 +11,7 @@ internal static class Builtins
     .. Maps.Functions,
     .. IO.Functions,
     .. Lists.Functions,
+    .. StdFloats.Functions,
     .. Project.Functions,
     .. SystemCalls.Functions,
   ];
