@@ -6,4 +6,10 @@ namespace Fors;
 // std.lists.map. The compiler compiles it into every program that uses it,
 // so a built file runs without the Std folder; the type checker and the
 // editor see it through View, the same signature as a native declaration.
-internal sealed record StandardFunction(string? Module, FunctionDeclaration Declaration, NativeFunctionDeclaration View);
+// Names are the names written in its body, which may be other standard
+// functions it needs compiled in along with it.
+internal sealed record StandardFunction(
+  string? Module,
+  FunctionDeclaration Declaration,
+  NativeFunctionDeclaration View,
+  IReadOnlySet<string> Names);

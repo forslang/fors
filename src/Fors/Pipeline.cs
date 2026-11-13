@@ -656,9 +656,11 @@ public static partial class Pipeline
     return true;
   }
 
-  // The standard library's functions with bodies, compiled into a program
-  // only when one of their names appears in it, so a program that uses none
-  // compiles as before. A standard library file defines them itself.
+  // The standard library's functions with bodies that a program may use,
+  // compiled into it: those whose name appears in it, and the ones their
+  // bodies name in turn, in the order the files declare them. A program
+  // that names none compiles as if they didn't exist. A standard library
+  // file defines them itself.
   private static IReadOnlyList<StandardFunction> StandardFunctionsFor(ParseResult parsed, SourceKind kind)
   {
     if (kind == SourceKind.StandardLibrary)
@@ -667,8 +669,23 @@ public static partial class Pipeline
     }
 
     var functions = StandardLibrary.Functions;
-    var names = functions.Select(f => f.Declaration.Name).ToHashSet();
-    return parsed.Tokens.Any(t => t.Kind == TokenKind.Identifier && names.Contains(t.Text)) ? functions : [];
+    var named = parsed.Tokens.Where(t => t.Kind == TokenKind.Identifier).Select(t => t.Text).ToHashSet();
+    var included = new HashSet<StandardFunction>(ReferenceEqualityComparer.Instance);
+    var added = true;
+    while (added)
+    {
+      added = false;
+      foreach (var function in functions)
+      {
+        if (named.Contains(function.Declaration.Name) && included.Add(function))
+        {
+          named.UnionWith(function.Names);
+          added = true;
+        }
+      }
+    }
+
+    return [.. functions.Where(included.Contains)];
   }
 
   private static IReadOnlyList<Diagnostic> RunChunk(Chunk chunk, TextWriter output, TextWriter? debug,
@@ -791,7 +808,13 @@ public static partial class Pipeline
           shapes ??= [];
           shapes.Add(view);
           nativeDocumentation[view] = documentation;
-          functions.Add(new StandardFunction(module, function, view));
+          var names = result.Tokens
+            .Where(t => t.Kind == TokenKind.Identifier
+                        && t.Span.Start.Index >= function.Body.Span.Start.Index
+                        && t.Span.End.Index <= function.Body.Span.End.Index)
+            .Select(t => t.Text)
+            .ToHashSet();
+          functions.Add(new StandardFunction(module, function, view, names));
         }
       }
     }

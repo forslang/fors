@@ -184,6 +184,19 @@ public class StandardFunctionTests
     Assert.Contains("<fn map>", Pipeline.Compile("[1] >> std.lists.map(string)").Disassembly);
   }
 
+  // Each function comes in only when named, so a variable named like one
+  // of them brings in that one alone.
+  [Fact]
+  public void AProgramGetsOnlyTheFunctionsItNames()
+  {
+    var disassembly = Pipeline.Compile("[1] >> std.lists.map(string)\n5 -> filter").Disassembly;
+
+    Assert.Contains("<fn map>", disassembly);
+    Assert.Contains("<fn filter>", disassembly);
+    Assert.DoesNotContain("<fn all>", disassembly);
+    Assert.DoesNotContain("<fn any>", disassembly);
+  }
+
   // A built file carries them, so it runs without reading the Std folder.
   [Fact]
   public void ABuiltFile_CarriesThem()
