@@ -162,7 +162,10 @@ public class StringBuiltinsTests
   [InlineData("\t\n", new string[0])]
   public void Words_SplitsAtRunsOfWhitespace(string text, string[] expected)
   {
-    Assert.Equal(expected, Strings(Call("words", text)));
+    var written = text.Replace("\t", "\\t").Replace("\r", "\\r").Replace("\n", "\\n");
+    var printed = expected.Length == 0 ? "[]" : $"[{string.Join(", ", expected.Select(e => $"\"{e}\""))}]";
+
+    Assert.Equal($"{printed}\n", Run($"\"{written}\" >> std.strings.words >> print"));
   }
 
   [Theory]
@@ -225,7 +228,6 @@ public class StringBuiltinsTests
   [InlineData("lines")]
   [InlineData("split")]
   [InlineData("trim")]
-  [InlineData("words")]
   public void EachBuiltin_IsAValue(string name)
   {
     Assert.Equal($"<native fn std.strings.{name}>\n", Run($"std.strings.{name} >> print"));

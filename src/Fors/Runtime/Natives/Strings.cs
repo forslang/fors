@@ -52,12 +52,6 @@ internal static class Strings
 
     Native("trim", 1, (_, arguments) => Value.String(arguments[0].AsString.Trim())),
 
-    Native("words", 1, (_, arguments) =>
-    {
-      var words = arguments[0].AsString.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
-      return Value.List([.. words.Select(Value.String)]);
-    }),
-
     Native("join", 2, (_, arguments) =>
     {
       var items = arguments[0].AsList;

@@ -558,12 +558,20 @@ public class MapBuiltinsTests
   [InlineData("has")]
   [InlineData("set")]
   [InlineData("remove")]
-  [InlineData("std.maps.keys")]
-  [InlineData("std.maps.values")]
   [InlineData("std.maps.entries")]
   public void EachBuiltin_IsAValue(string fullPath)
   {
     Assert.Equal($"<native fn {fullPath}>\n", Run($"{fullPath} >> print"));
+  }
+
+  // keys and values are written in Fors, so they print as functions of a
+  // program do.
+  [Theory]
+  [InlineData("keys")]
+  [InlineData("values")]
+  public void KeysAndValues_AreValues(string name)
+  {
+    Assert.Equal($"<fn {name}>\n", Run($"std.maps.{name} >> print"));
   }
 
   // These natives have one shape, so the type checker knows what they take

@@ -53,11 +53,8 @@ public class BuiltinsTests
   [InlineData("remove", null)]
   [InlineData("chars", "std.strings")]
   [InlineData("lines", "std.strings")]
-  [InlineData("words", "std.strings")]
   [InlineData("split", "std.strings")]
   [InlineData("trim", "std.strings")]
-  [InlineData("keys", "std.maps")]
-  [InlineData("values", "std.maps")]
   [InlineData("entries", "std.maps")]
   [InlineData("read_file", "std.io")]
   public void Builtin_IsInItsModule(string name, string? module)
@@ -100,13 +97,10 @@ public class BuiltinsTests
   [InlineData("lines")]
   [InlineData("split")]
   [InlineData("trim")]
-  [InlineData("words")]
   [InlineData("push")]
   [InlineData("has")]
   [InlineData("set")]
   [InlineData("remove")]
-  [InlineData("keys")]
-  [InlineData("values")]
   [InlineData("entries")]
   public void Builtin_IsInTheList(string name)
   {

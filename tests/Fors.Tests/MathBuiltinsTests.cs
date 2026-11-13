@@ -141,7 +141,7 @@ public class MathBuiltinsTests
       std.lists.max >> print
       """;
 
-    Assert.Equal("8\n8\n<native fn std.math.max>\n<native fn std.lists.max>\n", Run(source));
+    Assert.Equal("8\n8\n<fn max>\n<native fn std.lists.max>\n", Run(source));
   }
 
   [Fact]
@@ -301,13 +301,13 @@ public class MathBuiltinsTests
   [Fact]
   public void Clamp_IsAValue()
   {
-    Assert.Equal("<native fn std.math.clamp>\n", Run("std.math.clamp >> print"));
+    Assert.Equal("<fn clamp>\n", Run("std.math.clamp >> print"));
   }
 
   [Fact]
   public void Abs_IsAValue()
   {
-    Assert.Equal("<native fn std.math.abs>\n", Run("std.math.abs >> print"));
+    Assert.Equal("<fn abs>\n", Run("std.math.abs >> print"));
     Assert.Equal("3\n", Run("std.math.abs -> size\n-3 >> size >> print"));
   }
 

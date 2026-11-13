@@ -2721,7 +2721,7 @@ public class LanguageServerTests
     var path = new System.Uri(uri).LocalPath;
 
     Assert.Equal("math.fors", Path.GetFileName(path));
-    Assert.StartsWith("native fn clamp(", File.ReadAllLines(path)[line][start..]);
+    Assert.StartsWith("fn clamp(", File.ReadAllLines(path)[line][start..]);
   }
 
   [Theory]

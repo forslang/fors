@@ -1,14 +1,22 @@
 ﻿# Views of a map's keys, values and entries.
 
-# Gives the keys in order. Maps keep their keys sorted, so the order is the same every run.
-native fn keys[K, V](entries: [K: V]): [K]
-
-# Gives the values, in the order of their keys.
-native fn values[K, V](entries: [K: V]): [V]
-
 # Gives each entry as a `(key, value)` tuple, in the order of the keys:
 # `ages >> maps.entries >> for (name, age) { … }`.
 native fn entries[K, V](entries: [K: V]): [(K, V)]
+
+# Gives the keys in order. Maps keep their keys sorted, so the order is the same every run.
+fn keys[K, V](entries: [K: V]): [K] {
+  [] -> mut found: [K]
+  entries >> std.maps.entries >> for (key, _) { found >> push(key) => found }
+  found
+}
+
+# Gives the values, in the order of their keys.
+fn values[K, V](entries: [K: V]): [V] {
+  [] -> mut found: [V]
+  entries >> std.maps.entries >> for (_, value) { found >> push(value) => found }
+  found
+}
 
 # Builds a map from `(key, value)` pairs, a later pair winning over an
 # earlier one with the same key: the opposite of `entries`.

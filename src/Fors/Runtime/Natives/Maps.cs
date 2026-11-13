@@ -6,18 +6,6 @@ internal static class Maps
 
   public static readonly IReadOnlyList<NativeFunctionObject> Functions =
   [
-    Native("keys", 1, (_, arguments) =>
-    {
-      var map = arguments[0].AsMap;
-      return Value.List([.. map.Keys]);
-    }),
-
-    Native("values", 1, (_, arguments) =>
-    {
-      var map = arguments[0].AsMap;
-      return Value.List([.. map.Values]);
-    }),
-
     Native("entries", 1, (_, arguments) =>
     {
       var map = arguments[0].AsMap;

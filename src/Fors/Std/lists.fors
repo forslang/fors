@@ -27,7 +27,12 @@ native fn sum(numbers: range): int
 
 # Gives a new list with the items in the opposite order.
 # Sorts from largest to smallest with `items >> sort >> reverse`.
-native fn reverse[T](items: [T]): [T]
+fn reverse[T](items: [T]): [T] {
+  [] -> mut reversed: [T]
+  (items >> length) - 1 -> last_index
+  0..(items >> length) >> for i { reversed >> push(items >> std.system.item(last_index - i)) => reversed }
+  reversed
+}
 
 # Gives a new list with `run` applied to every item:
 # `["1", "2"] >> lists.map(int)` is [1, 2].

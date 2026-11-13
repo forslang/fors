@@ -26,7 +26,22 @@ native fn trim(text: string): string
 
 # Splits the text at runs of whitespace, dropping empty items,
 # for columns separated by any number of spaces.
-native fn words(text: string): [string]
+fn words(text: string): [string] {
+  [] -> mut found: [string]
+  "" -> mut word
+  text >> std.strings.chars >> for character {
+    if character >> std.strings.is_space {
+      if word != "" {
+        found >> push(word) => found
+        "" => word
+      }
+    } else {
+      word ++ character => word
+    }
+  }
+  if word != "" { found >> push(word) => found }
+  found
+}
 
 # Joins the texts into one with `separator` between them:
 # `["a", "b", "c"] >> strings.join(", ")` is "a, b, c".
