@@ -7,6 +7,15 @@ internal sealed record ModuleTypes(
   IReadOnlyDictionary<string, StructDefinition> Structs)
 {
   public IReadOnlyDictionary<string, EnumDefinition> Enums { get; init; } = new Dictionary<string, EnumDefinition>();
+
+  public IReadOnlyDictionary<string, TraitDefinition> Traits { get; init; } =
+    new Dictionary<string, TraitDefinition>();
+
+  // The traits its generic functions take, so a call from another file
+  // passes their dictionaries.
+  public IReadOnlyDictionary<Syntax.FunctionDeclaration,
+    List<(string TypeParameter, TraitDefinition Trait, string Written)>> Constraints { get; init; } =
+    new Dictionary<Syntax.FunctionDeclaration, List<(string, TraitDefinition, string)>>();
 }
 
 // The structs or enums a file can name, by the name it uses (`Point`, or

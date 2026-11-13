@@ -1,0 +1,138 @@
+namespace Fors.Tests;
+
+// Traits across files: a module's pub trait and its functions are used
+// like its other pub names, impls in any file register on the trait, and a
+// generic function with traits keeps them when called from another file.
+// An impl lives in the file of its trait or of its type (the orphan rule).
+public sealed class TraitModuleTests : IDisposable
+{
+  private readonly string _folder = Path.Combine(Path.GetTempPath(), $"fors-traits-{Guid.NewGuid():N}");
+
+  private const string Shapes = """
+    pub trait Show {
+      fn show(value: Self): string
+    }
+    pub struct Point { x: int, y: int }
+    impl Show for Point {
+      fn show(p: Point): string { "({p.x}, {p.y})" }
+    }
+    pub fn all[T: Show](items: [T]): string {
+      items >> std.lists.map(fn(x) { x >> show }) >> std.strings.join(" ")
+    }
+    """;
+
+  public TraitModuleTests()
+  {
+    Directory.CreateDirectory(_folder);
+    File.WriteAllText(Path.Combine(_folder, "shapes.fors"), Shapes);
+  }
+
+  public void Dispose()
+  {
+    Directory.Delete(_folder, recursive: true);
+  }
+
+  private (string Output, IReadOnlyList<Diagnostic> Errors) Run(string main)
+  {
+    var path = Path.Combine(_folder, "main.fors");
+    File.WriteAllText(path, main);
+    var output = new StringWriter { NewLine = "\n" };
+    var errors = Pipeline.Run(main, output, path: path);
+    return (output.ToString(), errors);
+  }
+
+  private string Runs(string main)
+  {
+    var (output, errors) = Run(main);
+    Assert.Empty(errors);
+    return output;
+  }
+
+  [Theory]
+  [InlineData("use shapes\nshapes.Point(x: 1, y: 2) >> shapes.show >> print")]
+  [InlineData("use shapes.{Show, Point}\nPoint(x: 1, y: 2) >> show >> print")]
+  [InlineData("use shapes.Show\nuse shapes.Point\nPoint(x: 1, y: 2) >> show >> print")]
+  [InlineData("use shapes.{show, Point}\nPoint(x: 1, y: 2) >> show >> print")]
+  [InlineData("use shapes.{show -> describe, Point}\nPoint(x: 1, y: 2) >> describe >> print")]
+  public void AModulesTrait_IsUsedLikeItsOtherNames(string main)
+  {
+    Assert.Equal("(1, 2)\n", Runs(main));
+  }
+
+  [Fact]
+  public void AnImplInTheProgram_ForAModulesTrait()
+  {
+    const string main = """
+      use shapes
+      use shapes.Show
+      struct Pet { name: string }
+      impl Show for Pet {
+        fn show(p: Pet): string { "pet {p.name}" }
+      }
+      Pet(name: "Rex") >> show >> print
+      [Pet(name: "A"), Pet(name: "B")] >> shapes.all >> print
+      fn loud[T: shapes.Show](x: T): string { (x >> show) ++ "!" }
+      Pet(name: "C") >> loud >> print
+      shapes.Point(x: 0, y: 1) >> loud >> print
+      """;
+
+    Assert.Equal("pet Rex\npet A pet B\npet C!\n(0, 1)!\n", Runs(main));
+  }
+
+  [Fact]
+  public void AnImplInTheProgram_ForItsOwnTraitAndAModulesType()
+  {
+    const string main = """
+      use shapes.Point
+      trait Area { fn area(value: Self): int }
+      impl Area for Point {
+        fn area(p: Point): int { p.x * p.y }
+      }
+      Point(x: 2, y: 3) >> area >> print
+      """;
+
+    Assert.Equal("6\n", Runs(main));
+  }
+
+  // Neither Show nor Point is declared in main.fors.
+  [Fact]
+  public void AnImplElsewhere_BreaksTheOrphanRule()
+  {
+    const string main = """
+      use shapes.{Show, Point}
+      impl Show for int {
+        fn show(n: int): string { "x" }
+      }
+      """;
+
+    var error = Assert.Single(Run(main).Errors);
+
+    Assert.Equal("impl Show for int must be next to Show or int", error.Message);
+  }
+
+  [Fact]
+  public void APrivateTrait_IsntUsable()
+  {
+    File.WriteAllText(Path.Combine(_folder, "hidden.fors"), "trait Secret { fn secret(value: Self): int }\n");
+
+    var errors = Run("use hidden\nfn f[T: hidden.Secret](x: T) {}").Errors;
+
+    Assert.Contains(errors, e => e.Message == "unknown trait 'hidden.Secret'");
+  }
+
+  [Fact]
+  public void Traits_AcrossFiles_SurviveABuiltFile()
+  {
+    var path = Path.Combine(_folder, "main.fors");
+    const string main = "use shapes\n[shapes.Point(x: 1, y: 1)] >> shapes.all >> print";
+    File.WriteAllText(path, main);
+    var built = Pipeline.Build(main, path);
+    Assert.Empty(built.Diagnostics);
+
+    var output = new StringWriter { NewLine = "\n" };
+    var result = Pipeline.RunBytecode(built.Bytes, output);
+
+    Assert.Empty(result.Diagnostics);
+    Assert.Equal("(1, 1)\n", output.ToString());
+  }
+}

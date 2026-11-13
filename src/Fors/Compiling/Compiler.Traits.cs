@@ -29,6 +29,16 @@ internal partial class Compiler
 
   private void RegisterImpls()
   {
+    // Every file compiles into one chunk, so an impl function another file
+    // compiled has its global here too.
+    foreach (var module in _imports.Values)
+    {
+      foreach (var (function, global) in module.ImplSlots)
+      {
+        _implSlots.TryAdd(function, global);
+      }
+    }
+
     foreach (var trait in _program!.Traits)
     {
       foreach (var function in trait.Functions)

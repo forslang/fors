@@ -192,6 +192,11 @@ internal partial class TypeChecker(
         _moduleNatives[$"{path}.{name}"] = member;
       }
 
+      foreach (var (function, constraints) in module.Constraints)
+      {
+        _functionConstraints.TryAdd(function, constraints);
+      }
+
       // A standard module's types and cases are found by their full path
       // too, as its functions are: `std.time.Date`, `std.time.Monday`.
       if (path.StartsWith(Runtime.Modules.Root + ".", StringComparison.Ordinal))
@@ -1712,6 +1717,7 @@ internal partial class TypeChecker(
       }
 
       UseStructs(use, path);
+      UseTraits(use, path);
       RecordUseNames(use, path);
 
       // A name passed on is there for other files, so it is never unused.
@@ -1919,7 +1925,24 @@ internal partial class TypeChecker(
       }
     }
 
-    return new ModuleTypes(members, structs) { Enums = enums };
+    // A pub trait and its functions.
+    var traits = new Dictionary<string, TraitDefinition>();
+    foreach (var declaration in _program.Traits.Where(t => t.IsPublic && t.Name != ""))
+    {
+      if (_traits.TryGetValue(declaration.Name, out var trait) && trait.Declaration == declaration)
+      {
+        traits[declaration.Name] = trait;
+        foreach (var (name, _) in trait.Functions)
+        {
+          if (Globals.TryGetValue(name, out var variable) && variable.TraitFunction?.Trait == trait)
+          {
+            members[name] = variable;
+          }
+        }
+      }
+    }
+
+    return new ModuleTypes(members, structs) { Enums = enums, Traits = traits, Constraints = _functionConstraints };
   }
 
   private void AddUsedNative(string fullPath, UseName name)

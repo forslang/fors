@@ -161,6 +161,15 @@ internal partial class Compiler
     // Its pub enums' cases, by the enum's name.
     public IReadOnlyDictionary<string, IReadOnlyList<CompiledCase>> Enums { get; init; } =
       new Dictionary<string, IReadOnlyList<CompiledCase>>();
+
+    // Its pub traits' functions' names, by the trait's name.
+    public IReadOnlyDictionary<string, IReadOnlyList<string>> Traits { get; init; } =
+      new Dictionary<string, IReadOnlyList<string>>();
+
+    // The global of every impl function it compiled, which a call in another
+    // file may be resolved to.
+    public IReadOnlyDictionary<FunctionDeclaration, Global> ImplSlots { get; init; } =
+      new Dictionary<FunctionDeclaration, Global>();
   }
 
   private readonly IReadOnlyDictionary<string, CompiledModule> _imports = new Dictionary<string, CompiledModule>();
@@ -1221,6 +1230,13 @@ internal partial class Compiler
 
   private void CompileField(FieldExpression e)
   {
+    // `shapes.show`: a trait's function through its module.
+    if (TraitTargets.TryGetValue(e, out var target))
+    {
+      EmitTraitTarget(target, e.Span);
+      return;
+    }
+
     // `pair.0`: a tuple's item, by its place.
     if (e.Name.Length > 0 && char.IsAsciiDigit(e.Name[0]))
     {
@@ -1710,6 +1726,20 @@ internal partial class Compiler
   private void UseModuleMember(string path, CompiledModule module, UseName member, UseName? alias)
   {
     var used = alias ?? member;
+    // A trait brings its functions in; a trait's function is resolved by the
+    // type checker wherever it is used.
+    if (module.Traits.TryGetValue(member.Text, out var traitFunctions))
+    {
+      _traitFunctionNames.UnionWith(traitFunctions);
+      return;
+    }
+
+    if (module.Traits.Values.Any(functions => functions.Contains(member.Text)))
+    {
+      _traitFunctionNames.Add(used.Text);
+      return;
+    }
+
     if (module.Enums.TryGetValue(member.Text, out var cases))
     {
       // The checker reports a case clashing with a name of this file's.
@@ -1912,7 +1942,9 @@ internal partial class Compiler
       }
     }
 
-    return new CompiledModule(members, structs, hidden) { Enums = enums };
+    var traits = _program.Traits.Where(t => t.IsPublic && t.Name != "")
+      .ToDictionary(t => t.Name, IReadOnlyList<string> (t) => [.. t.Functions.Select(f => f.Name)]);
+    return new CompiledModule(members, structs, hidden) { Enums = enums, Traits = traits, ImplSlots = _implSlots };
   }
 
   private void UseMember(string modulePath, Dictionary<string, Global> module, UseName member, UseName? alias)

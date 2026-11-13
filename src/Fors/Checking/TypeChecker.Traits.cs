@@ -124,6 +124,59 @@ internal partial class TypeChecker
     _ => false,
   };
 
+  // The pub traits a `use` of a module brings in: every one under the
+  // module's name (`shapes.Show`), or one by itself (`Show`, or its
+  // rename), which brings its functions in too, as an enum brings its cases.
+  private void UseTraits(UseDeclaration use, string path)
+  {
+    if (use.Items is not null)
+    {
+      if (_imports.TryGetValue(path, out var listed))
+      {
+        foreach (var item in use.Items)
+        {
+          UseTrait(listed, path, item.Name.Text, (item.Alias ?? item.Name).Text);
+        }
+      }
+
+      return;
+    }
+
+    if (_imports.TryGetValue(path, out var whole))
+    {
+      var alias = (use.Alias ?? use.Path[^1]).Text;
+      foreach (var (name, trait) in whole.Traits)
+      {
+        _traits.TryAdd($"{alias}.{name}", trait);
+      }
+
+      return;
+    }
+
+    var dot = path.LastIndexOf('.');
+    if (dot > 0 && _imports.TryGetValue(path[..dot], out var module))
+    {
+      UseTrait(module, path[..dot], use.Path[^1].Text, (use.Alias ?? use.Path[^1]).Text);
+    }
+  }
+
+  private void UseTrait(ModuleTypes module, string path, string name, string used)
+  {
+    if (used == "" || !module.Traits.TryGetValue(name, out var trait))
+    {
+      return;
+    }
+
+    _traits.TryAdd(used, trait);
+    foreach (var (function, _) in trait.Functions)
+    {
+      if (_moduleNatives.TryGetValue($"{path}.{function}", out var variable))
+      {
+        Globals.TryAdd(function, variable);
+      }
+    }
+  }
+
   private TraitDefinition? LookupTrait(NamedType name)
   {
     if (_traits.TryGetValue(name.Name, out var trait))
