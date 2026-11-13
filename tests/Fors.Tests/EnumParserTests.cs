@@ -70,7 +70,7 @@ public class EnumParserTests
   [InlineData("enum A B", "expected '{' after the enum's name", "B")]
   [InlineData("enum A { 1 }", "expected a case name", "1")]
   [InlineData("fn f() { enum A { B } }", "enums can only be declared at the top level", "enum")]
-  [InlineData("pub 5", "'pub' goes before 'fn', 'struct', 'enum' or 'use', or after '->' in a bind", "pub")]
+  [InlineData("pub 5", "'pub' goes before 'fn', 'struct', 'enum', 'trait' or 'use', or after '->' in a bind", "pub")]
   public void BrokenEnums_AreReportedOnce(string source, string message, string covered)
   {
     Assert.Equal([(message, covered)], Errors(source));

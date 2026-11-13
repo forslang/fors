@@ -52,7 +52,9 @@ internal class Lexer(string source, DiagnosticBag diagnostics, string? file = nu
     { "with", TokenKind.With },
     { "pub", TokenKind.Pub },
     { "enum", TokenKind.Enum },
-    { "match", TokenKind.Match }
+    { "match", TokenKind.Match },
+    { "trait", TokenKind.Trait },
+    { "impl", TokenKind.Impl }
   }.ToFrozenDictionary();
 
   public LexerResult Tokenize()

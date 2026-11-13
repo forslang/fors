@@ -2,7 +2,11 @@ namespace Fors.Syntax;
 
 public sealed record ParameterDeclaration(string Name, TypeNode Type, Span Span);
 
-public sealed record TypeParameter(string Name, Span Span);
+// `T`, or `T: Show + Ordered`: the traits a type given for it must have.
+public sealed record TypeParameter(string Name, Span Span)
+{
+  public IReadOnlyList<NamedType> Constraints { get; init; } = [];
+}
 
 public sealed record FunctionDeclaration(
   string Name,
@@ -67,7 +71,39 @@ public sealed record ProgramNode(
   public IReadOnlyList<StructDeclaration> Structs { get; init; } = [];
 
   public IReadOnlyList<EnumDeclaration> Enums { get; init; } = [];
+
+  public IReadOnlyList<TraitDeclaration> Traits { get; init; } = [];
+
+  public IReadOnlyList<ImplDeclaration> Impls { get; init; } = [];
 }
+
+// `trait Show { fn show(value: Self): string }`: functions a type can
+// have, written for the type as Self; an impl gives their bodies.
+public sealed record TraitDeclaration(
+  string Name,
+  Span NameSpan,
+  IReadOnlyList<TraitFunction> Functions,
+  Span Span)
+{
+  // `pub trait`: other files that use the module can use it.
+  public bool IsPublic { get; init; }
+}
+
+// A function a trait asks for: a signature without a body.
+public sealed record TraitFunction(
+  string Name,
+  Span NameSpan,
+  IReadOnlyList<ParameterDeclaration> Parameters,
+  TypeNode? ReturnType,
+  Span Span);
+
+// `impl Show for Point { fn show(p: Point): string { … } }`: the bodies of
+// a trait's functions for one type.
+public sealed record ImplDeclaration(
+  NamedType Trait,
+  TypeNode Type,
+  IReadOnlyList<FunctionDeclaration> Functions,
+  Span Span);
 
 // `enum Shape { Circle(int), Rect(int, int) }`: a value that is one of its
 // cases, each holding values of its own types (or none: `Red`). Cases are
@@ -80,6 +116,9 @@ public sealed record EnumDeclaration(
 {
   // `enum Result[T, E] { … }`: the names its cases' types may use.
   public IReadOnlyList<TypeParameter> TypeParameters { get; init; } = [];
+
+  // `enum Direction: Ordered { … }`: traits it gets from its cases.
+  public IReadOnlyList<NamedType> Derives { get; init; } = [];
 
   // `pub enum`: other files that use the module can use it and its cases.
   public bool IsPublic { get; init; }
@@ -97,6 +136,9 @@ public sealed record StructDeclaration(
 {
   // `struct LogLine[T] { … }`: the names its fields' types may use.
   public IReadOnlyList<TypeParameter> TypeParameters { get; init; } = [];
+
+  // `struct Pos: Ordered { … }`: traits it gets from its fields.
+  public IReadOnlyList<NamedType> Derives { get; init; } = [];
 
   // `pub struct`: other files that use the module can use it.
   public bool IsPublic { get; init; }

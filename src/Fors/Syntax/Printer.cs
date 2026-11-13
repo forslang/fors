@@ -109,8 +109,26 @@ public static class Printer
 
   public static string Print(TypeParameter typeParameter)
   {
-    return NameOrMissing(typeParameter.Name);
+    return typeParameter.Constraints.Count == 0
+      ? NameOrMissing(typeParameter.Name)
+      : Node(NameOrMissing(typeParameter.Name), typeParameter.Constraints.Select(Print));
   }
+
+  public static string Print(TraitDeclaration declaration)
+  {
+    return Node(declaration.IsPublic ? "pub trait" : "trait", NameOrMissing(declaration.Name),
+      $"({string.Join(" ", declaration.Functions.Select(f => Node("fn", NameOrMissing(f.Name),
+        $"({string.Join(" ", f.Parameters.Select(Print))})", ReturnTypeOrNone(f.ReturnType))))})");
+  }
+
+  public static string Print(ImplDeclaration declaration)
+  {
+    return Node("impl", Print(declaration.Trait), Print(declaration.Type),
+      $"({string.Join(" ", declaration.Functions.Select(Print))})");
+  }
+
+  private static string Derives(IReadOnlyList<NamedType> derives) =>
+    derives.Count == 0 ? "" : $": {string.Join(" + ", derives.Select(Print))}";
 
   public static string Print(MatchArm arm)
   {
@@ -136,6 +154,7 @@ public static class Printer
     var name = declaration.TypeParameters.Count > 0
       ? $"{NameOrMissing(declaration.Name)} [{string.Join(" ", declaration.TypeParameters.Select(Print))}]"
       : NameOrMissing(declaration.Name);
+    name += Derives(declaration.Derives);
     return Node(declaration.IsPublic ? "pub enum" : "enum", name,
       $"({string.Join(" ", declaration.Cases.Select(c => c.Types.Count == 0
         ? NameOrMissing(c.Name)
@@ -237,8 +256,11 @@ public static class Printer
     var structs = programNode.Structs.Select(Print);
     var enums = programNode.Enums.Select(Print);
     var nativeFunctions = programNode.NativeFunctions.Select(Print);
+    var traits = programNode.Traits.Select(Print);
+    var impls = programNode.Impls.Select(Print);
     var statements = programNode.Statements.Select(Print);
-    return string.Join("\n", [.. uses, .. structs, .. enums, .. functions, .. nativeFunctions, .. statements]);
+    return string.Join("\n",
+      [.. uses, .. structs, .. enums, .. traits, .. impls, .. functions, .. nativeFunctions, .. statements]);
   }
 
   public static string Print(StructDeclaration declaration)
@@ -246,6 +268,7 @@ public static class Printer
     var name = declaration.TypeParameters.Count > 0
       ? $"{NameOrMissing(declaration.Name)} [{string.Join(" ", declaration.TypeParameters.Select(Print))}]"
       : NameOrMissing(declaration.Name);
+    name += Derives(declaration.Derives);
     return Node(declaration.IsPublic ? "pub struct" : "struct", name,
       $"({string.Join(" ", declaration.Fields.Select(f => f.Default is { } value
         ? Node(NameOrMissing(f.Name), Print(f.Type), Print(value))

@@ -83,6 +83,8 @@ public enum TokenKind
   Pub,
   Enum,
   Match,
+  Trait,
+  Impl,
   // A lone `=`, only meaningful before a struct field's default value.
   Equal
 }

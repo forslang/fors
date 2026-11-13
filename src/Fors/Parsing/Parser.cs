@@ -26,10 +26,14 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
 
   private readonly List<EnumDeclaration> _enums = [];
 
+  private readonly List<TraitDeclaration> _traits = [];
+
+  private readonly List<ImplDeclaration> _impls = [];
+
   public ProgramNode Parse()
   {
     var statements = ParseStatements(TokenKind.EOF, topLevel: true);
-    return new ProgramNode([.. _uses], [.. _functions], [.. _nativeFunctions], statements) { Structs = [.. _structs], Enums = [.. _enums] };
+    return new ProgramNode([.. _uses], [.. _functions], [.. _nativeFunctions], statements) { Structs = [.. _structs], Enums = [.. _enums], Traits = [.. _traits], Impls = [.. _impls] };
   }
 
   private Expression ParsePrimary()
@@ -652,6 +656,7 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
     var structToken = Expect(TokenKind.Struct, "expected 'struct'");
     var name = Expect(TokenKind.Identifier, "expected a struct name");
     var typeParameters = ParseTypeParameters();
+    var derives = Match(TokenKind.Colon) ? ParseTraitList() : [];
     var fields = new List<FieldDeclaration>();
     var open = Expect(TokenKind.LeftBrace, "expected '{' after the struct's name");
     if (!IsMissing(open))
@@ -690,6 +695,7 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
     return new StructDeclaration(name.Text, name.Span, fields, Span.Join(structToken.Span, Previous().Span))
     {
       TypeParameters = typeParameters,
+      Derives = derives,
     };
   }
 
@@ -700,6 +706,7 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
     var enumToken = Expect(TokenKind.Enum, "expected 'enum'");
     var name = Expect(TokenKind.Identifier, "expected an enum name");
     var typeParameters = ParseTypeParameters();
+    var derives = Match(TokenKind.Colon) ? ParseTraitList() : [];
     var cases = new List<EnumCase>();
     var open = Expect(TokenKind.LeftBrace, "expected '{' after the enum's name");
     if (!IsMissing(open))
@@ -752,6 +759,7 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
     return new EnumDeclaration(name.Text, name.Span, cases, Span.Join(enumToken.Span, Previous().Span))
     {
       TypeParameters = typeParameters,
+      Derives = derives,
     };
   }
 
@@ -1091,7 +1099,125 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
   private TypeParameter ParseTypeParameter()
   {
     var name = Expect(TokenKind.Identifier, "expected a type parameter name");
-    return new TypeParameter(name.Text, name.Span);
+    var constraints = Match(TokenKind.Colon) ? ParseTraitList() : [];
+    return new TypeParameter(name.Text, name.Span) { Constraints = constraints };
+  }
+
+  // After a `:`: one trait or several joined by `+`, `Show + Ordered`.
+  private IReadOnlyList<NamedType> ParseTraitList()
+  {
+    var traits = new List<NamedType> { ParseTraitName() };
+    while (Match(TokenKind.Plus))
+    {
+      traits.Add(ParseTraitName());
+    }
+
+    return traits;
+  }
+
+  // A trait's name, through a module's when it comes from one: `shapes.Show`.
+  private NamedType ParseTraitName()
+  {
+    var first = Expect(TokenKind.Identifier, "expected a trait's name");
+    var name = first.Text;
+    while (!IsMissing(first) && Check(TokenKind.Dot) && Peek(1).Kind == TokenKind.Identifier)
+    {
+      _ = Advance();
+      name += "." + Advance().Text;
+    }
+
+    return new NamedType(name, IsMissing(first) ? first.Span : Span.Join(first.Span, Previous().Span));
+  }
+
+  // `trait Show { fn show(value: Self): string }`: the functions, one per
+  // line, without bodies.
+  private TraitDeclaration ParseTrait()
+  {
+    var traitToken = Expect(TokenKind.Trait, "expected 'trait'");
+    var name = Expect(TokenKind.Identifier, "expected a trait name");
+    var functions = new List<TraitFunction>();
+    var open = Expect(TokenKind.LeftBrace, "expected '{' after the trait's name");
+    if (!IsMissing(open))
+    {
+      while (true)
+      {
+        while (Match(TokenKind.Terminator))
+        {
+        }
+
+        if (Check(TokenKind.RightBrace) || IsAtEnd())
+        {
+          break;
+        }
+
+        if (!Check(TokenKind.Fn))
+        {
+          ReportError("a trait holds only functions: 'fn name(value: Self): type'", Peek().Span);
+          break;
+        }
+
+        var fnToken = Advance();
+        var functionName = Expect(TokenKind.Identifier, "expected a function name");
+        var (parameters, returnType) = ParseParametersAndReturnType();
+        if (Check(TokenKind.LeftBrace))
+        {
+          ReportError("a trait's function has no body here; write it in an impl", Peek().Span);
+          _ = ParseBlock();
+        }
+
+        functions.Add(new TraitFunction(functionName.Text, functionName.Span, parameters, returnType,
+          Span.Join(fnToken.Span, Previous().Span)));
+        if (!Check(TokenKind.Terminator, TokenKind.RightBrace))
+        {
+          ReportError("expected a new line after a trait's function", Peek().Span);
+          break;
+        }
+      }
+    }
+
+    _ = Expect(TokenKind.RightBrace, "expected '}'");
+    return new TraitDeclaration(name.Text, name.Span, functions, Span.Join(traitToken.Span, Previous().Span));
+  }
+
+  // `impl Show for Point { fn show(p: Point): string { … } }`.
+  private ImplDeclaration ParseImpl()
+  {
+    var implToken = Expect(TokenKind.Impl, "expected 'impl'");
+    var trait = ParseTraitName();
+    _ = Expect(TokenKind.For, "expected 'for' after the trait's name: impl Show for Point");
+    var type = ParseType();
+    var functions = new List<FunctionDeclaration>();
+    var open = Expect(TokenKind.LeftBrace, "expected '{' after the type");
+    if (!IsMissing(open))
+    {
+      while (true)
+      {
+        while (Match(TokenKind.Terminator))
+        {
+        }
+
+        if (Check(TokenKind.RightBrace) || IsAtEnd())
+        {
+          break;
+        }
+
+        if (!Check(TokenKind.Fn))
+        {
+          ReportError("an impl holds only the trait's functions", Peek().Span);
+          break;
+        }
+
+        functions.Add(ParseFunction());
+        if (!Check(TokenKind.Terminator, TokenKind.RightBrace))
+        {
+          ReportError("expected a new line after a function", Peek().Span);
+          break;
+        }
+      }
+    }
+
+    _ = Expect(TokenKind.RightBrace, "expected '}'");
+    return new ImplDeclaration(trait, type, functions, Span.Join(implToken.Span, Previous().Span));
   }
 
   // A lambda may leave a parameter's type out, for the type checker to work
@@ -1315,15 +1441,21 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
       {
         // `pub fn`, `pub struct` and `pub enum`: what other files may use.
         var pub = Advance();
-        if (!Check(TokenKind.Fn, TokenKind.Struct, TokenKind.Enum, TokenKind.Use))
+        if (!Check(TokenKind.Fn, TokenKind.Struct, TokenKind.Enum, TokenKind.Trait, TokenKind.Use))
         {
-          ReportError("'pub' goes before 'fn', 'struct', 'enum' or 'use', or after '->' in a bind", pub.Span);
+          ReportError("'pub' goes before 'fn', 'struct', 'enum', 'trait' or 'use', or after '->' in a bind",
+            pub.Span);
         }
         else if (!topLevel)
         {
           ReportError("'pub' only goes on a module's top-level names", pub.Span);
           _ = Check(TokenKind.Fn) ? ParseFunction() : Check(TokenKind.Struct) ? ParseStruct()
-            : Check(TokenKind.Use) ? ParseUse() : (object)ParseEnum();
+            : Check(TokenKind.Use) ? ParseUse() : Check(TokenKind.Trait) ? ParseTrait() : (object)ParseEnum();
+        }
+        else if (Check(TokenKind.Trait))
+        {
+          var declaration = ParseTrait();
+          _traits.Add(declaration with { IsPublic = true, Span = Span.Join(pub.Span, declaration.Span) });
         }
         else if (Check(TokenKind.Use))
         {
@@ -1393,6 +1525,30 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
         {
           ReportError("enums can only be declared at the top level", Peek().Span);
           _ = ParseEnum();
+        }
+      }
+      else if (Check(TokenKind.Trait))
+      {
+        if (topLevel)
+        {
+          _traits.Add(ParseTrait());
+        }
+        else
+        {
+          ReportError("traits can only be declared at the top level", Peek().Span);
+          _ = ParseTrait();
+        }
+      }
+      else if (Check(TokenKind.Impl))
+      {
+        if (topLevel)
+        {
+          _impls.Add(ParseImpl());
+        }
+        else
+        {
+          ReportError("impls can only be written at the top level", Peek().Span);
+          _ = ParseImpl();
         }
       }
       else if (Check(TokenKind.Use))

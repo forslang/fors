@@ -67,6 +67,10 @@
           "match": "\\b(mut|native|pub)\\b"
         },
         {
+          "name": "storage.type.fors",
+          "match": "\\bimpl\\b"
+        },
+        {
           "name": "keyword.control.import.fors",
           "match": "\\buse\\b"
         }
@@ -114,7 +118,7 @@
           }
         },
         {
-          "match": "\\b(struct|enum)\\s+([A-Za-z_][A-Za-z0-9_]*)",
+          "match": "\\b(struct|enum|trait)\\s+([A-Za-z_][A-Za-z0-9_]*)",
           "captures": {
             "1": { "name": "storage.type.struct.fors" },
             "2": { "name": "entity.name.type.struct.fors" }
