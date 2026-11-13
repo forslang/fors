@@ -26,7 +26,15 @@ internal partial class TypeChecker
   {
     var result = new List<(string Name, Variable Narrowed)>();
     CollectNarrowings(condition, whenTrue, result);
-    return result;
+    if (result.Count == 0)
+    {
+      return result;
+    }
+
+    // A name the condition assigns itself (`x != none && { none => x … }`)
+    // may be none again by the time the condition is decided.
+    var assigned = AssignedNames(condition).ToHashSet();
+    return [.. result.Where(n => !assigned.Contains(n.Name))];
   }
 
   private void CollectNarrowings(Expression condition, bool whenTrue, List<(string Name, Variable Narrowed)> result)
@@ -64,6 +72,23 @@ internal partial class TypeChecker
         }
 
         break;
+      }
+    }
+  }
+
+  // The mut globals narrowed where the checker is, with their originals.
+  private IEnumerable<(string Name, Variable Original)> NarrowedMutableGlobals()
+  {
+    var seen = new HashSet<string>();
+    for (var i = _scopes.Count - 1; i >= 1; i--)
+    {
+      foreach (var (name, variable) in _scopes[i])
+      {
+        if (seen.Add(name) && variable.NarrowedFrom is { Mutable: true } original
+            && Globals.TryGetValue(name, out var global) && ReferenceEquals(global, original))
+        {
+          yield return (name, original);
+        }
       }
     }
   }
@@ -138,6 +163,16 @@ internal partial class TypeChecker
     PushScope(restored, end);
     var type = check();
     PopScope();
+
+    // And after the loop, which may have made them none.
+    foreach (var name in restored.Keys)
+    {
+      if (Lookup(name) is { NarrowedFrom: not null } narrowed)
+      {
+        EndNarrowing(name, narrowed);
+      }
+    }
+
     return type;
   }
 
@@ -151,6 +186,12 @@ internal partial class TypeChecker
     var counts = (_symbols.Count, _nativeCalls.Count, _nativeCallSites.Count, _functionCallSites.Count,
       _functionCalls.Count, _stages.Count, _locals.Count, _warnings.Count, _declared.Count,
       _inferredReturns?.Count ?? 0);
+    var resultOperators = new Dictionary<Expression, bool>(_resultOperators, ReferenceEqualityComparer.Instance);
+    var traitTargets = new Dictionary<Expression, TraitTarget>(_traitTargets, ReferenceEqualityComparer.Instance);
+    var traitDictionaries = new Dictionary<CallExpression, IReadOnlyList<DictionarySource>>(_traitDictionaries,
+      ReferenceEqualityComparer.Instance);
+    var breaks = _loopBreaks.TryPeek(out var loopBreaks) ? loopBreaks : null;
+    var breakCount = breaks?.Count ?? 0;
     _diagnostics = new DiagnosticBag();
     try
     {
@@ -159,6 +200,14 @@ internal partial class TypeChecker
     finally
     {
       _diagnostics = diagnostics;
+      Restore(_resultOperators, resultOperators);
+      Restore(_traitTargets, traitTargets);
+      Restore(_traitDictionaries, traitDictionaries);
+      if (breaks is not null)
+      {
+        Truncate(breaks, breakCount);
+      }
+
       for (var i = 0; i < scopes.Count; i++)
       {
         _scopes[i].Clear();
@@ -186,6 +235,16 @@ internal partial class TypeChecker
 
   private static void Truncate<T>(List<T> list, int count) => list.RemoveRange(count, list.Count - count);
 
+  private static void Restore<TKey, TValue>(Dictionary<TKey, TValue> records, Dictionary<TKey, TValue> saved)
+    where TKey : notnull
+  {
+    records.Clear();
+    foreach (var (key, value) in saved)
+    {
+      records[key] = value;
+    }
+  }
+
   // After an assignment of a value that may be none, a narrowed name is its
   // original variable again.
   private void EndNarrowing(string name, Variable narrowed)
@@ -212,10 +271,21 @@ internal partial class TypeChecker
       return;
     }
 
+    // A binding if's condition is a value, not a test.
+    if (guard.Bind is not null)
+    {
+      return;
+    }
+
     var narrowings = ends.ThenNever ? Narrowings(guard.Condition, whenTrue: false)
       : ends.ElseNever ? Narrowings(guard.Condition, whenTrue: true)
       : [];
-    foreach (var (name, narrowed) in narrowings)
+
+    // The branch that goes on may have assigned the name since the test
+    // (`if x != none { none => x } else { return 0 }`).
+    var goesOn = ends.ThenNever ? (object?)guard.Else : guard.Then;
+    var assigned = goesOn is null ? [] : AssignedNames(goesOn).ToHashSet();
+    foreach (var (name, narrowed) in narrowings.Where(n => !assigned.Contains(n.Name)))
     {
       _scopes[^1][name] = narrowed;
     }
@@ -224,24 +294,37 @@ internal partial class TypeChecker
   private static HashSet<string> AssignedInFunctions(ProgramNode program)
   {
     var names = new HashSet<string>();
-    foreach (var function in program.Functions)
+    IEnumerable<BlockExpression> bodies =
+    [
+      .. program.Functions.Select(f => f.Body),
+      .. program.Impls.SelectMany(i => i.Functions).Select(f => f.Body),
+      .. program.Traits.SelectMany(t => t.Functions).Select(f => f.Default?.Body).OfType<BlockExpression>(),
+    ];
+    foreach (var body in bodies)
     {
-      names.UnionWith(AssignedNames(function.Body));
+      names.UnionWith(AssignedNames(body));
     }
 
+    // Lambdas and local functions in top-level code run when they are
+    // called, which may be after a check.
     foreach (var statement in program.Statements)
     {
-      foreach (var lambda in Lambdas(statement))
+      foreach (var node in Descendants(statement))
       {
-        names.UnionWith(AssignedNames(lambda.Body));
+        switch (node)
+        {
+          case LambdaExpression lambda:
+            names.UnionWith(AssignedNames(lambda.Body));
+            break;
+          case LocalFunctionStatement local:
+            names.UnionWith(AssignedNames(local.Function.Body));
+            break;
+        }
       }
     }
 
     return names;
   }
-
-  private static IEnumerable<LambdaExpression> Lambdas(object node) =>
-    Descendants(node).OfType<LambdaExpression>();
 
   private static IEnumerable<string> AssignedNames(object node) =>
     Descendants(node).SelectMany(n => n switch
@@ -305,6 +388,10 @@ internal partial class TypeChecker
         return [e.Operand];
       case CallExpression e:
         return [e.Callee, .. e.Arguments];
+      case NamedArgumentExpression e:
+        return [e.Value];
+      case WithExpression e:
+        return [e.Target, .. e.Arguments];
       case FieldExpression e:
         return [e.Target];
       case RangeExpression e:

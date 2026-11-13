@@ -928,8 +928,8 @@ internal partial class TypeChecker(
       _ => valueType,
     };
 
-    if (valueType is not OptionalTypeSymbol && valueType != TypeSymbol.None && valueType != TypeSymbol.Unknown
-        && valueType != TypeSymbol.Never)
+    if (valueType is not (OptionalTypeSymbol or TypeParameterSymbol) && valueType != TypeSymbol.None
+        && valueType != TypeSymbol.Unknown && valueType != TypeSymbol.Never)
     {
       Warn("'?>>' is not needed: the value is never none", e.Stage.Span, notes: ["write '>>' instead"]);
     }
@@ -940,7 +940,9 @@ internal partial class TypeChecker(
 
     var result = valueType == TypeSymbol.None ? TypeSymbol.None
       : valueType == TypeSymbol.Unknown ? TypeSymbol.Unknown
-      : valueType is OptionalTypeSymbol ? TypeSymbol.Optional(stageType)
+      // a type parameter may stand for an optional type, whose none skips
+      // the stage
+      : valueType is OptionalTypeSymbol or TypeParameterSymbol ? TypeSymbol.Optional(stageType)
       : stageType;
 
     // The stage's own type hint becomes the whole's.
@@ -1041,7 +1043,17 @@ internal partial class TypeChecker(
       return TypeSymbol.Substitute(signature.ReturnType, NoBindings);
     }
 
+    // A local function's signature may hold the type parameters of the
+    // function around it, which stand for one type throughout its body: a
+    // call can't decide them (`fn g(a: T)` called as `g("s")`). Its own are
+    // the callee's to infer.
     var bindings = new Dictionary<string, TypeSymbol>();
+    var own = TypeParameterNames(function.TypeParameters);
+    foreach (var name in _typeParameters.Where(n => !own.Contains(n)))
+    {
+      bindings[name] = new TypeParameterSymbol(name);
+    }
+
     for (var i = 0; i < argumentTypes.Count; i++)
     {
       Unify(signature.Parameters[i], argumentTypes[i], bindings);
@@ -1295,8 +1307,8 @@ internal partial class TypeChecker(
         _ when valueType == TypeSymbol.None => TypeSymbol.Never,
         _ => valueType,
       };
-      if (valueType is not OptionalTypeSymbol && valueType != TypeSymbol.None && valueType != TypeSymbol.Unknown
-          && valueType != TypeSymbol.Never)
+      if (valueType is not (OptionalTypeSymbol or TypeParameterSymbol) && valueType != TypeSymbol.None
+          && valueType != TypeSymbol.Unknown && valueType != TypeSymbol.Never)
       {
         Warn("the value is never none, so the else-branch never runs", e.Condition.Span,
           notes: ["bind it with '->' on its own line instead"]);
@@ -1388,6 +1400,14 @@ internal partial class TypeChecker(
     if (left == TypeSymbol.None)
     {
       return right;
+    }
+
+    // A type parameter may stand for an optional type, so its value may be
+    // none: the fallback must be one too.
+    if (left is TypeParameterSymbol)
+    {
+      Expect(left, right, e.Right.Span);
+      return left;
     }
 
     if (left is not OptionalTypeSymbol optional)
@@ -1638,6 +1658,14 @@ internal partial class TypeChecker(
       {
         _declared.Add((variable, parameter.Name, nameSpan));
       }
+    }
+
+    // A function made where a mut global is narrowed (a lambda inside
+    // `if g != none`) may run after the global is none again, so its body
+    // sees the global as declared.
+    foreach (var (globalName, original) in NarrowedMutableGlobals())
+    {
+      scope.TryAdd(globalName, original);
     }
 
     _loopBreaks.Push(null);

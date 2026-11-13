@@ -445,6 +445,12 @@ internal partial class Compiler
         break;
       }
       case TuplePattern p:
+        // A tuple pattern fits any tuple of its size, but the value may be an
+        // optional tuple, and none has no items to read.
+        EmitAccess(subject, path, p.Span);
+        EmitConstant(Value.None, p.Span);
+        Emit(OpCode.NotEqual, p.Span);
+        fails.Add(Emit(OpCode.JumpIfFalse, p.Span));
         for (var i = 0; i < p.Elements.Count; i++)
         {
           CompileTest(p.Elements[i], subject, [.. path, TupleStep(i)], fails);

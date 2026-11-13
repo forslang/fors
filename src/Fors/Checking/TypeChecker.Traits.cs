@@ -217,7 +217,11 @@ internal partial class TypeChecker
   // Whether a type has an order: by its kind, as a type parameter with
   // Ordered or Number, or as a struct or enum deriving Ordered whose fields
   // or cases' values have one. Unknown never reports.
-  private bool IsOrdered(TypeSymbol type) => IsOrdered(type, new HashSet<object>(ReferenceEqualityComparer.Instance));
+  // visiting holds the struct and enum types being looked into, with their
+  // type arguments (a Pos[int] and a Pos[fn(int): int] are both checked), so
+  // a type holding itself ends; one that keeps growing (`B[T]` holding a
+  // `B[[T]]`) ends at a cap.
+  private bool IsOrdered(TypeSymbol type) => IsOrdered(type, new HashSet<object>());
 
   private bool IsOrdered(TypeSymbol type, HashSet<object> visiting)
   {
@@ -238,9 +242,9 @@ internal partial class TypeChecker
       case TypeParameterSymbol parameter:
         return HasConstraint(parameter.Name, _ordered) || HasConstraint(parameter.Name, _number);
       case StructTypeSymbol s when Derives(s.Definition.Declaration.Derives):
-        return !visiting.Add(s.Definition) || s.Fields.All(f => IsOrdered(f.Type, visiting));
+        return !visiting.Add(s) || visiting.Count > 64 || s.Fields.All(f => IsOrdered(f.Type, visiting));
       case EnumTypeSymbol e when Derives(e.Definition.Declaration.Derives):
-        return !visiting.Add(e.Definition)
+        return !visiting.Add(e) || visiting.Count > 64
                || e.Definition.Cases.All(c => e.ValueTypes(c).All(t => IsOrdered(t, visiting)));
       default:
         return false;
@@ -249,9 +253,15 @@ internal partial class TypeChecker
 
   private static bool Derives(IReadOnlyList<NamedType> derives) => derives.Any(d => d.Name == "Ordered");
 
+  // One trait: each file's checker makes its own definition of the
+  // prelude's Ordered and Number, so a constraint from another module is
+  // told by the declaration they share.
+  private static bool SameTrait(TraitDefinition? a, TraitDefinition? b) =>
+    ReferenceEquals(a, b) || (a is not null && b is not null && ReferenceEquals(a.Declaration, b.Declaration));
+
   private bool HasConstraint(string typeParameter, TraitDefinition? trait) =>
     trait is not null && _constraints.TryGetValue(typeParameter, out var traits)
-                      && traits.Any(t => ReferenceEquals(t.Trait, trait));
+                      && traits.Any(t => SameTrait(t.Trait, trait));
 
   // A type parameter whose values are numbers: arithmetic works on it.
   private bool IsNumberParameter(TypeSymbol type) =>
@@ -426,7 +436,7 @@ internal partial class TypeChecker
   {
     var needsDictionaries =
       (variable.Function is { } function && _functionConstraints.TryGetValue(function, out var constraints)
-                                          && constraints.Any(c => !ReferenceEquals(c.Trait, _ordered)))
+                                          && constraints.Any(c => !SameTrait(c.Trait, _ordered)))
       || (variable.Declarations?.Any(d => d.TypeParameters.Any(p => p.Constraints.Any(c => c.Name != "Ordered")))
           ?? false);
     if (needsDictionaries)
@@ -444,7 +454,7 @@ internal partial class TypeChecker
       return false;
     }
 
-    if (ReferenceEquals(trait, _ordered))
+    if (SameTrait(trait, _ordered))
     {
       return true;
     }
@@ -498,6 +508,14 @@ internal partial class TypeChecker
     EnumTypeSymbol e => e.Definition,
     _ => null,
   };
+
+  // The impl of a trait for a type. Impls are keyed by a struct's or enum's
+  // definition, so one for `Box[int]` is found for a `Box[string]` too, and
+  // the type must fit the one the impl was written for.
+  private static ImplInfo? FindImpl(TraitDefinition trait, TypeSymbol type) =>
+    ImplKey(type) is { } key && trait.Impls.TryGetValue(key, out var impl) && TypeSymbol.IsAssignable(impl.Type, type)
+      ? impl
+      : null;
 
   private readonly List<(ImplDeclaration Declaration, FunctionDeclaration Function, FunctionTypeSymbol Signature)>
     _implFunctions = [];
@@ -563,14 +581,14 @@ internal partial class TypeChecker
         continue;
       }
 
-      if (ReferenceEquals(trait, _ordered))
+      if (SameTrait(trait, _ordered))
       {
         _diagnostics.Report("Ordered isn't written by hand", impl.Trait.Span,
           hint: $"derive it, struct {type}: Ordered, or sort by something else with sort_by");
         continue;
       }
 
-      if (ReferenceEquals(trait, _number) && !IsPreludeFile)
+      if (SameTrait(trait, _number) && !IsPreludeFile)
       {
         _diagnostics.Report("Number is only for int and float", impl.Trait.Span);
         continue;
@@ -758,7 +776,7 @@ internal partial class TypeChecker
 
     if (CalleeNameSpan(e.Callee) is { } span)
     {
-      var impl = ImplKey(self) is { } key && info.Trait.Impls.TryGetValue(key, out var found) ? found.Declaration : null;
+      var impl = FindImpl(info.Trait, self)?.Declaration;
       _traitCalls.Add(new CheckedTraitCall(span, info.Trait.Name, TraitFunctionDeclaration(info), signature, bindings,
         impl));
     }
@@ -819,7 +837,7 @@ internal partial class TypeChecker
       return null;
     }
 
-    if (ImplKey(self) is { } key && trait.Impls.TryGetValue(key, out var impl))
+    if (FindImpl(trait, self) is { } impl)
     {
       return impl.Functions[info.Index] is { } function ? new ImplTarget(function) : null;
     }
@@ -852,7 +870,7 @@ internal partial class TypeChecker
     {
       var type = bindings.GetValueOrDefault(typeParameter, TypeSymbol.Unknown);
       var span = e.Arguments.Count > 0 ? e.Arguments[0].Span : e.Span;
-      if (ReferenceEquals(trait, _ordered))
+      if (SameTrait(trait, _ordered))
       {
         if (!IsOrdered(type))
         {
@@ -897,7 +915,7 @@ internal partial class TypeChecker
   {
     // A number of a type nothing tells is an int, as Haskell defaults to
     // Integer: `[] -> mut xs` and pushes, then `xs >> sum`.
-    if ((type == TypeSymbol.Unknown || type == TypeSymbol.Never) && ReferenceEquals(trait, _number))
+    if ((type == TypeSymbol.Unknown || type == TypeSymbol.Never) && SameTrait(trait, _number))
     {
       type = TypeSymbol.Int;
     }
@@ -922,13 +940,13 @@ internal partial class TypeChecker
       return null;
     }
 
-    if (ImplKey(type) is { } key && trait.Impls.TryGetValue(key, out var impl))
+    if (FindImpl(trait, type) is { } impl)
     {
       return impl.Functions.All(f => f is not null) ? new ImplDictionary([.. impl.Functions!]) : null;
     }
 
     _diagnostics.Report($"{type} doesn't implement {trait.Name}, which '{function}' needs", span,
-      hint: ReferenceEquals(trait, _number) ? "only ints and floats are numbers" : $"write impl {trait.Name} for {type} {{ … }}");
+      hint: SameTrait(trait, _number) ? "only ints and floats are numbers" : $"write impl {trait.Name} for {type} {{ … }}");
     return null;
   }
 }

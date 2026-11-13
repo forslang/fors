@@ -568,14 +568,19 @@ internal partial class Compiler
         CompileTupleAssign(s);
         break;
       // `v => p.pos.x` is `p with(pos: p.pos with(x: v)) => p`: the variable
-      // gets a copy with the field changed.
+      // gets a copy with the field changed. v runs first, as in any `=>`, and
+      // is kept in a hidden slot: it may change p itself (a function
+      // assigning another field), which the copy must start from.
       case AssignStatement { Fields: { } fields } s:
       {
+        CompileExpression(s.Value);
+        _pipedValueSlots.Push(_stackHeight - 1);
+
         Expression Rebuilt(Expression current, int depth)
         {
           if (depth == fields.Count)
           {
-            return s.Value;
+            return new PipedValueExpression(s.Value.Span);
           }
 
           var (name, span) = fields[depth];
@@ -586,6 +591,8 @@ internal partial class Compiler
 
         CompileStatement(new AssignStatement(Rebuilt(new NameExpression(s.Name, s.NameSpan), 0), s.Name, s.NameSpan,
           s.Span));
+        _pipedValueSlots.Pop();
+        Emit(OpCode.Pop, s.Span);
         break;
       }
       case AssignStatement s:
