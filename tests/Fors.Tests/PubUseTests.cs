@@ -155,4 +155,38 @@ public sealed class PubUseTests : IDisposable
 
     Assert.Equal(["Happy", "Mood", "Note", "Sad", "limit", "shout", "trim", "twice", "yell"], members);
   }
+
+  // A trait passes on with its functions, renamed or not; files that use the
+  // module call them, require the trait and implement it.
+  [Theory]
+  [InlineData("pub use shared.shapes.{Show, Point}", "Show")]
+  [InlineData("pub use shared.shapes.Show -> Display\npub use shared.shapes.Point", "Display")]
+  public void ATrait_PassesOnWithItsFunctions(string reexport, string trait)
+  {
+    Write("shared/shapes.fors", """
+      pub trait Show {
+        fn show(value: Self): string
+        fn shout(value: Self): string { (value >> show) ++ "!" }
+      }
+      pub struct Point { x: int }
+      impl Show for Point {
+        fn show(p: Point): string { "P{p.x}" }
+      }
+      """);
+    Write("geometry.fors", reexport);
+    var main = $$"""
+      use geometry
+      use geometry.{{trait}}
+      struct Pet { name: string }
+      impl {{trait}} for Pet {
+        fn show(p: Pet): string { p.name }
+      }
+      fn all[T: {{trait}}](xs: [T]): [string] { xs >> std.lists.map(fn(x) { x >> shout }) }
+      geometry.Point(x: 1) >> show >> print
+      Pet(name: "Rex") >> geometry.shout >> print
+      [Pet(name: "Ada")] >> all >> print
+      """;
+
+    Assert.Equal("P1\nRex!\n[\"Ada!\"]\n", Runs(main));
+  }
 }

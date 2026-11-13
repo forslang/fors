@@ -1936,12 +1936,19 @@ internal partial class Compiler
       .Where(s => s.IsPublic && _structs.TryGetValue(s.Name, out var c) && c.Declaration == s)
       .ToDictionary(s => s.Name, s => _structs[s.Name]);
 
+    var traits = _program.Traits.Where(t => t.IsPublic && t.Name != "")
+      .ToDictionary(t => t.Name, IReadOnlyList<string> (t) => [.. t.Functions.Select(f => f.Name)]);
+
     // `pub use common.report`: what it brings in, under the name it has here.
     foreach (var (module, member, name) in _program.Uses.Where(u => u.IsPublic).SelectMany(u => u.Members()))
     {
       if (_imports.TryGetValue(module, out var imported))
       {
-        if (imported.Members.TryGetValue(member.Text, out var global))
+        if (imported.Traits.TryGetValue(member.Text, out var traitFunctions))
+        {
+          traits.TryAdd(name, traitFunctions);
+        }
+        else if (imported.Members.TryGetValue(member.Text, out var global))
         {
           members.TryAdd(name, global);
         }
@@ -1960,8 +1967,6 @@ internal partial class Compiler
       }
     }
 
-    var traits = _program.Traits.Where(t => t.IsPublic && t.Name != "")
-      .ToDictionary(t => t.Name, IReadOnlyList<string> (t) => [.. t.Functions.Select(f => f.Name)]);
     return new CompiledModule(members, structs, hidden) { Enums = enums, Traits = traits, ImplSlots = _implSlots };
   }
 

@@ -1994,10 +1994,21 @@ internal partial class TypeChecker(
       .Where(e => e.IsPublic && e.Name != "" && _enumTable.TryGetValue(e.Name, out var d) && d.Declaration == e)
       .ToDictionary(e => e.Name, e => _enumTable[e.Name]);
 
+    var traits = new Dictionary<string, TraitDefinition>();
+
     // `pub use common.report`: what it brings in, under the name it has here.
     foreach (var (module, member, name) in _program.Uses.Where(u => u.IsPublic).SelectMany(u => u.Members()))
     {
-      if (_moduleNatives.TryGetValue($"{module}.{member.Text}", out var variable))
+      // A trait, with its functions, as its own module gives them.
+      if (_imports.TryGetValue(module, out var traitModule) && traitModule.Traits.TryGetValue(member.Text, out var trait))
+      {
+        traits.TryAdd(name, trait);
+        foreach (var (functionName, function) in traitModule.Members.Where(m => m.Value.TraitFunction?.Trait == trait))
+        {
+          members.TryAdd(functionName, function);
+        }
+      }
+      else if (_moduleNatives.TryGetValue($"{module}.{member.Text}", out var variable))
       {
         members.TryAdd(name, variable);
       }
@@ -2015,7 +2026,6 @@ internal partial class TypeChecker(
     }
 
     // A pub trait and its functions.
-    var traits = new Dictionary<string, TraitDefinition>();
     foreach (var declaration in _program.Traits.Where(t => t.IsPublic && t.Name != ""))
     {
       if (_traits.TryGetValue(declaration.Name, out var trait) && trait.Declaration == declaration)
