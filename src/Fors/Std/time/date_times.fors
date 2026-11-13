@@ -43,9 +43,12 @@ pub fn add_years(date_time: DateTime, years: int): DateTime {
 # the next day, or back to the one before, as the clock passes midnight.
 pub fn shift(date_time: DateTime, duration: Duration): DateTime {
   date_time.time -> t
-  (t.hour * 3600 + t.minute * 60 + t.second) * 1000000000 + t.nanosecond + duration.nanoseconds -> within
+  86400 * 1000000000 -> day
+  # Whole days first, so a long duration can't overflow the time of day.
+  (t.hour * 3600 + t.minute * 60 + t.second) * 1000000000 + t.nanosecond + duration.nanoseconds % day -> within
   within >> from_unix_nanoseconds -> moved
-  moved with(date: date_time.date >> dates.add_days(dates.to_unix_days(moved.date)))
+  duration.nanoseconds / day + dates.to_unix_days(moved.date) -> days
+  moved with(date: date_time.date >> dates.add_days(days))
 }
 
 # The date and time in ISO 8601: `2026-11-12T14:30:00`.
@@ -72,16 +75,24 @@ pub fn parse(text: string): Result[DateTime, string] {
 pub fn to_unix_nanoseconds(date_time: DateTime): int {
   date_time.time -> t
   dates.to_unix_days(date_time.date) * 86400 + t.hour * 3600 + t.minute * 60 + t.second -> seconds
-  seconds * 1000000000 + t.nanosecond
+  # Before 1970 from the second after, so the earliest seconds a Timestamp
+  # holds don't overflow on the way.
+  if seconds < 0 {
+    (seconds + 1) * 1000000000 + t.nanosecond - 1000000000
+  } else {
+    seconds * 1000000000 + t.nanosecond
+  }
 }
 
 # The date and time `nanoseconds` after 1970-01-01T00:00:00, the reverse of
 # `to_unix_nanoseconds`.
 pub fn from_unix_nanoseconds(nanoseconds: int): DateTime {
   86400 * 1000000000 -> day
-  nanoseconds / day -> q
-  if nanoseconds % day != 0 && nanoseconds < 0 { q - 1 } else { q } -> days
-  nanoseconds - days * day -> within_day
+  # Remainders rather than `nanoseconds - days * day`, which overflows for
+  # the earliest moments.
+  nanoseconds % day -> rest
+  if rest < 0 { nanoseconds / day - 1 } else { nanoseconds / day } -> days
+  if rest < 0 { rest + day } else { rest } -> within_day
   within_day / 1000000000 -> second_of_day
   Time(
     hour: second_of_day / 3600,

@@ -75,7 +75,10 @@ public class TimeTests
   [InlineData("dates.new(2026, 13, 1)", "Err(\"2026-13-01 is not a date\")")]
   [InlineData("\"2026-11-12\" >> dates.parse", "Ok(Date(year: 2026, month: 11, day: 12))")]
   [InlineData("\"2026-11\" >> dates.parse", "Err(\"\\\"2026-11\\\" is not a date: write it as 2026-11-12\")")]
-  [InlineData("\"2026-1x-12\" >> dates.parse", "Err(\"can't convert \\\"1x\\\" to int\")")]
+  [InlineData("\"2026-1x-12\" >> dates.parse", "Err(\"\\\"2026-1x-12\\\" is not a date: write it as 2026-11-12\")")]
+  [InlineData("\"2026-1-2\" >> dates.parse", "Err(\"\\\"2026-1-2\\\" is not a date: write it as 2026-11-12\")")]
+  [InlineData("\"2026-+1-+2\" >> dates.parse", "Err(\"\\\"2026-+1-+2\\\" is not a date: write it as 2026-11-12\")")]
+  [InlineData("\"-0001-03-01\" >> dates.parse", "Ok(Date(year: -1, month: 3, day: 1))")]
   [InlineData("\"2026-04-31\" >> dates.parse", "Err(\"2026-04-31 is not a date\")")]
   public void Dates_AreCheckedWhenMade(string expression, string printed)
   {
@@ -452,5 +455,55 @@ public class TimeTests
 
     Assert.Equal(["true", "2025-12-31", "Sunday", "January", "true", "true", "true", "true"],
       Lines(code.Replace("Time(", "times.Time(")));
+  }
+
+  // Parsing gives an Err for any text, never stops the program.
+  [Theory]
+  [InlineData("abc", "has no time zone")]
+  [InlineData("", "has no time zone")]
+  [InlineData("Z", "is not a date and time")]
+  [InlineData("2026-11-12T14:30:00+0x:00", "has no time zone")]
+  [InlineData("2026-11-12T14:30:00+99:99", "has an offset of more than a day")]
+  [InlineData("3000-01-01T00:00:00Z", "is outside what a Timestamp holds")]
+  [InlineData("1600-01-01T00:00:00+01:00", "is outside what a Timestamp holds")]
+  [InlineData("99999999-01-01T00:00:00Z", "is outside what a Timestamp holds")]
+  public void ParsingATimestamp_GivesAnErr(string text, string message)
+  {
+    var printed = Run($"{Uses}\"{text}\" >> timestamps.parse >> print").TrimEnd('\n');
+
+    Assert.StartsWith("Err(", printed);
+    Assert.Contains(message, printed);
+  }
+
+  // The first and last moments a Timestamp holds format and parse back.
+  [Theory]
+  [InlineData("-9223372036854775807 - 1")]
+  [InlineData("9223372036854775807")]
+  [InlineData("-1")]
+  [InlineData("0")]
+  public void TheEdgesOfATimestamp_RoundTrip(string nanoseconds)
+  {
+    var code = $"{Uses}use std.time.timestamps.Timestamp\nTimestamp(nanoseconds: {nanoseconds}) -> t\n"
+               + "(t >> timestamps.format >> timestamps.parse == Ok(t)) >> print";
+
+    Assert.Equal(["true"], Lines(code));
+  }
+
+  [Fact]
+  public void ADateBeforeYearOne_RoundTrips()
+  {
+    Assert.Equal(["Ok(Date(year: -1, month: 3, day: 1))", "Ok(Date(year: -12345, month: 12, day: 31))"],
+      Lines($"{Uses}use std.time.dates.Date\n"
+            + "Date(year: -1, month: 3, day: 1) >> dates.format >> dates.parse >> print\n"
+            + "Date(year: -12345, month: 12, day: 31) >> dates.format >> dates.parse >> print"));
+  }
+
+  [Fact]
+  public void ShiftingByManyDays_Works()
+  {
+    Assert.Equal(["2163-10-05T00:00:00", "1889-12-20T00:00:00"],
+      Lines($"{Uses}\"2026-11-12T00:00:00\" >> date_times.parse ?? todo(\"\") -> dt\n"
+            + "dt >> date_times.shift(durations.days(50000)) >> date_times.format >> print\n"
+            + "dt >> date_times.shift(durations.days(-50000)) >> date_times.format >> print"));
   }
 }

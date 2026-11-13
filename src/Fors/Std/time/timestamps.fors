@@ -3,6 +3,7 @@
 
 use std.time.date_times
 use std.time.date_times.DateTime
+use std.time.dates
 use std.time.durations.Duration
 
 # A moment: nanoseconds since 1970-01-01 00:00 UTC (negative before it),
@@ -76,21 +77,58 @@ pub fn format_local(timestamp: Timestamp): string {
 pub fn parse(text: string): Result[Timestamp, string] {
   if text >> std.strings.ends_with("Z") {
     text >> slice(0..(text >> length) - 1) >> date_times.parse? -> utc
-    return Ok(utc >> from_utc)
+    return utc >> moment(0, text)
   }
 
+  "\"{text}\" has no time zone: end it with Z for UTC, or an offset such as +01:00" -> no_zone
   (text >> length) - 6 -> at
+  if at < 0 {
+    return Err(no_zone)
+  }
+
   text >> slice(at..at + 1) -> sign
-  if at < 0 || (sign != "+" && sign != "-") || (text >> slice(at + 3..at + 4)) != ":" {
-    return Err("\"{text}\" has no time zone: end it with Z for UTC, or an offset such as +01:00")
+  text >> slice(at + 1..at + 3) -> hours_text
+  text >> slice(at + 4..at + 6) -> minutes_text
+  if ((sign != "+" && sign != "-") || (text >> slice(at + 3..at + 4)) != ":"
+      || !(hours_text >> std.strings.is_digit) || !(minutes_text >> std.strings.is_digit)) {
+    return Err(no_zone)
   }
 
   text >> slice(0..at) >> date_times.parse? -> local
-  text >> slice(at + 1..at + 3) >> parse_int? -> hours
-  text >> slice(at + 4..at + 6) >> parse_int? -> minutes
-  (hours * 3600 + minutes * 60) * 1000000000 -> offset
-  local >> date_times.to_unix_nanoseconds -> nanoseconds
-  Ok(Timestamp(nanoseconds: if sign == "+" { nanoseconds - offset } else { nanoseconds + offset }))
+  hours_text >> parse_int? -> hours
+  minutes_text >> parse_int? -> minutes
+  if hours > 23 || minutes > 59 {
+    return Err("\"{text}\" has an offset of more than a day: write it as +01:00")
+  }
+
+  hours * 3600 + minutes * 60 -> offset
+  local >> moment(if sign == "+" { offset } else { -offset }, text)
+}
+
+# The moment a date and time is at, `offset` seconds ahead of UTC, or an
+# error when a Timestamp can't hold it.
+fn moment(local: DateTime, offset: int, text: string): Result[Timestamp, string] {
+  "\"{text}\" is outside what a Timestamp holds (from 1677-09-21 to 2262-04-11)" -> outside
+  if local.date.year < 1600 || local.date.year > 2300 {
+    return Err(outside)
+  }
+
+  local.time -> t
+  dates.to_unix_days(local.date) * 86400 + t.hour * 3600 + t.minute * 60 + t.second - offset -> seconds
+  # The int's ends: -9223372036854775808 and 9223372036854775807 nanoseconds.
+  if (seconds > 9223372036 || seconds < -9223372037
+      || (seconds == 9223372036 && t.nanosecond > 854775807)
+      || (seconds == -9223372037 && t.nanosecond < 145224192)) {
+    return Err(outside)
+  }
+
+  # Before 1970 from the second after, so the earliest seconds don't
+  # overflow on the way.
+  Ok(Timestamp(nanoseconds: if seconds < 0 {
+    (seconds + 1) * 1000000000 + t.nanosecond - 1000000000
+  } else {
+    seconds * 1000000000 + t.nanosecond
+  }))
 }
 
 fn offset_nanoseconds(): int {

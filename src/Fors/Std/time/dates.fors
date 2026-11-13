@@ -99,15 +99,27 @@ pub fn format(date: Date): string {
 
 # A date in ISO 8601, `2026-11-12`, or an error saying what is wrong.
 pub fn parse(text: string): Result[Date, string] {
-  text >> std.strings.split("-") -> parts
+  # A year before 1 is written with a minus, `-0001-03-01`, as format does.
+  text >> std.strings.starts_with("-") -> before_year_one
+  if before_year_one { text >> slice(1..(text >> length)) } else { text } >> std.strings.split("-") -> parts
+  "\"{text}\" is not a date: write it as 2026-11-12" -> not_a_date
   if parts >> length != 3 {
-    return Err("\"{text}\" is not a date: write it as 2026-11-12")
+    return Err(not_a_date)
   }
 
-  parts >> get(0) ?? "" >> parse_int? -> year
-  parts >> get(1) ?? "" >> parse_int? -> month
-  parts >> get(2) ?? "" >> parse_int? -> day
-  new(year, month, day)
+  parts >> get(0) ?? "" -> year_text
+  parts >> get(1) ?? "" -> month_text
+  parts >> get(2) ?? "" -> day_text
+  if (!(year_text >> std.strings.is_digit) || year_text >> length < 4 || year_text >> length > 9
+      || !(month_text >> std.strings.is_digit) || month_text >> length != 2
+      || !(day_text >> std.strings.is_digit) || day_text >> length != 2) {
+    return Err(not_a_date)
+  }
+
+  year_text >> parse_int? -> year
+  month_text >> parse_int? -> month
+  day_text >> parse_int? -> day
+  new(if before_year_one { -year } else { year }, month, day)
 }
 
 # The days from 1970-01-01 to `date`, negative before it, for any year
