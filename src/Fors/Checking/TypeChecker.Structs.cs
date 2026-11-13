@@ -109,9 +109,12 @@ internal partial class TypeChecker
   // The struct a call creates: `Point(…)` where Point is a struct and no
   // local or function of that name hides it.
   // A struct from a used module is created through its path, `common.Point(…)`.
+  // A prelude native of the same name (`Set`) doesn't hide the program's
+  // own struct, as a program's function replaces a native.
   private StructDefinition? StructCreatedBy(CallExpression e) => e.Callee switch
   {
-    NameExpression name when Lookup(name.Name) is null => _structs.GetValueOrDefault(name.Name),
+    NameExpression name when Lookup(name.Name) is null or { Definition: null, Declarations: not null } =>
+      _structs.GetValueOrDefault(name.Name),
     FieldExpression field when CalleeName(field) is { } path && Lookup(path[..path.IndexOf('.')]) is null
       => _structs.GetValueOrDefault(path),
     _ => null,

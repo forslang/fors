@@ -36,6 +36,10 @@ internal static class Prelude
 
     new("string", 1, (_, arguments) => Value.String(arguments[0].ToString())),
 
+    // The type's name makes one, as string and int convert, and as a set
+    // prints: Set([1, 2]).
+    new("Set", 1, (_, arguments) => Sets.FromList(arguments[0])),
+
     new("int", 1, (_, arguments) =>
     {
       var value = arguments[0];

@@ -1331,7 +1331,8 @@ internal partial class Compiler
   }
 
   // The struct a call creates: `Point(…)` where Point is a struct and no
-  // local or global of that name hides it.
+  // local or global of that name hides it (a built-in, such as the prelude's
+  // `Set`, doesn't).
   // A struct from a used module is created through its path, `common.Point(…)`.
   private CompiledStruct? StructCreatedBy(CallExpression e) =>
     e.Callee is NameExpression or FieldExpression
@@ -1339,7 +1340,7 @@ internal partial class Compiler
     && RootName(e.Callee) is { } root
     && _locals.All(l => l.Name != root.Name)
     && _enclosing?.FindLocal(root.Name) is null
-    && (path.Contains('.') || !_globals.ContainsKey(root.Name))
+    && (path.Contains('.') || !_globals.TryGetValue(root.Name, out var global) || global.IsBuiltin)
       ? _structs.GetValueOrDefault(path)
       : null;
 

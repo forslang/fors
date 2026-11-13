@@ -10,18 +10,7 @@ internal static class Sets
 
   public static readonly IReadOnlyList<NativeFunctionObject> Functions =
   [
-    Native("from_list", 1, (_, arguments) =>
-    {
-      var items = arguments[0].AsList;
-      var builder = Value.EmptySet.AsSet.ToBuilder();
-      foreach (var item in items)
-      {
-        MapKeyComparer.EnsureKey(item);
-        builder.Add(item);
-      }
-
-      return Value.Set(builder.ToImmutable());
-    }),
+    Native("from_list", 1, (_, arguments) => FromList(arguments[0])),
 
     Native("to_list", 1, (_, arguments) => Value.List([.. arguments[0].AsSet])),
 
@@ -33,6 +22,19 @@ internal static class Sets
 
     Native("is_subset", 2, (_, arguments) => Value.Bool(arguments[0].AsSet.IsSubsetOf(arguments[1].AsSet))),
   ];
+
+  // A set of the list's items, each once; also the prelude's Set(items).
+  internal static Value FromList(Value list)
+  {
+    var builder = Value.EmptySet.AsSet.ToBuilder();
+    foreach (var item in list.AsList)
+    {
+      MapKeyComparer.EnsureKey(item);
+      builder.Add(item);
+    }
+
+    return Value.Set(builder.ToImmutable());
+  }
 
   private static NativeFunctionObject Native(string name, int arity, NativeBody implementation) =>
     new(name, arity, implementation, Module);

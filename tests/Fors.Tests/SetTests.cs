@@ -189,4 +189,25 @@ public class SetTests
     Assert.Empty(result.Diagnostics);
     Assert.Equal("Set([1, 2, 5])\n", output.ToString());
   }
+
+  // Set(items) makes one, as string and int convert, so a printed set reads
+  // back as the same set.
+  [Theory]
+  [InlineData("Set([3, 1, 3])", "Set([1, 3])")]
+  [InlineData("[(1, 2)] >> Set >> push((0, 0))", "Set([(0, 0), (1, 2)])")]
+  [InlineData("Set([Set([1]), Set([])])", "Set([Set([]), Set([1])])")]
+  [InlineData("Set([\"b\", \"a\"])", "Set([\"a\", \"b\"])")]
+  public void SetOfAList_MakesOne_AndPrintsAsItIsMade(string expression, string expected)
+  {
+    var printed = Run($"{expression} >> print").TrimEnd('\n');
+
+    Assert.Equal(expected, printed);
+    Assert.Equal(printed, Run($"{printed} >> print").TrimEnd('\n'));
+  }
+
+  [Fact]
+  public void SetOfAList_HasTheItemsType()
+  {
+    Assert.Equal("Set[string]", TypeOf("Set([\"a\"]) -> s", "s"));
+  }
 }
