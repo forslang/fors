@@ -24,6 +24,12 @@ internal sealed record ImplDictionary(IReadOnlyList<FunctionDeclaration> Functio
 
 internal sealed record ParameterDictionary(string TypeParameter, string Trait) : DictionarySource;
 
+// The resolutions of the standard library's functions' bodies, checked once.
+internal sealed record StandardResolutions(
+  IReadOnlyDictionary<Expression, TraitTarget> TraitTargets,
+  IReadOnlyDictionary<CallExpression, IReadOnlyList<DictionarySource>> TraitDictionaries,
+  IReadOnlyDictionary<Expression, bool> ResultOperators);
+
 internal static class TraitNames
 {
   // The hidden parameter holding the dictionary for `T: Show`: a name no

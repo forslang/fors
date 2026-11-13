@@ -64,6 +64,42 @@ public static partial class Pipeline
   // The prelude file's declarations, for its traits and their impls.
   internal static ProgramNode? PreludeProgram => StandardLibrary.Prelude?.Parsed.Program;
 
+  private static readonly Lazy<StandardResolutions> LazyStandardResolutions = new(ResolveStandardFunctions);
+
+  // What the standard library's Fors-written functions' trait calls and
+  // Result operators resolve to, which the compiler needs when it compiles
+  // one into a program: found by checking their files once.
+  internal static StandardResolutions StandardResolutions => LazyStandardResolutions.Value;
+
+  private static StandardResolutions ResolveStandardFunctions()
+  {
+    var targets = new Dictionary<Expression, TraitTarget>(ReferenceEqualityComparer.Instance);
+    var dictionaries = new Dictionary<CallExpression, IReadOnlyList<DictionarySource>>(ReferenceEqualityComparer.Instance);
+    var resultOperators = new Dictionary<Expression, bool>(ReferenceEqualityComparer.Instance);
+    foreach (var file in StandardLibrary.FunctionFiles)
+    {
+      var checker = new TypeChecker(file.Program, NativeDeclarations, new DiagnosticBag(), library: true,
+        preludeEnums: PreludeEnums, prelude: PreludeProgram);
+      checker.Check();
+      foreach (var (expression, target) in checker.TraitTargets)
+      {
+        targets[expression] = target;
+      }
+
+      foreach (var (call, sources) in checker.TraitDictionaries)
+      {
+        dictionaries[call] = sources;
+      }
+
+      foreach (var (expression, wrap) in checker.ResultOperators)
+      {
+        resultOperators[expression] = wrap;
+      }
+    }
+
+    return new StandardResolutions(targets, dictionaries, resultOperators);
+  }
+
   private static IReadOnlyList<string> StandardModulePaths =>
     [.. StandardLibrary.Modules.Where(m => !m.IsNamespace).Select(m => m.Path)];
 
@@ -454,7 +490,11 @@ public static partial class Pipeline
     var label = new System.Text.StringBuilder($"fn {name}");
     if (unbound.Count > 0)
     {
-      label.Append($"[{string.Join(", ", unbound)}]");
+      // with their traits, as written: [T: Ordered]
+      label.Append($"[{string.Join(", ", unbound.Select(n => typeParameters.First(t => t.Name == n) is
+        { Constraints.Count: > 0 } constrained
+        ? $"{n}: {string.Join(" + ", constrained.Constraints.Select(c => c.Name))}"
+        : n))}]");
     }
 
     label.Append('(');
@@ -662,6 +702,7 @@ public static partial class Pipeline
         StandardModules = StandardModulePaths,
         StandardModuleNames = StandardLibrary.ModuleNames,
         ResultOperators = resultOperators[module.Path],
+        StandardResolutions = LazyStandardResolutions,
         TraitTargets = traitTargets[module.Path],
         TraitDictionaries = traitDictionaries[module.Path],
       };
@@ -678,6 +719,7 @@ public static partial class Pipeline
       StandardModules = StandardModulePaths,
       StandardModuleNames = StandardLibrary.ModuleNames,
       ResultOperators = checker.ResultOperators,
+      StandardResolutions = LazyStandardResolutions,
       TraitTargets = checker.TraitTargets,
       TraitDictionaries = checker.TraitDictionaries,
     };
@@ -754,6 +796,7 @@ public static partial class Pipeline
     // By reference: two shapes can be equal records in different files.
     var nativeDocumentation = new Dictionary<NativeFunctionDeclaration, string>(ReferenceEqualityComparer.Instance);
     var functions = new List<StandardFunction>();
+    var functionFiles = new List<ParseResult>();
     var structs = new Dictionary<string, StructDeclaration>();
     var enums = new List<EnumDeclaration>();
     LoadedModule? prelude = null;
@@ -858,6 +901,10 @@ public static partial class Pipeline
             .Select(t => t.Text)
             .ToHashSet();
           functions.Add(new StandardFunction(module, function, view, names));
+          if (!functionFiles.Contains(result))
+          {
+            functionFiles.Add(result);
+          }
         }
       }
     }
@@ -911,6 +958,7 @@ public static partial class Pipeline
       nativeDocumentation, functions)
     {
       Structs = structs, Enums = enums, Prelude = prelude, ModuleFiles = moduleFiles, ModuleNames = moduleNames,
+      FunctionFiles = functionFiles,
     };
   }
 

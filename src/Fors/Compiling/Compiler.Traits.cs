@@ -18,6 +18,10 @@ internal partial class Compiler
   internal IReadOnlyDictionary<CallExpression, IReadOnlyList<DictionarySource>> TraitDictionaries { get; init; } =
     new Dictionary<CallExpression, IReadOnlyList<DictionarySource>>();
 
+  // What the standard library's functions' bodies resolve to, for compiling
+  // them into a program; only worked out when one is.
+  internal Lazy<StandardResolutions>? StandardResolutions { get; init; }
+
   // Each impl function's global, shared by every compiler of the file.
   private Dictionary<FunctionDeclaration, Global> _implSlots = new(ReferenceEqualityComparer.Instance);
 

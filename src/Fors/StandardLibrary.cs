@@ -1,4 +1,5 @@
-﻿using Fors.Syntax;
+﻿using Fors.Parsing;
+using Fors.Syntax;
 
 namespace Fors;
 
@@ -28,4 +29,9 @@ internal record StandardLibrary(
   // cases and values), known without loading it, for hints.
   public IReadOnlyDictionary<string, IReadOnlyList<string>> ModuleNames { get; init; } =
     new Dictionary<string, IReadOnlyList<string>>();
+
+  // The files whose functions programs get compiled in, as parsed (the same
+  // nodes as the functions'), to be checked once for what their bodies'
+  // trait calls and Result operators resolve to.
+  public IReadOnlyList<ParseResult> FunctionFiles { get; init; } = [];
 }

@@ -255,7 +255,8 @@ internal partial class Compiler
     foreach (var standard in _standardFunctions)
     {
       var declaration = standard.Declaration;
-      var fnObj = new FunctionObject(declaration.Name, declaration.Parameters.Count, new Chunk());
+      var fnObj = new FunctionObject(declaration.Name, declaration.Parameters.Count + DictionaryCount(declaration),
+        new Chunk());
       var slot = _globalCount;
       _globalCount++;
       EmitConstant(Value.Function(fnObj), Span.Hidden);
@@ -349,7 +350,11 @@ internal partial class Compiler
 
       var compiler = new Compiler(scope, _modules, _diagnostics, fnObj.Chunk, [], hideSpans: true, mayUseSystem: true)
       {
-        _cases = PreludeCases(), _caseFunctions = _caseFunctions,
+        _cases = PreludeCases(), _caseFunctions = _caseFunctions, _standardImplFunctions = _standardImplFunctions,
+        TraitTargets = StandardResolutions?.Value.TraitTargets ?? new Dictionary<Expression, TraitTarget>(),
+        TraitDictionaries = StandardResolutions?.Value.TraitDictionaries
+                            ?? new Dictionary<CallExpression, IReadOnlyList<DictionarySource>>(),
+        ResultOperators = StandardResolutions?.Value.ResultOperators ?? new Dictionary<Expression, bool>(),
       };
       compiler.CompileFunction(standard.Declaration);
       bodyUses[scope[standard.Declaration.Name].Slot] = compiler._usedGlobals;
