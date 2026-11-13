@@ -201,4 +201,19 @@ public sealed class TraitModuleTests : IDisposable
       analysis.Highlights.Where(h => h.Kind == HighlightKind.Trait).Select(h => At(h.Span)));
     Assert.Contains(analysis.Symbols, s => s is { Name: "Show", Kind: SymbolKind.Trait });
   }
+
+  // A module the file only takes names from has its names listed by its
+  // path, for completion inside `use shapes.{`.
+  [Fact]
+  public void AModuleUsedThroughAList_ListsItsNames()
+  {
+    var path = Path.Combine(_folder, "main.fors");
+    const string main = "use shapes.{Show, }\n";
+    File.WriteAllText(path, main);
+    var analysis = Pipeline.Analyze(main, path);
+
+    Assert.Equal(["all", "Point", "show", "Show"],
+      analysis.ModuleMembers.Where(m => m.Module == "shapes").Select(m => m.Name).Order(StringComparer.OrdinalIgnoreCase));
+    Assert.All(analysis.ModuleMembers.Where(m => m.Module == "shapes"), m => Assert.Equal("", m.Prefix));
+  }
 }

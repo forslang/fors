@@ -384,6 +384,9 @@ public static partial class Pipeline
   // uses for it, and of each standard module written as a module that it
   // names, under its full path (`std.time.dates.`, also in a `use` being
   // typed).
+  // The pub names of each module the file uses: under the name it reaches
+  // a module by, and, for a module it only takes names from (`use
+  // common.{…}`), with no prefix, so completion in the list finds them.
   private static IEnumerable<ModuleMemberInfo> ModuleMembers(ProgramNode program,
     IReadOnlyDictionary<string, ModuleTypes> types, Func<Span, LoadedModule> fileOf)
   {
@@ -393,12 +396,30 @@ public static partial class Pipeline
       .Concat(types.Keys
         .Where(k => k.StartsWith($"{Runtime.Modules.Root}.", StringComparison.Ordinal))
         .Select(k => (Path: k, Prefix: k)))
-      .DistinctBy(p => p.Prefix);
-    foreach (var (path, prefix) in prefixes)
+      .DistinctBy(p => p.Prefix)
+      .ToList();
+    var listed = program.Uses
+      .Where(u => u.Items is not null && u.Path.Count > 0)
+      .Select(u => string.Join('.', u.Path.Select(p => p.Text)))
+      .Where(path => prefixes.All(p => p.Path != path))
+      .Distinct()
+      .Select(path => (Path: path, Prefix: ""));
+    foreach (var (path, prefix) in prefixes.Concat(listed))
+    {
+      foreach (var member in ModuleMembersOf(path, prefix, types, fileOf))
+      {
+        yield return member with { Module = path };
+      }
+    }
+  }
+
+  private static IEnumerable<ModuleMemberInfo> ModuleMembersOf(string path, string prefix,
+    IReadOnlyDictionary<string, ModuleTypes> types, Func<Span, LoadedModule> fileOf)
+  {
     {
       if (!types.TryGetValue(path, out var module))
       {
-        continue;
+        yield break;
       }
 
       foreach (var (name, variable) in module.Members)

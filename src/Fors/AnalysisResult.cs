@@ -59,8 +59,14 @@ public sealed record CaseInfo(string Name, string Detail, string Documentation);
 public sealed record EnumInfo(string Name, string Detail, string Documentation);
 
 // A module's pub function, value or struct, with what hover shows for it.
+// Prefix is the name the file reaches it by (`common` after `use common`,
+// empty when the file names no module whole), Module the module's path, for
+// completion inside `use common.{`.
 public sealed record ModuleMemberInfo(string Prefix, string Name, SymbolKind Kind, string Detail,
-  string Documentation);
+  string Documentation)
+{
+  public string Module { get; init; } = "";
+}
 
 public sealed record StructInfo(string Name, IReadOnlyList<FieldInfo> Fields);
 

@@ -1027,7 +1027,8 @@ internal partial class LanguageServer(MessageTransport transport, TextWriter log
           .Select(m => m[inside.Length..].Split('.')[0])
           .Distinct()
           .Select(m => new CompletionItem(m, CompletionItemKind.Module)),
-        .. Analyze(text).ModuleMembers.Where(m => m.Prefix == module).Select(MemberItem),
+        .. Analyze(text).ModuleMembers.Where(m => m.Prefix == module || m.Module == module)
+          .Select(MemberItem).DistinctBy(i => i.Label),
       ];
     }
 
