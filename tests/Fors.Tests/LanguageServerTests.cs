@@ -680,6 +680,38 @@ public class LanguageServerTests
       provider.GetProperty("legend").GetProperty("tokenModifiers").EnumerateArray().Select(t => t.GetString()));
   }
 
+  // A trait is an interface, the legend's last type.
+  [Fact]
+  public void ATrait_IsAnInterface()
+  {
+    var data = SemanticTokensIn("trait Show { fn show(value: Self): string }");
+
+    Assert.Equal([0, 6, 4, 8, 0b001], data[..5]);
+  }
+
+  // Every kind the library gives has a type in the legend, so the server
+  // never meets one it can't send.
+  [Fact]
+  public void EveryHighlightKind_HasALegendType()
+  {
+    const string text = """
+      use std.strings
+      trait Show { fn show(value: Self): string }
+      struct P { x: int }
+      enum E { A }
+      impl Show for P { fn show(p: P): string { "{p.x}" } }
+      fn f(n: int): int { n }
+      0 -> mut v
+      A >> print
+      P(x: 1).x >> f >> print
+      v >> strings.chars >> print
+      """;
+    var kinds = Pipeline.Analyze(text).Highlights.Select(h => h.Kind).Distinct().ToList();
+
+    Assert.Equal(Enum.GetValues<HighlightKind>().Length, kinds.Count);
+    Assert.NotEmpty(SemanticTokensIn(text));
+  }
+
   [Fact]
   public void SemanticTokens_ArePlacedRelativeToTheOneBefore()
   {

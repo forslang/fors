@@ -648,6 +648,7 @@ internal partial class LanguageServer(MessageTransport transport, TextWriter log
       HighlightKind.Variable => 5,
       HighlightKind.Field => 6,
       HighlightKind.Function => 7,
+      HighlightKind.Trait => 8,
       _ => throw new UnreachableException($"unhandled highlight kind: {kind}"),
     };
 
