@@ -3,7 +3,8 @@ using System.Globalization;
 namespace Fors.Runtime.Natives;
 
 // std.floats: what needs .NET's maths library or a float's bits. abs, min,
-// max, clamp and sum are written in Fors in Std/floats.fors.
+// max and clamp are std.math's and sum std.lists's, through the traits;
+// close is written in Fors in Std/floats.fors.
 internal static class StdFloats
 {
   private const string Module = Modules.Floats;

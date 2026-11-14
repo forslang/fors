@@ -70,8 +70,10 @@ native fn is_nan(number: float): bool
 # Tells whether the number is neither `inf`, `-inf` nor `nan`.
 native fn is_finite(number: float): bool
 
-# Shows the number with exactly `decimals` digits after the point, rounded:
-# `3.14159 >> floats.format(2)` is "3.14". `inf` and `nan` show as they are.
+# Shows the number with exactly `decimals` digits after the point, rounded
+# with a tie going to the even digit (`2.5 >> floats.format(0)` is "2",
+# where `floats.round` gives 3): `3.14159 >> floats.format(2)` is "3.14".
+# `inf` and `nan` show as they are.
 native fn format(number: float, decimals: int): string
 
 # Tells whether two numbers are equal but for rounding: `0.1 + 0.2 == 0.3`

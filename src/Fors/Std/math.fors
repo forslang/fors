@@ -48,14 +48,16 @@ fn pow(base: int, exponent: int): int {
 # The greatest common divisor, the largest number dividing both; never
 # negative. Both 0 gives 0.
 fn gcd(a: int, b: int): int {
-  abs(a) -> mut x
-  abs(b) -> mut y
+  # In negatives, which reach one further than positives, so the smallest
+  # int works; only gcd(-9223372036854775808, 0) is too large to give.
+  if a > 0 { -a } else { a } -> mut x
+  if b > 0 { -b } else { b } -> mut y
   while y != 0 {
     y -> rest
     x % y => y
     rest => x
   }
-  x
+  -x
 }
 
 # The least common multiple, the smallest positive number both divide; 0
@@ -74,6 +76,9 @@ fn sign(number: int): int {
 # takes the number's sign: `-1 >> math.mod(5)` is 4, for wrapping around a
 # grid or a clock. A divisor of 0 is an error.
 fn mod(number: int, divisor: int): int {
+  # % by -1 overflows for the smallest int, whose remainder is 0 anyway.
+  if divisor == -1 { return 0 }
   number % divisor -> rest
-  if rest < 0 { rest + abs(divisor) } else { rest }
+  # adding |divisor| as a subtraction for a negative one, which can't overflow
+  if rest >= 0 { rest } else divisor > 0 { rest + divisor } else { rest - divisor }
 }

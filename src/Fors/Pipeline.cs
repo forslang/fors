@@ -884,7 +884,8 @@ public static partial class Pipeline
       var moduleCompiler = new Compiler(module.Parsed.Program, bag, moduleKind,
         StandardFunctionsFor(module.Parsed), modules, shared, slot, loaded.Root)
       {
-        TraceSource = trace ? module.Source : null,
+        TraceSource = trace && moduleKind != SourceKind.StandardLibrary ? module.Source : null,
+        HideSpans = moduleKind == SourceKind.StandardLibrary,
         PreludeEnums = PreludeEnums,
         PreludeTraitFunctions = PreludeTraitFunctions,
         StandardModules = StandardModulePaths,

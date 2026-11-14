@@ -27,7 +27,7 @@ internal sealed class MapKeyComparer : IComparer<Value>
       case ValueKind.Float:
         return Floats.Compare(x.AsFloat, y.AsFloat);
       case ValueKind.String:
-        return string.CompareOrdinal(x.AsString, y.AsString);
+        return TextOrder.Compare(x.AsString, y.AsString);
       case ValueKind.Bool:
         return x.AsBool.CompareTo(y.AsBool);
       case ValueKind.None:

@@ -37,14 +37,22 @@ pub fn parse(text: string): Result[Time, string] {
     return Err("\"{text}\" is not a time: write it as 14:30 or 14:30:05")
   }
 
-  parts >> get(0) ?? "" >> parse_int? -> hour
-  parts >> get(1) ?? "" >> parse_int? -> minute
-  parts >> get(2) ?? "0" >> std.strings.split(".") -> seconds
-  if seconds >> length > 2 {
-    return Err("\"{text}\" is not a time: write it as 14:30 or 14:30:05")
+  "\"{text}\" is not a time: write it as 14:30 or 14:30:05" -> not_a_time
+  parts >> get(0) ?? "" -> hour_text
+  parts >> get(1) ?? "" -> minute_text
+  parts >> get(2) ?? "00" >> std.strings.split(".") -> seconds
+  seconds >> get(0) ?? "" -> second_text
+  # Two digits each, and a fraction, if any, of digits after a point.
+  if (seconds >> length > 2 || !(hour_text >> std.strings.is_digit) || hour_text >> length != 2
+      || !(minute_text >> std.strings.is_digit) || minute_text >> length != 2
+      || !(second_text >> std.strings.is_digit) || second_text >> length != 2
+      || (seconds >> length == 2 && !((seconds >> get(1) ?? "") >> std.strings.is_digit))) {
+    return Err(not_a_time)
   }
 
-  seconds >> get(0) ?? "" >> parse_int? -> second
+  hour_text >> parse_int? -> hour
+  minute_text >> parse_int? -> minute
+  second_text >> parse_int? -> second
   seconds >> get(1) ?? "" >> fraction? -> nanosecond
   if hour < 0 || hour > 23 || minute < 0 || minute > 59 || second < 0 || second > 59 {
     return Err("\"{text}\" is not a time of day")

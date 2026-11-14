@@ -80,6 +80,14 @@ internal partial class Compiler
   // spans point into a Std file, not into the program being compiled.
   private readonly bool _hideSpans;
 
+  // A standard module's code gets hidden spans, as the standard functions'
+  // does, so its runtime errors point at the program's call into it, not
+  // into the installed Std file.
+  internal bool HideSpans
+  {
+    init => _hideSpans = value;
+  }
+
   // Inside a function declared to return none (or nothing), where a
   // `return x` gives none, as the end of the body does.
   private bool _returnsNone;
@@ -1063,7 +1071,7 @@ internal partial class Compiler
 
   // A compiler for the body of one of the file's functions.
   private Compiler FunctionCompiler(Chunk chunk) =>
-    new(_globals, _modules, _diagnostics, chunk, _structs, usedModules: _usedModules, imports: _imports,
+    new(_globals, _modules, _diagnostics, chunk, _structs, _hideSpans, usedModules: _usedModules, imports: _imports,
       useInsertion: _useInsertion, mayUseSystem: _mayUseSystem)
     {
       TraceSource = TraceSource, _cases = _cases, _caseFunctions = _caseFunctions, ResultOperators = ResultOperators,
@@ -2178,8 +2186,10 @@ internal partial class Compiler
       return;
     }
 
+    // std.system's names only where they may be used.
     var suggestions = _modules
-      .Where(x => x.Key.StartsWith($"{Modules.Root}.", StringComparison.Ordinal) && x.Value.ContainsKey(name))
+      .Where(x => x.Key.StartsWith($"{Modules.Root}.", StringComparison.Ordinal) && x.Value.ContainsKey(name)
+                  && (_mayUseSystem || !IsSystemPath(x.Key)))
       .Select(x => $"'{x.Key}.{name}'")
       .Order(StringComparer.Ordinal)
       .ToList();
@@ -2187,7 +2197,8 @@ internal partial class Compiler
     // A standard module by its last name, `strings` for `std.strings`, as
     // in `text >> strings.chars` without a `use`.
     var stdModules = _modules.Keys
-      .Where(k => k.StartsWith($"{Modules.Root}.", StringComparison.Ordinal) && k[(k.LastIndexOf('.') + 1)..] == name)
+      .Where(k => k.StartsWith($"{Modules.Root}.", StringComparison.Ordinal) && k[(k.LastIndexOf('.') + 1)..] == name
+                  && (_mayUseSystem || !IsSystemPath(k)))
       .Order(StringComparer.Ordinal)
       .ToList();
     var modules = _imports.ContainsKey(name) ? [name] : stdModules;

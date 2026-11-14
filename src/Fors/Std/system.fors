@@ -36,6 +36,7 @@ native fn fail(message: string): never
 native fn item[T](items: [T], index: int): T
 
 # -1, 0 or 1 as `left` comes before, together with or after `right` in
-# `sort`'s order: ints by size, text by character codes, tuples item by
-# item. Anything else is an error.
+# `sort`'s order, which is `Ordered`'s: numbers by size, text by character
+# codes, bools false first, tuples, lists, structs and enums item by item.
+# Anything else is an error.
 native fn compare[T](left: T, right: T): int

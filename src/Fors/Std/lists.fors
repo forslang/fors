@@ -108,7 +108,13 @@ fn windows[T](items: [T], size: int): [[T]] {
 # `size` must be at least 1.
 fn chunks[T](items: [T], size: int): [[T]] {
   if size < 1 { std.system.fail("a chunk holds at least 1 item, not {size}") }
-  0..((items >> length) + size - 1) / size >> for i { items >> slice(i * size..(i + 1) * size) }
+  # Nothing past the list's length is added, so any size works.
+  items >> length -> n
+  n / size + if n % size > 0 { 1 } else { 0 } -> count
+  0..count >> for i {
+    i * size -> start
+    items >> slice(start..start + if size < n - start { size } else { n - start })
+  }
 }
 
 # Gives the first `amount` items, or all of them when there are fewer.
@@ -214,8 +220,8 @@ fn sort_by[T, K: Ordered](items: [T], key: fn(T): K): [T] {
 }
 
 # Gives the item with the largest key, the first of them when several share
-# it, or `none` for an empty list. A key is an int, a text or a tuple of
-# those: `words >> lists.max_by(length)` is the longest word.
+# it, or `none` for an empty list. A key is anything ordered:
+# `words >> lists.max_by(length)` is the longest word.
 fn max_by[T, K: Ordered](items: [T], key: fn(T): K): T? {
   if items >> length == 0 { return none }
   0 -> mut best
@@ -231,8 +237,8 @@ fn max_by[T, K: Ordered](items: [T], key: fn(T): K): T? {
 }
 
 # Gives the item with the smallest key, the first of them when several
-# share it, or `none` for an empty list. A key is an int, a text or a tuple
-# of those: `words >> lists.min_by(length)` is the shortest word.
+# share it, or `none` for an empty list. A key is anything ordered:
+# `words >> lists.min_by(length)` is the shortest word.
 fn min_by[T, K: Ordered](items: [T], key: fn(T): K): T? {
   if items >> length == 0 { return none }
   0 -> mut best
@@ -249,7 +255,8 @@ fn min_by[T, K: Ordered](items: [T], key: fn(T): K): T? {
 
 # Puts the items in lists by the key `key` gives them, each list keeping
 # the items' order: `["ab", "c", "de"] >> lists.group_by(length)` is
-# [1: ["c"], 2: ["ab", "de"]].
+# [1: ["c"], 2: ["ab", "de"]]. A key that can't be a map's (a function) is
+# an error.
 fn group_by[T, K](items: [T], key: fn(T): K): [K: [T]] {
   [:] -> mut groups: [K: [T]]
   items >> for item {
@@ -272,7 +279,8 @@ fn partition[T](items: [T], keep: fn(T): bool): ([T], [T]) {
 }
 
 # Gives the items without repeats, each where it first appears:
-# `[3, 1, 3, 2, 1] >> lists.unique` is [3, 1, 2].
+# `[3, 1, 3, 2, 1] >> lists.unique` is [3, 1, 2]. An item that can't be a
+# map's key (a function) is an error.
 fn unique[T](items: [T]): [T] {
   [:] -> mut seen: [T: bool]
   [] -> mut kept: [T]
@@ -286,7 +294,8 @@ fn unique[T](items: [T]): [T] {
 }
 
 # Counts how many times each item appears:
-# `["a", "b", "a"] >> lists.frequencies` is ["a": 2, "b": 1].
+# `["a", "b", "a"] >> lists.frequencies` is ["a": 2, "b": 1]. An item that
+# can't be a map's key (a function) is an error.
 fn frequencies[T](items: [T]): [T: int] {
   [:] -> mut counts: [T: int]
   items >> for item { counts >> set(item, (counts >> get_or(item, 0)) + 1) => counts }
