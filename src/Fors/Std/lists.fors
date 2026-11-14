@@ -29,11 +29,15 @@ fn reverse[T](items: [T]): [T] {
   reversed
 }
 
-# Gives a new list with `run` applied to every item:
-# `["1", "2"] >> lists.map(int)` is [1, 2].
-# Like `for`, it leaves out an item whose result is `none`.
+# Gives a new list with `run` applied to every item, one result for each:
+# `["1", "2"] >> lists.map(int)` is [1, 2]. A `none` result stays, unlike
+# in a `for`, which leaves it out, the way to map and filter at once.
 fn map[T, U](items: [T], run: fn(T): U): [U] {
-  items >> for item { item >> run }
+  [] -> mut results: [U]
+  items >> for item {
+    results >> push(item >> run) => results
+  }
+  results
 }
 
 # Gives the items `keep` says `true` to, in their order.

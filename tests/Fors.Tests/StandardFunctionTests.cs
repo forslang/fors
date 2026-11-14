@@ -53,11 +53,12 @@ public class StandardFunctionTests
     Assert.Equal($"{expected}\n", Run($"{Helpers}{expression} >> print"));
   }
 
-  // map is a `for`, so a none result is left out.
+  // One result for each item, a none one included, unlike a `for`.
   [Fact]
-  public void Map_LeavesOutNoneResults()
+  public void Map_KeepsNoneResults()
   {
-    Assert.Equal("a\nb\n[]\n", Run("use std.lists\n[\"a\", \"b\"] >> lists.map(print) >> print"));
+    Assert.Equal("a\nb\n[none, none]\n", Run("use std.lists\n[\"a\", \"b\"] >> lists.map(print) >> print"));
+    Assert.Equal("[none, 7, 3]\n", Run("[1, 7, 3] >> std.lists.map(fn(x) { if x > 2 { x } }) >> print"));
   }
 
   [Theory]
@@ -218,6 +219,6 @@ public class StandardFunctionTests
     var call = Assert.Single(Pipeline.Analyze(Helpers + "[\"1\"] >> lists.map(int)").NativeCalls);
 
     Assert.Equal("fn map(items: [string], run: fn(string): int): [int]", call.Detail);
-    Assert.StartsWith("Gives a new list with `run` applied to every item:", call.Documentation);
+    Assert.StartsWith("Gives a new list with `run` applied to every item, one result for each:", call.Documentation);
   }
 }
