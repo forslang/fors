@@ -11,7 +11,7 @@ export async function activate(context: ExtensionContext) {
   registerTasks(context);
 
   const serverPath =
-    workspace.getConfiguration("fors").get<string>("server.path") ||
+    workspace.getConfiguration("fors").get<string>("server.path")?.trim() ||
     context.asAbsolutePath(
       path.join(
         "..",

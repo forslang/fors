@@ -128,6 +128,10 @@ public class DiagnosticFrameTests
   [InlineData("é", 1)]
   [InlineData("\t", 4)]
   [InlineData("", 0)]
+  [InlineData("🚀🚀", 4)]
+  [InlineData("☕", 2)]
+  [InlineData("✅", 2)]
+  [InlineData("★", 1)]
   public void Width_CountsTerminalCells(string text, int width)
   {
     Assert.Equal(width, DiagnosticRenderer.Width(text));

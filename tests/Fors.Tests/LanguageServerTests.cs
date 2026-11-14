@@ -1732,8 +1732,8 @@ public class LanguageServerTests
     Assert.Empty(CompleteWith("std.", context));
   }
 
-  // After a pipe only a call target can follow, so of the keywords only for
-  // and then are offered.
+  // After a pipe only a call target can follow, so of the keywords only for,
+  // then and match are offered.
   [Theory]
   [InlineData("8 >> ")]
   [InlineData("8 >>")]
@@ -1741,14 +1741,14 @@ public class LanguageServerTests
   [InlineData("8\n  >> ")]
   [InlineData("8\n  >> dou")]
   [InlineData("x >> f >> pri")]
-  public void AfterAPipe_OnlyForAndThenAreOfferedAsKeywords(string text)
+  public void AfterAPipe_OnlyForMatchAndThenAreOfferedAsKeywords(string text)
   {
     var keywords = CompleteAtEnd(text)
       .Where(i => i.GetProperty("kind").GetInt32() == KeywordKind)
       .Select(i => i.GetProperty("label").GetString())
       .Order(StringComparer.Ordinal);
 
-    Assert.Equal(["for", "then"], keywords);
+    Assert.Equal(["for", "match", "then"], keywords.Order(StringComparer.Ordinal));
   }
 
   [Theory]
@@ -3638,5 +3638,30 @@ public class LanguageServerTests
     var diagnostics = Published(session).Single().GetProperty("diagnostics");
     Assert.StartsWith("this is nested too deeply", diagnostics.EnumerateArray().Single().GetProperty("message").GetString());
     Assert.Equal(0, session.ExitCode);
+  }
+
+  // Every part of the path escaped, a `%` too, which System.Uri left as it
+  // was (so `é%41` read back as `éA`).
+  [Theory]
+  [InlineData("/home/a b/x.fors", "file:///home/a%20b/x.fors")]
+  [InlineData("/tmp/od d#x é%41/m.fors", "file:///tmp/od%20d%23x%20%C3%A9%2541/m.fors")]
+  public void AFilesUri_EscapesEachPart(string path, string uri)
+  {
+    if (OperatingSystem.IsWindows())
+    {
+      return;
+    }
+
+    Assert.Equal(uri, Fors.LanguageServer.Lsp.DiagnosticsMapper.FileUri(path));
+    Assert.Equal(path, new System.Uri(uri).LocalPath);
+  }
+
+  [Fact]
+  public void InAPubUseList_TheModulesNamesAreOffered()
+  {
+    var labels = CompleteAtEnd("pub use std.strings.{tr").Select(i => i.GetProperty("label").GetString());
+
+    Assert.Contains("trim", labels);
+    Assert.DoesNotContain("print", labels);
   }
 }

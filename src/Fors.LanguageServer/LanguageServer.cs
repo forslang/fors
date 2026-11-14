@@ -761,7 +761,11 @@ internal partial class LanguageServer(MessageTransport transport, TextWriter log
       for (var i = 0; i < diagnostic.FixList.Count; i++)
       {
         var fix = diagnostic.FixList[i];
-        var edits = fix.Changes.Select(c => new TextEdit(ToRange(c.Span), c.NewText)).ToArray();
+        // in the document's own line endings
+        var crlf = text.Contains("\r\n", StringComparison.Ordinal);
+        var edits = fix.Changes
+          .Select(c => new TextEdit(ToRange(c.Span), crlf ? c.NewText.Replace("\r\n", "\n").Replace("\n", "\r\n") : c.NewText))
+          .ToArray();
         yield return new CodeAction(fix.Title, "quickfix", [mapped], i == 0,
           new WorkspaceEdit(new Dictionary<string, TextEdit[]> { [uri] = edits }));
       }
@@ -1085,7 +1089,8 @@ internal partial class LanguageServer(MessageTransport transport, TextWriter log
           .Select(m => m[inside.Length..].Split('.')[0])
           .Distinct()
           .Select(m => new CompletionItem(m, CompletionItemKind.Module)),
-        .. Analyze(text).ModuleMembers.Where(m => m.Prefix == module || m.Module == module)
+        // a case comes in with its enum, never by itself
+        .. Analyze(text).ModuleMembers.Where(m => (m.Prefix == module || m.Module == module) && m.Kind != SymbolKind.Case)
           .Select(MemberItem).DistinctBy(i => i.Label),
       ];
       return [.. offered.Where(i => !written.Contains(i.Label))];
@@ -1098,7 +1103,7 @@ internal partial class LanguageServer(MessageTransport transport, TextWriter log
       // After a pipe only a call target can follow, so the other keywords
       // would never be valid there.
       var afterPipe = before[..^path.Length].TrimEnd().EndsWith(">>", StringComparison.Ordinal);
-      IEnumerable<string> keywords = afterPipe ? ["for", "then"] : Pipeline.Keywords;
+      IEnumerable<string> keywords = afterPipe ? ["for", "then", "match"] : Pipeline.Keywords;
 
       var analysis = Analyze(text);
 
@@ -1490,7 +1495,7 @@ internal partial class LanguageServer(MessageTransport transport, TextWriter log
       new Lsp.Position(span.Start.Line - 1, span.Start.Column - 1),
       new Lsp.Position(span.End.Line - 1, span.End.Column - 1));
 
-  private static string FileUri(string path) => new Uri(path).AbsoluteUri;
+  private static string FileUri(string path) => Lsp.DiagnosticsMapper.FileUri(path);
 
   private static BuiltinInfo? FindBuiltin(string path)
   {
@@ -1750,6 +1755,11 @@ internal partial class LanguageServer(MessageTransport transport, TextWriter log
   {
     module = null;
     var line = before.TrimStart();
+    if (line.StartsWith("pub ", StringComparison.Ordinal))
+    {
+      line = line["pub ".Length..].TrimStart();
+    }
+
     if (!line.StartsWith("use ", StringComparison.Ordinal))
     {
       return false;
