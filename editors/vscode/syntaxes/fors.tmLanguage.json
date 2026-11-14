@@ -156,7 +156,7 @@
         },
         {
           "name": "entity.name.namespace.fors",
-          "match": "\\b(strings|maps|io|lists|math|floats|sets|project|env|system|time|timestamps|durations|dates|times|date_times)\\b"
+          "match": "(?<=\\.)\\b(?:strings|maps|io|lists|math|floats|sets|project|env|system|time|timestamps|durations|dates|times|date_times)\\b|\\b(?:strings|maps|io|lists|math|floats|sets|project|env|system|time|timestamps|durations|dates|times|date_times)\\b(?=\\s*\\.)"
         },
         {
           "name": "variable.language.std.fors",

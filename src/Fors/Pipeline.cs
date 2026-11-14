@@ -973,7 +973,7 @@ public static partial class Pipeline
   // The module a file of the standard library is, from its place under the
   // Std folder (a folder is a namespace): std.time.dates, or null for the
   // prelude.
-  private static string? StandardModuleOf(string path)
+  internal static string? StandardModuleOf(string path)
   {
     var relative = Path.ChangeExtension(Path.GetRelativePath(StandardLibraryFolder, path), null)
       .Replace(Path.DirectorySeparatorChar, '.').Replace('/', '.');

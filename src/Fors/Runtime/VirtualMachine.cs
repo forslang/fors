@@ -670,6 +670,11 @@ internal class VirtualMachine
       return new Diagnostic("division by zero", ErrorSpan());
     }
 
+    catch (OutOfMemoryException)
+    {
+      return new Diagnostic("out of memory", ErrorSpan());
+    }
+
     catch (InsufficientExecutionStackException)
     {
       return new Diagnostic("a value is nested too deeply for this thread's stack", ErrorSpan());

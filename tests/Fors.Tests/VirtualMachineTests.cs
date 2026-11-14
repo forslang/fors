@@ -1073,14 +1073,23 @@ public class VirtualMachineTests
     Assert.Equal("100000\n", Run(source));
   }
 
-  // A literal with more elements than the stack holds runs out of slots
-  // while its elements are pushed.
+  // A literal with more elements than the stack holds is made in pieces.
   [Fact]
-  public void HugeListLiteral_IsAStackOverflowError()
+  public void HugeListLiteral_Runs()
   {
     var items = string.Join(", ", Enumerable.Range(0, 70_000));
 
-    Assert.Equal("stack overflow", RunError($"[{items}] >> print").Message);
+    Assert.Equal($"[{items}]\n", Run($"[{items}] >> print"));
+  }
+
+  [Theory]
+  [InlineData("[{0}] -> _m", "a map literal holds at most 16384 entries", "{0}: {0}")]
+  [InlineData("({0}) -> _t", "a tuple holds at most 32768 items", "{0}")]
+  public void OtherHugeLiterals_AreAnError(string template, string message, string item)
+  {
+    var items = string.Join(", ", Enumerable.Range(0, 40_000).Select(i => string.Format(item, i)));
+
+    Assert.Contains(Pipeline.Compile(string.Format(template, items)).Diagnostics, d => d.Message == message);
   }
 
   [Fact]

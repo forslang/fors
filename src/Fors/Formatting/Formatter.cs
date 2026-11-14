@@ -29,7 +29,8 @@ internal sealed class Formatter(string source, IReadOnlyList<Token> tokens, IRea
     var lines = SortUses(Lines());
     var indents = Indents(lines);
     var output = new List<(string Code, Token? Comment, int Indent)>();
-    var brackets = new Stack<TokenKind>();
+    // Each open bracket, and for a `{` whether it holds a match's arms.
+    var brackets = new Stack<(TokenKind Kind, bool Arms)>();
     Token? lastToken = null;
     for (var i = 0; i < lines.Count; i++)
     {
@@ -46,13 +47,15 @@ internal sealed class Formatter(string source, IReadOnlyList<Token> tokens, IRea
 
       // Inside `(` or `[` a line goes on from the one before, so a minus
       // starting it may be binary (`(1` then `- 2)`).
-      var before = brackets.TryPeek(out var open) && open != TokenKind.LeftBrace ? lastToken : null;
-      output.Add((Code(line.Tokens, before), line.Comment, indents[i]));
-      foreach (var token in line.Tokens)
+      var open = brackets.TryPeek(out var top) ? top : default;
+      var before = brackets.Count > 0 && open.Kind != TokenKind.LeftBrace ? lastToken : null;
+      output.Add((Code(line.Tokens, before, brackets.Count > 0 && open.Arms), line.Comment, indents[i]));
+      for (var t = 0; t < line.Tokens.Count; t++)
       {
+        var token = line.Tokens[t];
         if (IsOpening(token.Kind))
         {
-          brackets.Push(token.Kind);
+          brackets.Push((token.Kind, token.Kind == TokenKind.LeftBrace && t > 0 && line.Tokens[t - 1].Kind == TokenKind.Match));
         }
         else if (IsClosing(token.Kind) && brackets.Count > 0)
         {
@@ -333,10 +336,13 @@ internal sealed class Formatter(string source, IReadOnlyList<Token> tokens, IRea
   // braces, `use strings.{trim, split}`, unlike a block.
   // before is the last token of the line before, when this one goes on
   // from it.
-  private static string Code(List<Token> line, Token? before = null)
+  // inArms: whether the line starts among a match's arms, where a minus
+  // after an arm's `}` starts a negative pattern, `} -1 { … }`.
+  private static string Code(List<Token> line, Token? before = null, bool inArms = false)
   {
     var code = new StringBuilder();
     var braces = new Stack<bool>();
+    var arms = new Stack<bool>();
     for (var i = 0; i < line.Count; i++)
     {
       var token = line[i];
@@ -345,10 +351,32 @@ internal sealed class Formatter(string source, IReadOnlyList<Token> tokens, IRea
       {
         useList = i > 0 && line[i - 1].Kind == TokenKind.Dot;
         braces.Push(useList);
+        arms.Push(i > 0 && line[i - 1].Kind == TokenKind.Match);
       }
-      else if (token.Kind == TokenKind.RightBrace && braces.Count > 0)
+      else if (token.Kind == TokenKind.RightBrace)
       {
-        useList = braces.Pop();
+        if (braces.Count > 0)
+        {
+          useList = braces.Pop();
+        }
+
+        if (arms.Count > 0)
+        {
+          arms.Pop();
+        }
+        else
+        {
+          // a bracket opened on a line before: the arms, if any, are in it
+          inArms = false;
+        }
+      }
+
+      // `} -1 {` among a match's arms: the minus is a pattern's sign.
+      if (i >= 2 && line[i - 1].Kind == TokenKind.Minus && line[i - 2].Kind == TokenKind.RightBrace
+          && (arms.Count > 0 ? arms.Peek() : inArms))
+      {
+        code.Append(token.Text);
+        continue;
       }
 
       if (i > 0)

@@ -694,6 +694,7 @@ internal partial class Compiler
       case InterpolatedStringExpression e:
         // Its own instruction rather than calls to `string` and `++`, so a
         // program's own `string` can't change what it shows.
+        ReportIfTooLong(e.Parts.Count, "an interpolated string holds", "parts", e.Span);
         foreach (var part in e.Parts)
         {
           CompileExpression(part);
@@ -758,14 +759,27 @@ internal partial class Compiler
         CompileIf(e);
         break;
       case ListLiteralExpression e:
-        foreach (var item in e.Elements)
+        // MakeList takes its items from the VM's stack, which holds 65,536
+        // values, so a longer list (pasted data) is made in pieces joined
+        // with `++`, which adds to the fresh list in place.
+        for (var start = 0; start < e.Elements.Count || start == 0; start += ListPiece)
         {
-          CompileExpression(item);
+          var count = Math.Min(ListPiece, e.Elements.Count - start);
+          for (var i = start; i < start + count; i++)
+          {
+            CompileExpression(e.Elements[i]);
+          }
+
+          Emit(OpCode.MakeList, e.Span, count);
+          if (start > 0)
+          {
+            Emit(OpCode.Concat, e.Span);
+          }
         }
 
-        Emit(OpCode.MakeList, e.Span, e.Elements.Count);
         break;
       case TupleExpression e:
+        ReportIfTooLong(e.Elements.Count, "a tuple holds", "items", e.Span);
         foreach (var item in e.Elements)
         {
           CompileExpression(item);
@@ -813,6 +827,7 @@ internal partial class Compiler
       }
       case MapLiteralExpression e:
       {
+        ReportIfTooLong(e.Entries.Count * 2, "a map literal holds", "entries", e.Span, perItem: 2);
         var keys = new Dictionary<Value, Span>();
         foreach (var mapEntry in e.Entries)
         {
@@ -1004,6 +1019,13 @@ internal partial class Compiler
         if (traced)
         {
           TraceHead(e.Value);
+        }
+
+        // The call inside is traced as this stage (or as the `?>>` or
+        // fan-out around it), never by itself, which would also trace its
+        // first argument as a chain's start.
+        if (TraceSource is not null)
+        {
           _untracedStages.Add(e.Stage);
         }
 
@@ -2282,6 +2304,22 @@ internal partial class Compiler
   private void ReportSystem(Span span) =>
     _diagnostics.Report("'std.system' is only for the standard library", span,
       hint: "use what is built on it, such as std.io.read_line or std.env.get");
+
+  // How many items a list literal's MakeList takes at once.
+  private const int ListPiece = 1024;
+
+  // Values one instruction takes from the stack at once, well within its
+  // 65,536 (which also holds the frames around).
+  private const int MaxStackItems = 32_768;
+
+  private void ReportIfTooLong(int values, string what, string items, Span span, int perItem = 1)
+  {
+    if (values > MaxStackItems)
+    {
+      _diagnostics.Report($"{what} at most {MaxStackItems / perItem} {items}", span,
+        hint: "build a bigger one with a loop");
+    }
+  }
 
   private void ReportIfModule(string name, Span span)
   {

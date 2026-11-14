@@ -2004,9 +2004,14 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
       : found;
   }
 
+  // Silent while recovering, and for what the lexer's error token causes
+  // (something missing there, or the token itself), which it reported; an
+  // error about something already parsed before it is still reported.
   private void ReportError(string message, Span span, IReadOnlyList<DiagnosticFix>? fixes = null)
   {
-    if (!_recovering && !Check(TokenKind.Error))
+    var causedByErrorToken = Check(TokenKind.Error)
+                             && (span.Start.Index == span.End.Index || span.Start.Index >= Peek().Span.Start.Index);
+    if (!_recovering && !causedByErrorToken)
     {
       _diagnostics.Report(message, span, fixes: fixes);
     }

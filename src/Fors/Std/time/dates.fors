@@ -164,6 +164,13 @@ fn two_digits(n: int): string {
   if n >= 0 && n < 10 { "0{n}" } else { "{n}" }
 }
 
+# The digits from the number's text, not from negating it, which the
+# smallest int can't be.
 fn four_digits(n: int): string {
-  if n < 0 { "-{four_digits(-n)}" } else n < 10 { "000{n}" } else n < 100 { "00{n}" } else n < 1000 { "0{n}" } else { "{n}" }
+  "{n}" -> text
+  if n < 0 {
+    "-{text >> slice(1..(text >> length)) >> std.strings.pad_left(4, "0")}"
+  } else {
+    text >> std.strings.pad_left(4, "0")
+  }
 }

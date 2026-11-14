@@ -48,6 +48,16 @@ public class FmtCommand : Command
         continue;
       }
 
+      // A file named here is formatted only if it is Fors: anything else
+      // could happen to parse and be rewritten.
+      if (File.Exists(path) && !path.EndsWith(FileExtensions.Source, StringComparison.OrdinalIgnoreCase)
+          && Path.GetFileName(path) != Pipeline.ProjectFileName)
+      {
+        ConsoleWriter.Fail($"'{path}' is not a Fors file");
+        failed = true;
+        continue;
+      }
+
       var unreadable = new List<string>();
       foreach (var file in File.Exists(path) ? [path] : FilesIn(path, unreadable))
       {

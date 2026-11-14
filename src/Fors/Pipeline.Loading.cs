@@ -119,10 +119,24 @@ public static partial class Pipeline
       return null;
     }
 
+    // Each folder and the file named exactly so, case included: Windows
+    // and macOS find `Common.fors` for `use common` too, which would load
+    // one file as two modules with two of each type.
     string? FileFor(List<string> names)
     {
-      var file = Path.Combine([root!, .. names[..^1], names[^1] + ".fors"]);
-      return File.Exists(file) ? file : null;
+      var folder = root!;
+      foreach (var name in names[..^1])
+      {
+        if (!HasEntry(folder, name, directory: true))
+        {
+          return null;
+        }
+
+        folder = Path.Combine(folder, name);
+      }
+
+      var file = names[^1] + ".fors";
+      return HasEntry(folder, file, directory: false) ? Path.Combine(folder, file) : null;
     }
 
     string? Read(string file)
@@ -294,4 +308,23 @@ public static partial class Pipeline
       .ThenBy(d => d.File, StringComparer.Ordinal)
       .ThenBy(d => d.Span.Start.Index)
   ];
+
+  private static bool HasEntry(string folder, string name, bool directory)
+  {
+    var path = Path.Combine(folder, name);
+    if (directory ? !Directory.Exists(path) : !File.Exists(path))
+    {
+      return false;
+    }
+
+    try
+    {
+      var entries = directory ? Directory.EnumerateDirectories(folder, name) : Directory.EnumerateFiles(folder, name);
+      return entries.Any(e => Path.GetFileName(e) == name);
+    }
+    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+    {
+      return false;
+    }
+  }
 }

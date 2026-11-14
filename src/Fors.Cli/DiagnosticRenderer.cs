@@ -40,7 +40,7 @@ public static class DiagnosticRenderer
 
     if (source is null)
     {
-      RenderWithoutSource(output, diagnostic, path, color);
+      RenderWithoutSource(output, diagnostic, path, color, files);
       return output.ToString();
     }
 
@@ -138,14 +138,18 @@ public static class DiagnosticRenderer
     return $"{path}:{start.Line}:{start.Column}: {kind}: {diagnostic.MessageWithHint}\n";
   }
 
-  private static void RenderWithoutSource(StringBuilder output, Diagnostic diagnostic, string path, bool color)
+  private static void RenderWithoutSource(StringBuilder output, Diagnostic diagnostic, string path, bool color,
+    Func<string?, (string Path, string? Source)>? files)
   {
     var start = diagnostic.Span.Start;
     var hint = diagnostic.Hint is null ? "" : $": {diagnostic.Hint}";
     output.Append($"  {Paint("┌─", Blue, color)} {path}:{start.Line}:{start.Column}{hint}\n");
     foreach (var label in diagnostic.RelatedLabels)
     {
-      output.Append($"  {Paint("·", Blue, color)} {path}:{label.Span.Start.Line}:{label.Span.Start.Column}: {label.Text}\n");
+      // a place in another file (a module) with that file's path
+      var file = label.Span.Start.File;
+      var shown = file == diagnostic.File ? path : files?.Invoke(file).Path ?? file ?? path;
+      output.Append($"  {Paint("·", Blue, color)} {shown}:{label.Span.Start.Line}:{label.Span.Start.Column}: {label.Text}\n");
     }
 
     foreach (var note in diagnostic.NoteLines)

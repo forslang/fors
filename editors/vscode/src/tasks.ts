@@ -74,8 +74,54 @@ function findProject(file: string, folder: WorkspaceFolder): string | undefined 
 // The project's main file: its `main: "…"`, or main.fors.
 function mainOf(projectFile: string): string {
   const text = readFileSync(projectFile, "utf8");
-  const main = /\bmain\s*:\s*"((?:[^"\\]|\\.)*)"/.exec(text)?.[1] ?? "main.fors";
-  return path.join(path.dirname(projectFile), main);
+  return path.join(path.dirname(projectFile), mainField(text) ?? "main.fors");
+}
+
+// The text of `main: "…"` in a project file, read as the lexer reads it:
+// comments and other strings are skipped, so a `main:` inside them isn't
+// taken, and escapes in the text are undone.
+export function mainField(text: string): string | undefined {
+  const tokens: { kind: "name" | "colon" | "string" | "other"; text: string }[] = [];
+  let i = 0;
+  while (i < text.length) {
+    const c = text.charAt(i);
+    if (c === "#") {
+      while (i < text.length && text.charAt(i) !== "\n") i++;
+    } else if (c === '"') {
+      let value = "";
+      i++;
+      while (i < text.length && text.charAt(i) !== '"' && text.charAt(i) !== "\n") {
+        if (text.charAt(i) === "\\" && i + 1 < text.length) {
+          const escaped: Record<string, string> = { n: "\n", t: "\t", r: "\r", "\\": "\\", '"': '"', "{": "{", "}": "}" };
+          value += escaped[text.charAt(i + 1)] ?? text.charAt(i + 1);
+          i += 2;
+        } else {
+          value += text.charAt(i++);
+        }
+      }
+      i++;
+      tokens.push({ kind: "string", text: value });
+    } else if (/[A-Za-z_]/.test(c)) {
+      let name = "";
+      while (i < text.length && /[A-Za-z0-9_]/.test(text.charAt(i))) name += text.charAt(i++);
+      tokens.push({ kind: "name", text: name });
+    } else if (c === ":") {
+      tokens.push({ kind: "colon", text: c });
+      i++;
+    } else {
+      if (!/\s/.test(c)) tokens.push({ kind: "other", text: c });
+      i++;
+    }
+  }
+
+  for (let t = 0; t + 2 < tokens.length; t++) {
+    const [name, colon, value] = [tokens[t], tokens[t + 1], tokens[t + 2]];
+    if (name?.kind === "name" && name.text === "main" && colon?.kind === "colon" && value?.kind === "string") {
+      return value.text;
+    }
+  }
+
+  return undefined;
 }
 
 // The task that runs or builds a file. It runs from the workspace folder

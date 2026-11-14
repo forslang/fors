@@ -11,7 +11,65 @@ internal partial class TypeChecker
   {
     var plainExpected = expected.ToString();
     var plainActual = actual.ToString();
-    return plainExpected == plainActual ? (Qualified(expected), Qualified(actual)) : (plainExpected, plainActual);
+    return plainExpected == plainActual || NamesClash(expected, actual)
+      ? (Qualified(expected), Qualified(actual))
+      : (plainExpected, plainActual);
+  }
+
+  // Whether the two types name one struct or enum name from two
+  // declarations anywhere in them (`Result` and `Result[Date, string]`,
+  // a file's own enum and the prelude's), which would read alike.
+  private static bool NamesClash(TypeSymbol a, TypeSymbol b)
+  {
+    var declarations = new Dictionary<string, HashSet<object>>();
+    Collect(a);
+    Collect(b);
+    return declarations.Values.Any(d => d.Count > 1);
+
+    void Collect(TypeSymbol type)
+    {
+      switch (type)
+      {
+        case StructTypeSymbol s:
+          Add(s.Name, s.Definition);
+          s.TypeArguments.ToList().ForEach(Collect);
+          break;
+        case EnumTypeSymbol e:
+          Add(e.Definition.Name, e.Definition);
+          e.TypeArguments.ToList().ForEach(Collect);
+          break;
+        case ListTypeSymbol l:
+          Collect(l.Element);
+          break;
+        case SetTypeSymbol l:
+          Collect(l.Element);
+          break;
+        case MapTypeSymbol m:
+          Collect(m.Key);
+          Collect(m.Value);
+          break;
+        case OptionalTypeSymbol o:
+          Collect(o.Inner);
+          break;
+        case TupleTypeSymbol t:
+          t.Elements.ToList().ForEach(Collect);
+          break;
+        case FunctionTypeSymbol f:
+          f.Parameters.ToList().ForEach(Collect);
+          Collect(f.ReturnType);
+          break;
+      }
+    }
+
+    void Add(string name, object definition)
+    {
+      if (!declarations.TryGetValue(name, out var found))
+      {
+        declarations[name] = found = new HashSet<object>(ReferenceEqualityComparer.Instance);
+      }
+
+      found.Add(definition);
+    }
   }
 
   private string Qualified(TypeSymbol type) =>
@@ -42,9 +100,10 @@ internal partial class TypeChecker
       return "";
     }
 
+    // the standard module's path (`std.time.dates.`), the prelude's `std.`
     if (Pipeline.IsStandardLibraryFile(file))
     {
-      return "std.";
+      return Pipeline.StandardModuleOf(file) is { } module ? module + "." : $"{Runtime.Modules.Root}.";
     }
 
     foreach (var (path, module) in _imports)

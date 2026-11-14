@@ -57,6 +57,9 @@ internal partial class Compiler
     {
       case CallExpression e:
         return e.Callee.Span.Start;
+      // its span starts at the piped value it stands in for
+      case PlaceholderPipeExpression e:
+        return StageStart(e.Stage);
       case MatchExpression e:
         return e.KeywordSpan.Start;
       case ForExpression or ThenExpression:

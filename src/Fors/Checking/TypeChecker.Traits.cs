@@ -13,8 +13,19 @@ internal sealed class TraitDefinition(string name, TraitDeclaration declaration)
   public List<(string Name, FunctionTypeSymbol Signature)> Functions { get; } = [];
 
   // The impls, by the type they are for: a built-in type's name, or a
-  // struct's or enum's definition.
-  public Dictionary<object, ImplInfo> Impls { get; } = [];
+  // struct's or enum's definition, which may have one impl per set of type
+  // arguments (`Box[int]` and `Box[string]`).
+  public Dictionary<object, List<ImplInfo>> Impls { get; } = [];
+
+  public void Add(object key, ImplInfo impl)
+  {
+    if (!Impls.TryGetValue(key, out var impls))
+    {
+      Impls[key] = impls = [];
+    }
+
+    impls.Add(impl);
+  }
 }
 
 // `impl Show for Point`: its functions in the trait's order, null for one
@@ -210,7 +221,7 @@ internal partial class TypeChecker
       }
 
       var functions = trait.Functions.Select(f => impl.Functions.FirstOrDefault(i => i.Name == f.Name)).ToList();
-      trait.Impls[key] = new ImplInfo(trait, type, impl, functions);
+      trait.Add(key, new ImplInfo(trait, type, impl, functions));
     }
   }
 
@@ -529,8 +540,8 @@ internal partial class TypeChecker
   // definition, so one for `Box[int]` is found for a `Box[string]` too, and
   // the type must fit the one the impl was written for.
   private static ImplInfo? FindImpl(TraitDefinition trait, TypeSymbol type) =>
-    ImplKey(type) is { } key && trait.Impls.TryGetValue(key, out var impl) && TypeSymbol.IsAssignable(impl.Type, type)
-      ? impl
+    ImplKey(type) is { } key && trait.Impls.TryGetValue(key, out var impls)
+      ? impls.FirstOrDefault(i => i.Type == type) ?? impls.FirstOrDefault(i => TypeSymbol.IsAssignable(i.Type, type))
       : null;
 
   private readonly List<(ImplDeclaration Declaration, FunctionDeclaration Function, FunctionTypeSymbol Signature)>
@@ -632,7 +643,11 @@ internal partial class TypeChecker
         continue;
       }
 
-      if (trait.Impls.TryGetValue(key, out var earlier))
+      // Another impl for the same type, or one that overlaps it (an impl for
+      // `Box` without type arguments fits every Box).
+      if (trait.Impls.TryGetValue(key, out var others)
+          && others.FirstOrDefault(o => TypeSymbol.IsAssignable(o.Type, type) || TypeSymbol.IsAssignable(type, o.Type))
+            is { } earlier)
       {
         _diagnostics.Report($"{type} already implements {trait.Name}", impl.Trait.Span,
           related: [new DiagnosticLabel(earlier.Declaration.Trait.Span, "first implemented here")]);
@@ -694,8 +709,9 @@ internal partial class TypeChecker
           $"impl {trait.Name} for {type} is missing {string.Join(" and ", missing)}", impl.Trait.Span);
       }
 
-      trait.Impls[key] = new ImplInfo(trait, type, impl, functions);
-      _fileImpls.Add(trait.Impls[key]);
+      var info = new ImplInfo(trait, type, impl, functions);
+      trait.Add(key, info);
+      _fileImpls.Add(info);
     }
   }
 
