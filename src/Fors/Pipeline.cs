@@ -65,6 +65,11 @@ public static partial class Pipeline
   // The prelude file's declarations, for its traits and their impls.
   internal static ProgramNode? PreludeProgram => StandardLibrary.Prelude?.Parsed.Program;
 
+  // The prelude's traits' functions (`zero`), which the compiler knows by
+  // name only to stay quiet where the checker couldn't resolve one.
+  private static IReadOnlyList<string> PreludeTraitFunctions =>
+    [.. PreludeProgram?.Traits.SelectMany(t => t.Functions).Select(f => f.Name) ?? []];
+
   private static readonly Lazy<StandardResolutions> LazyStandardResolutions = new(ResolveStandardFunctions);
 
   // What the standard library's Fors-written functions' trait calls and
@@ -881,6 +886,7 @@ public static partial class Pipeline
       {
         TraceSource = trace ? module.Source : null,
         PreludeEnums = PreludeEnums,
+        PreludeTraitFunctions = PreludeTraitFunctions,
         StandardModules = StandardModulePaths,
         StandardModuleNames = StandardLibrary.ModuleNames,
         ResultOperators = resultOperators[module.Path],
@@ -899,6 +905,7 @@ public static partial class Pipeline
     {
       TraceSource = trace ? source : null,
       PreludeEnums = PreludeEnums,
+        PreludeTraitFunctions = PreludeTraitFunctions,
       StandardModules = StandardModulePaths,
       StandardModuleNames = StandardLibrary.ModuleNames,
       ResultOperators = checker.ResultOperators,

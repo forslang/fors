@@ -77,7 +77,23 @@ internal class VirtualMachine
     }));
   }
 
+  // Under the invariant culture, so numbers in messages are written the
+  // same everywhere (a Swedish one writes a minus as U+2212).
   public Diagnostic? Run()
+  {
+    var culture = System.Globalization.CultureInfo.CurrentCulture;
+    System.Globalization.CultureInfo.CurrentCulture = System.Globalization.CultureInfo.InvariantCulture;
+    try
+    {
+      return RunInvariant();
+    }
+    finally
+    {
+      System.Globalization.CultureInfo.CurrentCulture = culture;
+    }
+  }
+
+  private Diagnostic? RunInvariant()
   {
     try
     {
@@ -430,7 +446,7 @@ internal class VirtualMachine
               AssertArity(nativeFn.FullPath, nativeFn.Arity, argCount);
 
               var args = _stack[(calleeSlot + 1).._top];
-              var result = nativeFn.Implementation(new NativeContext(_writer, _debug, _chunk.Spans[_ip], _projectFolder, _input, _arguments), args);
+              var result = nativeFn.Implementation(new NativeContext(_writer, _debug, ErrorSpan(), _projectFolder, _input, _arguments), args);
               _top = calleeSlot;
               Push(result);
               break;
@@ -459,7 +475,7 @@ internal class VirtualMachine
               AssertArity(nativeFn.FullPath, nativeFn.Arity, argCount);
               var args = _stack[(calleeSlot + 1).._top];
               var result = nativeFn.Implementation(
-                new NativeContext(_writer, _debug, _chunk.Spans[_ip], _projectFolder, _input, _arguments), args);
+                new NativeContext(_writer, _debug, ErrorSpan(), _projectFolder, _input, _arguments), args);
               _top = _base;
               Push(result);
               var frame = _frames.Pop();

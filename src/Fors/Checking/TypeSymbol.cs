@@ -102,6 +102,20 @@ internal abstract record TypeSymbol
       return new TupleTypeSymbol(elements);
     }
 
+    // Inside collections too, so `[[1], [1, none]]` is an `[[int?]]`; values
+    // never change in place, so a list of ints is safely one of int?s.
+    switch (a, b)
+    {
+      case (ListTypeSymbol la, ListTypeSymbol lb):
+        return Join(la.Element, lb.Element) is { } listElement ? new ListTypeSymbol(listElement) : null;
+      case (SetTypeSymbol sa, SetTypeSymbol sb):
+        return Join(sa.Element, sb.Element) is { } setElement ? new SetTypeSymbol(setElement) : null;
+      case (MapTypeSymbol ma, MapTypeSymbol mb):
+        return Join(ma.Key, mb.Key) is { } key && Join(ma.Value, mb.Value) is { } value
+          ? new MapTypeSymbol(key, value)
+          : null;
+    }
+
     if (IsAssignable(a, b) && IsAssignable(b, a)) return a == Unknown ? b : a;
     if (a == None) return Optional(b);
     if (b == None) return Optional(a);

@@ -309,7 +309,7 @@ internal partial class TypeChecker
       {
         foreach (var item in use.Items)
         {
-          UseTrait(listed, path, item.Name.Text, (item.Alias ?? item.Name).Text);
+          UseTrait(listed, path, item.Name.Text, item.Alias ?? item.Name);
         }
       }
 
@@ -330,14 +330,24 @@ internal partial class TypeChecker
     var dot = path.LastIndexOf('.');
     if (dot > 0 && _imports.TryGetValue(path[..dot], out var module))
     {
-      UseTrait(module, path[..dot], use.Path[^1].Text, (use.Alias ?? use.Path[^1]).Text);
+      UseTrait(module, path[..dot], use.Path[^1].Text, use.Alias ?? use.Path[^1]);
     }
   }
 
-  private void UseTrait(ModuleTypes module, string path, string name, string used)
+  private void UseTrait(ModuleTypes module, string path, string name, UseName usedName)
   {
+    var used = usedName.Text;
     if (used == "" || !module.Traits.TryGetValue(name, out var trait))
     {
+      return;
+    }
+
+    // Ordered and Number are the standard library's, and only those take no
+    // dictionary or every number, whatever a file calls its own.
+    if (_prelude?.Traits.Any(t => t.Name == used) == true && !SameTrait(trait, _traits.GetValueOrDefault(used)))
+    {
+      _diagnostics.Report($"'{used}' is the standard library's trait", usedName.Span,
+        hint: $"bring it in under another name: -> {name}");
       return;
     }
 
@@ -402,7 +412,11 @@ internal partial class TypeChecker
       {
         if (CheckDerive(name) && _structs.GetValueOrDefault(declaration.Name) is { } definition)
         {
-          foreach (var field in definition.Fields.Where(f => !MentionsTypeParameter(f.Type) && !IsOrdered(f.Type)))
+          // the struct itself counts as ordered here, so only a field that
+          // isn't for another reason is blamed (`next: [R]` isn't)
+          var self = new StructTypeSymbol(definition, []);
+          foreach (var field in definition.Fields.Where(f =>
+                     !MentionsTypeParameter(f.Type) && !IsOrdered(f.Type, new HashSet<object> { self })))
           {
             _diagnostics.Report($"{declaration.Name} can't derive Ordered: its field '{field.Name}' is {field.Type}, "
                                 + "which isn't ordered", field.NameSpan);
@@ -419,7 +433,9 @@ internal partial class TypeChecker
         {
           foreach (var info in definition.Cases)
           {
-            foreach (var type in info.Types.Where(t => !MentionsTypeParameter(t) && !IsOrdered(t)))
+            var self = new EnumTypeSymbol(definition, []);
+            foreach (var type in info.Types.Where(t =>
+                       !MentionsTypeParameter(t) && !IsOrdered(t, new HashSet<object> { self })))
             {
               _diagnostics.Report($"{declaration.Name} can't derive Ordered: its case '{info.Name}' holds {type}, "
                                   + "which isn't ordered", info.Declaration.NameSpan);
@@ -760,7 +776,10 @@ internal partial class TypeChecker
 
     if (!bindings.ContainsKey("Self") && expected is not null)
     {
-      Unify(signature.ReturnType, expected, bindings);
+      // `zero() -> x: int?`: a Self wanted as an optional is its inner type.
+      Unify(signature.ReturnType,
+        expected is OptionalTypeSymbol optional && signature.ReturnType is TypeParameterSymbol ? optional.Inner : expected,
+        bindings);
     }
 
     for (var i = 0; i < argumentTypes.Count; i++)
@@ -771,7 +790,7 @@ internal partial class TypeChecker
     var self = bindings.GetValueOrDefault("Self", TypeSymbol.Unknown);
     if (TraitTargetFor(info, self, e.Callee.Span) is { } target)
     {
-      _traitTargets[e.Callee] = target;
+      _traitTargets[Unparenthesized(e.Callee)] = target;
     }
 
     if (CalleeNameSpan(e.Callee) is { } span)

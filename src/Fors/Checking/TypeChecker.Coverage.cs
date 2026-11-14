@@ -50,7 +50,13 @@ internal partial class TypeChecker
       rows.Add(row);
     }
 
-    var missing = Witnesses(rows, [type], 10)
+    // A match with no arms misses each constructor of a type that has a set
+    // of them (`Red and Green`), not just `_`.
+    var witnesses = patterns.Count == 0 && Signatures(type) is { Infinite: false, Finite.Count: > 0 } whole
+      ? [.. whole.Finite.Take(10).Select(c =>
+          (Shape[])[new Shape(c.Key, c.Shown, [.. c.Fields.Select(_ => Shape.Wild)]) { Names = c.Names }])]
+      : Witnesses(rows, [type], 10);
+    var missing = witnesses
       .Select(w => w[0] is { Key: null } && Signatures(type) is { Infinite: true }
         ? $"every {(type is OptionalTypeSymbol optional ? optional.Inner : type)}"
         : Written(w[0]))

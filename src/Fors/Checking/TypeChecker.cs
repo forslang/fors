@@ -885,11 +885,12 @@ internal partial class TypeChecker(
       return CheckCallTo(e, lambdaType, null, immediateArguments);
     }
 
+    // `(show)(1)` calls what `show(1)` does.
     var outerCallee = _callee;
-    _callee = e.Callee;
+    _callee = Unparenthesized(e.Callee);
     var calleeType = CheckExpression(e.Callee);
     _callee = outerCallee;
-    var callee = NativeOf(e.Callee);
+    var callee = NativeOf(Unparenthesized(e.Callee));
 
     // In order, so a lambda argument knows what the ones before it decided.
     var argumentTypes = new List<TypeSymbol>();
@@ -897,9 +898,11 @@ internal partial class TypeChecker(
     {
       // A lambda, a case used as a function, or a tuple holding either
       // takes its types from here.
-      var argumentExpected = argument is LambdaExpression or TupleExpression
-                             || CaseNamed(argument) is { Types.Count: > 0 }
-                             || (argument is NameExpression n && Lookup(n.Name) is { TraitFunction: not null })
+      // (In parentheses too, which pass an expected type on.)
+      var bare = Unparenthesized(argument);
+      var argumentExpected = bare is LambdaExpression or TupleExpression
+                             || CaseNamed(bare) is { Types.Count: > 0 }
+                             || (bare is NameExpression n && Lookup(n.Name) is { TraitFunction: not null })
         ? ExpectedArgument(callee, calleeType, argumentTypes, argumentTypes.Count, e.Arguments.Count)
         : null;
       argumentTypes.Add(CheckExpression(argument, argumentExpected));
@@ -1440,6 +1443,12 @@ internal partial class TypeChecker(
         () => CheckExpression(e.Right)),
       BinaryOperator.Or => CheckNarrowed(Narrowings(e.Left, whenTrue: false), e.Right.Span.End,
         () => CheckExpression(e.Right)),
+      // A trait function that takes no Self (`zero()`) learns it from the
+      // other side: `total == zero()`.
+      _ when Unparenthesized(e.Right) is CallExpression { Callee: NameExpression callee }
+             && Lookup(callee.Name) is { TraitFunction: not null }
+             && left != TypeSymbol.Unknown && left != TypeSymbol.Never && e.Operator != BinaryOperator.Fallback
+        => CheckExpression(e.Right, left),
       _ => CheckExpression(e.Right),
     };
 

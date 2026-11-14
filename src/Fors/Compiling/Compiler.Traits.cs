@@ -33,6 +33,8 @@ internal partial class Compiler
   // their own: a use the checker couldn't resolve was reported there.
   private HashSet<string> _traitFunctionNames = [];
 
+  internal IReadOnlyList<string> PreludeTraitFunctions { get; init; } = [];
+
   private readonly List<(FunctionObject Function, FunctionDeclaration Declaration)> _implFunctions = [];
 
   private void RegisterImpls()
@@ -54,6 +56,8 @@ internal partial class Compiler
         _traitFunctionNames.Add(function.Name);
       }
     }
+
+    _traitFunctionNames.UnionWith(PreludeTraitFunctions);
 
     // A trait's default bodies are hidden globals too, taking the impl's
     // dictionary as their Self's; and so are the functions an impl gets

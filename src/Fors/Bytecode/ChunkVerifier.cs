@@ -11,11 +11,18 @@ internal static class ChunkVerifier
   public static void Verify(Chunk chunk)
   {
     ThrowIf(chunk.GlobalCount < Builtins.Functions.Count || chunk.GlobalCount > MaxGlobals);
-    VerifyChunk(chunk, chunk.GlobalCount);
+    VerifyChunk(chunk, chunk.GlobalCount, new HashSet<Chunk>(ReferenceEqualityComparer.Instance));
   }
 
-  private static void VerifyChunk(Chunk chunk, int globalCount)
+  // seen: a function used in several places is one chunk, checked once (a
+  // file could otherwise make the checking take exponentially long).
+  private static void VerifyChunk(Chunk chunk, int globalCount, HashSet<Chunk> seen)
   {
+    if (!seen.Add(chunk))
+    {
+      return;
+    }
+
     foreach (var instruction in chunk.Instructions)
     {
       switch (instruction.Op)
@@ -83,7 +90,7 @@ internal static class ChunkVerifier
     {
       var func = constant.AsFunction;
       ThrowIfNegative(func.Arity);
-      VerifyChunk(func.Chunk, globalCount);
+      VerifyChunk(func.Chunk, globalCount, seen);
     }
 
     // every value a struct creation places goes to one of its fields

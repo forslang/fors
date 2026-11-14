@@ -15,7 +15,7 @@ internal static class ChunkReader
     try
     {
       (sourceName, var projectFolder, var files) = ReadHeader(reader);
-      chunk = ReadChunk(reader, files);
+      chunk = ReadChunk(reader, files, []);
       chunk.ProjectFolder = projectFolder;
 
       if (stream.Position != stream.Length)
@@ -86,7 +86,8 @@ internal static class ChunkReader
     return (sourceName, projectFolder, files);
   }
 
-  private static Chunk ReadChunk(BinaryReader reader, string[] files)
+  // read: each function read so far, by its number, for a reference to it.
+  private static Chunk ReadChunk(BinaryReader reader, string[] files, List<FunctionObject?> read)
   {
     var chunk = new Chunk { GlobalCount = reader.ReadInt32() };
     var instructionCount = reader.ReadInt32();
@@ -110,7 +111,7 @@ internal static class ChunkReader
     var constantCount = reader.ReadInt32();
     for (var i = 0; i < constantCount; i++)
     {
-      chunk.AddConstant(ReadConstant(reader, files));
+      chunk.AddConstant(ReadConstant(reader, files, read));
     }
 
     return chunk;
@@ -144,7 +145,7 @@ internal static class ChunkReader
     return count;
   }
 
-  private static Value ReadConstant(BinaryReader reader, string[] files)
+  private static Value ReadConstant(BinaryReader reader, string[] files, List<FunctionObject?> read)
   {
     var tag = (BytecodeFormat.ConstantTag)reader.ReadByte();
     switch (tag)
@@ -163,8 +164,23 @@ internal static class ChunkReader
       {
         var name = reader.ReadString();
         var arity = reader.ReadInt32();
-        var chunk = ReadChunk(reader, files);
-        return Value.Function(new FunctionObject(name, arity, chunk));
+        // numbered before its chunk, as the writer numbers them
+        var number = read.Count;
+        read.Add(null);
+        var chunk = ReadChunk(reader, files, read);
+        var function = new FunctionObject(name, arity, chunk);
+        read[number] = function;
+        return Value.Function(function);
+      }
+      case BytecodeFormat.ConstantTag.FunctionReference:
+      {
+        var number = reader.ReadInt32();
+        if (number < 0 || number >= read.Count || read[number] is not { } function)
+        {
+          throw new BadFileException("the file is damaged");
+        }
+
+        return Value.Function(function);
       }
       case BytecodeFormat.ConstantTag.StructCreation:
       {

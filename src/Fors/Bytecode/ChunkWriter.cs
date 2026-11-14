@@ -15,7 +15,7 @@ internal static class ChunkWriter
       var files = new Dictionary<string, int>();
       CollectFiles(chunk, files);
       WriteHeader(writer, sourceName, chunk.ProjectFolder, files);
-      WriteChunk(writer, chunk, files);
+      WriteChunk(writer, chunk, files, new Dictionary<FunctionObject, int>(ReferenceEqualityComparer.Instance));
     }
 
     return stream.ToArray();
@@ -60,7 +60,10 @@ internal static class ChunkWriter
     }
   }
 
-  private static void WriteChunk(BinaryWriter writer, Chunk chunk, Dictionary<string, int> files)
+  // written: each function written so far, by the number it was written as,
+  // so one used in several places is written once and referred to after.
+  private static void WriteChunk(BinaryWriter writer, Chunk chunk, Dictionary<string, int> files,
+    Dictionary<FunctionObject, int> written)
   {
     writer.Write(chunk.GlobalCount);
     writer.Write(chunk.Instructions.Count);
@@ -82,7 +85,7 @@ internal static class ChunkWriter
     writer.Write(chunk.Constants.Count);
     foreach (var constant in chunk.Constants)
     {
-      WriteConstant(writer, constant, files);
+      WriteConstant(writer, constant, files, written);
     }
   }
 
@@ -94,7 +97,8 @@ internal static class ChunkWriter
     writer.Write(position.File is { } file ? files[file] : -1);
   }
 
-  private static void WriteConstant(BinaryWriter writer, Value constant, Dictionary<string, int> files)
+  private static void WriteConstant(BinaryWriter writer, Value constant, Dictionary<string, int> files,
+    Dictionary<FunctionObject, int> written)
   {
     switch (constant.Kind)
     {
@@ -120,10 +124,20 @@ internal static class ChunkWriter
       case ValueKind.Function:
       {
         var func = constant.AsFunction;
+        // One function in several places (a case used as a function value)
+        // stays one function, equal to itself, when read back.
+        if (written.TryGetValue(func, out var number))
+        {
+          writer.Write((byte)BytecodeFormat.ConstantTag.FunctionReference);
+          writer.Write(number);
+          break;
+        }
+
+        written[func] = written.Count;
         writer.Write((byte)BytecodeFormat.ConstantTag.Function);
         writer.Write(func.Name);
         writer.Write(func.Arity);
-        WriteChunk(writer, func.Chunk, files);
+        WriteChunk(writer, func.Chunk, files, written);
         break;
       }
       case ValueKind.StructCreation:

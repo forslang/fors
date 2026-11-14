@@ -15,6 +15,9 @@ internal static class BytecodeFormat
     Float = 7,
     // An enum case whose values have names: EnumCase's fields, then the names.
     NamedEnumCase = 8,
+    // A function written before in the same file, by its number (in the
+    // order functions are first written).
+    FunctionReference = 9,
   }
 
   public static ReadOnlySpan<byte> MagicBytes => "FORS"u8;

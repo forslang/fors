@@ -426,6 +426,13 @@ internal partial class Compiler
       return;
     }
 
+    if (name == Modules.Root)
+    {
+      ReportIfModule(name, span);
+      Emit(OpCode.Pop, span);
+      return;
+    }
+
     if ((_globals.TryGetValue(name, out var existing) && existing is { IsFunction: true, IsBuiltin: false }) ||
         _modules.ContainsKey(name) || _cases.ContainsKey(name))
     {
@@ -2267,7 +2274,11 @@ internal partial class Compiler
 
   private void ReportIfModule(string name, Span span)
   {
-    if (_modules.ContainsKey(name))
+    if (name == Modules.Root)
+    {
+      _diagnostics.Report($"'{name}' is the standard library's root, so it can't be a name", span);
+    }
+    else if (_modules.ContainsKey(name))
     {
       _diagnostics.Report($"'{name}' is already defined", span);
     }
