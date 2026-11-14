@@ -29,6 +29,8 @@ internal sealed class Formatter(string source, IReadOnlyList<Token> tokens, IRea
     var lines = SortUses(Lines());
     var indents = Indents(lines);
     var output = new List<(string Code, Token? Comment, int Indent)>();
+    var brackets = new Stack<TokenKind>();
+    Token? lastToken = null;
     for (var i = 0; i < lines.Count; i++)
     {
       var line = lines[i];
@@ -42,7 +44,23 @@ internal sealed class Formatter(string source, IReadOnlyList<Token> tokens, IRea
         continue;
       }
 
-      output.Add((Code(line.Tokens), line.Comment, indents[i]));
+      // Inside `(` or `[` a line goes on from the one before, so a minus
+      // starting it may be binary (`(1` then `- 2)`).
+      var before = brackets.TryPeek(out var open) && open != TokenKind.LeftBrace ? lastToken : null;
+      output.Add((Code(line.Tokens, before), line.Comment, indents[i]));
+      foreach (var token in line.Tokens)
+      {
+        if (IsOpening(token.Kind))
+        {
+          brackets.Push(token.Kind);
+        }
+        else if (IsClosing(token.Kind) && brackets.Count > 0)
+        {
+          brackets.Pop();
+        }
+      }
+
+      lastToken = line.Tokens.Count > 0 ? line.Tokens[^1] : lastToken;
     }
 
     while (output.Count > 0 && output[^1] is ("", null, _))
@@ -94,9 +112,10 @@ internal sealed class Formatter(string source, IReadOnlyList<Token> tokens, IRea
   {
     var result = new List<Line>(lines.Count);
     var group = new List<Line>();
-    foreach (var line in lines)
+    for (var i = 0; i < lines.Count; i++)
     {
-      if (IsOneLineUse(line.Tokens))
+      var line = lines[i];
+      if (IsOneLineUse(line.Tokens) && !ContinuesOnNextLine(lines, i))
       {
         group.Add(line with { Tokens = SortedItems(line.Tokens) });
         continue;
@@ -112,6 +131,28 @@ internal sealed class Formatter(string source, IReadOnlyList<Token> tokens, IRea
   }
 
   private static string UseKey(Line line) => string.Join(" ", line.Tokens.Skip(1).Select(t => t.Text));
+
+  // A statement goes on when its line ends in something that can't end one
+  // (`->`, `.`, `,`) or the next line with code starts with what continues
+  // a line (`->`, `=>`, `>>`, `?>>`, `??`), as the newline rule says.
+  private static bool ContinuesOnNextLine(List<Line> lines, int index)
+  {
+    if (lines[index].Tokens is [.., { Kind: TokenKind.Arrow or TokenKind.Dot or TokenKind.Comma }])
+    {
+      return true;
+    }
+
+    for (var i = index + 1; i < lines.Count; i++)
+    {
+      if (lines[i].Tokens.Count > 0)
+      {
+        return lines[i].Tokens[0].Kind is TokenKind.Arrow or TokenKind.FatArrow or TokenKind.Pipe
+          or TokenKind.QuestionPipe or TokenKind.QuestionQuestion;
+      }
+    }
+
+    return false;
+  }
 
   // `use` at the start of a line with every bracket it opens closed on it.
   private static bool IsOneLineUse(List<Token> tokens)
@@ -290,7 +331,9 @@ internal sealed class Formatter(string source, IReadOnlyList<Token> tokens, IRea
   // A line's tokens with one space or none between each pair. A `use`
   // line's `{…}` list, the `{` right after a dot, has no spaces inside its
   // braces, `use strings.{trim, split}`, unlike a block.
-  private static string Code(List<Token> line)
+  // before is the last token of the line before, when this one goes on
+  // from it.
+  private static string Code(List<Token> line, Token? before = null)
   {
     var code = new StringBuilder();
     var braces = new Stack<bool>();
@@ -312,7 +355,7 @@ internal sealed class Formatter(string source, IReadOnlyList<Token> tokens, IRea
       {
         var afterUseList = line[i - 1].Kind == TokenKind.LeftBrace && braces.Count > 0 && braces.Peek()
                            && token.Kind != TokenKind.LeftBrace;
-        var space = SpaceBetween(line[i - 1], token, i >= 2 ? line[i - 2] : null)
+        var space = SpaceBetween(line[i - 1], token, i >= 2 ? line[i - 2] : before)
                     && !afterUseList && !(token.Kind == TokenKind.RightBrace && useList);
         if (space)
         {
@@ -349,12 +392,19 @@ internal sealed class Formatter(string source, IReadOnlyList<Token> tokens, IRea
       case (TokenKind.LeftParen or TokenKind.LeftBracket, _):
       case (_, TokenKind.RightParen or TokenKind.RightBracket or TokenKind.Comma or TokenKind.Colon):
         return false;
+      // `1 . 5` would read as the float 1.5 without the space; after a dot an
+      // int is a tuple's item (`pair.0.1`), which keeps none.
+      case (TokenKind.Int, TokenKind.Dot) when beforeLeft?.Kind != TokenKind.Dot:
+        return true;
       case (TokenKind.Dot, _):
       case (_, TokenKind.Dot):
         return false;
       case (TokenKind.DotDot or TokenKind.DotDotEqual, _):
       case (_, TokenKind.DotDot or TokenKind.DotDotEqual):
         return false;
+      // `x? ?` would read as `??` without the space, and `x? ?>>` as `??` `>>`.
+      case (TokenKind.Question, TokenKind.Question or TokenKind.QuestionQuestion or TokenKind.QuestionPipe):
+        return true;
       // `int?` and `f(x)?`.
       case (_, TokenKind.Question):
         return false;

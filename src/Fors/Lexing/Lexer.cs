@@ -202,6 +202,15 @@ internal class Lexer(string source, DiagnosticBag diagnostics, string? file = nu
             break;
           }
 
+          // A character outside the BMP (an emoji) is two UTF-16 units,
+          // reported as one.
+          if (char.IsHighSurrogate(c) && char.IsLowSurrogate(Peek()))
+          {
+            var low = Advance();
+            ReportError($"unexpected character '{c}{low}'");
+            break;
+          }
+
           ReportError($"unexpected character '{c}'");
           break;
       }
@@ -282,7 +291,12 @@ internal class Lexer(string source, DiagnosticBag diagnostics, string? file = nu
             continue;
           }
 
-          var unknown = Advance();
+          var unknown = Advance().ToString();
+          if (char.IsHighSurrogate(unknown[0]) && char.IsLowSurrogate(Peek()))
+          {
+            unknown += Advance();
+          }
+
           _diagnostics.Report($"unknown escape sequence '\\{unknown}'", new Span(escapeStart, CurrentPosition));
         }
       }
@@ -294,6 +308,7 @@ internal class Lexer(string source, DiagnosticBag diagnostics, string? file = nu
 
     if (Peek() == '\n' || Peek() == '\r' || IsAtEnd)
     {
+      _unterminatedLine = _tokenStart.Line;
       ReportError("unterminated string", continuation ? TokenKind.StringEnd : TokenKind.String,
         _source[(_tokenStart.Index + 1).._current]);
       return;
@@ -307,6 +322,9 @@ internal class Lexer(string source, DiagnosticBag diagnostics, string? file = nu
   // A line break or the end of the file inside an interpolation: strings
   // stay on one line, so each open one is reported once and closed with an
   // empty StringEnd, which keeps the parser from reporting it again.
+  // The line of the last string reported as unterminated.
+  private int _unterminatedLine = -1;
+
   private void EndOpenInterpolations()
   {
     if (_interpolations.Count == 0)
@@ -315,7 +333,13 @@ internal class Lexer(string source, DiagnosticBag diagnostics, string? file = nu
     }
 
     var at = _tokenStart;
-    _diagnostics.Report("unterminated string", Span.Empty(at));
+    // A string opened inside the interpolation and left open was reported
+    // on this line already.
+    if (_unterminatedLine != at.Line)
+    {
+      _diagnostics.Report("unterminated string", Span.Empty(at));
+    }
+
     while (_interpolations.Count > 0)
     {
       _interpolations.Pop();
@@ -331,7 +355,9 @@ internal class Lexer(string source, DiagnosticBag diagnostics, string? file = nu
     // point needs a digit after it, so 1..5 stays a range and 1.x a field;
     // right after a dot a number is a tuple's item, so pair.0.1 is two
     // steps rather than pair.(0.1).
-    var afterDot = _tokens.Count > 0 && _tokens[^1].Kind == TokenKind.Dot;
+    // (A dot can end a line, `t.` then `0.5` on the next, so line breaks
+    // are looked past.)
+    var afterDot = _tokens.LastOrDefault(t => t.Kind != TokenKind.Newline)?.Kind == TokenKind.Dot;
     var isFloat = false;
     if (!afterDot && Peek() == '.' && char.IsAsciiDigit(PeekAt(1)))
     {
@@ -371,9 +397,15 @@ internal class Lexer(string source, DiagnosticBag diagnostics, string? file = nu
     }
 
     // Ints are 64 bits; the value is a long, even for a number too large.
+    // One past the largest is read as long.MinValue, unreported: after a
+    // minus it is the smallest int, and the parser reports it anywhere else.
     if (long.TryParse(_source[_tokenStart.Index.._current], out var val))
     {
       AddToken(TokenKind.Int, val);
+    }
+    else if (_source[_tokenStart.Index.._current].TrimStart('0') == "9223372036854775808")
+    {
+      AddToken(TokenKind.Int, long.MinValue);
     }
     else
     {

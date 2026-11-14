@@ -87,6 +87,13 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
     var t = Peek();
     if (Match(TokenKind.Int))
     {
+      // 9223372036854775808 is only a number after a minus (see ParseUnary).
+      if ((long)t.Value! == long.MinValue)
+      {
+        ReportError($"number too large, max is {long.MaxValue}", t.Span);
+        return new IntLiteralExpression(0, t.Span);
+      }
+
       return new IntLiteralExpression((long)t.Value!, t.Span);
     }
 
@@ -208,7 +215,17 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
     AddText(start);
     while (true)
     {
-      parts.Add(ParseExpression());
+      // The lexer closes an interpolation left open at the end of a line
+      // with an empty StringEnd, having reported it; nothing is missing here.
+      if (Check(TokenKind.StringEnd) && Peek().Text == "")
+      {
+        parts.Add(new ErrorExpression(Span.Empty(Peek().Span.Start)));
+      }
+      else
+      {
+        parts.Add(ParseExpression());
+      }
+
       if (Match(TokenKind.StringMiddle))
       {
         AddText(Previous());
@@ -408,6 +425,15 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
 
   private Expression ParseUnary()
   {
+    // The smallest int, -9223372036854775808, whose digits alone are one
+    // past the largest: the minus belongs to the literal.
+    if (Check(TokenKind.Minus) && Peek(1) is { Kind: TokenKind.Int, Value: long.MinValue })
+    {
+      var minus = Advance();
+      var digits = Advance();
+      return new IntLiteralExpression(long.MinValue, Span.Join(minus.Span, digits.Span));
+    }
+
     if (Check(TokenKind.Minus, TokenKind.Bang))
     {
       var op = Advance();
@@ -556,6 +582,11 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
       var stages = ParseCommaList(TokenKind.RightParen, () => ParsePipeStage(new PipedValueExpression(left.Span)));
       var close = Expect(TokenKind.RightParen, "expected ')'");
       _openBrackets--;
+      if (stages.Count < 2)
+      {
+        ReportError("a fan-out has two stages or more; '>> (f)' is just '>> f'", Span.Join(left.Span, close.Span));
+      }
+
       left = new FanOutExpression(left, stages, Span.Join(left.Span, close.Span));
     }
     else if (Match(TokenKind.Match))
@@ -1015,6 +1046,11 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
 
     if (Match(TokenKind.Int))
     {
+      if ((long)t.Value! == long.MinValue)
+      {
+        ReportError($"number too large, max is {long.MaxValue}", t.Span);
+      }
+
       return new LiteralPattern(new IntLiteralExpression((long)t.Value!, t.Span), t.Span);
     }
 
@@ -1023,7 +1059,9 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
       _ = Advance();
       var number = Advance();
       var span = Span.Join(t.Span, number.Span);
-      return new LiteralPattern(new IntLiteralExpression(-(long)number.Value!, span), span);
+      // -9223372036854775808's digits read as long.MinValue, which is the value
+      return new LiteralPattern(
+        new IntLiteralExpression((long)number.Value! == long.MinValue ? long.MinValue : -(long)number.Value!, span), span);
     }
 
     // Rounding makes a float rarely equal to what is written (0.1 + 0.2 is
@@ -1114,11 +1152,16 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
     {
       var type = ParseTypeWithoutQuestion();
       var links = 0;
-      while (Check(TokenKind.Question))
+      // `int??` lexes as one `??`, which in a type is two `?`s (and is `int?`).
+      while (Check(TokenKind.Question, TokenKind.QuestionQuestion))
       {
         Link(ref links);
-        Advance();
-        type = new OptionalType(type, Span.Join(type.Span, Previous().Span));
+        var question = Advance();
+        type = new OptionalType(type, Span.Join(type.Span, question.Span));
+        if (question.Kind == TokenKind.QuestionQuestion)
+        {
+          type = new OptionalType(type, Span.Join(type.Span, question.Span));
+        }
       }
 
       return type;
@@ -1486,6 +1529,12 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
         // `-> pub name` for a module's value; `pub` and `mut` don't mix, since
         // another file can't see a value change.
         var isPublic = Match(TokenKind.Pub);
+        if (isPublic && _blocks > 0)
+        {
+          ReportError("'pub' only goes on a module's top-level names", Previous().Span);
+          isPublic = false;
+        }
+
         var mutable = Match(TokenKind.Mut);
         if (mutable && (isPublic || Check(TokenKind.Pub)))
         {
@@ -1580,7 +1629,7 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
   {
     return Check(TokenKind.Terminator, TokenKind.RightBrace, TokenKind.EOF, TokenKind.Arrow, TokenKind.FatArrow,
       TokenKind.Pipe, TokenKind.QuestionPipe, TokenKind.QuestionQuestion, TokenKind.RightParen, TokenKind.RightBracket,
-      TokenKind.Comma)
+      TokenKind.Comma, TokenKind.StringMiddle, TokenKind.StringEnd)
       ? null
       : ParseExpression();
   }
@@ -1604,7 +1653,31 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
     return ParseExpression();
   }
 
+  // How many blocks the parser is inside, for `-> pub`, which only a
+  // module's top-level bind takes.
+  private int _blocks;
+
   private IReadOnlyList<Statement> ParseStatements(TokenKind stop, bool topLevel = false)
+  {
+    if (!topLevel)
+    {
+      _blocks++;
+    }
+
+    try
+    {
+      return ParseStatementsInner(stop, topLevel);
+    }
+    finally
+    {
+      if (!topLevel)
+      {
+        _blocks--;
+      }
+    }
+  }
+
+  private IReadOnlyList<Statement> ParseStatementsInner(TokenKind stop, bool topLevel)
   {
     var statements = new List<Statement>();
     while (true)

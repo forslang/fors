@@ -202,12 +202,23 @@ public class LexerTests
   [Fact]
   public void IntTooLarge_IsReportedAndKeptAsIntWithValueZero()
   {
-    var (tokens, diagnostics) = LexWithDiagnostics("x 9223372036854775808");
+    var (tokens, diagnostics) = LexWithDiagnostics("x 9223372036854775809");
 
     var error = Assert.Single(diagnostics);
     Assert.Equal(SpanAt(2, 1, 3, 19), error.Span);
     Assert.Contains("too large", error.Message);
-    Assert.Equal(new Token(TokenKind.Int, "9223372036854775808", 0L, SpanAt(2, 1, 3, 19)), tokens[1]);
+    Assert.Equal(new Token(TokenKind.Int, "9223372036854775809", 0L, SpanAt(2, 1, 3, 19)), tokens[1]);
+  }
+
+  // One past the largest int is the smallest after a minus, so the lexer
+  // reads it as long.MinValue and the parser reports it anywhere else.
+  [Fact]
+  public void OnePastTheLargestInt_IsReadForTheParserToDecide()
+  {
+    var (tokens, diagnostics) = LexWithDiagnostics("9223372036854775808");
+
+    Assert.Empty(diagnostics);
+    Assert.Equal(long.MinValue, tokens[0].Value);
   }
 
   [Theory]
