@@ -4,6 +4,8 @@ namespace Fors.LanguageServer.Protocol;
 
 internal class MessageTransport(Stream input, Stream output)
 {
+  private const int MaxMessageLength = 256 * 1024 * 1024;
+
   private readonly Stream _input = input;
 
   private readonly Stream _output = output;
@@ -63,7 +65,9 @@ internal class MessageTransport(Stream input, Stream output)
 
       if (parts[0].Equals("Content-Length", StringComparison.OrdinalIgnoreCase))
       {
-        if (!int.TryParse(parts[1].Trim(), out var length) || length < 0)
+        // A message is a document's text at most; a larger length is a broken
+        // header, and allocating it would run out of memory.
+        if (!int.TryParse(parts[1].Trim(), out var length) || length < 0 || length > MaxMessageLength)
         {
           throw new InvalidDataException($"Invalid Content-Length value: {parts[1]}");
         }

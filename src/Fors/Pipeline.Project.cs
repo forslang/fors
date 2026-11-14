@@ -64,11 +64,40 @@ public static partial class Pipeline
     }
 
     var fields = (Dictionary<string, object?>)Evaluate(project)!;
-    return new ProjectFile(fields.GetValueOrDefault("name") as string, fields.GetValueOrDefault("version") as string, [])
+    var name = fields.GetValueOrDefault("name") as string;
+    var main = fields.GetValueOrDefault("main") as string;
+
+    // The name names the built file (build/<name>.istapp), so it is a plain
+    // word, as `fors new` wants: `../x` would build outside the folder.
+    if (name is not null && !IsProjectName(name))
     {
-      Main = fields.GetValueOrDefault("main") as string,
+      bag.Report($"'{name}' can't be a project's name: use letters, digits, '_' and '-', starting with a letter",
+        FieldSpan(project, "name"));
+    }
+
+    if (main is "")
+    {
+      bag.Report("the main file can't be empty: leave main out for main.fors", FieldSpan(project, "main"));
+    }
+
+    if (bag.Any())
+    {
+      return new ProjectFile(null, null, [.. bag]);
+    }
+
+    return new ProjectFile(name, fields.GetValueOrDefault("version") as string, [])
+    {
+      Main = main,
     };
   }
+
+  // A project's name: letters, digits, '_' and '-', starting with a letter.
+  public static bool IsProjectName(string name) =>
+    name.Length > 0 && char.IsAsciiLetter(name[0]) && name.All(c => char.IsAsciiLetterOrDigit(c) || c is '_' or '-');
+
+  private static Span FieldSpan(CallExpression project, string field) =>
+    project.Arguments.OfType<NamedArgumentExpression>().FirstOrDefault(a => a.Name == field)?.Value.Span
+    ?? project.Span;
 
   // The file's one statement, a `Project(…)`.
   private static CallExpression? ProjectCall(ProgramNode program, DiagnosticBag bag)
@@ -77,6 +106,9 @@ public static partial class Pipeline
       .Concat(program.Functions.Select(f => f.Span))
       .Concat(program.NativeFunctions.Select(f => f.Span))
       .Concat(program.Structs.Select(s => s.Span))
+      .Concat(program.Enums.Select(e => e.Span))
+      .Concat(program.Traits.Select(t => t.Span))
+      .Concat(program.Impls.Select(i => i.Span))
       .OrderBy(s => s.Start.Index)
       .ToList();
     if (declarations.Count > 0)

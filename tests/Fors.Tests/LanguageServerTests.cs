@@ -3559,17 +3559,64 @@ public class LanguageServerTests
     Assert.Equal("fn twice(n: int): int", item.GetProperty("detail").GetString());
   }
 
-  // A bug in handling one request is answered as an internal error, and the
-  // server goes on: a completion at a negative character still throws.
+  // A bug in handling one message is logged, a request is answered as an
+  // internal error, and the server goes on.
   [Fact]
   public void AFailingRequest_IsAnInternalError_AndTheServerGoesOn()
   {
-    var session = Run(Initialize, DidOpen("1 -> x"), CompletionRequest(0, -1), HoverRequest(0, 5), Shutdown, Exit);
+    var messages = new[] { Initialize, DidOpen("1 -> x"), CompletionRequest(0, 1), HoverRequest(0, 5), Shutdown, Exit };
+    var input = new MemoryStream(Encoding.UTF8.GetBytes(string.Concat(messages.Select(Frame))));
+    var output = new MemoryStream();
+    var server = new Server(new MessageTransport(input, output), new StringWriter())
+    {
+      BeforeHandling = method =>
+      {
+        if (method is "textDocument/completion" or "textDocument/didOpen")
+        {
+          throw new InvalidOperationException("a bug");
+        }
+      },
+    };
 
-    var failed = session.Responses.Single(r => r.TryGetProperty("id", out var id) && id.ToString() == "9");
+    var exitCode = server.Run();
+
+    output.Position = 0;
+    var reader = new MessageTransport(output, new MemoryStream());
+    var responses = new List<JsonElement>();
+    while (reader.Read() is { } response)
+    {
+      responses.Add(JsonDocument.Parse(response).RootElement.Clone());
+    }
+
+    var failed = responses.Single(r => r.TryGetProperty("id", out var id) && id.ToString() == "9");
     Assert.Equal(-32603, ErrorCode(failed));
-    Assert.Equal(JsonValueKind.Object, HoverIn(session).ValueKind);
+    Assert.Contains(responses, r => r.TryGetProperty("id", out var id) && id.ToString() == "10");
+    Assert.Equal(0, exitCode);
+  }
+
+  // Positions and uris no editor sends are answered, not a crash.
+  [Fact]
+  public void MalformedPositionsAndUris_AreAnswered()
+  {
+    var session = Run(Initialize, DidOpen("1 -> x"), CompletionRequest(0, -1),
+      DidOpen("1 -> y", "file:///%00.fors"), DidOpen("1 -> z", "file:///"),
+      """{"jsonrpc":"2.0","id":11,"method":"workspace/symbol","params":{"query":""}}""", Shutdown, Exit);
+
+    Assert.DoesNotContain(session.Responses, r => r.TryGetProperty("error", out _));
     Assert.Equal(0, session.ExitCode);
+  }
+
+  [Theory]
+  [InlineData("Content-Length: abc\r\n\r\n{}")]
+  [InlineData("Content-Length: 2147483647\r\n\r\n{}")]
+  [InlineData("no colon here\r\n\r\n")]
+  [InlineData("Content-Length: 50\r\n\r\n{\"jsonrpc\"")]
+  public void BrokenFraming_EndsTheServerWithOne(string input)
+  {
+    var server = new Server(new MessageTransport(new MemoryStream(Encoding.UTF8.GetBytes(input)), new MemoryStream()),
+      new StringWriter());
+
+    Assert.Equal(1, server.Run());
   }
 
   // A lone \r doesn't end a comment, so `# a\r# b` is one comment and the

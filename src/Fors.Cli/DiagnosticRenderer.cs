@@ -60,6 +60,13 @@ public static class DiagnosticRenderer
     foreach (var (file, group) in sections)
     {
       var (shownPath, text) = file == diagnostic.File ? (path, source) : files?.Invoke(file) ?? (file ?? path, null);
+      // A place the text doesn't have (a file edited since it was built, or
+      // a damaged one) is listed rather than drawn.
+      if (text is not null && group.Any(l => l.Span.Start.Line < 1 || l.Span.Start.Line > text.Count(c => c == '\n') + 1))
+      {
+        text = null;
+      }
+
       var first = group[0].Span.Start;
       if (file != diagnostic.File)
       {

@@ -5,9 +5,12 @@ namespace Fors.Bytecode;
 
 internal static class ChunkVerifier
 {
+  // More globals than any program has (the VM allocates them all at once).
+  private const int MaxGlobals = 1_000_000;
+
   public static void Verify(Chunk chunk)
   {
-    ThrowIf(chunk.GlobalCount < Builtins.Functions.Count);
+    ThrowIf(chunk.GlobalCount < Builtins.Functions.Count || chunk.GlobalCount > MaxGlobals);
     VerifyChunk(chunk, chunk.GlobalCount);
   }
 
@@ -26,10 +29,11 @@ internal static class ChunkVerifier
         case OpCode.Jump or OpCode.JumpIfFalse or OpCode.JumpIfNotNone or OpCode.JumpIfNone or OpCode.ForNext:
           ThrowIf(OutsideJumpTarget(instruction.Operand, chunk));
           break;
+        // counts of values on the stack, which never holds more than its size
         case OpCode.Call or OpCode.TailCall or OpCode.MakeList or OpCode.MakeMap or OpCode.PopUnder or OpCode.MakeClosure
           or OpCode.Interpolate or OpCode.MakeStruct or OpCode.MakeVariant or OpCode.GetCaseValue
           or OpCode.MakeTuple or OpCode.GetTupleItem:
-          ThrowIfNegative(instruction.Operand);
+          ThrowIf(OutsideCount(instruction.Operand, VirtualMachine.StackSize));
           break;
         case OpCode.MakeRange:
           ThrowIf(instruction.Operand is not 0 and not 1);
@@ -38,6 +42,7 @@ internal static class ChunkVerifier
         // frame-relative slots: checking them needs the stack height at each instruction,
         // which the compiler tracks but the file doesn't store
         case OpCode.GetLocal or OpCode.SetLocal or OpCode.Append:
+          ThrowIf(OutsideCount(instruction.Operand, VirtualMachine.StackSize));
           break;
 
         // the number of captures is only known when the closure is made, at runtime

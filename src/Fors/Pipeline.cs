@@ -1,4 +1,5 @@
-﻿using System.Diagnostics.CodeAnalysis;
+﻿using System.Diagnostics;
+using System.Diagnostics.CodeAnalysis;
 using System.Runtime.InteropServices;
 using Fors.Bytecode;
 using Fors.Checking;
@@ -746,8 +747,21 @@ public static partial class Pipeline
       return new BytecodeRunResult(error, sourceName, []);
     }
 
-    var diagnostics = RunChunk(chunk, output, debug, exited, input, arguments);
-    return new BytecodeRunResult(null, sourceName, diagnostics);
+    // The verifier checks what it can before running; what it can't (an
+    // instruction swapped for another valid one, a slot holding the wrong
+    // kind of value) the VM meets as an exception it never expects from
+    // compiled code, which from a file means the file is damaged.
+    try
+    {
+      var diagnostics = RunChunk(chunk, output, debug, exited, input, arguments);
+      return new BytecodeRunResult(null, sourceName, diagnostics);
+    }
+    catch (Exception e) when (e is UnreachableException or IndexOutOfRangeException or InvalidOperationException
+                                or InvalidCastException or NullReferenceException or ArgumentException
+                                or OutOfMemoryException)
+    {
+      return new BytecodeRunResult("the file is damaged", sourceName, []);
+    }
   }
 
   // readFile may give a module's text instead of the disk's (an editor's

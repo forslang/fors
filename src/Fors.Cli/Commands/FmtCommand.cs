@@ -48,9 +48,16 @@ public class FmtCommand : Command
         continue;
       }
 
-      foreach (var file in File.Exists(path) ? [path] : FilesIn(path))
+      var unreadable = new List<string>();
+      foreach (var file in File.Exists(path) ? [path] : FilesIn(path, unreadable))
       {
         failed |= !FormatFile(file, check, format);
+      }
+
+      foreach (var message in unreadable)
+      {
+        ConsoleWriter.Fail(message);
+        failed = true;
       }
     }
 
@@ -58,9 +65,24 @@ public class FmtCommand : Command
   }
 
   // The Fors files in a folder and the folders below it, in a fixed order.
-  private static IEnumerable<string> FilesIn(string folder)
+  // A folder that can't be read is noted in unreadable and skipped, and a
+  // link to a folder isn't followed (it may lead back up).
+  private static IEnumerable<string> FilesIn(string folder, List<string> unreadable)
   {
-    foreach (var file in Directory.EnumerateFiles(folder).Order(StringComparer.Ordinal))
+    string[] files;
+    string[] children;
+    try
+    {
+      files = [.. Directory.EnumerateFiles(folder).Order(StringComparer.Ordinal)];
+      children = [.. Directory.EnumerateDirectories(folder).Order(StringComparer.Ordinal)];
+    }
+    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+    {
+      unreadable.Add($"can't read the folder '{ConsoleWriter.FormatPath(folder)}': {ex.Message}");
+      yield break;
+    }
+
+    foreach (var file in files)
     {
       if (file.EndsWith(FileExtensions.Source, StringComparison.OrdinalIgnoreCase)
           || Path.GetFileName(file) == Pipeline.ProjectFileName)
@@ -69,15 +91,15 @@ public class FmtCommand : Command
       }
     }
 
-    foreach (var child in Directory.EnumerateDirectories(folder).Order(StringComparer.Ordinal))
+    foreach (var child in children)
     {
       var name = Path.GetFileName(child);
-      if (name.StartsWith('.') || SkippedFolders.Contains(name))
+      if (name.StartsWith('.') || SkippedFolders.Contains(name) || new DirectoryInfo(child).LinkTarget is not null)
       {
         continue;
       }
 
-      foreach (var file in FilesIn(child))
+      foreach (var file in FilesIn(child, unreadable))
       {
         yield return file;
       }

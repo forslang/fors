@@ -50,5 +50,12 @@ public static class Source
       error = $"can't read '{filepath}': {ex.Message}";
       return false;
     }
+    catch (ArgumentException)
+    {
+      // an empty path, or one with a character no path may hold
+      result = default;
+      error = $"'{filepath}' is not a path";
+      return false;
+    }
   }
 }

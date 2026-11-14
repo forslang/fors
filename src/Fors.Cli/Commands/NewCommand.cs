@@ -34,6 +34,10 @@ public class NewCommand : Command
   {
     var argument = result.GetRequiredValue(_name);
     var (name, folder) = IsPath(argument) ? (FolderName(argument), argument) : (argument, result.GetValue(_output) ?? argument);
+    if (string.IsNullOrWhiteSpace(folder) || folder.Contains('\0'))
+    {
+      return ConsoleWriter.Fail($"'{folder}' is not a path");
+    }
 
     if (File.Exists(folder))
     {
@@ -89,8 +93,7 @@ public class NewCommand : Command
   private static string FolderName(string path) =>
     Path.GetFileName(Path.TrimEndingDirectorySeparator(Path.GetFullPath(path)));
 
-  private static bool IsValidName(string name) =>
-    name.Length > 0 && char.IsAsciiLetter(name[0]) && name.All(c => char.IsAsciiLetterOrDigit(c) || c is '_' or '-');
+  private static bool IsValidName(string name) => Pipeline.IsProjectName(name);
 
   // The name is also the built file's name, so it stays a plain word; a
   // folder given instead lends its name, which must be one too.

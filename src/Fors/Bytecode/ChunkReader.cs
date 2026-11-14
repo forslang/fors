@@ -121,7 +121,10 @@ internal static class ChunkReader
   {
     var position = new Position(reader.ReadInt32(), reader.ReadInt32(), reader.ReadInt32());
     var file = reader.ReadInt32();
-    if (file < -1 || file >= files.Length)
+    // Lines and columns count from 1; line 0 is only a hidden span's (0:0).
+    var hidden = position is { Index: 0, Line: 0, Column: 0 };
+    if (file < -1 || file >= files.Length || position.Index < 0
+        || (!hidden && (position.Line < 1 || position.Column < 1)))
     {
       throw new BadFileException("the file is damaged");
     }

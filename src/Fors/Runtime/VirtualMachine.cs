@@ -5,7 +5,7 @@ namespace Fors.Runtime;
 
 internal class VirtualMachine
 {
-  private const int StackSize = 65_536;
+  internal const int StackSize = 65_536;
 
   private record struct CallFrame(Chunk Chunk, int Ip, int Base);
 

@@ -25,7 +25,7 @@ internal partial class LanguageServer(MessageTransport transport, TextWriter log
 
   public int Run()
   {
-    while (_exitCode is null && _transport.Read() is { } message)
+    while (_exitCode is null && ReadMessage() is { } message)
     {
       if (!TryParseEnvelope(message, out var envelope, out var error))
       {
@@ -48,12 +48,14 @@ internal partial class LanguageServer(MessageTransport transport, TextWriter log
       {
         if (envelope.Id is not { } id)
         {
+          BeforeHandling?.Invoke(envelope.Method);
           HandleNotification(envelope);
           continue;
         }
 
         try
         {
+          BeforeHandling?.Invoke(envelope.Method);
           HandleRequest(id, envelope);
         }
         catch (Exception e) when (e is not OutOfMemoryException)
@@ -70,8 +72,32 @@ internal partial class LanguageServer(MessageTransport transport, TextWriter log
       }
     }
 
-    return _exitCode ?? (_shutdown ? 0 : 1);
+    return _exitCode ?? (_shutdown && !_broken ? 0 : 1);
   }
+
+  // The next message, or null at the end of the input or when the input
+  // isn't framed as messages (the stream can't be read past that).
+  private string? ReadMessage()
+  {
+    try
+    {
+      return _transport.Read();
+    }
+    catch (Exception e) when (e is InvalidDataException or EndOfStreamException or IOException)
+    {
+      Log(MessageType.Error, $"can't read the next message: {e.Message}");
+      _broken = true;
+      return null;
+    }
+  }
+
+  // Runs before each message is handled, with its method: for tests, to
+  // make handling fail.
+  internal Action<string>? BeforeHandling { get; init; }
+
+  // The input broke off mid-message: the server stops with 1 even after a
+  // shutdown, since it didn't get its exit.
+  private bool _broken;
 
   private void HandleRequest(JsonElement id, Envelope envelope)
   {
@@ -318,8 +344,13 @@ internal partial class LanguageServer(MessageTransport transport, TextWriter log
     return DiagnosticsMapper.Map(at, "");
   }
 
+  // A file's path, or null for a uri that isn't a file or names no file
+  // (`file:///`, or a NUL in it).
   private static string? PathOf(string uri) =>
-    System.Uri.TryCreate(uri, UriKind.Absolute, out var parsed) && parsed.IsFile ? parsed.LocalPath : null;
+    System.Uri.TryCreate(uri, UriKind.Absolute, out var parsed) && parsed.IsFile
+    && parsed.LocalPath is var path && !path.Contains('\0') && Path.GetFileName(path) != ""
+      ? path
+      : null;
 
   // The editor's text of an open file, which may not be saved yet.
   private string? ReadOpen(string file)
@@ -532,7 +563,7 @@ internal partial class LanguageServer(MessageTransport transport, TextWriter log
 
       // read from JSON, so a folder's uri may be missing despite its type
       string?[] uris = parameters.WorkspaceFolders is { } folders
-        ? [.. folders.Select(f => f.Uri)]
+        ? [.. folders.Select(f => f?.Uri)]
         : [parameters.RootUri];
       _workspaceFolders.AddRange(uris.OfType<string>().Select(PathOf).OfType<string>());
     }
@@ -954,7 +985,7 @@ internal partial class LanguageServer(MessageTransport transport, TextWriter log
   private static string TextBeforeCursor(string text, Lsp.Position position)
   {
     var line = LineAt(text, position.Line);
-    return line[..Math.Min(position.Character, line.Length)];
+    return line[..Math.Clamp(position.Character, 0, line.Length)];
   }
 
   private static string LineAt(string text, int line)

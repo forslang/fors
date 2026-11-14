@@ -30,7 +30,17 @@ internal static class SystemCalls
         throw new RuntimeError($"can't sleep a negative time, {nanoseconds} nanoseconds");
       }
 
-      Thread.Sleep(TimeSpan.FromTicks(nanoseconds / 100));
+      // Thread.Sleep takes at most int.MaxValue milliseconds (about 24.8
+      // days), so a longer sleep is several; one under a millisecond is
+      // rounded up to one, which it would otherwise round down to none.
+      var milliseconds = nanoseconds / 1_000_000 + (nanoseconds % 1_000_000 > 0 ? 1 : 0);
+      while (milliseconds > 0)
+      {
+        var now = (int)Math.Min(milliseconds, int.MaxValue);
+        Thread.Sleep(now);
+        milliseconds -= now;
+      }
+
       return Value.None;
     }),
 

@@ -632,14 +632,14 @@ public class BytecodeFileTests
     }
   }
 
-  // Only the sign is checked: whether the stack holds that many values
-  // needs the stack height, which the file doesn't store.
+  // Counts are checked against the stack's size, not its height at that
+  // instruction, which the file doesn't store.
   [Fact]
-  public void AnyCountThatIsNotNegative_IsAccepted()
+  public void AnyCountTheStackCouldHold_IsAccepted()
   {
     foreach (var op in new[] { OpCode.Call, OpCode.MakeList, OpCode.PopUnder })
     {
-      foreach (var count in new[] { 0, 1, int.MaxValue })
+      foreach (var count in new[] { 0, 1, 65_535 })
       {
         AssertAccepted(WithInstruction(op, count));
       }
@@ -666,12 +666,78 @@ public class BytecodeFileTests
   // Frame-relative slots aren't checked yet (decided): that needs the stack
   // height at each instruction. When a check is added, this test changes.
   [Fact]
-  public void FrameSlots_AreNotCheckedYet()
+  public void FrameSlotsOutsideTheStack_AreDamaged()
   {
     foreach (var op in new[] { OpCode.GetLocal, OpCode.SetLocal, OpCode.Append })
     {
-      AssertAccepted(WithInstruction(op, -1));
+      AssertDamaged(WithInstruction(op, -1), $"{op} -1");
+      AssertDamaged(WithInstruction(op, 65_536), $"{op} 65536");
+      AssertAccepted(WithInstruction(op, 65_535));
     }
+  }
+
+  // Counts of values on the stack can't be more than it holds, so a damaged
+  // count can't ask for gigabytes.
+  [Theory]
+  [InlineData("MakeList")]
+  [InlineData("MakeMap")]
+  [InlineData("MakeTuple")]
+  [InlineData("MakeVariant")]
+  [InlineData("Interpolate")]
+  [InlineData("Call")]
+  public void ACountPastTheStack_IsDamaged(string name)
+  {
+    var op = Enum.Parse<OpCode>(name);
+    AssertDamaged(WithInstruction(op, 65_536));
+    AssertDamaged(WithInstruction(op, int.MaxValue));
+  }
+
+  [Fact]
+  public void AHugeGlobalCount_IsDamaged()
+  {
+    AssertDamaged(new Chunk { GlobalCount = int.MaxValue });
+  }
+
+  // What the verifier can't see, the VM meets as an exception it never
+  // expects from compiled code: from a file, that is damage, not a crash.
+  // Each pushes a 1 first, or doesn't.
+  public static TheoryData<string, int, bool> Unverifiable => new()
+  {
+    { "Return", 0, true }, // at the top level, with no call to return from
+    { "Pop", 0, false }, // from an empty stack
+    { "Append", 0, true }, // to a slot that holds no list being built
+  };
+
+  [Theory]
+  [MemberData(nameof(Unverifiable))]
+  public void RunningADamagedFile_SaysSo(string name, int operand, bool pushFirst)
+  {
+    var op = Enum.Parse<OpCode>(name);
+    var chunk = EmptyChunk();
+    if (pushFirst)
+    {
+      chunk.AddConstant(Value.Int(1));
+      chunk.Add(OpCode.Constant, Nowhere, 0);
+    }
+
+    chunk.Add(op, Nowhere, operand);
+
+    var result = Pipeline.RunBytecode(ChunkWriter.Write(chunk, SourceName), TextWriter.Null);
+
+    Assert.Equal("the file is damaged", result.FileError);
+  }
+
+  [Theory]
+  [InlineData(0, 1)]
+  [InlineData(1, 0)]
+  [InlineData(-1, 1)]
+  public void APositionBeforeLineOneOrColumnOne_IsDamaged(int line, int column)
+  {
+    var chunk = EmptyChunk();
+    var position = new Position(5, line, column);
+    chunk.Add(OpCode.Pop, new Span(position, position));
+
+    AssertDamaged(chunk);
   }
 
   [Theory]
