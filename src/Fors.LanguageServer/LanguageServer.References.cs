@@ -187,43 +187,26 @@ internal partial class LanguageServer
   // Just the name in a symbol's span, which may hold more (`common.Point`
   // where a struct is created through its module); null when it isn't
   // there, on one line.
-  private static Span? NameSpan(string text, SymbolInfo symbol)
-  {
-    var span = symbol.Span;
-    var length = span.End.Index - span.Start.Index;
-    if (span.Start.Line != span.End.Line || length < 1 || span.End.Index > text.Length)
-    {
-      return null;
-    }
+  private static Span? NameSpan(string text, SymbolInfo symbol) =>
+    symbol.Span.Start.Line != symbol.Span.End.Line ? null : Pipeline.WrittenName(text, symbol.Span, symbol.Name);
 
-    if (length == symbol.Name.Length)
-    {
-      return span;
-    }
-
-    var start = span.End.Index - symbol.Name.Length;
-    if (length < symbol.Name.Length || text[start..span.End.Index] != symbol.Name)
-    {
-      return null;
-    }
-
-    return span with
-    {
-      Start = span.End with { Index = start, Column = span.End.Column - symbol.Name.Length },
-    };
-  }
-
-  // Every place, in the project's files, written for the declaration.
+  // Every place, in the project's files, written for the declaration. A
+  // trait's function and each impl's version of it are one name: renaming
+  // one renames them all, or the impls would no longer fit the trait.
   private IEnumerable<Occurrence> Occurrences(string uri, string text, Declaration declaration)
   {
+    var documents = ProjectDocuments(uri, text)
+      .Select(d => (d.Uri, d.Path, d.Text, Analysis: Pipeline.Analyze(d.Text, d.Path, ReadOpen)))
+      .ToList();
+    var group = TraitFunctionGroup(documents, declaration);
     var seen = new HashSet<(string, int)>();
-    foreach (var (documentUri, path, documentText) in ProjectDocuments(uri, text))
+    foreach (var (documentUri, path, documentText, analysis) in documents)
     {
-      foreach (var symbol in Pipeline.Analyze(documentText, path, ReadOpen).Symbols)
+      foreach (var symbol in analysis.Symbols)
       {
         // A symbol whose span lies in another file is described there.
         if (symbol.Span.Start.File is not null
-            || !SameDeclaration(DeclarationOf(symbol, documentUri, path), declaration)
+            || !group.Any(d => SameDeclaration(DeclarationOf(symbol, documentUri, path), d))
             || NameSpan(documentText, symbol) is not { } span
             || !seen.Add((documentUri, span.Start.Index)))
         {
@@ -234,6 +217,27 @@ internal partial class LanguageServer
           symbol.Span == symbol.Definition);
       }
     }
+  }
+
+  // The declaration, and when it is a trait's function or an impl's
+  // version of one, the trait's and every impl's.
+  private static List<Declaration> TraitFunctionGroup(
+    List<(string Uri, string? Path, string Text, AnalysisResult Analysis)> documents, Declaration declaration)
+  {
+    var pairs = documents.SelectMany(d => d.Analysis.Implementations.SelectMany(impl => impl.TraitFunctions
+        .Where(f => impl.Functions.ContainsKey(f.Key))
+        .Select(f => (Trait: DeclarationAt(f.Value, d.Uri, d.Path),
+          Impl: DeclarationAt(impl.Functions[f.Key], d.Uri, d.Path)))))
+      .ToList();
+    var found = pairs.Where(p => SameDeclaration(p.Trait, declaration) || SameDeclaration(p.Impl, declaration)).ToList();
+    if (found.Count == 0)
+    {
+      return [declaration];
+    }
+
+    var trait = found[0].Trait;
+
+    return [trait, .. pairs.Where(p => SameDeclaration(p.Trait, trait)).Select(p => p.Impl)];
   }
 
   private void HandleImplementation(JsonElement id, Envelope envelope)
@@ -318,7 +322,8 @@ internal partial class LanguageServer
     }
 
     var current = Path.GetFullPath(path);
-    foreach (var file in FilesUnder(Pipeline.ModuleRoot(current)))
+    var (root, depth) = ScanRootOf(current);
+    foreach (var file in FilesUnder(root, depth))
     {
       if (PathComparer.Equals(Path.GetFullPath(file), current))
       {
@@ -350,35 +355,62 @@ internal partial class LanguageServer
     }
   }
 
-  private static IEnumerable<string> FilesUnder(string folder)
+  // Where to look for a file's fellow files, and how deep: its project's
+  // folder, all of it; without a project, its own folder and two levels
+  // below (a scratch file in the home folder mustn't walk all of it).
+  private static (string Root, int Depth) ScanRootOf(string path) =>
+    Pipeline.FindProject(path) is { } project
+      ? (Path.GetDirectoryName(project)!, int.MaxValue)
+      : (Pipeline.ModuleRoot(path), 2);
+
+  // At most so many files and folders, however big the tree is.
+  private const int MaxFiles = 5_000;
+
+  private const int MaxFolders = 20_000;
+
+  private static IEnumerable<string> FilesUnder(string folder, int depth = int.MaxValue)
   {
-    IEnumerable<string> files, folders;
-    try
+    var files = 0;
+    var folders = 0;
+    var pending = new Stack<(string Folder, int Depth)>();
+    pending.Push((folder, depth));
+    while (pending.TryPop(out var next) && folders++ < MaxFolders)
     {
-      files = Directory.EnumerateFiles(folder, "*.fors").ToList();
-      folders = Directory.EnumerateDirectories(folder).ToList();
-    }
-    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-    {
-      yield break;
-    }
-
-    foreach (var file in files)
-    {
-      yield return file;
-    }
-
-    foreach (var child in folders)
-    {
-      var name = Path.GetFileName(child);
-      if (name.StartsWith('.') || SkippedFolders.Contains(name))
+      List<string> found, children;
+      try
+      {
+        found = [.. Directory.EnumerateFiles(next.Folder, "*.fors").Order(StringComparer.Ordinal)];
+        children = [.. Directory.EnumerateDirectories(next.Folder).Order(StringComparer.Ordinal)];
+      }
+      catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
       {
         continue;
       }
 
-      foreach (var file in FilesUnder(child))
+      foreach (var file in found)
       {
+        if (files++ >= MaxFiles)
+        {
+          yield break;
+        }
+
         yield return file;
+      }
+
+      if (next.Depth == 0)
+      {
+        continue;
+      }
+
+      // in reverse, so the stack gives them in order; a link to a folder
+      // isn't followed, since it may lead back up
+      foreach (var child in Enumerable.Reverse(children))
+      {
+        var name = Path.GetFileName(child);
+        if (!name.StartsWith('.') && !SkippedFolders.Contains(name) && new DirectoryInfo(child).LinkTarget is null)
+        {
+          pending.Push((child, next.Depth - 1));
+        }
       }
     }
   }

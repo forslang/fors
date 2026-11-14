@@ -98,8 +98,12 @@ public static partial class Pipeline
     declaration.Start.File is { } file && IsStandardLibraryFile(file);
 
   // Just the name, when a symbol's span holds more, such as `common.Point`
-  // for a struct created through its module.
-  private static Span? NameOnly(string source, Span span, string name)
+  // for a struct created through its module: the last part of the path,
+  // which may be another name for it (`P2` after `use lib.{Pair -> P2}`).
+  private static Span? NameOnly(string source, Span span, string name) => WrittenName(source, span, name);
+
+  // The name a symbol is written by at its span: the last part of a path.
+  public static Span? WrittenName(string source, Span span, string name)
   {
     var length = span.End.Index - span.Start.Index;
     if (length == name.Length)
@@ -107,13 +111,19 @@ public static partial class Pipeline
       return span;
     }
 
-    if (length < name.Length || span.Start.Line != span.End.Line || span.End.Index > source.Length
-        || source[(span.End.Index - name.Length)..span.End.Index] != name)
+    if (length < 1 || span.Start.Line != span.End.Line || span.End.Index > source.Length)
     {
       return null;
     }
 
-    var start = span.End with { Index = span.End.Index - name.Length, Column = span.End.Column - name.Length };
+    var text = source[span.Start.Index..span.End.Index];
+    var last = text[(text.LastIndexOf('.') + 1)..];
+    if (last.Length == 0 || !last.All(c => char.IsAsciiLetterOrDigit(c) || c == '_'))
+    {
+      return null;
+    }
+
+    var start = span.End with { Index = span.End.Index - last.Length, Column = span.End.Column - last.Length };
     return new Span(start, span.End);
   }
 

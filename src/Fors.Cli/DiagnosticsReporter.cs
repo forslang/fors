@@ -2,6 +2,13 @@ namespace Fors.Cli;
 
 public static class DiagnosticsReporter
 {
+  // The file's own first, then each module's, each by place: sorting by
+  // place alone mixes up the files.
+  public static IEnumerable<Diagnostic> InOrder(IEnumerable<Diagnostic> diagnostics) =>
+    diagnostics.OrderBy(d => d.Span.Start.File is null ? 0 : 1)
+      .ThenBy(d => d.Span.Start.File, StringComparer.Ordinal)
+      .ThenBy(d => d.Span.Start.Index);
+
   // Every diagnostic in a frame around its source (or in the one-line form
   // with `--error-format short`), with a blank line between frames, sorted
   // by position. One from a module shows that module's file and source;

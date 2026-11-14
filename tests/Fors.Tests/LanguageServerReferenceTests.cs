@@ -166,6 +166,73 @@ public sealed class LanguageServerReferenceTests : IDisposable
       Edits(result.GetProperty("result")));
   }
 
+  // Closing a module with unsaved text checks the files using it again,
+  // against what is on disk.
+  [Fact]
+  public void ClosingAModule_ChecksItsUsersAgain()
+  {
+    var common = Write("common.fors", "pub fn double(n: int): int { n * 2 }\n");
+    const string text = "use common\n5 >> common.double >> print\n";
+    var main = Write("main.fors", text);
+    var close = "{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/didClose\",\"params\":{\"textDocument\":{\"uri\":"
+                + Json(common) + "}}}";
+    var messages = new[] { Initialize, DidOpen(main, text), DidOpen(common, "pub fn triple(n: int): int { n }\n"), close };
+    var input = new MemoryStream(Encoding.UTF8.GetBytes(string.Concat(messages.Select(m =>
+      $"Content-Length: {Encoding.UTF8.GetByteCount(m)}\r\n\r\n{m}"))));
+    var output = new MemoryStream();
+    new Server(new MessageTransport(input, output), TextWriter.Null).Run();
+    output.Position = 0;
+    var transport = new MessageTransport(output, Stream.Null);
+    var forMain = new List<int>();
+    while (transport.Read() is { } body)
+    {
+      var message = JsonDocument.Parse(body).RootElement;
+      if (message.TryGetProperty("method", out var method) && method.GetString() == "textDocument/publishDiagnostics"
+          && message.GetProperty("params").GetProperty("uri").GetString() == main)
+      {
+        forMain.Add(message.GetProperty("params").GetProperty("diagnostics").GetArrayLength());
+      }
+    }
+
+    // clean, broken by the unsaved module, clean again once it is closed
+    Assert.Equal([0, 1, 0], forMain);
+  }
+
+  // A trait's function and each impl's version of it are one name.
+  [Theory]
+  [InlineData(0, 17)] // at the trait
+  [InlineData(1, 25)] // at the impl
+  [InlineData(2, 6)] // at a call
+  public void Rename_OfATraitsFunction_ChangesItsImpls(int line, int character)
+  {
+    const string text = """
+      trait Show { fn show(v: Self): string }
+      impl Show for int { fn show(n: int): string { "#{n}" } }
+      1 >> show >> print
+      """;
+    var main = Write("main.fors", text);
+
+    var result = Response(21, Initialize, DidOpen(main, text), Rename(main, line, character, "display"));
+
+    Assert.Equal(
+      new[] { (main, 0, 16, "display"), (main, 1, 23, "display"), (main, 2, 5, "display") },
+      Edits(result.GetProperty("result")));
+  }
+
+  [Fact]
+  public void Rename_OfAStructBroughtInUnderAnotherName_ChangesItsCreations()
+  {
+    Write("lib.fors", "pub struct Pair { left: int, right: string }\n");
+    const string text = "use lib.{Pair -> P2}\nP2(left: 2, right: \"q\") -> pr\nfn f(p: P2): int { p.left }\npr >> f >> print\n";
+    var main = Write("main.fors", text);
+
+    var result = Response(21, Initialize, DidOpen(main, text), Rename(main, 0, 17, "Duo"));
+
+    Assert.Equal(
+      new[] { (main, 0, 17, "Duo"), (main, 1, 0, "Duo"), (main, 2, 8, "Duo") },
+      Edits(result.GetProperty("result")));
+  }
+
   [Fact]
   public void Rename_OfAStructCreatedThroughItsModule_ChangesOnlyTheName()
   {

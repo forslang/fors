@@ -180,7 +180,7 @@ public class RunCommand : Command
       return ExitCode.Success;
     }
 
-    DiagnosticsReporter.Report([.. diagnostics.OrderBy(d => d.Span.Start.Index)], path, source, _format);
+    DiagnosticsReporter.Report([.. DiagnosticsReporter.InOrder(diagnostics)], path, source, _format);
     return diagnostics.Any(d => d.Severity == DiagnosticSeverity.Error) ? ExitCode.Failure : ExitCode.Success;
   }
 

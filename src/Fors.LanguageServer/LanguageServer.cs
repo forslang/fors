@@ -268,6 +268,8 @@ internal partial class LanguageServer(MessageTransport transport, TextWriter log
 
       Log(MessageType.Log, $"didClose: closed {textDocument.Uri}");
       PublishDiagnostics(textDocument.Uri, []);
+      // Files using it saw its unsaved text, and now see what is on disk.
+      PublishOthers(textDocument.Uri);
     }
     catch (JsonException ex)
     {
@@ -638,12 +640,12 @@ internal partial class LanguageServer(MessageTransport transport, TextWriter log
   // project roots, once each, open ones as the editor has them.
   private IEnumerable<(string Uri, string Path, string Text)> WorkspaceDocuments()
   {
-    var roots = _workspaceFolders
-      .Concat(_textDocuments.Keys.Select(PathOf).OfType<string>().Select(Pipeline.ModuleRoot))
-      .Select(Path.GetFullPath)
-      .Distinct(PathComparer);
+    var roots = _workspaceFolders.Select(folder => (Root: folder, Depth: int.MaxValue))
+      .Concat(_textDocuments.Keys.Select(PathOf).OfType<string>().Select(ScanRootOf))
+      .Select(r => (Root: Path.GetFullPath(r.Root), r.Depth))
+      .DistinctBy(r => r.Root, PathComparer);
     var seen = new HashSet<string>(PathComparer);
-    foreach (var file in roots.SelectMany(FilesUnder).Select(Path.GetFullPath))
+    foreach (var file in roots.SelectMany(r => FilesUnder(r.Root, r.Depth)).Select(Path.GetFullPath))
     {
       if (!seen.Add(file))
       {

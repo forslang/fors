@@ -66,6 +66,17 @@ public class BuildCommand : Command
     {
       output = InBuildFolder(path, found.Root, found.File);
       createFolder = true;
+
+      // Another file named like the project would be built over the main
+      // file's build/<name>.istapp.
+      if (found.File is { Main: { } main, Name: { } name }
+          && !SamePath(path, Path.Combine(found.Root, main))
+          && SamePath(output, Path.Combine(found.Root, BuildFolder, name + FileExtensions.Compiled)))
+      {
+        return ConsoleWriter.Fail(
+          $"'{path}' would be built over the main file's {BuildFolder}/{name}{FileExtensions.Compiled}; "
+          + "name the output with -o");
+      }
     }
 
     output ??= Path.ChangeExtension(path, FileExtensions.Compiled);
@@ -86,7 +97,7 @@ public class BuildCommand : Command
     var build = Pipeline.Build(source, path);
     if (build.Diagnostics.Any() || build.Warnings.Any())
     {
-      DiagnosticsReporter.Report([.. build.Diagnostics.Concat(build.Warnings).OrderBy(d => d.Span.Start.Index)], path,
+      DiagnosticsReporter.Report([.. DiagnosticsReporter.InOrder(build.Diagnostics.Concat(build.Warnings))], path,
         source, format);
     }
 

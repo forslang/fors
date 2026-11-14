@@ -140,4 +140,19 @@ public sealed class SourceSafetyTests : IDisposable
       File.SetUnixFileMode(locked.FullName, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
     }
   }
+
+  // A file named like the project would be built over the main file's.
+  [Fact]
+  public void Build_RefusesAFileThatWouldBuildOverTheMainFile()
+  {
+    File.WriteAllText(Path.Combine(_folder, "fors.project"), "Project(name: \"tools\")");
+    File.WriteAllText(Path.Combine(_folder, "main.fors"), "1 -> _x");
+    var tools = Path.Combine(_folder, "tools.fors");
+    File.WriteAllText(tools, "2 -> _y");
+
+    Assert.Equal(ExitCode.Success, Invoke("build", Path.Combine(_folder, "main.fors")));
+    var built = File.ReadAllBytes(Path.Combine(_folder, "build", "tools.istapp"));
+    Assert.Equal(ExitCode.Failure, Invoke("build", tools));
+    Assert.Equal(built, File.ReadAllBytes(Path.Combine(_folder, "build", "tools.istapp")));
+  }
 }
