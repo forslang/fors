@@ -338,6 +338,33 @@ internal class VirtualMachine
             }
 
             break;
+          case OpCode.Equal:
+          case OpCode.NotEqual:
+            if (top >= 2 && stack[top - 2].Kind == stack[top - 1].Kind && (stack[top - 1].IsInt || stack[top - 1].IsBool))
+            {
+              top--;
+              stack[top - 1] = Value.Bool((stack[top - 1].UncheckedInt == stack[top].UncheckedInt) == (instruction.Op == OpCode.Equal));
+              continue;
+            }
+
+            break;
+          case OpCode.Not:
+            if (top > 0 && stack[top - 1].IsBool)
+            {
+              stack[top - 1] = Value.Bool(stack[top - 1].UncheckedInt == 0);
+              continue;
+            }
+
+            break;
+          case OpCode.PopUnder:
+            if (top - instruction.Operand >= 1)
+            {
+              stack[top - 1 - instruction.Operand] = stack[top - 1];
+              top -= instruction.Operand;
+              continue;
+            }
+
+            break;
           case OpCode.ForNext:
             // a list or a range; a set is turned into a list on the slow
             // path, once
@@ -603,9 +630,14 @@ internal class VirtualMachine
       case OpCode.Equal:
       case OpCode.NotEqual:
       {
-        var b = Pop();
-        var a = Pop();
-        Push(Value.Bool(instruction.Op == OpCode.Equal ? a == b : a != b));
+        if (_top < 2)
+        {
+          ThrowStackUnderflow();
+        }
+
+        var equal = _stack[_top - 2].Equals(_stack[_top - 1]);
+        _top--;
+        _stack[_top - 1] = Value.Bool(instruction.Op == OpCode.Equal ? equal : !equal);
         break;
       }
       case OpCode.Less:
@@ -647,6 +679,9 @@ internal class VirtualMachine
         }
 
         Compare(instruction.Op);
+        break;
+      case OpCode.Not when _top > 0 && _stack[_top - 1].IsBool:
+        _stack[_top - 1] = Value.Bool(!_stack[_top - 1].AsBool);
         break;
       case OpCode.Negate:
       case OpCode.Not:
@@ -709,13 +744,14 @@ internal class VirtualMachine
         break;
       case OpCode.PopUnder:
       {
-        var value = Pop();
-        for (var i = 0; i < instruction.Operand; i++)
+        if (_top - instruction.Operand < 1)
         {
-          _ = Pop();
+          ThrowStackUnderflow();
         }
 
-        Push(value);
+        var value = _stack[_top - 1];
+        _top -= instruction.Operand;
+        _stack[_top - 1] = value;
         break;
       }
       case OpCode.MakeList:
@@ -972,17 +1008,27 @@ internal class VirtualMachine
       }
       case OpCode.IsCase:
       {
-        var value = Pop();
+        if (_top == 0)
+        {
+          ThrowStackUnderflow();
+        }
+
+        var value = _stack[_top - 1];
         var shape = _constants[instruction.Operand].AsEnumCase;
-        Push(Value.Bool(value.IsVariant && value.AsVariant.Shape.IsSameCase(shape)));
+        _stack[_top - 1] = Value.Bool(value.IsVariant && value.AsVariant.Shape.IsSameCase(shape));
         break;
       }
       case OpCode.GetCaseValue:
       {
-        var values = Pop().AsVariant.Values;
-        Push((uint)instruction.Operand < (uint)values.Count
+        if (_top == 0)
+        {
+          ThrowStackUnderflow();
+        }
+
+        var values = _stack[_top - 1].AsVariant.Values;
+        _stack[_top - 1] = (uint)instruction.Operand < (uint)values.Count
           ? values[instruction.Operand]
-          : throw new UnreachableException($"case value {instruction.Operand} is out of range"));
+          : throw new UnreachableException($"case value {instruction.Operand} is out of range");
         break;
       }
       case OpCode.NoMatch:
@@ -1017,10 +1063,21 @@ internal class VirtualMachine
       }
       case OpCode.GetField:
       {
-        var target = Pop().AsStruct;
-        var name = _constants[instruction.Operand].AsString;
-        var index = target.Shape.IndexOf(name);
-        Push(index < 0 ? throw new RuntimeError($"{target.Shape.Name} has no field '{name}'") : target.Fields[index]);
+        if (_top == 0)
+        {
+          ThrowStackUnderflow();
+        }
+
+        var target = _stack[_top - 1].AsStruct;
+        ref var cached = ref _chunk.FieldCache[_ip];
+        if (!ReferenceEquals(cached.Shape, target.Shape))
+        {
+          var name = _constants[instruction.Operand].AsString;
+          var index = target.Shape.IndexOf(name);
+          cached = index < 0 ? throw new RuntimeError($"{target.Shape.Name} has no field '{name}'") : (target.Shape, index);
+        }
+
+        _stack[_top - 1] = target.Fields[cached.Index];
         break;
       }
       case OpCode.SetField:

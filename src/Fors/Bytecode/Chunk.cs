@@ -28,6 +28,12 @@ internal class Chunk
 
   public Value[] ConstantArray => _constantArray ??= [.. _constants];
 
+  // For each GetField, the struct shape it last read and the field's place
+  // in it, so a field is looked up by name only when the shape changes.
+  private (StructShape? Shape, int Index)[]? _fieldCache;
+
+  public (StructShape? Shape, int Index)[] FieldCache => _fieldCache ??= new (StructShape?, int)[_instructions.Count];
+
   public int GlobalCount { get; set; }
 
   // The folder std.project.path starts from, decided when compiling (the
@@ -50,6 +56,7 @@ internal class Chunk
     _instructions.Add(new Instruction(op, operand));
     _spans.Add(span);
     _code = null;
+    _fieldCache = null;
     return index;
   }
 
