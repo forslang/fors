@@ -1,0 +1,8 @@
+fn step(sum: int, i: int): int { sum + i % 7 }
+0 -> mut i
+0 -> mut sum
+while i < 10000000 {
+  step(sum, i) => sum
+  i + 1 => i
+}
+sum >> print

@@ -1,0 +1,7 @@
+0 -> mut i
+0 -> mut sum
+while i < 10000000 {
+  sum + i % 7 => sum
+  i + 1 => i
+}
+sum >> print

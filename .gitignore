@@ -492,3 +492,6 @@ examples/scratch.fors
 /scratch/
 /out.txt
 /tokens.txt
+
+# Benchmark inputs and built files
+/bench/generated/
