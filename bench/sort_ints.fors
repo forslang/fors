@@ -1,0 +1,10 @@
+use std.lists
+
+1 -> mut seed
+0..200000 >> for _ {
+  (seed * 1103515245 + 12345) % 2147483648 => seed
+  seed
+} -> numbers
+numbers >> lists.sort -> sorted
+sorted >> get(0) >> expect("a first number") >> print
+sorted >> last >> expect("a last number") >> print

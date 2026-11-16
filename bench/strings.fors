@@ -1,0 +1,9 @@
+use std.strings
+
+0..100000 >> for i { "line {i} {i * 3}" } >> strings.join("\n") -> text
+0 -> mut total
+text >> strings.lines >> for line {
+  total + (line >> strings.words >> get(2) >> expect("a third word") >> int) => total
+}
+total >> print
+text >> strings.chars >> length >> print

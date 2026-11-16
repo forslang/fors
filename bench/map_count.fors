@@ -1,0 +1,11 @@
+1 -> mut seed
+[:] -> mut counts
+0 -> mut i
+while i < 200000 {
+  (seed * 1103515245 + 12345) % 2147483648 => seed
+  "w{seed % 5000}" -> word
+  counts >> set(word, (counts >> get_or(word, 0)) + 1) => counts
+  i + 1 => i
+}
+counts >> length >> print
+counts >> get_or("w42", 0) >> print

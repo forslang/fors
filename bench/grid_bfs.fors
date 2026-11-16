@@ -1,0 +1,19 @@
+fn open(x: int, y: int, size: int): bool {
+  x >= 0 && y >= 0 && x < size && y < size && (x * 7 + y * 13) % 11 != 0
+}
+
+200 -> size
+[(1, 1)] -> mut queue
+Set([(1, 1)]) -> mut seen
+0 -> mut head
+while head < queue >> length {
+  queue >> get(head) >> expect("a queued cell") -> (x, y)
+  head + 1 => head
+  [(x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1)] >> for (nx, ny) {
+    if open(nx, ny, size) && !(seen >> has((nx, ny))) {
+      seen >> push((nx, ny)) => seen
+      queue >> push((nx, ny)) => queue
+    }
+  }
+}
+seen >> length >> print

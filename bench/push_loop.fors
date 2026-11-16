@@ -1,0 +1,7 @@
+[] -> mut items
+0 -> mut i
+while i < 100000 {
+  items >> push(i) => items
+  i + 1 => i
+}
+items >> length >> print
