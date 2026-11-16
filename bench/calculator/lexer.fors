@@ -1,0 +1,75 @@
+use std.strings
+
+pub enum Token {
+  Number(int)
+  Plus
+  Minus
+  Star
+  Slash
+  Percent
+  LeftParen
+  RightParen
+}
+
+"0123456789" -> numbers_str
+
+pub fn tokenize(source: string): Result[[Token], string] {
+  source >> strings.chars -> chars
+  0 -> mut i
+  [] -> mut tokens: [Token]
+
+  while i < chars >> length {
+    chars >> get(i) >> match {
+      none { break }
+      "+" { tokens >> push(Plus) => tokens }
+      "-" { tokens >> push(Minus) => tokens }
+      "*" { tokens >> push(Star) => tokens }
+      "/" { tokens >> push(Slash) => tokens }
+      "%" { tokens >> push(Percent) => tokens }
+      "(" { tokens >> push(LeftParen) => tokens }
+      ")" { tokens >> push(RightParen) => tokens }
+      " " {}
+      "\t" {}
+      other {
+        if numbers_str >> strings.contains(other) {
+          i -> start
+          while true {
+            chars >> get(i) -> c
+            if c == none || !(numbers_str >> strings.contains(c)) {
+              break
+            }
+            i + 1 => i
+          }
+
+          source
+            >> slice(start..i)
+            >> parse_int?
+            -> n
+
+          tokens >> push(Number(n)) => tokens
+
+          # continue here because end of loop increments `i`
+          continue
+        }
+        else { return Err("unexpected '{other}'") }
+      }
+    }
+
+    i + 1 => i
+  }
+
+  Ok(tokens)
+}
+
+pub fn show(t: Token): string {
+  t >> match {
+    Number(n) { "{n}" }
+    Plus { "+" }
+    Minus { "-" }
+    Star { "*" }
+    Slash { "/" }
+    Percent { "%" }
+    LeftParen { "(" }
+    RightParen { ")" }
+  }
+}

@@ -1,0 +1,23 @@
+use parser.Expr
+
+pub fn evaluate(expr: Expr): Result[int, string] {
+  expr >> match {
+    Num(n) { Ok(n) }
+    Neg(e) { e >> evaluate ?>> then x { -x } }
+    Add(a, b) { Ok(evaluate(a)? + evaluate(b)?) }
+    Sub(a, b) { Ok(evaluate(a)? - evaluate(b)?) }
+    Mul(a, b) { Ok(evaluate(a)? * evaluate(b)?) }
+    Div(a, b) {
+      evaluate(a)? -> n1
+      evaluate(b)? -> n2
+      if n2 == 0 { Err("divide by zero") }
+      else { Ok(n1 / n2) }
+    }
+    Mod(a, b) {
+      evaluate(a)? -> n1
+      evaluate(b)? -> n2
+      if n2 == 0 { Err("mod by zero") }
+      else { Ok(n1 % n2) }
+    }
+  }
+}

@@ -1,0 +1,110 @@
+# A tokenizer for Fors source, written in Fors: the inner loop of a
+# self-hosted compiler. It reads lexing.input (a snapshot of the standard
+# library and the calculator, kept fixed so times stay comparable) and
+# tokenizes it 20 times.
+
+use std.io
+use std.project
+use std.strings
+
+enum Kind {
+  Name
+  Keyword
+  Number
+  Text
+  Operator
+  Comment
+  Newline
+}
+
+struct Token {
+  kind: Kind,
+  text: string
+}
+
+Set([
+  "fn", "native", "mut", "if", "else", "while", "for", "then", "break", "continue", "return",
+  "match", "use", "pub", "struct", "enum", "true", "false", "none", "test", "impl", "trait",
+]) -> keywords
+
+Set([">>", "->", "=>", "==", "!=", "<=", ">=", "&&", "||", "..", "++", "?>", "??"]) -> pairs
+
+fn is_digit(c: string): bool {
+  if c == "" { false } else {
+    c >> strings.code -> n
+    n >= 48 && n <= 57
+  }
+}
+
+fn is_name_start(c: string): bool {
+  if c == "" { false } else {
+    c >> strings.code -> n
+    (n >= 97 && n <= 122) || (n >= 65 && n <= 90) || n == 95
+  }
+}
+
+fn is_name_char(c: string): bool {
+  c >> is_name_start || c >> is_digit
+}
+
+fn tokenize(source: string): [Token] {
+  source >> strings.chars -> cs
+  cs >> length -> count
+  [] -> mut tokens: [Token]
+  0 -> mut i
+  while i < count {
+    cs >> get_or(i, "") -> c
+    i -> start
+    if c == "\n" {
+      tokens >> push(Token(kind: Newline, text: c)) => tokens
+      i + 1 => i
+    } else c == " " || c == "\t" {
+      i + 1 => i
+    } else c == "#" {
+      while i < count && cs >> get_or(i, "") != "\n" { i + 1 => i }
+      tokens >> push(Token(kind: Comment, text: cs >> slice(start..i) >> strings.join(""))) => tokens
+    } else c == "\"" {
+      i + 1 => i
+      while i < count && cs >> get_or(i, "") != "\"" && cs >> get_or(i, "") != "\n" {
+        if cs >> get_or(i, "") == "\\" { i + 2 => i } else { i + 1 => i }
+      }
+      if cs >> get_or(i, "") == "\"" { i + 1 => i }
+      tokens >> push(Token(kind: Text, text: cs >> slice(start..i) >> strings.join(""))) => tokens
+    } else c >> is_digit {
+      while cs >> get_or(i, "") >> is_digit { i + 1 => i }
+      tokens >> push(Token(kind: Number, text: cs >> slice(start..i) >> strings.join(""))) => tokens
+    } else c >> is_name_start {
+      while cs >> get_or(i, "") >> is_name_char { i + 1 => i }
+      cs >> slice(start..i) >> strings.join("") -> name
+      if keywords >> has(name) { Keyword } else { Name } -> kind
+      tokens >> push(Token(kind: kind, text: name)) => tokens
+    } else {
+      c ++ (cs >> get_or(i + 1, "")) -> pair
+      if pairs >> has(pair) { i + 2 => i } else { i + 1 => i }
+      tokens >> push(Token(kind: Operator, text: cs >> slice(start..i) >> strings.join(""))) => tokens
+    }
+  }
+  tokens
+}
+
+"lexing.input" >> project.path >> io.read_file -> source
+
+[0, 0, 0, 0, 0, 0, 0] -> mut counts
+0 -> mut characters
+0..20 >> for _ {
+  source >> tokenize >> for token {
+    characters + (token.text >> length) => characters
+    token.kind >> match {
+      Name { 0 }
+      Keyword { 1 }
+      Number { 2 }
+      Text { 3 }
+      Operator { 4 }
+      Comment { 5 }
+      Newline { 6 }
+    } -> slot
+    counts >> set(slot, (counts >> get_or(slot, 0)) + 1) => counts
+  }
+}
+counts >> print
+characters >> print

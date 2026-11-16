@@ -1,0 +1,22 @@
+# The calculator from examples/calculator, run on generated expressions:
+# a lexer, a recursive descent parser and a tree-walking evaluator, the
+# shape of a compiler written in Fors.
+
+use eval.evaluate
+use lexer.tokenize
+use parser.parse
+
+fn expression(i: int): string {
+  "({i % 97} + 3) * ({i % 13} - 5) - -{i % 7} * 2 + {100 + i % 50} / ({i % 9} + 1) % 7 - ((({i % 11})))"
+}
+
+0 -> mut total
+0 -> mut failed
+0..20000 >> for i {
+  i >> expression >> tokenize ?>> parse ?>> evaluate >> match {
+    Ok(n) { total + n => total }
+    Err(_) { failed + 1 => failed }
+  }
+}
+total >> print
+failed >> print

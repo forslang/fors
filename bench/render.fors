@@ -1,0 +1,38 @@
+# Rendering records to HTML, the shape of a web handler: structs, filtering,
+# escaping and string interpolation, joined into one page.
+
+use std.strings
+
+struct Person {
+  id: int,
+  name: string,
+  email: string,
+  age: int,
+  active: bool
+}
+
+fn escape(text: string): string {
+  text
+    >> strings.replace("&", "&amp;")
+    >> strings.replace("<", "&lt;")
+    >> strings.replace(">", "&gt;")
+}
+
+fn row(person: Person): string {
+  if person.active { "yes" } else { "no" } -> status
+  "<tr><td>{person.id}</td><td>{person.name >> escape}</td><td>{person.email >> escape}</td><td>{person.age}</td><td>{status}</td></tr>"
+}
+
+0..200000 >> for i {
+  if i % 10 == 0 { "Person {i} & <co>" } else { "Person {i}" } -> name
+  Person(id: i, name: name, email: "person{i}@example.com", age: 20 + i % 50, active: i % 3 != 0)
+} -> people
+
+people >> for person {
+  if !person.active || person.age < 25 { continue }
+  person >> row
+} -> rows
+
+"<table>\n" ++ (rows >> strings.join("\n")) ++ "\n</table>" -> page
+rows >> length >> print
+page >> length >> print

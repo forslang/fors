@@ -1,0 +1,108 @@
+use lexer.{show, Token}
+
+pub enum Expr {
+  Num(int)
+  Add(Expr, Expr)
+  Sub(Expr, Expr)
+  Mul(Expr, Expr)
+  Div(Expr, Expr)
+  Mod(Expr, Expr)
+  Neg(Expr)
+}
+
+struct Parsed {
+  expr: Expr,
+  next: int
+}
+
+pub fn parse(tokens: [Token]): Result[Expr, string] {
+  tokens
+    >> parse_expression(0)
+    ?>> then p {
+      tokens >> get(p.next) >> match {
+        none { Ok(p.expr) }
+        other { Err("expected end, found '{other >> show}'") }
+      }
+    }
+}
+
+fn parse_factor(tokens: [Token], at: int): Result[Parsed, string] {
+  tokens >> get(at) >> match {
+    none { Err("expected a number, found end") }
+    Number(n) {
+      Ok(Parsed(expr: Num(n), next: at + 1))
+    }
+    Minus {
+      tokens
+        >> parse_factor(at + 1)
+        ?>> then p { Parsed(expr: Neg(p.expr), next: p.next) }
+    }
+    LeftParen {
+      tokens
+        >> parse_expression(at + 1)
+        ?>> then p {
+          tokens >> get(p.next) >> match {
+            RightParen { Ok(Parsed(expr: p.expr, next: p.next + 1)) }
+            none { Err("expected ')', found end") }
+            other { Err("expected ')', found '{other >> show}'") }
+          }
+        }
+    }
+    other { Err("expected a number, found '{other >> show}'") }
+  }
+}
+
+fn parse_term(tokens: [Token], at: int): Result[Parsed, string] {
+  tokens >> parse_factor(at)? -> first
+
+  first.expr -> mut left
+  first.next -> mut next
+
+  while true {
+    tokens >> get(next) >> match {
+      Star {
+        tokens >> parse_factor(next + 1)? -> right
+        Mul(left, right.expr) => left
+        right.next => next
+      }
+      Slash {
+        tokens >> parse_factor(next + 1)? -> right
+        Div(left, right.expr) => left
+        right.next => next
+      }
+      Percent {
+        tokens >> parse_factor(next + 1)? -> right
+        Mod(left, right.expr) => left
+        right.next => next
+      }
+      _ { break }
+    }
+  }
+
+  Ok(Parsed(expr: left, next: next))
+}
+
+fn parse_expression(tokens: [Token], at: int): Result[Parsed, string] {
+  tokens >> parse_term(at)? -> first
+
+  first.expr -> mut left
+  first.next -> mut next
+
+  while true {
+    tokens >> get(next) >> match {
+      Plus {
+        tokens >> parse_term(next + 1)? -> right
+        Add(left, right.expr) => left
+        right.next => next
+      }
+      Minus {
+        tokens >> parse_term(next + 1)? -> right
+        Sub(left, right.expr) => left
+        right.next => next
+      }
+      _ { break }
+    }
+  }
+
+  Ok(Parsed(expr: left, next: next))
+}

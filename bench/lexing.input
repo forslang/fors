@@ -1,0 +1,1271 @@
+# The program's environment: its environment variables and its arguments.
+
+# The value of the environment variable `name`, or none when it isn't set:
+# `"DATABASE_URL" >> env.get ?? "sqlite://local.db"`.
+fn get(name: string): string? { std.system.environment(name) }
+
+# The command-line arguments given after the program's file:
+# `fors run day1.fors input.txt` gives `["input.txt"]`.
+fn arguments(): [string] { std.system.arguments() }
+﻿# Numbers with a fraction. Arithmetic follows IEEE, so it never stops the
+# program: `1.0 / 0.0` is `inf` and `0.0 / 0.0` is `nan`. Unlike in IEEE,
+# `nan` equals itself and orders after everything else, so floats sort and
+# work as map keys. Turn an int into a float with `float(n)`, and back with
+# `int(x)`, `floats.floor`, `floats.ceil` or `floats.round`. `std.math`'s
+# `abs`, `min`, `max` and `clamp` and `std.lists`' `sum` take floats too.
+
+# Gives the square root; `nan` for a negative number.
+native fn sqrt(number: float): float
+
+# Gives `e` raised to the number.
+native fn exp(number: float): float
+
+# Gives the natural logarithm; `-inf` for 0 and `nan` for a negative number.
+native fn ln(number: float): float
+
+# Gives the base-10 logarithm; `-inf` for 0 and `nan` for a negative number.
+native fn log10(number: float): float
+
+# Gives the base-2 logarithm; `-inf` for 0 and `nan` for a negative number.
+native fn log2(number: float): float
+
+# Gives the sine of an angle in radians.
+native fn sin(angle: float): float
+
+# Gives the cosine of an angle in radians.
+native fn cos(angle: float): float
+
+# Gives the tangent of an angle in radians.
+native fn tan(angle: float): float
+
+# Gives the angle in radians whose sine is the number; `nan` outside -1 to 1.
+native fn asin(number: float): float
+
+# Gives the angle in radians whose cosine is the number; `nan` outside -1 to 1.
+native fn acos(number: float): float
+
+# Gives the angle in radians whose tangent is the number.
+native fn atan(number: float): float
+
+# Gives the angle in radians from the x axis to the point (`x`, `y`), from
+# -pi to pi: `floats.atan2(1.0, 0.0)` is pi / 2.
+native fn atan2(y: float, x: float): float
+
+# Raises `base` to the power `exponent`: `2.0 >> floats.pow(0.5)` is the
+# square root of 2.
+native fn pow(base: float, exponent: float): float
+
+# The ratio of a circle's circumference to its diameter, 3.141592653589793.
+native fn pi(): float
+
+# The base of the natural logarithm, 2.718281828459045.
+native fn e(): float
+
+# Gives the largest int not above the number: `2.7` gives 2, `-2.7` gives -3.
+# `nan`, `inf` and numbers too large for an int are an error.
+native fn floor(number: float): int
+
+# Gives the smallest int not below the number: `2.1` gives 3, `-2.7` gives -2.
+# `nan`, `inf` and numbers too large for an int are an error.
+native fn ceil(number: float): int
+
+# Gives the nearest int, halfway rounding away from zero: `2.5` gives 3,
+# `-2.5` gives -3. `nan`, `inf` and numbers too large for an int are an error.
+native fn round(number: float): int
+
+# Tells whether the number is `nan`, the result of `0.0 / 0.0` and the like.
+native fn is_nan(number: float): bool
+
+# Tells whether the number is neither `inf`, `-inf` nor `nan`.
+native fn is_finite(number: float): bool
+
+# Shows the number with exactly `decimals` digits after the point, rounded
+# with a tie going to the even digit (`2.5 >> floats.format(0)` is "2",
+# where `floats.round` gives 3): `3.14159 >> floats.format(2)` is "3.14".
+# `inf` and `nan` show as they are.
+native fn format(number: float, decimals: int): string
+
+# Tells whether two numbers are equal but for rounding: `0.1 + 0.2 == 0.3`
+# is `false`, `(0.1 + 0.2) >> floats.close(0.3)` is `true`. They are close
+# when they differ by at most a billionth of the larger one, or by 1e-12
+# near zero. `inf` is close only to `inf`, and `nan` only to `nan`.
+fn close(a: float, b: float): bool {
+  if a == b { return true }
+  if !(a >> std.floats.is_finite) || !(b >> std.floats.is_finite) { return false }
+  std.math.abs(a - b) <= std.math.max(1e-9 * std.math.max(std.math.abs(a), std.math.abs(b)), 1e-12)
+}
+﻿# Reading files and the program's input.
+
+# Reads the whole file as text, keeping its line endings.
+# The path is relative to the current folder. A missing file is an error.
+native fn read_file(path: string): string
+
+# The next line of the program's input (what is typed, or a file given
+# with `fors run day1.fors < input.txt`), without its line break; none at
+# the end of the input. What the program wrote goes out first, so a prompt
+# shows before it waits.
+fn read_line(): string? { std.system.read_line() }
+﻿# Sorting, summing and transforming lists.
+
+# Gives a new list sorted from smallest to largest, as `<` orders: numbers by
+# size (`nan` last), text by character codes (uppercase before lowercase),
+# and tuples, lists and structs item by item: `[(2, "a"), (1, "b")] >> sort`
+# is [(1, "b"), (2, "a")].
+native fn sort[T: Ordered](items: [T]): [T]
+
+# Gives the smallest item, or `none` for an empty list.
+native fn min[T: Ordered](items: [T]): T?
+
+# Gives the largest item, or `none` for an empty list.
+native fn max[T: Ordered](items: [T]): T?
+
+# Adds up the numbers, ints or floats. An empty list gives 0 (or 0.0). Sum a
+# range with `std.math.sum_range`, which doesn't loop over it.
+fn sum[T: Number](numbers: [T]): T {
+  zero() -> mut total: T
+  numbers >> for number { total + number => total }
+  total
+}
+
+# Gives a new list with the items in the opposite order.
+# Sorts from largest to smallest with `items >> sort >> reverse`.
+fn reverse[T](items: [T]): [T] {
+  [] -> mut reversed: [T]
+  (items >> length) - 1 -> last_index
+  0..(items >> length) >> for i { reversed >> push(items >> std.system.item(last_index - i)) => reversed }
+  reversed
+}
+
+# Gives a new list with `run` applied to every item, one result for each:
+# `["1", "2"] >> lists.map(int)` is [1, 2]. A `none` result stays, unlike
+# in a `for`, which leaves it out, the way to map and filter at once.
+fn map[T, U](items: [T], run: fn(T): U): [U] {
+  [] -> mut results: [U]
+  items >> for item {
+    results >> push(item >> run) => results
+  }
+  results
+}
+
+# Gives the items `keep` says `true` to, in their order.
+fn filter[T](items: [T], keep: fn(T): bool): [T] {
+  [] -> mut kept: [T]
+  items >> for item {
+    if item >> keep { kept >> push(item) => kept }
+  }
+  kept
+}
+
+# Tells whether `check` says `true` to every item. An empty list gives `true`.
+# It stops at the first item that fails.
+fn all[T](items: [T], check: fn(T): bool): bool {
+  items >> for item {
+    if !(item >> check) { return false }
+  }
+  true
+}
+
+# Tells whether `check` says `true` to any item. An empty list gives `false`.
+# It stops at the first item that passes.
+fn any[T](items: [T], check: fn(T): bool): bool {
+  items >> for item {
+    if item >> check { return true }
+  }
+  false
+}
+
+# Gives the first item, or `none` for an empty list (`last` gives the last).
+fn first[T](items: [T]): T? {
+  items >> get(0)
+}
+
+# Pairs every item with its position, counting from 0:
+# `["a", "b"] >> lists.enumerate` is [(0, "a"), (1, "b")].
+fn enumerate[T](items: [T]): [(int, T)] {
+  0..(items >> length) >> for i { (i, items >> std.system.item(i)) }
+}
+
+# Pairs the items of two lists by position, stopping at the end of the
+# shorter one: `[1, 2, 3] >> lists.zip(["a", "b"])` is [(1, "a"), (2, "b")].
+fn zip[A, B](left: [A], right: [B]): [(A, B)] {
+  0..std.math.min(left >> length, right >> length) >> for i {
+    (left >> std.system.item(i), right >> std.system.item(i))
+  }
+}
+
+# Splits pairs into the list of their first items and the list of their
+# second, the opposite of `zip`: `[(1, "a"), (2, "b")] >> lists.unzip` is
+# ([1, 2], ["a", "b"]).
+fn unzip[A, B](pairs: [(A, B)]): ([A], [B]) {
+  [] -> mut firsts: [A]
+  [] -> mut seconds: [B]
+  pairs >> for (first_item, second_item) {
+    firsts >> push(first_item) => firsts
+    seconds >> push(second_item) => seconds
+  }
+  (firsts, seconds)
+}
+
+# Gives every run of `size` items next to each other, in order:
+# `[1, 2, 3, 4] >> lists.windows(2)` is [[1, 2], [2, 3], [3, 4]]. A list
+# shorter than `size` has none. `size` must be at least 1.
+fn windows[T](items: [T], size: int): [[T]] {
+  if size < 1 { std.system.fail("a window holds at least 1 item, not {size}") }
+  0..(items >> length) - size + 1 >> for start { items >> slice(start..start + size) }
+}
+
+# Gives the items in runs of `size`, the last one shorter when they don't
+# divide evenly: `[1, 2, 3, 4, 5] >> lists.chunks(2)` is [[1, 2], [3, 4], [5]].
+# `size` must be at least 1.
+fn chunks[T](items: [T], size: int): [[T]] {
+  if size < 1 { std.system.fail("a chunk holds at least 1 item, not {size}") }
+  # Nothing past the list's length is added, so any size works.
+  items >> length -> n
+  n / size + if n % size > 0 { 1 } else { 0 } -> count
+  0..count >> for i {
+    i * size -> start
+    items >> slice(start..start + if size < n - start { size } else { n - start })
+  }
+}
+
+# Gives the first `amount` items, or all of them when there are fewer.
+fn take[T](items: [T], amount: int): [T] {
+  if amount < 0 { std.system.fail("can't take {amount} items") }
+  items >> slice(0..amount)
+}
+
+# Gives the items after the first `amount`, or none when there are fewer.
+fn drop[T](items: [T], amount: int): [T] {
+  if amount < 0 { std.system.fail("can't drop {amount} items") }
+  items >> slice(amount..(items >> length))
+}
+
+# Gives the items from the start for as long as `keep` says `true`:
+# `[1, 2, 5, 1] >> lists.take_while(fn(n) { n < 3 })` is [1, 2].
+fn take_while[T](items: [T], keep: fn(T): bool): [T] {
+  0 -> mut taken
+  items >> for item {
+    if !(item >> keep) { break }
+    taken + 1 => taken
+  }
+  items >> slice(0..taken)
+}
+
+# Gives the items from the first one `skip` says `false` to:
+# `[1, 2, 5, 1] >> lists.drop_while(fn(n) { n < 3 })` is [5, 1].
+fn drop_while[T](items: [T], skip: fn(T): bool): [T] {
+  0 -> mut dropped
+  items >> for item {
+    if !(item >> skip) { break }
+    dropped + 1 => dropped
+  }
+  items >> slice(dropped..(items >> length))
+}
+
+# Gives the items of every list, one list after another:
+# `[[1, 2], [], [3]] >> lists.flatten` is [1, 2, 3].
+fn flatten[T](groups: [[T]]): [T] {
+  [] -> mut items: [T]
+  groups >> for group { items ++ group => items }
+  items
+}
+
+# Gives `run` applied to every item, its lists joined into one:
+# `[1, 2] >> lists.flat_map(fn(n) { [n, n * 10] })` is [1, 10, 2, 20].
+fn flat_map[T, U](items: [T], run: fn(T): [U]): [U] {
+  items >> map(run) >> flatten
+}
+
+# Gives the first item `check` says `true` to, or `none` when there is none.
+# It stops at that item.
+fn find[T](items: [T], check: fn(T): bool): T? {
+  items >> for item {
+    if item >> check { return item }
+  }
+  none
+}
+
+# Gives the position of the first item equal to `item`, counting from 0,
+# or `none` when there is none.
+fn index_of[T](items: [T], item: T): int? {
+  0..(items >> length) >> for i {
+    if items >> std.system.item(i) == item { return i }
+  }
+  none
+}
+
+# Counts the items `check` says `true` to.
+fn count[T](items: [T], check: fn(T): bool): int {
+  0 -> mut total
+  items >> for item {
+    if item >> check { total + 1 => total }
+  }
+  total
+}
+
+# Combines the items into one value, starting from `start` and taking each
+# item in turn: `[1, 2, 3] >> lists.fold(0, fn(sum, n) { sum + n })` is 6.
+fn fold[T, A](items: [T], start: A, combine: fn(A, T): A): A {
+  start -> mut result
+  items >> for item { combine(result, item) => result }
+  result
+}
+
+# Multiplies the numbers. An empty list gives 1.
+fn product(numbers: [int]): int {
+  1 -> mut result
+  numbers >> for number { result * number => result }
+  result
+}
+
+# Gives a new list sorted by the key `key` gives each item, items with equal
+# keys keeping their order. A key is anything ordered, compared as `<`
+# compares: `words >> lists.sort_by(length)` sorts by length,
+# `points >> lists.sort_by(fn(p) { (p.y, p.x) })` by row, then column.
+fn sort_by[T, K: Ordered](items: [T], key: fn(T): K): [T] {
+  [] -> mut sorted: [T]
+  0..(items >> length) >> for i { (items >> std.system.item(i) >> key, i) }
+    >> std.lists.sort
+    >> for (_, i) { sorted >> push(items >> std.system.item(i)) => sorted }
+  sorted
+}
+
+# Gives the item with the largest key, the first of them when several share
+# it, or `none` for an empty list. A key is anything ordered:
+# `words >> lists.max_by(length)` is the longest word.
+fn max_by[T, K: Ordered](items: [T], key: fn(T): K): T? {
+  if items >> length == 0 { return none }
+  0 -> mut best
+  items >> std.system.item(0) >> key -> mut best_key
+  1..(items >> length) >> for i {
+    items >> std.system.item(i) >> key -> candidate
+    if std.system.compare(candidate, best_key) > 0 {
+      i => best
+      candidate => best_key
+    }
+  }
+  items >> std.system.item(best)
+}
+
+# Gives the item with the smallest key, the first of them when several
+# share it, or `none` for an empty list. A key is anything ordered:
+# `words >> lists.min_by(length)` is the shortest word.
+fn min_by[T, K: Ordered](items: [T], key: fn(T): K): T? {
+  if items >> length == 0 { return none }
+  0 -> mut best
+  items >> std.system.item(0) >> key -> mut best_key
+  1..(items >> length) >> for i {
+    items >> std.system.item(i) >> key -> candidate
+    if std.system.compare(candidate, best_key) < 0 {
+      i => best
+      candidate => best_key
+    }
+  }
+  items >> std.system.item(best)
+}
+
+# Puts the items in lists by the key `key` gives them, each list keeping
+# the items' order: `["ab", "c", "de"] >> lists.group_by(length)` is
+# [1: ["c"], 2: ["ab", "de"]]. A key that can't be a map's (a function) is
+# an error.
+fn group_by[T, K](items: [T], key: fn(T): K): [K: [T]] {
+  [:] -> mut groups: [K: [T]]
+  items >> for item {
+    item >> key -> group
+    groups >> set(group, groups >> get_or(group, []) >> push(item)) => groups
+  }
+  groups
+}
+
+# Splits the items in two, those `keep` says `true` to and the rest, each
+# keeping their order: `[1, 2, 3, 4] >> lists.partition(fn(n) { n % 2 == 0 })`
+# is ([2, 4], [1, 3]).
+fn partition[T](items: [T], keep: fn(T): bool): ([T], [T]) {
+  [] -> mut kept: [T]
+  [] -> mut rest: [T]
+  items >> for item {
+    if item >> keep { kept >> push(item) => kept } else { rest >> push(item) => rest }
+  }
+  (kept, rest)
+}
+
+# Gives the items without repeats, each where it first appears:
+# `[3, 1, 3, 2, 1] >> lists.unique` is [3, 1, 2]. An item that can't be a
+# map's key (a function) is an error.
+fn unique[T](items: [T]): [T] {
+  [:] -> mut seen: [T: bool]
+  [] -> mut kept: [T]
+  items >> for item {
+    if !(seen >> has(item)) {
+      seen >> set(item, true) => seen
+      kept >> push(item) => kept
+    }
+  }
+  kept
+}
+
+# Counts how many times each item appears:
+# `["a", "b", "a"] >> lists.frequencies` is ["a": 2, "b": 1]. An item that
+# can't be a map's key (a function) is an error.
+fn frequencies[T](items: [T]): [T: int] {
+  [:] -> mut counts: [T: int]
+  items >> for item { counts >> set(item, (counts >> get_or(item, 0)) + 1) => counts }
+  counts
+}
+
+# Turns rows into columns: `[[1, 2, 3], [4, 5, 6]] >> lists.transpose` is
+# [[1, 4], [2, 5], [3, 6]]. There are as many columns as the shortest row
+# has items; longer rows lose the rest.
+fn transpose[T](rows: [[T]]): [[T]] {
+  rows >> for row { row >> length } >> std.lists.min ?? 0 -> width
+  0..width >> for column {
+    [] -> mut cells: [T]
+    rows >> for row { cells >> push(row >> std.system.item(column)) => cells }
+    cells
+  }
+}
+
+# Gives a list of `item` repeated `times` times: `0 >> lists.repeat(3)` is
+# [0, 0, 0].
+fn repeat[T](item: T, times: int): [T] {
+  if times < 0 { std.system.fail("can't repeat something {times} times") }
+  [] -> mut items: [T]
+  0..times >> for _ { items >> push(item) => items }
+  items
+}
+
+# Gives a new list with `item` at `index`, the items from there on one
+# place further: `[1, 3] >> lists.insert(1, 2)` is [1, 2, 3]. `index` may be
+# the list's length, which adds the item at the end.
+fn insert[T](items: [T], index: int, item: T): [T] {
+  if index < 0 || index > items >> length {
+    std.system.fail("can't insert at {index} in a list of length {items >> length}")
+  }
+  (items >> slice(0..index)) ++ [item] ++ (items >> slice(index..(items >> length)))
+}
+﻿# Views of a map's keys, values and entries.
+
+# Gives each entry as a `(key, value)` tuple, in the order of the keys:
+# `ages >> maps.entries >> for (name, age) { … }`.
+native fn entries[K, V](entries: [K: V]): [(K, V)]
+
+# Gives the keys in order. Maps keep their keys sorted, so the order is the same every run.
+fn keys[K, V](entries: [K: V]): [K] {
+  [] -> mut found: [K]
+  entries >> std.maps.entries >> for (key, _) { found >> push(key) => found }
+  found
+}
+
+# Gives the values, in the order of their keys.
+fn values[K, V](entries: [K: V]): [V] {
+  [] -> mut found: [V]
+  entries >> std.maps.entries >> for (_, value) { found >> push(value) => found }
+  found
+}
+
+# Builds a map from `(key, value)` pairs, a later pair winning over an
+# earlier one with the same key: the opposite of `entries`.
+fn from_entries[K, V](pairs: [(K, V)]): [K: V] {
+  [:] -> mut result: [K: V]
+  pairs >> for (key, value) { result >> set(key, value) => result }
+  result
+}
+
+# Gives the map with the value under `key` changed by `change`, which gets
+# the value there, or `fallback` when the key is missing: counting is
+# `counts >> maps.update(word, 0, fn(n) { n + 1 })`.
+fn update[K, V](entries: [K: V], key: K, fallback: V, change: fn(V): V): [K: V] {
+  entries >> set(key, entries >> get_or(key, fallback) >> change)
+}
+
+# Gives one map with the entries of both, `right`'s value winning where
+# both have a key.
+fn merge[K, V](left: [K: V], right: [K: V]): [K: V] {
+  left -> mut result
+  right >> std.maps.entries >> for (key, value) { result >> set(key, value) => result }
+  result
+}
+
+# Gives the entries `keep` says `true` to, given each key and value.
+fn filter[K, V](entries: [K: V], keep: fn(K, V): bool): [K: V] {
+  [:] -> mut result: [K: V]
+  entries >> std.maps.entries >> for (key, value) {
+    if keep(key, value) { result >> set(key, value) => result }
+  }
+  result
+}
+
+# Gives the map with `run` applied to every value, the keys kept:
+# `prices >> maps.map_values(fn(p) { p * 2 })`.
+fn map_values[K, V, W](entries: [K: V], run: fn(V): W): [K: W] {
+  [:] -> mut result: [K: W]
+  entries >> std.maps.entries >> for (key, value) { result >> set(key, value >> run) => result }
+  result
+}
+﻿# Arithmetic on numbers: ints, and floats where it says so.
+
+# Adds up the numbers in the range without looping over them:
+# `(1..=100) >> math.sum_range` is 5050. An empty range gives 0.
+native fn sum_range(numbers: range): int
+
+# Gives the distance from zero, of an int or a float. The smallest int has
+# no positive counterpart, so its `abs` is an error.
+fn abs[T: Number](number: T): T {
+  zero() -> nothing: T
+  if number <= nothing { nothing - number } else { number }
+}
+
+# Gives the smaller of the two, of anything ordered (`nan` counts as the
+# largest float).
+fn min[T: Ordered](a: T, b: T): T {
+  if a < b { a } else { b }
+}
+
+# Gives the larger of the two, of anything ordered (`nan` counts as the
+# largest float).
+fn max[T: Ordered](a: T, b: T): T {
+  if a > b { a } else { b }
+}
+
+# Gives `value`, or `low` or `high` when it lies outside them, of anything
+# ordered. It's an error when `low` is greater than `high`.
+fn clamp[T: Ordered](value: T, low: T, high: T): T {
+  if low > high { std.system.fail("low ({low}) is greater than high ({high})") }
+  if value < low { low } else value > high { high } else { value }
+}
+
+# Raises `base` to the power `exponent`: `2 >> math.pow(10)` is 1024. A
+# negative exponent is an error, as is a result too large for an int.
+fn pow(base: int, exponent: int): int {
+  if exponent < 0 { std.system.fail("can't raise to a negative power, {exponent}") }
+  1 -> mut result
+  base -> mut factor
+  exponent -> mut rest
+  while rest > 0 {
+    if rest % 2 == 1 { result * factor => result }
+    rest / 2 => rest
+    if rest > 0 { factor * factor => factor }
+  }
+  result
+}
+
+# The greatest common divisor, the largest number dividing both; never
+# negative. Both 0 gives 0.
+fn gcd(a: int, b: int): int {
+  # In negatives, which reach one further than positives, so the smallest
+  # int works; only gcd(-9223372036854775808, 0) is too large to give.
+  if a > 0 { -a } else { a } -> mut x
+  if b > 0 { -b } else { b } -> mut y
+  while y != 0 {
+    y -> rest
+    x % y => y
+    rest => x
+  }
+  -x
+}
+
+# The least common multiple, the smallest positive number both divide; 0
+# when either is 0.
+fn lcm(a: int, b: int): int {
+  if a == 0 || b == 0 { return 0 }
+  abs(a / gcd(a, b) * b)
+}
+
+# Gives -1 for a negative number, 0 for 0 and 1 for a positive one.
+fn sign(number: int): int {
+  if number < 0 { -1 } else number > 0 { 1 } else { 0 }
+}
+
+# The remainder of dividing by `divisor`, never negative, unlike `%`, which
+# takes the number's sign: `-1 >> math.mod(5)` is 4, for wrapping around a
+# grid or a clock. A divisor of 0 is an error.
+fn mod(number: int, divisor: int): int {
+  # % by -1 overflows for the smallest int, whose remainder is 0 anyway.
+  if divisor == -1 { return 0 }
+  number % divisor -> rest
+  # adding |divisor| as a subtraction for a negative one, which can't overflow
+  if rest >= 0 { rest } else divisor > 0 { rest + divisor } else { rest - divisor }
+}
+﻿# Functions and types visible everywhere, without a `use`.
+
+# What something gives when it may fail: `Ok(value)` when it worked, or
+# `Err(error)` saying why not. Take it apart with `>> match`; throwing one
+# away is an error, so a failure is never lost without a trace.
+enum Result[T, E] {
+  # The value, when it worked.
+  Ok(T)
+  # Why it didn't work.
+  Err(E)
+}
+
+# Writes the value followed by a line break.
+native fn print[T](value: T): none
+
+# Writes the value without a line break.
+native fn write[T](value: T): none
+
+# Gives a set of the list's items, each once: `Set([3, 1, 3])` is `Set([1, 3])`, and
+# `[] >> Set` an empty one. A set prints this way too.
+native fn Set[T](items: [T]): Set[T]
+
+# Gives the number of characters. An emoji counts as one.
+native fn length(text: string): int
+# Gives the number of items.
+native fn length[T](items: [T]): int
+# Gives the number of integers in the range, 0 when it is empty.
+native fn length(numbers: range): int
+# Gives the number of entries.
+native fn length[K, V](entries: [K: V]): int
+# Gives the number of items.
+native fn length[T](items: Set[T]): int
+
+# Gives the value as text, as `print` would show it.
+# Inside a list, strings are quoted and escaped.
+native fn string[T](value: T): string
+
+# Parses a whole number such as "42", "-7" or "+3".
+# Anything else is an error, surrounding spaces included.
+native fn int(text: string): int
+# Gives the number back unchanged.
+native fn int(number: int): int
+# Drops the fraction, rounding toward zero: `2.7 >> int` is 2, `-2.7 >> int`
+# is -2. `nan`, `inf` and numbers too large for an int are an error.
+native fn int(number: float): int
+
+# Parses a whole number as `int` does, giving `Ok(number)`, or `Err` with a
+# message saying why not instead of stopping the program.
+native fn parse_int(text: string): Result[int, string]
+
+# Gives the int as a float: `3 >> float` is 3.0.
+native fn float(number: int): float
+# Parses a number such as "2.5", "-1e9", "42", "inf" or "nan".
+# Anything else is an error, surrounding spaces included.
+native fn float(text: string): float
+# Gives the number back unchanged.
+native fn float(number: float): float
+
+# Parses a number as `float` does, giving `Ok(number)`, or `Err` with a
+# message saying why not instead of stopping the program.
+native fn parse_float(text: string): Result[float, string]
+
+# Gives the item at `index`, counting from 0, or `none` when the index is
+# outside the list: `xs >> get(i) ?? 0` gives a fallback.
+native fn get[T](items: [T], index: int): T?
+# Gives number `index` of the range, counting from 0: `(10..13) >> get(2)` is 12.
+# An index outside the range gives `none`.
+native fn get(numbers: range, index: int): int?
+# Gives the value stored under `key`, or `none` when the key is missing:
+# `counts >> get(word) ?? 0` gives a fallback.
+native fn get[K, V](entries: [K: V], key: K): V?
+
+# Gives the item at `index`, or `fallback` when the index is outside the list;
+# the same as `items >> get(index) ?? fallback`.
+native fn get_or[T](items: [T], index: int, fallback: T): T
+# Gives number `index` of the range, or `fallback` when the index is outside it.
+native fn get_or(numbers: range, index: int, fallback: int): int
+# Gives the value stored under `key`, or `fallback` when the key is missing.
+native fn get_or[K, V](entries: [K: V], key: K, fallback: V): V
+
+# Gives the last item, or `none` for an empty list.
+native fn last[T](items: [T]): T?
+# Gives the last number of the range: `(1..4) >> last` is 3; `none` when it is empty.
+native fn last(numbers: range): int?
+
+# Gives the characters at `positions`, counting from 0: `"hello" >> slice(1..3)` is "el".
+# Positions past the end are left out, so `"ab" >> slice(1..9)` is "b", and an
+# empty or backwards range gives "". A negative start is an error.
+native fn slice(text: string, positions: range): string
+# Gives the items at `positions`, counting from 0: `[5, 6, 7] >> slice(1..9)` is [6, 7].
+# Positions past the end are left out, and an empty or backwards range gives [].
+# A negative start is an error.
+native fn slice[T](items: [T], positions: range): [T]
+
+# Tells whether the list contains `item`.
+native fn has[T](items: [T], item: T): bool
+# Tells whether the map has an entry for `key`.
+native fn has[K, V](entries: [K: V], key: K): bool
+# Tells whether `number` lies in the range. A `..` range leaves out its end.
+native fn has(numbers: range, number: int): bool
+# Tells whether the set holds `item`.
+native fn has[T](items: Set[T], item: T): bool
+
+# Gives a new list with the item at `index` replaced. The list passed in doesn't change.
+native fn set[T](items: [T], index: int, item: T): [T]
+# Gives a new map with `key` set to `value`, added or replaced. The map passed in doesn't change.
+native fn set[K, V](entries: [K: V], key: K, value: V): [K: V]
+
+# Gives a new list with `item` added at the end. The list passed in doesn't change,
+# so grow a list with `items >> push(item) => items`.
+native fn push[T](items: [T], item: T): [T]
+# Gives a new set that also holds `item`; one already there leaves it as it
+# was. Grow a set with `seen >> push(item) => seen`.
+native fn push[T](items: Set[T], item: T): Set[T]
+
+# Gives a new map without `key`. A missing key leaves the map as it was.
+native fn remove[K, V](entries: [K: V], key: K): [K: V]
+# Gives a new set without `item`. An item it doesn't hold leaves it as it was.
+native fn remove[T](items: Set[T], item: T): Set[T]
+
+# Writes the value and where `dbg` is to the debug output, then gives the value
+# back unchanged, so it fits anywhere in a pipe.
+native fn dbg[T](value: T): T
+
+# Gives the value, or stops the program with `message` when it is `none`:
+# `lines >> get(0) >> expect("the input is empty")`. For a value you know is
+# there; `??` gives a fallback instead, and `if x != none` handles both.
+native fn expect[T](value: T?, message: string): T
+
+# Fails when `condition` is `false`. In a test, the test fails there and the
+# other tests go on; anywhere else, the program stops there.
+native fn assert(condition: bool): none
+
+# Fails when `actual` and `expected` differ, showing both:
+# `sample >> part1 >> assert_eq(142)`. In a test, the test fails there and the
+# other tests go on; anywhere else, the program stops there.
+native fn assert_eq[T](actual: T, expected: T): none
+
+# Stops the program with an error saying what isn't written yet:
+# `"part 2" >> todo` stops with `not implemented yet: part 2`. It fits wherever
+# a value is expected, so it can stand in for an unfinished body or branch.
+native fn todo(message: string): never
+
+# Stops the program at once with the exit code: 0 says it worked, anything
+# else that it failed. It fits wherever a value is expected, as `todo` does.
+native fn exit(code: int): never
+
+# Values that have an order, for `<`, `<=`, `>` and `>=`, `sort`, `min`,
+# `max` and the keys of `sort_by`: ints, floats, text (by character codes),
+# bools (`false` first), and tuples and lists of ordered values, item by
+# item. A struct or enum gets it by deriving, `struct Pos: Ordered { … }`,
+# and is then ordered field by field, or by its cases' order and then their
+# values. It can't be written by hand; sort by anything else with `sort_by`.
+trait Ordered {}
+
+# Ints and floats, for arithmetic in generic code: a `fn f[T: Number]` may
+# use `+`, `-`, `*`, `/`, `%` and `<` on its T, and `zero()` where it starts.
+trait Number {
+  # Zero of the type: `0` or `0.0`.
+  fn zero(): Self
+}
+
+impl Number for int {
+  fn zero(): int { 0 }
+}
+
+impl Number for float {
+  fn zero(): float { 0.0 }
+}
+# Projects: their file, and paths inside them.
+#
+# A file named `fors.project` makes its folder the root of a project and
+# holds one `Project(…)`, written with values only; `path` finds files in
+# the project wherever the program is run from.
+
+# A project: `Project(name: "aoc_2023")` in its `fors.project`.
+struct Project {
+  # The project's name, in snake_case like other Fors names.
+  name: string
+  # The project's version, such as "1.2.0".
+  version: string = "0.1.0"
+  # The file `fors run` and `fors build` start from when given no file,
+  # relative to the project file.
+  main: string = "main.fors"
+}
+
+# The full path of `relative` in the project's folder (the folder of
+# `fors.project`, or the program's own folder without one), decided when
+# the program is compiled, so `"day1.input" >> project.path >> read_file`
+# works from any folder. An absolute path is given back as it is.
+native fn path(relative: string): string
+# Making sets and combining them. A set holds each value at most once, in
+# the order maps keep their keys, so it prints and loops the same every run.
+# Grow, shrink, ask and count one with the prelude's `push`, `remove`, `has`
+# and `length`, and loop over it with `for`:
+# `[(0, 0)] >> sets.from_list -> mut seen`, then `seen >> push(p) => seen`.
+
+# Gives a set of the list's items, each once: `[3, 1, 3] >> sets.from_list` is
+# `Set([1, 3])`.
+native fn from_list[T](items: [T]): Set[T]
+
+# Gives the set's items as a list, in order.
+native fn to_list[T](items: Set[T]): [T]
+
+# Gives a set of the items in either set.
+native fn union[T](items: Set[T], other: Set[T]): Set[T]
+
+# Gives a set of the items in both sets.
+native fn intersection[T](items: Set[T], other: Set[T]): Set[T]
+
+# Gives a set of the items in `items` but not in `other`.
+native fn difference[T](items: Set[T], other: Set[T]): Set[T]
+
+# Tells whether every item of `items` is also in `other`.
+native fn is_subset[T](items: Set[T], other: Set[T]): bool
+
+# Gives the smallest item, or `none` for an empty set. With `remove` it takes
+# items out smallest first, so a set of `(cost, item)` tuples is a priority
+# queue: `frontier >> sets.min ?? break -> (cost, cell)`, then
+# `frontier >> remove((cost, cell)) => frontier`.
+native fn min[T: Ordered](items: Set[T]): T?
+
+# Gives the largest item, or `none` for an empty set.
+native fn max[T: Ordered](items: Set[T]): T?
+﻿# Taking text apart. After `use std.strings`, write `text >> strings.lines`.
+
+# Splits the text into characters, one string each. An emoji stays whole.
+native fn chars(text: string): [string]
+
+# Splits the text into lines at "\n", "\r\n" or "\r".
+# A final line break adds no empty line; blank lines in between are kept.
+native fn lines(text: string): [string]
+
+# Splits the text at every `separator`, keeping empty items.
+# An empty separator is an error; use `chars` to split into characters.
+native fn split(text: string, separator: string): [string]
+
+# Tells whether the text begins with `prefix`. An empty prefix is always there.
+native fn starts_with(text: string, prefix: string): bool
+
+# Tells whether the text ends with `suffix`. An empty suffix is always there.
+native fn ends_with(text: string, suffix: string): bool
+
+# Tells whether `part` appears anywhere in the text. An empty part is always there.
+# `has` asks about items of a collection instead, so it doesn't take a string.
+native fn contains(text: string, part: string): bool
+
+# Removes whitespace from both ends of the text.
+native fn trim(text: string): string
+
+# Splits the text at runs of whitespace, dropping empty items,
+# for columns separated by any number of spaces.
+fn words(text: string): [string] {
+  [] -> mut found: [string]
+  "" -> mut word
+  text >> std.strings.chars >> for character {
+    if character >> std.strings.is_space {
+      if word != "" {
+        found >> push(word) => found
+        "" => word
+      }
+    } else {
+      word ++ character => word
+    }
+  }
+  if word != "" { found >> push(word) => found }
+  found
+}
+
+# Joins the texts into one with `separator` between them:
+# `["a", "b", "c"] >> strings.join(", ")` is "a, b, c".
+native fn join(items: [string], separator: string): string
+
+# Replaces every `old` in the text with `new`. An empty `old` is an error.
+native fn replace(text: string, old: string, new: string): string
+
+# The text in capitals, the same on every machine.
+native fn upper(text: string): string
+
+# The text in small letters, the same on every machine.
+native fn lower(text: string): string
+
+# Removes whitespace from the start of the text.
+native fn trim_start(text: string): string
+
+# Removes whitespace from the end of the text.
+native fn trim_end(text: string): string
+
+# The position of the first `part` in the text, counted in characters from
+# 0, as `slice` counts them, or `none` when it isn't there.
+native fn index_of(text: string, part: string): int?
+
+# Counts how many times `part` appears in the text, without overlaps:
+# `"aaaa" >> strings.count("aa")` is 2. An empty part is an error.
+native fn count(text: string, part: string): int
+
+# Every whole number written in the text, in order, a "-" right before the
+# digits making it negative: `"move 3 from -1 to 12" >> strings.ints` is
+# [3, -1, 12].
+native fn ints(text: string): [int]
+
+# Tells whether the text is made of the digits 0 to 9 only. An empty text
+# gives `false`.
+native fn is_digit(text: string): bool
+
+# Tells whether the text is made of letters only, in any alphabet. An empty
+# text gives `false`.
+native fn is_letter(text: string): bool
+
+# Tells whether the text is made of whitespace only. An empty text gives
+# `false`.
+native fn is_space(text: string): bool
+
+# The code of a one-character text, its Unicode code point: `"a" >>
+# strings.code` is 97. Any other text is an error.
+native fn code(character: string): int
+
+# The one-character text with the given Unicode code, the opposite of
+# `code`: `97 >> strings.from_code` is "a".
+native fn from_code(code: int): string
+
+# Repeats the text: `"ab" >> strings.repeat(3)` is "ababab". A negative
+# number of times is an error.
+fn repeat(text: string, times: int): string {
+  text >> std.lists.repeat(times) >> std.strings.join("")
+}
+
+# The text's characters in the opposite order.
+fn reverse(text: string): string {
+  text >> std.strings.chars >> std.lists.reverse >> std.strings.join("")
+}
+
+# Splits the text at the first `separator` into what comes before it and
+# after it, or `none` when it isn't there: `"key=value=x" >>
+# strings.split_once("=")` is ("key", "value=x"). An empty separator is an
+# error.
+fn split_once(text: string, separator: string): (string, string)? {
+  if separator == "" { std.system.fail("the separator can't be empty") }
+  text >> std.strings.index_of(separator) ?? return none -> at
+  (text >> slice(0..at), text >> slice(at + (separator >> length)..(text >> length)))
+}
+
+# Pads the text with `fill` in front up to `width` characters:
+# `"7" >> strings.pad_left(3, "0")` is "007". A text as wide or wider stays
+# as it is. `fill` must be one character.
+fn pad_left(text: string, width: int, fill: string): string {
+  if fill >> length != 1 { std.system.fail("the fill must be one character, not \"{fill}\"") }
+  (fill >> repeat(std.math.max(0, width - (text >> length)))) ++ text
+}
+
+# Pads the text with `fill` after it up to `width` characters:
+# `"ab" >> strings.pad_right(4, ".")` is "ab..". A text as wide or wider
+# stays as it is. `fill` must be one character.
+fn pad_right(text: string, width: int, fill: string): string {
+  if fill >> length != 1 { std.system.fail("the fill must be one character, not \"{fill}\"") }
+  text ++ (fill >> repeat(std.math.max(0, width - (text >> length))))
+}
+# The operating system's primitives, for the standard library only: a
+# program uses std.time, std.io and std.env, which are written in Fors on
+# top of these.
+
+# The wall clock: nanoseconds since 1970-01-01 00:00 UTC. It can jump when
+# the clock is set, so use `monotonic_nanoseconds` to measure time.
+native fn clock_nanoseconds(): int
+
+# A clock that never goes back, in nanoseconds from an unspecified start:
+# only the difference between two readings means anything.
+native fn monotonic_nanoseconds(): int
+
+# How far the machine's local time is ahead of UTC right now, in seconds
+# (negative when behind).
+native fn utc_offset_seconds(): int
+
+# Waits for the given time, in nanoseconds. It's an error when it's negative.
+native fn sleep_nanoseconds(nanoseconds: int): none
+
+# The value of an environment variable, or none when it isn't set.
+native fn environment(name: string): string?
+
+# The command-line arguments given after the program's file.
+native fn arguments(): [string]
+
+# The next line of the program's input, without its line break, or none at
+# the end of the input. What was written goes out first, so a prompt shows.
+native fn read_line(): string?
+
+# Stops the program with `message` as its runtime error.
+native fn fail(message: string): never
+
+# Item `index` of the list, which the caller has made sure is there. Unlike
+# `get`, it gives the item itself rather than an optional, which can't tell
+# a missing item from a `none` one. An index outside the list is an error.
+native fn item[T](items: [T], index: int): T
+
+# -1, 0 or 1 as `left` comes before, together with or after `right` in
+# `sort`'s order, which is `Ordered`'s: numbers by size, text by character
+# codes, bools false first, tuples, lists, structs and enums item by item.
+# Anything else is an error.
+native fn compare[T](left: T, right: T): int
+use parser.Expr
+
+pub fn evaluate(expr: Expr): Result[int, string] {
+  expr >> match {
+    Num(n) { Ok(n) }
+    Neg(e) { e >> evaluate ?>> then x { -x } }
+    Add(a, b) { Ok(evaluate(a)? + evaluate(b)?) }
+    Sub(a, b) { Ok(evaluate(a)? - evaluate(b)?) }
+    Mul(a, b) { Ok(evaluate(a)? * evaluate(b)?) }
+    Div(a, b) {
+      evaluate(a)? -> n1
+      evaluate(b)? -> n2
+      if n2 == 0 { Err("divide by zero") }
+      else { Ok(n1 / n2) }
+    }
+    Mod(a, b) {
+      evaluate(a)? -> n1
+      evaluate(b)? -> n2
+      if n2 == 0 { Err("mod by zero") }
+      else { Ok(n1 % n2) }
+    }
+  }
+}
+use std.strings
+
+pub enum Token {
+  Number(int)
+  Plus
+  Minus
+  Star
+  Slash
+  Percent
+  LeftParen
+  RightParen
+}
+
+"0123456789" -> numbers_str
+
+pub fn tokenize(source: string): Result[[Token], string] {
+  source >> strings.chars -> chars
+  0 -> mut i
+  [] -> mut tokens: [Token]
+
+  while i < chars >> length {
+    chars >> get(i) >> match {
+      none { break }
+      "+" { tokens >> push(Plus) => tokens }
+      "-" { tokens >> push(Minus) => tokens }
+      "*" { tokens >> push(Star) => tokens }
+      "/" { tokens >> push(Slash) => tokens }
+      "%" { tokens >> push(Percent) => tokens }
+      "(" { tokens >> push(LeftParen) => tokens }
+      ")" { tokens >> push(RightParen) => tokens }
+      " " {}
+      "\t" {}
+      other {
+        if numbers_str >> strings.contains(other) {
+          i -> start
+          while true {
+            chars >> get(i) -> c
+            if c == none || !(numbers_str >> strings.contains(c)) {
+              break
+            }
+            i + 1 => i
+          }
+
+          source
+            >> slice(start..i)
+            >> parse_int?
+            -> n
+
+          tokens >> push(Number(n)) => tokens
+
+          # continue here because end of loop increments `i`
+          continue
+        }
+        else { return Err("unexpected '{other}'") }
+      }
+    }
+
+    i + 1 => i
+  }
+
+  Ok(tokens)
+}
+
+pub fn show(t: Token): string {
+  t >> match {
+    Number(n) { "{n}" }
+    Plus { "+" }
+    Minus { "-" }
+    Star { "*" }
+    Slash { "/" }
+    Percent { "%" }
+    LeftParen { "(" }
+    RightParen { ")" }
+  }
+}
+use std.strings
+
+use eval.evaluate
+use lexer.tokenize
+use parser.parse
+
+[
+  # plain numbers and spaces
+  "7",                     # 7
+  "  42  ",                # 42
+  "123+4",                 # 127
+
+  # precedence: * and / before + and -
+  "2 + 3 * 4",             # 14
+  "2 * 3 + 4",             # 10
+  "10 - 4 / 2",            # 8
+
+  # left to right within a level
+  "10 - 3 - 2",            # 5   (not 9)
+  "100 / 10 / 5",          # 2   (not 50)
+  "2 * 3 - 4 * 5 + 6",     # -8
+
+  # parentheses
+  "(2 + 5) * 2",           # 14
+  "2 * (3 + 4) - 10 / 5",  # 12
+  "((1 + 2) * (3 + 4))",   # 21
+  "(((5)))",               # 5
+
+  # negation
+  "-5",                    # -5
+  "-(2 + 3)",              # -5
+  "3 - -2",                # 5
+  "--4",                   # 4
+  "-2 * -3",               # 6
+
+  # division rounds toward zero, as Fors's own / does
+  "7 / 2",                 # 3
+  "-7 / 2",                # -3
+
+  # mod
+  "7 % 3",                 # 1
+  "2 + 7 % 3 * 2",         # 4
+  "-7 % 3",                # -1
+
+  # errors from the lexer
+  "2 $ 3",                 # error: unexpected '$'
+  "2.5 + 1",               # error: unexpected '.'
+
+  # errors from the parser
+  "",                      # error: expected a number, found end
+  "1 +",                   # error: expected a number, found end
+  "(1 + 2",                # error: expected ')', found end
+  "1 + 2)",                # error: expected end, found ')'
+  "2 3",                   # error: expected end, found '3'
+  "* 2",                   # error: expected a number, found '*'
+  "()",                    # error: expected a number, found ')'
+
+  # errors from eval
+  "1 / 0",                 # error: divide by zero
+  "5 / (2 - 2)",           # error: divide by zero
+  "5 % 0",                 # error: mod by zero
+] >> for x { x >> run }
+
+fn run(input: string): none {
+  input
+    >> tokenize
+    ?>> parse
+    ?>> evaluate
+    >> report(input, _)
+}
+
+fn report(input: string, result: Result[int, string]): none {
+  input >> strings.trim -> shown
+  result >> match {
+    Ok(out) { "{shown} = {out}" }
+    Err(err) { "\"{shown}\": error: {err}" }
+  } >> print
+}
+use lexer.{show, Token}
+
+pub enum Expr {
+  Num(int)
+  Add(Expr, Expr)
+  Sub(Expr, Expr)
+  Mul(Expr, Expr)
+  Div(Expr, Expr)
+  Mod(Expr, Expr)
+  Neg(Expr)
+}
+
+struct Parsed {
+  expr: Expr,
+  next: int
+}
+
+pub fn parse(tokens: [Token]): Result[Expr, string] {
+  tokens
+    >> parse_expression(0)
+    ?>> then p {
+      tokens >> get(p.next) >> match {
+        none { Ok(p.expr) }
+        other { Err("expected end, found '{other >> show}'") }
+      }
+    }
+}
+
+fn parse_factor(tokens: [Token], at: int): Result[Parsed, string] {
+  tokens >> get(at) >> match {
+    none { Err("expected a number, found end") }
+    Number(n) {
+      Ok(Parsed(expr: Num(n), next: at + 1))
+    }
+    Minus {
+      tokens
+        >> parse_factor(at + 1)
+        ?>> then p { Parsed(expr: Neg(p.expr), next: p.next) }
+    }
+    LeftParen {
+      tokens
+        >> parse_expression(at + 1)
+        ?>> then p {
+          tokens >> get(p.next) >> match {
+            RightParen { Ok(Parsed(expr: p.expr, next: p.next + 1)) }
+            none { Err("expected ')', found end") }
+            other { Err("expected ')', found '{other >> show}'") }
+          }
+        }
+    }
+    other { Err("expected a number, found '{other >> show}'") }
+  }
+}
+
+fn parse_term(tokens: [Token], at: int): Result[Parsed, string] {
+  tokens >> parse_factor(at)? -> first
+
+  first.expr -> mut left
+  first.next -> mut next
+
+  while true {
+    tokens >> get(next) >> match {
+      Star {
+        tokens >> parse_factor(next + 1)? -> right
+        Mul(left, right.expr) => left
+        right.next => next
+      }
+      Slash {
+        tokens >> parse_factor(next + 1)? -> right
+        Div(left, right.expr) => left
+        right.next => next
+      }
+      Percent {
+        tokens >> parse_factor(next + 1)? -> right
+        Mod(left, right.expr) => left
+        right.next => next
+      }
+      _ { break }
+    }
+  }
+
+  Ok(Parsed(expr: left, next: next))
+}
+
+fn parse_expression(tokens: [Token], at: int): Result[Parsed, string] {
+  tokens >> parse_term(at)? -> first
+
+  first.expr -> mut left
+  first.next -> mut next
+
+  while true {
+    tokens >> get(next) >> match {
+      Plus {
+        tokens >> parse_term(next + 1)? -> right
+        Add(left, right.expr) => left
+        right.next => next
+      }
+      Minus {
+        tokens >> parse_term(next + 1)? -> right
+        Sub(left, right.expr) => left
+        right.next => next
+      }
+      _ { break }
+    }
+  }
+
+  Ok(Parsed(expr: left, next: next))
+}
