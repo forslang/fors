@@ -5,7 +5,9 @@ namespace Fors.Cli.Commands;
 
 // `fors test`: runs the `test "…" { … }` blocks of the .fors files given,
 // or of every .fors file in the folders given (the current folder if left
-// out), skipping the folders fmt skips. Files without tests aren't compiled.
+// out), skipping the folders fmt skips; with --filter, only the tests whose
+// names hold the text (or, with --exact, are it). Files without tests to
+// run aren't compiled.
 // Each test runs on its own, without its file's top-level code; a failed
 // assert stops only its own test. Fails if any test fails or any file with
 // tests has errors.
@@ -25,11 +27,23 @@ public class TestCommand : Command
     Arity = ArgumentArity.ZeroOrMore,
   };
 
+  private readonly Option<string> _filter = new("--filter", "-f")
+  {
+    Description = "run only the tests whose names hold this text (ignoring case)",
+  };
+
+  private readonly Option<bool> _exact = new("--exact")
+  {
+    Description = "with --filter, run only the tests named exactly that",
+  };
+
   private readonly Option<string> _errorFormat = ErrorFormatOption.Create();
 
   public TestCommand() : base("test", "runs the tests in Fors files")
   {
     Add(_paths);
+    Add(_filter);
+    Add(_exact);
     Add(_errorFormat);
     SetAction(Run);
   }
@@ -38,6 +52,11 @@ public class TestCommand : Command
   {
     var paths = result.GetValue(_paths) is { Length: > 0 } given ? given : ["."];
     var format = ErrorFormatOption.Parse(result.GetValue(_errorFormat));
+    var filter = result.GetValue(_filter);
+    var exact = result.GetValue(_exact);
+    Func<string, bool> only = filter is null ? _ => true
+      : exact ? name => name == filter
+      : name => name.Contains(filter, StringComparison.OrdinalIgnoreCase);
     var color = !Console.IsOutputRedirected;
     var failed = false;
     var (passed, failures, files, broken) = (0, 0, 0, 0);
@@ -74,7 +93,7 @@ public class TestCommand : Command
           continue;
         }
 
-        if (!Pipeline.HasTests(source))
+        if (!Pipeline.TestNames(source).Any(only))
         {
           continue;
         }
@@ -83,7 +102,7 @@ public class TestCommand : Command
         endsBlank = false;
         var shown = ConsoleWriter.FormatPath(file);
         Console.Out.WriteLine(Paint(shown, Bold, color));
-        var tested = Pipeline.Test(source, file);
+        var tested = Pipeline.Test(source, file, only);
         if (tested.Diagnostics.Count > 0)
         {
           Console.Out.WriteLine($"  {Paint("✗", Red, color)} the file has errors, so no test ran");
@@ -122,7 +141,7 @@ public class TestCommand : Command
     var total = passed + failures;
     if (total == 0 && !failed)
     {
-      Console.Out.WriteLine("no tests found");
+      Console.Out.WriteLine(filter is null ? "no tests found" : $"no test's name matches '{filter}'");
       return ExitCode.Success;
     }
 

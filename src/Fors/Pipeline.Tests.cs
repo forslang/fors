@@ -29,11 +29,15 @@ public static partial class Pipeline
   // any is never compiled by `fors test`.
   public static bool HasTests(string source) => Parse(source).Program.Tests.Count > 0;
 
+  // The names of the file's tests, in order; it is only parsed.
+  public static IReadOnlyList<string> TestNames(string source) => [.. Parse(source).Program.Tests.Select(t => t.Name)];
+
   // Runs the file's tests, each on its own: the code before the top-level
   // statements runs first (the modules' code, the functions being set up),
   // then the test, so tests never see the top-level code and never see each
-  // other's changes. A failure stops only its own test.
-  public static TestRunResult Test(string source, string? path = null)
+  // other's changes. A failure stops only its own test. only picks the
+  // tests to run by name (all of them without it).
+  public static TestRunResult Test(string source, string? path = null, Func<string, bool>? only = null)
   {
     if (!TryCompile(source, SourceKind.Program, path, null, out var chunk, out var diagnostics, out var warnings))
     {
@@ -41,7 +45,7 @@ public static partial class Pipeline
     }
 
     var results = new List<TestResult>();
-    foreach (var test in chunk.Tests)
+    foreach (var test in chunk.Tests.Where(t => only?.Invoke(t.Name) ?? true))
     {
       var output = new StringWriter { NewLine = "\n" };
       var vm = new VirtualMachine(TestEntry(chunk, test), output, output, TextReader.Null);
