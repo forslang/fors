@@ -22,3 +22,12 @@ native fn difference[T](items: Set[T], other: Set[T]): Set[T]
 
 # Tells whether every item of `items` is also in `other`.
 native fn is_subset[T](items: Set[T], other: Set[T]): bool
+
+# Gives the smallest item, or `none` for an empty set. With `remove` it takes
+# items out smallest first, so a set of `(cost, item)` tuples is a priority
+# queue: `frontier >> sets.min ?? break -> (cost, cell)`, then
+# `frontier >> remove((cost, cell)) => frontier`.
+native fn min[T: Ordered](items: Set[T]): T?
+
+# Gives the largest item, or `none` for an empty set.
+native fn max[T: Ordered](items: Set[T]): T?

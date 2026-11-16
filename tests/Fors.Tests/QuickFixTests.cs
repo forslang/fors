@@ -124,7 +124,10 @@ public class QuickFixTests
   public void ANameInSeveralModules_GetsAFixForEach()
   {
     Assert.Equal(
-      ["Write 'std.lists.max'", "Add 'use std.lists.max'", "Write 'std.math.max'", "Add 'use std.math.max'"],
+      [
+        "Write 'std.lists.max'", "Add 'use std.lists.max'", "Write 'std.math.max'", "Add 'use std.math.max'",
+        "Write 'std.sets.max'", "Add 'use std.sets.max'",
+      ],
       ProblemWith("[1] >> max >> print", "'max' is not defined").FixList.Select(f => f.Title));
   }
 

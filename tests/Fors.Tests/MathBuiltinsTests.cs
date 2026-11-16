@@ -169,10 +169,10 @@ public class MathBuiltinsTests
   [Theory]
   [InlineData("max(1, 2)", "max")]
   [InlineData("[1, 2] >> min", "min")]
-  public void ABareMinOrMax_SuggestsBothModules(string source, string name)
+  public void ABareMinOrMax_SuggestsEveryModule(string source, string name)
   {
     Assert.Equal(
-      $"'{name}' is not defined (did you mean 'std.lists.{name}' or 'std.math.{name}'?)",
+      $"'{name}' is not defined (did you mean 'std.lists.{name}', 'std.math.{name}' or 'std.sets.{name}'?)",
       RunError(source).MessageWithHint);
   }
 

@@ -2240,7 +2240,7 @@ internal partial class Compiler
 
     var hint = modules.Count > 0 ? $"add {string.Join(" or ", modules.Select(m => $"'use {m}'"))} to use the module"
       : suggestions.Count == 0 ? null
-      : $"did you mean {string.Join(" or ", suggestions)}?";
+      : $"did you mean {OneOf(suggestions)}?";
 
     // A module is brought in with a `use` (put before the file's first
     // `use`, or its first line of code, for fors fmt to sort), a standard
@@ -2271,6 +2271,10 @@ internal partial class Compiler
 
     _diagnostics.Report($"'{name}' is not defined", span, hint: hint, fixes: fixes);
   }
+
+  // "a", "a or b", "a, b or c".
+  private static string OneOf(IReadOnlyList<string> items) =>
+    items.Count <= 2 ? string.Join(" or ", items) : $"{string.Join(", ", items.Take(items.Count - 1))} or {items[^1]}";
 
   // Points at where the name was declared, and for a plain bind says how to
   // make it changeable.
