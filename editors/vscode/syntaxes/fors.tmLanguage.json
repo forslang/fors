@@ -111,6 +111,13 @@
     "functions": {
       "patterns": [
         {
+          "comment": "test is a keyword only at the start of a line, before a text: test \"name\" { … }",
+          "match": "^\\s*(test)(?=\\s+\")",
+          "captures": {
+            "1": { "name": "storage.type.function.fors" }
+          }
+        },
+        {
           "match": "\\b(fn)\\s+([A-Za-z_][A-Za-z0-9_]*)",
           "captures": {
             "1": { "name": "storage.type.function.fors" },
@@ -142,7 +149,7 @@
       "patterns": [
         {
           "name": "support.function.builtin.fors",
-          "match": "\\b(print|write|length|chars|get|get_or|last|read_file|lines|split|trim|words|push|has|set|remove|keys|values|entries|sort|sum|min|max|abs|clamp|dbg|todo|exit|expect|parse_int|reverse|slice|starts_with|ends_with|contains|map|filter|all|any|first|enumerate|zip|unzip|windows|chunks|take|drop|take_while|drop_while|flatten|flat_map|find|index_of|count|fold|product|sort_by|max_by|min_by|group_by|partition|unique|frequencies|transpose|repeat|insert|join|replace|upper|lower|trim_start|trim_end|ints|is_digit|is_letter|is_space|code|from_code|split_once|pad_left|pad_right|from_entries|update|merge|map_values|pow|gcd|lcm|sign|mod|parse_float|sqrt|exp|ln|log10|log2|sin|cos|tan|asin|acos|atan|atan2|pi|e|floor|ceil|round|is_nan|is_finite|format|close|path|read_line|arguments|from_list|to_list|union|intersection|difference|is_subset)\\b"
+          "match": "\\b(print|write|length|chars|get|get_or|last|read_file|lines|split|trim|words|push|has|set|remove|keys|values|entries|sort|sum|min|max|abs|clamp|dbg|todo|exit|expect|assert|assert_eq|parse_int|reverse|slice|starts_with|ends_with|contains|map|filter|all|any|first|enumerate|zip|unzip|windows|chunks|take|drop|take_while|drop_while|flatten|flat_map|find|index_of|count|fold|product|sort_by|max_by|min_by|group_by|partition|unique|frequencies|transpose|repeat|insert|join|replace|upper|lower|trim_start|trim_end|ints|is_digit|is_letter|is_space|code|from_code|split_once|pad_left|pad_right|from_entries|update|merge|map_values|pow|gcd|lcm|sign|mod|parse_float|sqrt|exp|ln|log10|log2|sin|cos|tan|asin|acos|atan|atan2|pi|e|floor|ceil|round|is_nan|is_finite|format|close|path|read_line|arguments|from_list|to_list|union|intersection|difference|is_subset)\\b"
         }
       ]
     },

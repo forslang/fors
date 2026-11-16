@@ -75,7 +75,15 @@ public sealed record ProgramNode(
   public IReadOnlyList<TraitDeclaration> Traits { get; init; } = [];
 
   public IReadOnlyList<ImplDeclaration> Impls { get; init; } = [];
+
+  public IReadOnlyList<TestDeclaration> Tests { get; init; } = [];
 }
+
+// `test "part 1 on the sample" { … }`: code `fors test` runs, without the
+// file's top-level code, and `fors run` leaves out. `test` is a keyword only
+// here, at the start of a top-level line before a text, so it stays a name
+// everywhere else.
+public sealed record TestDeclaration(string Name, Span NameSpan, BlockExpression Body, Span Span);
 
 // `trait Show { fn show(value: Self): string }`: functions a type can
 // have, written for the type as Self; an impl gives their bodies.

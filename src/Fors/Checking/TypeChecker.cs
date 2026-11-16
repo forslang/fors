@@ -285,11 +285,34 @@ internal partial class TypeChecker(
 
     CheckImplBodies();
     CheckDefaultBodies();
+    CheckTests();
 
     WarnAboutUnusedNames();
     if (!library)
     {
       WarnAboutUnusedFunctions(functionVariables);
+    }
+  }
+
+  // A test's body is checked as a function's that returns none; what it
+  // reads counts as reached, as the top-level code's does, so a function
+  // only a test calls isn't unused.
+  private void CheckTests()
+  {
+    var names = new Dictionary<string, Span>();
+    foreach (var test in _program.Tests)
+    {
+      if (test.Name.Trim() == "")
+      {
+        _diagnostics.Report("a test needs a name, such as test \"part 1 on the sample\"", test.NameSpan);
+      }
+      else if (!names.TryAdd(test.Name, test.NameSpan))
+      {
+        _diagnostics.Report($"there is already a test named \"{test.Name}\"", test.NameSpan,
+          related: [new DiagnosticLabel(names[test.Name], "first named here")]);
+      }
+
+      CheckFunctionBody([], [], TypeSymbol.None, test.Body, null, "the test");
     }
   }
 

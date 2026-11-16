@@ -127,6 +127,15 @@ native fn dbg[T](value: T): T
 # there; `??` gives a fallback instead, and `if x != none` handles both.
 native fn expect[T](value: T?, message: string): T
 
+# Fails when `condition` is `false`. In a test, the test fails there and the
+# other tests go on; anywhere else, the program stops there.
+native fn assert(condition: bool): none
+
+# Fails when `actual` and `expected` differ, showing both:
+# `sample >> part1 >> assert_eq(142)`. In a test, the test fails there and the
+# other tests go on; anywhere else, the program stops there.
+native fn assert_eq[T](actual: T, expected: T): none
+
 # Stops the program with an error saying what isn't written yet:
 # `"part 2" >> todo` stops with `not implemented yet: part 2`. It fits wherever
 # a value is expected, so it can stand in for an unfinished body or branch.

@@ -68,6 +68,9 @@ internal class VirtualMachine
     }
   }
 
+  // The failed assert that stopped the program, if one did.
+  public AssertionFailure? Assertion { get; private set; }
+
   // The code `exit` stopped the program with; null when it ran to its end.
   public int? ExitCode { get; private set; }
 
@@ -433,6 +436,14 @@ internal class VirtualMachine
       }
 
       return null;
+    }
+    catch (AssertionFailure failure)
+    {
+      Assertion = failure;
+      return new Diagnostic(failure.Message, ErrorSpan(),
+        Notes: failure is { Expected: { } expected, Actual: { } actual }
+          ? [$"expected: {expected}", $"actual:   {actual}"]
+          : null);
     }
     catch (RuntimeError ex)
     {

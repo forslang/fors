@@ -325,6 +325,7 @@ internal partial class Compiler
 
     RegisterImpls();
 
+    _chunk.StatementsStart = _chunk.Count;
     for (var i = 0; i < _program.Statements.Count; i++)
     {
       _statementIndex = i;
@@ -378,6 +379,7 @@ internal partial class Compiler
     }
 
     CompileImplBodies(bodyUses);
+    CompileTests(bodyUses);
 
     foreach (var use in _functionUses)
     {
@@ -420,6 +422,60 @@ internal partial class Compiler
         Reach(slot, visited, reached);
       }
     }
+  }
+
+  // Each test becomes a function taking nothing, kept on the chunk for
+  // `fors test`. Tests run without the top-level code, so one that reaches
+  // a variable it binds, itself or through the functions it calls, is an
+  // error: that variable would never have been set.
+  private void CompileTests(Dictionary<int, HashSet<int>> bodyUses)
+  {
+    var tests = new List<CompiledTest>();
+    foreach (var test in _program!.Tests)
+    {
+      var function = new FunctionObject(test.Name, 0, new Chunk());
+      var compiler = FunctionCompiler(function.Chunk);
+      compiler.CompileFunction(new FunctionDeclaration(test.Name, test.NameSpan, [], [], null, test.Body, test.Span));
+      tests.Add(new CompiledTest(test.Name, function, test.NameSpan));
+
+      var visited = new HashSet<int>();
+      var reached = new HashSet<int>();
+      var pending = new Stack<int>(compiler._usedGlobals);
+      while (pending.TryPop(out var slot))
+      {
+        if (!visited.Add(slot))
+        {
+          continue;
+        }
+
+        if (bodyUses.TryGetValue(slot, out var uses))
+        {
+          foreach (var used in uses)
+          {
+            pending.Push(used);
+          }
+        }
+        else
+        {
+          reached.Add(slot);
+        }
+      }
+
+      foreach (var slot in reached.Order())
+      {
+        if (_bindings.TryGetValue(slot, out var binding))
+        {
+          _diagnostics.Report($"this test uses '{binding.Name}', which the top-level code binds", test.NameSpan,
+            related: [new DiagnosticLabel(binding.Declared, $"'{binding.Name}' is bound here")],
+            notes:
+            [
+              "tests run without the file's top-level code; bind it inside the test, or have a function give it",
+            ]);
+        }
+      }
+    }
+
+    _chunk.Tests = tests;
   }
 
   // Binds the value on top of the stack to a name: a local in a block (the

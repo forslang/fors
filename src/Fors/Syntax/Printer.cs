@@ -265,9 +265,10 @@ public static class Printer
     var nativeFunctions = programNode.NativeFunctions.Select(Print);
     var traits = programNode.Traits.Select(Print);
     var impls = programNode.Impls.Select(Print);
+    var tests = programNode.Tests.Select(t => Node("test", $"\"{t.Name}\"", Print(t.Body)));
     var statements = programNode.Statements.Select(Print);
     return string.Join("\n",
-      [.. uses, .. structs, .. enums, .. traits, .. impls, .. functions, .. nativeFunctions, .. statements]);
+      [.. uses, .. structs, .. enums, .. traits, .. impls, .. functions, .. nativeFunctions, .. tests, .. statements]);
   }
 
   public static string Print(StructDeclaration declaration)

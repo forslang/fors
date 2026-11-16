@@ -36,6 +36,14 @@ internal class Chunk
 
   public int Count => _instructions.Count;
 
+  // The program's tests, compiled as functions taking nothing, and where its
+  // top-level statements start: `fors test` runs the code before that (the
+  // modules', and the program's functions being set up), then each test.
+  // Only the top-level chunk has them; built files leave them out.
+  public IReadOnlyList<CompiledTest> Tests { get; set; } = [];
+
+  public int StatementsStart { get; set; }
+
   public int Add(OpCode op, Span span, int operand = 0)
   {
     var index = _instructions.Count;
@@ -71,3 +79,5 @@ internal class Chunk
     _code = null;
   }
 }
+
+internal sealed record CompiledTest(string Name, FunctionObject Function, Span Span);

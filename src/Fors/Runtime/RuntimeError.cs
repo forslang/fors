@@ -14,3 +14,13 @@ internal class RuntimeError : Exception
   {
   }
 }
+
+// A failed `assert` or `assert_eq`: a runtime error that also keeps the two
+// values compared, as print shows them, for `fors test` to show side by side.
+internal sealed class AssertionFailure(string message, string? expected = null, string? actual = null)
+  : RuntimeError(message)
+{
+  public string? Expected { get; } = expected;
+
+  public string? Actual { get; } = actual;
+}

@@ -8,7 +8,7 @@ public static partial class Pipeline
 {
   // The file's top-level names in source order, for an editor's outline:
   // functions (with natives in a standard library file), structs and their
-  // fields, enums and their cases, and variables bound at the top level,
+  // fields, enums and their cases, tests, and variables bound at the top level,
   // with the types the checker gave them. Built from a file with parse
   // errors as far as it goes; names the parser had to make up are left out.
   private static IReadOnlyList<OutlineItem> Outline(string source, ProgramNode program,
@@ -49,6 +49,8 @@ public static partial class Pipeline
           .. i.Functions.Select(f => Item(f.Name, SymbolKind.Function, Between(source, f.NameSpan.End, f.Body.Span.Start),
             f.Span, f.NameSpan, []))
         ])),
+      // `test "part 1"`, as a function, the nearest kind an outline has.
+      .. program.Tests.Select(t => Item($"test \"{t.Name}\"", SymbolKind.Function, "", t.Span, t.NameSpan, [])),
       .. program.Statements.OfType<BindStatement>().Select(b => Item(b.Name, SymbolKind.Variable,
         VariableDetail(b, declared), b.Span, b.NameSpan, [])),
       .. program.Statements.OfType<TupleBindStatement>().SelectMany(b => PatternNames(b.Pattern)

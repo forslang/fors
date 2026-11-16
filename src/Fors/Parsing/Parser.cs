@@ -31,6 +31,8 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
 
   private readonly List<ImplDeclaration> _impls = [];
 
+  private readonly List<TestDeclaration> _tests = [];
+
   // How deep a tree may get: each nested expression, type or pattern counts
   // one, and so does each link of a chain built in a loop (`a + b + c`,
   // `f(1)(2)`, `x >> f >> g`), since every later stage walks the tree by
@@ -79,7 +81,7 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
       statements = [];
     }
 
-    return new ProgramNode([.. _uses], [.. _functions], [.. _nativeFunctions], statements) { Structs = [.. _structs], Enums = [.. _enums], Traits = [.. _traits], Impls = [.. _impls] };
+    return new ProgramNode([.. _uses], [.. _functions], [.. _nativeFunctions], statements) { Structs = [.. _structs], Enums = [.. _enums], Traits = [.. _traits], Impls = [.. _impls], Tests = [.. _tests] };
   }
 
   private Expression ParsePrimary()
@@ -1810,6 +1812,18 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
           _ = ParseImpl();
         }
       }
+      else if (IsTestStart())
+      {
+        if (topLevel)
+        {
+          _tests.Add(ParseTest());
+        }
+        else
+        {
+          ReportError("tests can only be declared at the top level", Peek().Span);
+          _ = ParseTest();
+        }
+      }
       else if (Check(TokenKind.Use))
       {
         if (topLevel)
@@ -1845,6 +1859,35 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
     }
 
     return [.. statements];
+  }
+
+  // `test "name" { … }`: the word `test` before a text, which nothing else
+  // can be (two values never stand side by side).
+  private bool IsTestStart() =>
+    Check(TokenKind.Identifier) && Peek().Text == "test"
+                                 && Peek(1).Kind is TokenKind.String or TokenKind.StringStart;
+
+  private TestDeclaration ParseTest()
+  {
+    var keyword = Advance();
+    var name = "";
+    var nameSpan = Peek().Span;
+    if (Check(TokenKind.String))
+    {
+      var token = Advance();
+      name = (string)token.Value!;
+      nameSpan = token.Span;
+    }
+    else
+    {
+      // an interpolated name: parsed as a value, so its tokens are used up
+      var value = ParseExpression();
+      nameSpan = value.Span;
+      ReportError("a test's name is plain text, without '{…}' in it", value.Span);
+    }
+
+    var body = ParseBlock();
+    return new TestDeclaration(name, nameSpan, body, Span.Join(keyword.Span, Previous().Span));
   }
 
   private UseDeclaration ParseUse()

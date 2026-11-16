@@ -388,6 +388,14 @@ internal static class Prelude
     new("expect", 2, (_, arguments) =>
       arguments[0].IsNone ? throw new RuntimeError(arguments[1].AsString) : arguments[0]),
 
+    new("assert", 1, (_, arguments) =>
+      arguments[0].AsBool ? Value.None : throw new AssertionFailure("assert failed")),
+
+    new("assert_eq", 2, (_, arguments) => arguments[0] == arguments[1]
+      ? Value.None
+      : throw new AssertionFailure("assert_eq failed", Value.QuotedIfString(arguments[1]),
+        Value.QuotedIfString(arguments[0]))),
+
     new("todo", 1, (_, arguments) =>
       throw new RuntimeError($"not implemented yet: {arguments[0].AsString}")),
 

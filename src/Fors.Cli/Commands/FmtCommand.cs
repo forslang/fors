@@ -77,7 +77,7 @@ public class FmtCommand : Command
   // The Fors files in a folder and the folders below it, in a fixed order.
   // A folder that can't be read is noted in unreadable and skipped, and a
   // link to a folder isn't followed (it may lead back up).
-  private static IEnumerable<string> FilesIn(string folder, List<string> unreadable)
+  internal static IEnumerable<string> FilesIn(string folder, List<string> unreadable)
   {
     string[] files;
     string[] children;
