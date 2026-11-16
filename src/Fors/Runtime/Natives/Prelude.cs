@@ -245,10 +245,9 @@ internal static class Prelude
 
       if (collection.IsList)
       {
-        var list = collection.AsList;
         // compared as longs: an end far below 0 cut to 32 bits could wrap
-        var end = Math.Min(range.End, list.Length);
-        return range.Start >= end ? Value.List([]) : Value.List([.. list[(int)range.Start..(int)end]]);
+        var end = Math.Min(range.End, collection.AsList.Length);
+        return range.Start >= end ? Value.List([]) : Value.Slice(collection, (int)range.Start, (int)end);
       }
 
       // Code points, the unit of chars and length.

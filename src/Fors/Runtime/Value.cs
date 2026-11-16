@@ -102,10 +102,20 @@ internal readonly struct Value : IEquatable<Value>
     ? (NativeFunctionObject)_ref!
     : throw new UnreachableException($"expected function, found {_kind.Name()}");
 
-  // The list's items: its length's worth of its storage.
+  // The list's items: its length's worth of its storage, from its start.
   public ReadOnlySpan<Value> AsList => IsList
-    ? ((ListStorage)_ref!).Items.AsSpan(0, (int)_number)
+    ? ((ListStorage)_ref!).Items.AsSpan(ListStart, ListLength)
     : throw new RuntimeError($"expected list, found {_kind.Name()}");
+
+  // A list keeps where it starts in its storage and its length in the
+  // number, the start in the high 32 bits, so a slice shares its storage
+  // and costs nothing (no list holds more than about 2 billion items).
+  private int ListStart => (int)(_number >>> 32);
+
+  private int ListLength => (int)_number;
+
+  private static Value ListView(ListStorage storage, int start, int length) =>
+    new(ValueKind.List, ((long)start << 32) | (uint)length, storage);
 
   public bool IsTuple => _kind is ValueKind.Tuple;
 
@@ -122,30 +132,49 @@ internal readonly struct Value : IEquatable<Value>
   public static Value Bool(bool value) => new(ValueKind.Bool, value ? 1 : 0, null);
 
   // Takes the array over: nothing may change it afterwards.
-  public static Value List(Value[] values) => new(ValueKind.List, values.Length, new ListStorage(values, values.Length));
+  public static Value List(Value[] values) => ListView(new ListStorage(values, values.Length), 0, values.Length);
 
   // The list with the items added at its end. It writes them into the
-  // list's own storage when nobody has added to it yet and there is room,
-  // so adding to a list one item at a time is cheap; otherwise it copies
-  // into new storage with room to grow (see ListStorage).
+  // list's own storage when nobody has added after its end yet and there is
+  // room, so adding to a list one item at a time is cheap; otherwise it
+  // copies its items (only its own, so a list taken from the end of a long
+  // one leaves the rest behind) into new storage with room to grow (see
+  // ListStorage).
   public static Value Append(Value list, ReadOnlySpan<Value> items)
   {
     var storage = list.IsList
       ? (ListStorage)list._ref!
       : throw new RuntimeError($"expected list, found {list._kind.Name()}");
-    var length = (int)list._number;
+    var start = list.ListStart;
+    var length = list.ListLength;
+    var end = start + length;
     var newLength = checked(length + items.Length);
-    if (length == storage.Used && newLength <= storage.Items.Length)
+    if (end == storage.Used && checked(end + items.Length) <= storage.Items.Length)
     {
-      items.CopyTo(storage.Items.AsSpan(length));
-      storage.Used = newLength;
-      return new Value(ValueKind.List, newLength, storage);
+      items.CopyTo(storage.Items.AsSpan(end));
+      storage.Used = end + items.Length;
+      return ListView(storage, start, newLength);
     }
 
     var grown = new Value[Math.Max(newLength, Math.Max(4, length * 2))];
-    storage.Items.AsSpan(0, length).CopyTo(grown);
+    storage.Items.AsSpan(start, length).CopyTo(grown);
     items.CopyTo(grown.AsSpan(length));
-    return new Value(ValueKind.List, newLength, new ListStorage(grown, newLength));
+    return ListView(new ListStorage(grown, newLength), 0, newLength);
+  }
+
+  // The items from start to end (exclusive, both inside the list), sharing
+  // the list's storage, so taking items off the front is cheap: a list used
+  // as a queue is `queue >> lists.drop(1)`. The storage stays alive as long
+  // as any list of it does, as a slice keeps its array in Go.
+  public static Value Slice(Value list, int start, int end)
+  {
+    if (start >= end)
+    {
+      return List([]);
+    }
+
+    var storage = (ListStorage)list._ref!;
+    return ListView(storage, list.ListStart + start, end - start);
   }
 
   // Takes the array over: nothing may change it afterwards.
