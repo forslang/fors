@@ -74,6 +74,10 @@ internal readonly struct Value : IEquatable<Value>
 
   public long AsInt => IsInt ? _number : throw new RuntimeError($"expected int, found {_kind.Name()}");
 
+  // An int's number without the check, for the VM's fast paths, which have
+  // checked IsInt already.
+  public long UncheckedInt => _number;
+
   public double AsFloat =>
     IsFloat ? BitConverter.Int64BitsToDouble(_number) : throw new RuntimeError($"expected float, found {_kind.Name()}");
 
@@ -94,6 +98,10 @@ internal readonly struct Value : IEquatable<Value>
 
   public FunctionObject AsFunction =>
     IsFunction ? (FunctionObject)_ref! : throw new RuntimeError($"expected function, found {_kind.Name()}");
+
+  // A function without the check, for the VM's calls, which have checked
+  // IsFunction already.
+  public FunctionObject UncheckedFunction => System.Runtime.CompilerServices.Unsafe.As<FunctionObject>(_ref!);
 
   public List<Value> AsBuffer =>
     IsBuffer ? (List<Value>)_ref! : throw new UnreachableException($"expected buffer, found {_kind.Name()}");

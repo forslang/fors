@@ -11,6 +11,11 @@ internal class VirtualMachine
 
   private Chunk _chunk;
 
+  // The current chunk's instructions and constants (see Chunk.Code).
+  private Instruction[] _code;
+
+  private Value[] _constants;
+
   private int _base;
 
   private readonly TextWriter _writer;
@@ -21,7 +26,11 @@ internal class VirtualMachine
 
   private readonly Value[] _globals;
 
-  private readonly Stack<CallFrame> _frames = new();
+  // The callers' frames, the innermost last. Each frame's callee takes a
+  // stack slot, so there are never more frames than slots.
+  private readonly CallFrame[] _frames = new CallFrame[StackSize];
+
+  private int _frameCount;
 
   private int _top;
 
@@ -45,6 +54,8 @@ internal class VirtualMachine
     _input = input;
     _arguments = arguments ?? [];
     _chunk = chunk;
+    _code = chunk.Code;
+    _constants = chunk.ConstantArray;
     _program = chunk;
     _projectFolder = chunk.ProjectFolder;
     _writer = writer;
@@ -77,6 +88,77 @@ internal class VirtualMachine
     }));
   }
 
+  // Both of the top two values are ints, the common case of arithmetic and
+  // comparisons, which the VM then does in place.
+  private bool BothInts() => _top >= 2 && _stack[_top - 2].IsInt && _stack[_top - 1].IsInt;
+
+  // Arithmetic on anything but two ints: two floats, or an error.
+  private void Arithmetic(OpCode op)
+  {
+    if (_top >= 2 && _stack[_top - 2].IsFloat)
+    {
+      PushFloatArithmetic(op);
+      return;
+    }
+
+    var b = Pop().AsInt;
+    var a = Pop().AsInt;
+    Push(Value.Int(op switch
+    {
+      OpCode.Add => checked(a + b),
+      OpCode.Subtract => checked(a - b),
+      OpCode.Multiply => checked(a * b),
+      OpCode.Divide => a / b,
+      OpCode.Remainder => a % b,
+      _ => throw new UnreachableException("unhandled opcode"),
+    }));
+  }
+
+  // A comparison of anything but two ints: floats, other ordered values, or
+  // an error.
+  private void Compare(OpCode op)
+  {
+    if (_top >= 2 && _stack[_top - 2].IsFloat)
+    {
+      var y = Pop().AsFloat;
+      var order = Floats.Compare(Pop().AsFloat, y);
+      Push(Value.Bool(op switch
+      {
+        OpCode.Less => order < 0,
+        OpCode.LessEqual => order <= 0,
+        OpCode.Greater => order > 0,
+        _ => order >= 0,
+      }));
+      return;
+    }
+
+    // anything else Ordered: strings, tuples, lists, derived structs
+    if (_top >= 2 && !_stack[_top - 2].IsInt)
+    {
+      var y = Pop();
+      var order = Natives.Lists.Compare(Pop(), y);
+      Push(Value.Bool(op switch
+      {
+        OpCode.Less => order < 0,
+        OpCode.LessEqual => order <= 0,
+        OpCode.Greater => order > 0,
+        _ => order >= 0,
+      }));
+      return;
+    }
+
+    var b = Pop().AsInt;
+    var a = Pop().AsInt;
+    Push(Value.Bool(op switch
+    {
+      OpCode.Less => a < b,
+      OpCode.LessEqual => a <= b,
+      OpCode.Greater => a > b,
+      OpCode.GreaterEqual => a >= b,
+      _ => throw new UnreachableException("unhandled opcode"),
+    }));
+  }
+
   // Under the invariant culture, so numbers in messages are written the
   // same everywhere (a Swedish one writes a minus as U+2212).
   public Diagnostic? Run()
@@ -97,554 +179,257 @@ internal class VirtualMachine
   {
     try
     {
-      _ip = 0;
-      while (_ip < _chunk.Instructions.Count)
+      // The hot state lives in locals, which the JIT keeps in registers;
+      // the fields are brought up to date before anything else runs (the
+      // slow path below, which every instruction can fall back to) and _ip
+      // before every instruction, since errors are reported from it.
+      var stack = _stack;
+      var globals = _globals;
+      var code = _code;
+      var constants = _constants;
+      var ip = 0;
+      var top = _top;
+      var bp = _base;
+      while (ip < code.Length)
       {
-        var next = _ip + 1;
-        var instruction = _chunk.Instructions[_ip];
+        _ip = ip;
+        var instruction = code[ip];
+        ip++;
         switch (instruction.Op)
         {
           case OpCode.Constant:
-            Push(_chunk.Constants[instruction.Operand]);
+            if (top >= stack.Length)
+            {
+              ThrowStackOverflow();
+            }
+
+            stack[top++] = constants[instruction.Operand];
+            continue;
+          case OpCode.GetLocal:
+            if (top >= stack.Length)
+            {
+              ThrowStackOverflow();
+            }
+
+            stack[top++] = stack[bp + instruction.Operand];
+            continue;
+          case OpCode.SetLocal:
+            if (top == 0)
+            {
+              ThrowStackUnderflow();
+            }
+
+            stack[bp + instruction.Operand] = stack[--top];
+            continue;
+          case OpCode.GetGlobal:
+            if (top >= stack.Length)
+            {
+              ThrowStackOverflow();
+            }
+
+            stack[top++] = globals[instruction.Operand];
+            continue;
+          case OpCode.SetGlobal:
+            if (top == 0)
+            {
+              ThrowStackUnderflow();
+            }
+
+            globals[instruction.Operand] = stack[--top];
+            continue;
+          case OpCode.Pop:
+            if (top == 0)
+            {
+              ThrowStackUnderflow();
+            }
+
+            top--;
+            continue;
+          case OpCode.Jump:
+            ip = instruction.Operand;
+            continue;
+          case OpCode.JumpIfFalse:
+            if (top > 0 && stack[top - 1].IsBool)
+            {
+              if (!stack[--top].AsBool)
+              {
+                ip = instruction.Operand;
+              }
+
+              continue;
+            }
+
             break;
           case OpCode.Add:
+            if (top >= 2 && stack[top - 2].IsInt && stack[top - 1].IsInt)
+            {
+              top--;
+              stack[top - 1] = Value.Int(checked(stack[top - 1].UncheckedInt + stack[top].UncheckedInt));
+              continue;
+            }
+
+            break;
           case OpCode.Subtract:
+            if (top >= 2 && stack[top - 2].IsInt && stack[top - 1].IsInt)
+            {
+              top--;
+              stack[top - 1] = Value.Int(checked(stack[top - 1].UncheckedInt - stack[top].UncheckedInt));
+              continue;
+            }
+
+            break;
           case OpCode.Multiply:
-          {
-            if (_top >= 2 && _stack[_top - 2].IsFloat)
+            if (top >= 2 && stack[top - 2].IsInt && stack[top - 1].IsInt)
             {
-              PushFloatArithmetic(instruction.Op);
-              break;
+              top--;
+              stack[top - 1] = Value.Int(checked(stack[top - 1].UncheckedInt * stack[top].UncheckedInt));
+              continue;
             }
 
-            var b = Pop().AsInt;
-            var a = Pop().AsInt;
-            Push(Value.Int(instruction.Op switch
-            {
-              OpCode.Add => checked(a + b),
-              OpCode.Subtract => checked(a - b),
-              _ => checked(a * b),
-            }));
             break;
-          }
-          case OpCode.Divide:
           case OpCode.Remainder:
-          {
-            if (_top >= 2 && _stack[_top - 2].IsFloat)
+            if (top >= 2 && stack[top - 2].IsInt && stack[top - 1].IsInt)
             {
-              PushFloatArithmetic(instruction.Op);
-              break;
-            }
-
-            var b = Pop().AsInt;
-            var a = Pop().AsInt;
-            Push(Value.Int(instruction.Op switch
-            {
-              OpCode.Divide => a / b,
-              OpCode.Remainder => a % b,
-              _ => throw new UnreachableException("unhandled opcode"),
-            }));
-            break;
-          }
-          case OpCode.Concat:
-          {
-            var b = Pop();
-            var a = Pop();
-
-            if (a.IsString)
-            {
-              Push(Value.String(a.AsString + b.AsString));
-            }
-            else if (a.IsList)
-            {
-              Push(Value.Append(a, b.AsList));
-            }
-            else
-            {
-              throw new RuntimeError($"expected string or list, found {a.Kind.Name()}");
+              top--;
+              stack[top - 1] = Value.Int(stack[top - 1].UncheckedInt % stack[top].UncheckedInt);
+              continue;
             }
 
             break;
-          }
-          case OpCode.Equal:
-          case OpCode.NotEqual:
-          {
-            var b = Pop();
-            var a = Pop();
-            Push(Value.Bool(instruction.Op == OpCode.Equal ? a == b : a != b));
-            break;
-          }
           case OpCode.Less:
+            if (top >= 2 && stack[top - 2].IsInt && stack[top - 1].IsInt)
+            {
+              top--;
+              stack[top - 1] = Value.Bool(stack[top - 1].UncheckedInt < stack[top].UncheckedInt);
+              continue;
+            }
+
+            break;
           case OpCode.LessEqual:
+            if (top >= 2 && stack[top - 2].IsInt && stack[top - 1].IsInt)
+            {
+              top--;
+              stack[top - 1] = Value.Bool(stack[top - 1].UncheckedInt <= stack[top].UncheckedInt);
+              continue;
+            }
+
+            break;
           case OpCode.Greater:
+            if (top >= 2 && stack[top - 2].IsInt && stack[top - 1].IsInt)
+            {
+              top--;
+              stack[top - 1] = Value.Bool(stack[top - 1].UncheckedInt > stack[top].UncheckedInt);
+              continue;
+            }
+
+            break;
           case OpCode.GreaterEqual:
-          {
-            if (_top >= 2 && _stack[_top - 2].IsFloat)
+            if (top >= 2 && stack[top - 2].IsInt && stack[top - 1].IsInt)
             {
-              var y = Pop().AsFloat;
-              var order = Floats.Compare(Pop().AsFloat, y);
-              Push(Value.Bool(instruction.Op switch
-              {
-                OpCode.Less => order < 0,
-                OpCode.LessEqual => order <= 0,
-                OpCode.Greater => order > 0,
-                _ => order >= 0,
-              }));
-              break;
-            }
-
-            // anything else Ordered: strings, tuples, lists, derived structs
-            if (_top >= 2 && !_stack[_top - 2].IsInt)
-            {
-              var y = Pop();
-              var order = Natives.Lists.Compare(Pop(), y);
-              Push(Value.Bool(instruction.Op switch
-              {
-                OpCode.Less => order < 0,
-                OpCode.LessEqual => order <= 0,
-                OpCode.Greater => order > 0,
-                _ => order >= 0,
-              }));
-              break;
-            }
-
-            var b = Pop().AsInt;
-            var a = Pop().AsInt;
-            Push(Value.Bool(instruction.Op switch
-            {
-              OpCode.Less => a < b,
-              OpCode.LessEqual => a <= b,
-              OpCode.Greater => a > b,
-              OpCode.GreaterEqual => a >= b,
-              _ => throw new UnreachableException("unhandled opcode"),
-            }));
-            break;
-          }
-          case OpCode.Negate:
-          case OpCode.Not:
-          {
-            var a = Pop();
-            Push(instruction.Op switch
-            {
-              OpCode.Negate => a.IsFloat ? Value.Float(-a.AsFloat) : Value.Int(checked(-a.AsInt)),
-              OpCode.Not => Value.Bool(!a.AsBool),
-              _ => throw new UnreachableException("unhandled opcode"),
-            });
-            break;
-          }
-          case OpCode.Jump:
-            next = instruction.Operand;
-            break;
-          case OpCode.JumpIfFalse:
-          {
-            if (!Pop().AsBool)
-            {
-              next = instruction.Operand;
+              top--;
+              stack[top - 1] = Value.Bool(stack[top - 1].UncheckedInt >= stack[top].UncheckedInt);
+              continue;
             }
 
             break;
-          }
-          case OpCode.JumpIfNone:
-            if (_stack[_top - 1].IsNone)
-            {
-              next = instruction.Operand;
-            }
-
-            break;
-          case OpCode.JumpIfNotNone:
-          {
-            if (_stack[_top - 1].IsNone)
-            {
-              _ = Pop();
-            }
-            else
-            {
-              next = instruction.Operand;
-            }
-
-            break;
-          }
-          case OpCode.Pop:
-            _ = Pop();
-            break;
-          case OpCode.GetGlobal:
-            Push(_globals[instruction.Operand]);
-            break;
-          case OpCode.SetGlobal:
-            _globals[instruction.Operand] = Pop();
-            break;
-          case OpCode.GetLocal:
-            Push(_stack[_base + instruction.Operand]);
-            break;
-          case OpCode.SetLocal:
-            _stack[_base + instruction.Operand] = Pop();
-            break;
-          case OpCode.PopUnder:
-          {
-            var value = Pop();
-            for (var i = 0; i < instruction.Operand; i++)
-            {
-              _ = Pop();
-            }
-
-            Push(value);
-            break;
-          }
-          case OpCode.MakeList:
-          {
-            var list = instruction.Operand > 0 ? new Value[instruction.Operand] : [];
-            for (var i = instruction.Operand - 1; i >= 0; i--)
-            {
-              list[i] = Pop();
-            }
-
-            Push(Value.List(list));
-            break;
-          }
-          case OpCode.MakeMap:
-          {
-            if (instruction.Operand == 0)
-            {
-              Push(Value.EmptyMap);
-              break;
-            }
-
-            var builder = Value.EmptyMap.AsMap.ToBuilder();
-            for (var i = instruction.Operand - 1; i >= 0; i--)
-            {
-              var value = Pop();
-              var key = Pop();
-              MapKeyComparer.EnsureKey(key);
-
-              if (!builder.TryAdd(key, value))
-              {
-                throw new RuntimeError($"duplicate key {Value.QuotedIfString(key)} in map literal");
-              }
-            }
-
-            Push(Value.Map(builder.ToImmutable()));
-            break;
-          }
-          case OpCode.MakeRange:
-          {
-            var inclusive = instruction.Operand != 0;
-            var end = Pop().AsInt;
-            var start = Pop().AsInt;
-            Push(Value.Range(start, inclusive ? checked(end + 1) : end));
-            break;
-          }
-          case OpCode.NewBuffer:
-            Push(Value.Buffer());
-            break;
-          case OpCode.Length:
-          {
-            var v = Pop();
-            if (v.IsList)
-            {
-              Push(Value.Int(v.AsList.Length));
-            }
-            else if (v.IsRange)
-            {
-              var r = v.AsRange;
-              Push(Value.Int(Math.Max(0, checked(r.End - r.Start))));
-            }
-            else
-            {
-              throw new RuntimeError($"expected list or range, found {v.Kind.Name()}");
-            }
-
-            break;
-          }
           case OpCode.ForNext:
-          {
-            // the loop's hidden slots, the iterable and the index, lie right
-            // under its buffer on top of the stack
-            var iterable = _stack[_top - 3];
-            var index = _stack[_top - 2].AsInt;
-            Value item;
-            if (iterable.IsSet)
+            // a list or a range; a set is turned into a list on the slow
+            // path, once
+            if (top >= 3 && top < stack.Length && stack[top - 2].IsInt)
             {
-              // A set's items in their order, taken once: the hidden slot
-              // holds the list from then on.
-              iterable = Value.List([.. iterable.AsSet]);
-              _stack[_top - 3] = iterable;
-            }
-
-            if (iterable.IsList)
-            {
-              var list = iterable.AsList;
-              if (index >= list.Length)
+              var index = stack[top - 2].UncheckedInt;
+              if (stack[top - 3].IsRange)
               {
-                next = instruction.Operand;
-                break;
+                var range = stack[top - 3].AsRange;
+                if (index >= Math.Max(0, checked(range.End - range.Start)))
+                {
+                  ip = instruction.Operand;
+                  continue;
+                }
+
+                stack[top - 2] = Value.Int(index + 1);
+                stack[top++] = Value.Int(range.Start + index);
+                continue;
               }
 
-              item = list[(int)index];
-            }
-            else if (iterable.IsRange)
-            {
-              var r = iterable.AsRange;
-              if (index >= Math.Max(0, checked(r.End - r.Start)))
+              if (stack[top - 3].IsList)
               {
-                next = instruction.Operand;
-                break;
+                var list = stack[top - 3].AsList;
+                if (index >= list.Length)
+                {
+                  ip = instruction.Operand;
+                  continue;
+                }
+
+                var item = list[(int)index];
+                stack[top - 2] = Value.Int(index + 1);
+                stack[top++] = item;
+                continue;
               }
-
-              item = Value.Int(r.Start + index);
-            }
-            else
-            {
-              throw new RuntimeError($"expected list, range or set, found {iterable.Kind.Name()}");
-            }
-
-            _stack[_top - 2] = Value.Int(index + 1);
-            Push(item);
-            break;
-          }
-          case OpCode.FinishList:
-            Push(Value.List([.. Pop().AsBuffer]));
-            break;
-          case OpCode.GetItem:
-          {
-            var i = Pop().AsInt;
-            var v = Pop();
-            if (v.IsList)
-            {
-              Push(v.AsList[(int)i]);
-            }
-            else if (v.IsRange)
-            {
-              var r = v.AsRange;
-              Push(Value.Int(checked(r.Start + i)));
-            }
-            else
-            {
-              throw new RuntimeError($"expected list or range, found {v.Kind.Name()}");
             }
 
             break;
-          }
           case OpCode.Append:
           {
-            var v = Pop();
-            if (!v.IsNone)
+            if (top == 0)
             {
-              _stack[_base + instruction.Operand].AsBuffer.Add(v);
+              ThrowStackUnderflow();
             }
 
-            break;
+            var value = stack[--top];
+            if (!value.IsNone)
+            {
+              stack[bp + instruction.Operand].AsBuffer.Add(value);
+            }
+
+            continue;
           }
           case OpCode.Call:
           {
-            var argCount = instruction.Operand;
-            var calleeSlot = _top - argCount - 1;
-            var callee = _stack[calleeSlot];
-            var isNativeFunc = callee.IsNativeFunction;
-            if (isNativeFunc)
+            var calleeSlot = top - instruction.Operand - 1;
+            if (calleeSlot >= 0 && stack[calleeSlot].IsFunction
+                && stack[calleeSlot].UncheckedFunction.Arity == instruction.Operand)
             {
-              var nativeFn = callee.AsNativeFunction;
-              AssertArity(nativeFn.FullPath, nativeFn.Arity, argCount);
-
-              var args = _stack[(calleeSlot + 1).._top];
-              var result = nativeFn.Implementation(new NativeContext(_writer, _debug, ErrorSpan(), _projectFolder, _input, _arguments), args);
-              _top = calleeSlot;
-              Push(result);
-              break;
+              _frames[_frameCount++] = new CallFrame(_chunk, ip, bp);
+              Enter(stack[calleeSlot].UncheckedFunction.Chunk);
+              code = _code;
+              constants = _constants;
+              bp = calleeSlot;
+              ip = 0;
+              continue;
             }
 
-            var fn = callee.AsFunction;
-            AssertArity(fn.Name, fn.Arity, argCount);
-
-            _frames.Push(new CallFrame(_chunk, _ip + 1, _base));
-            _chunk = fn.Chunk;
-            _base = calleeSlot;
-            next = 0;
-
-            break;
-          }
-          case OpCode.TailCall:
-          {
-            var argCount = instruction.Operand;
-            var calleeSlot = _top - argCount - 1;
-            var callee = _stack[calleeSlot];
-            if (callee.IsNativeFunction)
-            {
-              // A native has no frame to reuse: call it, then return its
-              // value as Return does.
-              var nativeFn = callee.AsNativeFunction;
-              AssertArity(nativeFn.FullPath, nativeFn.Arity, argCount);
-              var args = _stack[(calleeSlot + 1).._top];
-              var result = nativeFn.Implementation(
-                new NativeContext(_writer, _debug, ErrorSpan(), _projectFolder, _input, _arguments), args);
-              _top = _base;
-              Push(result);
-              var frame = _frames.Pop();
-              _chunk = frame.Chunk;
-              _base = frame.Base;
-              next = frame.Ip;
-              break;
-            }
-
-            var fn = callee.AsFunction;
-            AssertArity(fn.Name, fn.Arity, argCount);
-
-            // The callee and its arguments move down to the frame's start,
-            // so the caller's frame, locals and all, is gone.
-            Array.Copy(_stack, calleeSlot, _stack, _base, argCount + 1);
-            _top = _base + argCount + 1;
-            _chunk = fn.Chunk;
-            next = 0;
-            break;
-          }
-          case OpCode.Interpolate:
-          {
-            // Each part as print shows it, so strings as they are.
-            var parts = new string[instruction.Operand];
-            for (var i = parts.Length - 1; i >= 0; i--)
-            {
-              parts[i] = Pop().ToString();
-            }
-
-            Push(Value.String(string.Concat(parts)));
-            break;
-          }
-          case OpCode.MakeStruct:
-          {
-            var values = new Value[instruction.Operand];
-            for (var i = values.Length - 1; i >= 0; i--)
-            {
-              values[i] = Pop();
-            }
-
-            var creation = Pop().AsStructCreation;
-            var fields = new Value[creation.Shape.FieldNames.Count];
-            for (var i = 0; i < values.Length; i++)
-            {
-              fields[creation.Slots[i]] = values[i];
-            }
-
-            Push(Value.Struct(creation.Shape, fields));
-            break;
-          }
-          case OpCode.MakeVariant:
-          {
-            var values = new Value[instruction.Operand];
-            for (var i = values.Length - 1; i >= 0; i--)
-            {
-              values[i] = Pop();
-            }
-
-            Push(Value.Variant(Pop().AsEnumCase, values));
-            break;
-          }
-          case OpCode.IsCase:
-          {
-            var value = Pop();
-            var shape = _chunk.Constants[instruction.Operand].AsEnumCase;
-            Push(Value.Bool(value.IsVariant && value.AsVariant.Shape.IsSameCase(shape)));
-            break;
-          }
-          case OpCode.GetCaseValue:
-          {
-            var values = Pop().AsVariant.Values;
-            Push((uint)instruction.Operand < (uint)values.Count
-              ? values[instruction.Operand]
-              : throw new UnreachableException($"case value {instruction.Operand} is out of range"));
-            break;
-          }
-          case OpCode.NoMatch:
-            throw new RuntimeError($"no arm of the match fits {Value.QuotedIfString(Pop())}");
-          case OpCode.MakeTuple:
-          {
-            var items = new Value[instruction.Operand];
-            for (var i = instruction.Operand - 1; i >= 0; i--)
-            {
-              items[i] = Pop();
-            }
-
-            Push(Value.Tuple(items));
-            break;
-          }
-          case OpCode.GetTupleItem:
-          {
-            // A value the checker couldn't type may be another kind, or a
-            // tuple of another length.
-            var items = Pop().AsTuple;
-            Push((uint)instruction.Operand < (uint)items.Length
-              ? items[instruction.Operand]
-              : throw new RuntimeError($"a tuple of {items.Length} items has no item {instruction.Operand}"));
-            break;
-          }
-          case OpCode.Trace:
-          {
-            _traceLayout ??= TraceLayout.Measure(_program);
-            _debug.Write(_traceLayout.Line(_chunk.Spans[_ip].Start, _chunk.Constants[instruction.Operand].AsString,
-              _stack[_top - 1]));
-            break;
-          }
-          case OpCode.GetField:
-          {
-            var target = Pop().AsStruct;
-            var name = _chunk.Constants[instruction.Operand].AsString;
-            var index = target.Shape.IndexOf(name);
-            Push(index < 0 ? throw new RuntimeError($"{target.Shape.Name} has no field '{name}'") : target.Fields[index]);
-            break;
-          }
-          case OpCode.SetField:
-          {
-            var value = Pop();
-            var target = Pop().AsStruct;
-            var name = _chunk.Constants[instruction.Operand].AsString;
-            var index = target.Shape.IndexOf(name);
-            if (index < 0)
-            {
-              throw new RuntimeError($"{target.Shape.Name} has no field '{name}'");
-            }
-
-            var fields = target.CopyFields();
-            fields[index] = value;
-            Push(Value.Struct(target.Shape, fields));
-            break;
-          }
-          case OpCode.GetCapture:
-          {
-            var captures = _stack[_base].AsFunction.Captures;
-            if (instruction.Operand >= captures.Count)
-            {
-              throw new UnreachableException($"capture {instruction.Operand} of {captures.Count}");
-            }
-
-            Push(captures[instruction.Operand]);
-            break;
-          }
-          case OpCode.MakeClosure:
-          {
-            var captures = new Value[instruction.Operand];
-            for (var i = captures.Length - 1; i >= 0; i--)
-            {
-              captures[i] = Pop();
-            }
-
-            var function = Pop().AsFunction;
-            Push(Value.Function(function.WithCaptures(captures)));
             break;
           }
           case OpCode.Return:
-          {
-            var result = Pop();
-            _top = _base;
-            Push(result);
-            var frame = _frames.Pop();
-            _chunk = frame.Chunk;
-            _base = frame.Base;
-            next = frame.Ip;
+            if (top > 0 && _frameCount > 0)
+            {
+              var result = stack[top - 1];
+              top = bp;
+              stack[top++] = result;
+              var frame = _frames[--_frameCount];
+              Enter(frame.Chunk);
+              code = _code;
+              constants = _constants;
+              bp = frame.Base;
+              ip = frame.Ip;
+              continue;
+            }
+
             break;
-          }
-          default:
-            throw new UnreachableException($"unhandled opcode: {instruction.Op}");
         }
 
-        _ip = next;
+        // Everything else, and the cases above that need more than their
+        // fast path, run on the fields.
+        _top = top;
+        _base = bp;
+        var next = ip;
+        Step(instruction, ref next);
+        ip = next;
+        top = _top;
+        bp = _base;
+        code = _code;
+        constants = _constants;
       }
 
       return null;
@@ -692,8 +477,9 @@ internal class VirtualMachine
       return span;
     }
 
-    foreach (var frame in _frames)
+    for (var i = _frameCount - 1; i >= 0; i--)
     {
+      var frame = _frames[i];
       var call = frame.Chunk.Spans[frame.Ip - 1];
       if (!call.IsHidden)
       {
@@ -702,6 +488,590 @@ internal class VirtualMachine
     }
 
     return span;
+  }
+
+  // One instruction on the fields: the slow path of RunInvariant's loop.
+  // `next` is the instruction after this one, which a jump or call changes.
+  private void Step(Instruction instruction, ref int next)
+  {
+    switch (instruction.Op)
+    {
+      case OpCode.Constant:
+        Push(_constants[instruction.Operand]);
+        break;
+      case OpCode.Add:
+        if (BothInts())
+        {
+          var b = _stack[--_top].UncheckedInt;
+          var a = _stack[_top - 1].UncheckedInt;
+          _stack[_top - 1] = Value.Int(checked(a + b));
+          break;
+        }
+
+        Arithmetic(instruction.Op);
+        break;
+      case OpCode.Subtract:
+        if (BothInts())
+        {
+          var b = _stack[--_top].UncheckedInt;
+          var a = _stack[_top - 1].UncheckedInt;
+          _stack[_top - 1] = Value.Int(checked(a - b));
+          break;
+        }
+
+        Arithmetic(instruction.Op);
+        break;
+      case OpCode.Multiply:
+        if (BothInts())
+        {
+          var b = _stack[--_top].UncheckedInt;
+          var a = _stack[_top - 1].UncheckedInt;
+          _stack[_top - 1] = Value.Int(checked(a * b));
+          break;
+        }
+
+        Arithmetic(instruction.Op);
+        break;
+      case OpCode.Divide:
+        if (BothInts())
+        {
+          var b = _stack[--_top].UncheckedInt;
+          var a = _stack[_top - 1].UncheckedInt;
+          _stack[_top - 1] = Value.Int(a / b);
+          break;
+        }
+
+        Arithmetic(instruction.Op);
+        break;
+      case OpCode.Remainder:
+        if (BothInts())
+        {
+          var b = _stack[--_top].UncheckedInt;
+          var a = _stack[_top - 1].UncheckedInt;
+          _stack[_top - 1] = Value.Int(a % b);
+          break;
+        }
+
+        Arithmetic(instruction.Op);
+        break;
+      case OpCode.Concat:
+      {
+        var b = Pop();
+        var a = Pop();
+
+        if (a.IsString)
+        {
+          Push(Value.String(a.AsString + b.AsString));
+        }
+        else if (a.IsList)
+        {
+          Push(Value.Append(a, b.AsList));
+        }
+        else
+        {
+          throw new RuntimeError($"expected string or list, found {a.Kind.Name()}");
+        }
+
+        break;
+      }
+      case OpCode.Equal:
+      case OpCode.NotEqual:
+      {
+        var b = Pop();
+        var a = Pop();
+        Push(Value.Bool(instruction.Op == OpCode.Equal ? a == b : a != b));
+        break;
+      }
+      case OpCode.Less:
+        if (BothInts())
+        {
+          var b = _stack[--_top].UncheckedInt;
+          _stack[_top - 1] = Value.Bool(_stack[_top - 1].UncheckedInt < b);
+          break;
+        }
+
+        Compare(instruction.Op);
+        break;
+      case OpCode.LessEqual:
+        if (BothInts())
+        {
+          var b = _stack[--_top].UncheckedInt;
+          _stack[_top - 1] = Value.Bool(_stack[_top - 1].UncheckedInt <= b);
+          break;
+        }
+
+        Compare(instruction.Op);
+        break;
+      case OpCode.Greater:
+        if (BothInts())
+        {
+          var b = _stack[--_top].UncheckedInt;
+          _stack[_top - 1] = Value.Bool(_stack[_top - 1].UncheckedInt > b);
+          break;
+        }
+
+        Compare(instruction.Op);
+        break;
+      case OpCode.GreaterEqual:
+        if (BothInts())
+        {
+          var b = _stack[--_top].UncheckedInt;
+          _stack[_top - 1] = Value.Bool(_stack[_top - 1].UncheckedInt >= b);
+          break;
+        }
+
+        Compare(instruction.Op);
+        break;
+      case OpCode.Negate:
+      case OpCode.Not:
+      {
+        var a = Pop();
+        Push(instruction.Op switch
+        {
+          OpCode.Negate => a.IsFloat ? Value.Float(-a.AsFloat) : Value.Int(checked(-a.AsInt)),
+          OpCode.Not => Value.Bool(!a.AsBool),
+          _ => throw new UnreachableException("unhandled opcode"),
+        });
+        break;
+      }
+      case OpCode.Jump:
+        next = instruction.Operand;
+        break;
+      case OpCode.JumpIfFalse:
+      {
+        if (!Pop().AsBool)
+        {
+          next = instruction.Operand;
+        }
+
+        break;
+      }
+      case OpCode.JumpIfNone:
+        if (_stack[_top - 1].IsNone)
+        {
+          next = instruction.Operand;
+        }
+
+        break;
+      case OpCode.JumpIfNotNone:
+      {
+        if (_stack[_top - 1].IsNone)
+        {
+          _ = Pop();
+        }
+        else
+        {
+          next = instruction.Operand;
+        }
+
+        break;
+      }
+      case OpCode.Pop:
+        _ = Pop();
+        break;
+      case OpCode.GetGlobal:
+        Push(_globals[instruction.Operand]);
+        break;
+      case OpCode.SetGlobal:
+        _globals[instruction.Operand] = Pop();
+        break;
+      case OpCode.GetLocal:
+        Push(_stack[_base + instruction.Operand]);
+        break;
+      case OpCode.SetLocal:
+        _stack[_base + instruction.Operand] = Pop();
+        break;
+      case OpCode.PopUnder:
+      {
+        var value = Pop();
+        for (var i = 0; i < instruction.Operand; i++)
+        {
+          _ = Pop();
+        }
+
+        Push(value);
+        break;
+      }
+      case OpCode.MakeList:
+      {
+        var list = instruction.Operand > 0 ? new Value[instruction.Operand] : [];
+        for (var i = instruction.Operand - 1; i >= 0; i--)
+        {
+          list[i] = Pop();
+        }
+
+        Push(Value.List(list));
+        break;
+      }
+      case OpCode.MakeMap:
+      {
+        if (instruction.Operand == 0)
+        {
+          Push(Value.EmptyMap);
+          break;
+        }
+
+        var builder = Value.EmptyMap.AsMap.ToBuilder();
+        for (var i = instruction.Operand - 1; i >= 0; i--)
+        {
+          var value = Pop();
+          var key = Pop();
+          MapKeyComparer.EnsureKey(key);
+
+          if (!builder.TryAdd(key, value))
+          {
+            throw new RuntimeError($"duplicate key {Value.QuotedIfString(key)} in map literal");
+          }
+        }
+
+        Push(Value.Map(builder.ToImmutable()));
+        break;
+      }
+      case OpCode.MakeRange:
+      {
+        var inclusive = instruction.Operand != 0;
+        var end = Pop().AsInt;
+        var start = Pop().AsInt;
+        Push(Value.Range(start, inclusive ? checked(end + 1) : end));
+        break;
+      }
+      case OpCode.NewBuffer:
+        Push(Value.Buffer());
+        break;
+      case OpCode.Length:
+      {
+        var v = Pop();
+        if (v.IsList)
+        {
+          Push(Value.Int(v.AsList.Length));
+        }
+        else if (v.IsRange)
+        {
+          var r = v.AsRange;
+          Push(Value.Int(Math.Max(0, checked(r.End - r.Start))));
+        }
+        else
+        {
+          throw new RuntimeError($"expected list or range, found {v.Kind.Name()}");
+        }
+
+        break;
+      }
+      case OpCode.ForNext:
+      {
+        // the loop's hidden slots, the iterable and the index, lie right
+        // under its buffer on top of the stack
+        var iterable = _stack[_top - 3];
+        var index = _stack[_top - 2].AsInt;
+        Value item;
+        if (iterable.IsSet)
+        {
+          // A set's items in their order, taken once: the hidden slot
+          // holds the list from then on.
+          iterable = Value.List([.. iterable.AsSet]);
+          _stack[_top - 3] = iterable;
+        }
+
+        if (iterable.IsList)
+        {
+          var list = iterable.AsList;
+          if (index >= list.Length)
+          {
+            next = instruction.Operand;
+            break;
+          }
+
+          item = list[(int)index];
+        }
+        else if (iterable.IsRange)
+        {
+          var r = iterable.AsRange;
+          if (index >= Math.Max(0, checked(r.End - r.Start)))
+          {
+            next = instruction.Operand;
+            break;
+          }
+
+          item = Value.Int(r.Start + index);
+        }
+        else
+        {
+          throw new RuntimeError($"expected list, range or set, found {iterable.Kind.Name()}");
+        }
+
+        _stack[_top - 2] = Value.Int(index + 1);
+        Push(item);
+        break;
+      }
+      case OpCode.FinishList:
+        Push(Value.List([.. Pop().AsBuffer]));
+        break;
+      case OpCode.GetItem:
+      {
+        var i = Pop().AsInt;
+        var v = Pop();
+        if (v.IsList)
+        {
+          Push(v.AsList[(int)i]);
+        }
+        else if (v.IsRange)
+        {
+          var r = v.AsRange;
+          Push(Value.Int(checked(r.Start + i)));
+        }
+        else
+        {
+          throw new RuntimeError($"expected list or range, found {v.Kind.Name()}");
+        }
+
+        break;
+      }
+      case OpCode.Append:
+      {
+        var v = Pop();
+        if (!v.IsNone)
+        {
+          _stack[_base + instruction.Operand].AsBuffer.Add(v);
+        }
+
+        break;
+      }
+      case OpCode.Call:
+      {
+        var argCount = instruction.Operand;
+        var calleeSlot = _top - argCount - 1;
+        var callee = _stack[calleeSlot];
+        if (callee.IsFunction)
+        {
+          var function = callee.UncheckedFunction;
+          if (function.Arity != argCount)
+          {
+            AssertArity(function.Name, function.Arity, argCount);
+          }
+
+          _frames[_frameCount++] = new CallFrame(_chunk, _ip + 1, _base);
+          Enter(function.Chunk);
+          _base = calleeSlot;
+          next = 0;
+          break;
+        }
+
+        if (callee.IsNativeFunction)
+        {
+          var nativeFn = callee.AsNativeFunction;
+          AssertArity(nativeFn.FullPath, nativeFn.Arity, argCount);
+
+          var args = _stack[(calleeSlot + 1).._top];
+          var result = nativeFn.Implementation(new NativeContext(_writer, _debug, ErrorSpan(), _projectFolder, _input, _arguments), args);
+          _top = calleeSlot;
+          Push(result);
+          break;
+        }
+
+        var fn = callee.AsFunction;
+        AssertArity(fn.Name, fn.Arity, argCount);
+
+        _frames[_frameCount++] = new CallFrame(_chunk, _ip + 1, _base);
+        Enter(fn.Chunk);
+        _base = calleeSlot;
+        next = 0;
+
+        break;
+      }
+      case OpCode.TailCall:
+      {
+        var argCount = instruction.Operand;
+        var calleeSlot = _top - argCount - 1;
+        var callee = _stack[calleeSlot];
+        if (callee.IsNativeFunction)
+        {
+          // A native has no frame to reuse: call it, then return its
+          // value as Return does.
+          var nativeFn = callee.AsNativeFunction;
+          AssertArity(nativeFn.FullPath, nativeFn.Arity, argCount);
+          var args = _stack[(calleeSlot + 1).._top];
+          var result = nativeFn.Implementation(
+            new NativeContext(_writer, _debug, ErrorSpan(), _projectFolder, _input, _arguments), args);
+          _top = _base;
+          Push(result);
+          var frame = _frames[--_frameCount];
+          Enter(frame.Chunk);
+          _base = frame.Base;
+          next = frame.Ip;
+          break;
+        }
+
+        var fn = callee.AsFunction;
+        AssertArity(fn.Name, fn.Arity, argCount);
+
+        // The callee and its arguments move down to the frame's start,
+        // so the caller's frame, locals and all, is gone.
+        Array.Copy(_stack, calleeSlot, _stack, _base, argCount + 1);
+        _top = _base + argCount + 1;
+        Enter(fn.Chunk);
+        next = 0;
+        break;
+      }
+      case OpCode.Interpolate:
+      {
+        // Each part as print shows it, so strings as they are.
+        var parts = new string[instruction.Operand];
+        for (var i = parts.Length - 1; i >= 0; i--)
+        {
+          parts[i] = Pop().ToString();
+        }
+
+        Push(Value.String(string.Concat(parts)));
+        break;
+      }
+      case OpCode.MakeStruct:
+      {
+        var values = new Value[instruction.Operand];
+        for (var i = values.Length - 1; i >= 0; i--)
+        {
+          values[i] = Pop();
+        }
+
+        var creation = Pop().AsStructCreation;
+        var fields = new Value[creation.Shape.FieldNames.Count];
+        for (var i = 0; i < values.Length; i++)
+        {
+          fields[creation.Slots[i]] = values[i];
+        }
+
+        Push(Value.Struct(creation.Shape, fields));
+        break;
+      }
+      case OpCode.MakeVariant:
+      {
+        var values = new Value[instruction.Operand];
+        for (var i = values.Length - 1; i >= 0; i--)
+        {
+          values[i] = Pop();
+        }
+
+        Push(Value.Variant(Pop().AsEnumCase, values));
+        break;
+      }
+      case OpCode.IsCase:
+      {
+        var value = Pop();
+        var shape = _constants[instruction.Operand].AsEnumCase;
+        Push(Value.Bool(value.IsVariant && value.AsVariant.Shape.IsSameCase(shape)));
+        break;
+      }
+      case OpCode.GetCaseValue:
+      {
+        var values = Pop().AsVariant.Values;
+        Push((uint)instruction.Operand < (uint)values.Count
+          ? values[instruction.Operand]
+          : throw new UnreachableException($"case value {instruction.Operand} is out of range"));
+        break;
+      }
+      case OpCode.NoMatch:
+        throw new RuntimeError($"no arm of the match fits {Value.QuotedIfString(Pop())}");
+      case OpCode.MakeTuple:
+      {
+        var items = new Value[instruction.Operand];
+        for (var i = instruction.Operand - 1; i >= 0; i--)
+        {
+          items[i] = Pop();
+        }
+
+        Push(Value.Tuple(items));
+        break;
+      }
+      case OpCode.GetTupleItem:
+      {
+        // A value the checker couldn't type may be another kind, or a
+        // tuple of another length.
+        var items = Pop().AsTuple;
+        Push((uint)instruction.Operand < (uint)items.Length
+          ? items[instruction.Operand]
+          : throw new RuntimeError($"a tuple of {items.Length} items has no item {instruction.Operand}"));
+        break;
+      }
+      case OpCode.Trace:
+      {
+        _traceLayout ??= TraceLayout.Measure(_program);
+        _debug.Write(_traceLayout.Line(_chunk.Spans[_ip].Start, _constants[instruction.Operand].AsString,
+          _stack[_top - 1]));
+        break;
+      }
+      case OpCode.GetField:
+      {
+        var target = Pop().AsStruct;
+        var name = _constants[instruction.Operand].AsString;
+        var index = target.Shape.IndexOf(name);
+        Push(index < 0 ? throw new RuntimeError($"{target.Shape.Name} has no field '{name}'") : target.Fields[index]);
+        break;
+      }
+      case OpCode.SetField:
+      {
+        var value = Pop();
+        var target = Pop().AsStruct;
+        var name = _constants[instruction.Operand].AsString;
+        var index = target.Shape.IndexOf(name);
+        if (index < 0)
+        {
+          throw new RuntimeError($"{target.Shape.Name} has no field '{name}'");
+        }
+
+        var fields = target.CopyFields();
+        fields[index] = value;
+        Push(Value.Struct(target.Shape, fields));
+        break;
+      }
+      case OpCode.GetCapture:
+      {
+        var captures = _stack[_base].AsFunction.Captures;
+        if (instruction.Operand >= captures.Count)
+        {
+          throw new UnreachableException($"capture {instruction.Operand} of {captures.Count}");
+        }
+
+        Push(captures[instruction.Operand]);
+        break;
+      }
+      case OpCode.MakeClosure:
+      {
+        var captures = new Value[instruction.Operand];
+        for (var i = captures.Length - 1; i >= 0; i--)
+        {
+          captures[i] = Pop();
+        }
+
+        var function = Pop().AsFunction;
+        Push(Value.Function(function.WithCaptures(captures)));
+        break;
+      }
+      case OpCode.Return:
+      {
+        var result = Pop();
+        _top = _base;
+        Push(result);
+        var frame = _frames[--_frameCount];
+        Enter(frame.Chunk);
+        _base = frame.Base;
+        next = frame.Ip;
+        break;
+      }
+      default:
+        throw new UnreachableException($"unhandled opcode: {instruction.Op}");
+    }
+  }
+
+  [System.Diagnostics.CodeAnalysis.DoesNotReturn]
+  private static void ThrowStackOverflow() => throw new RuntimeError("stack overflow");
+
+  [System.Diagnostics.CodeAnalysis.DoesNotReturn]
+  private static void ThrowStackUnderflow() => throw new UnreachableException("stack underflow");
+
+  private void Enter(Chunk chunk)
+  {
+    _chunk = chunk;
+    _code = chunk.Code;
+    _constants = chunk.ConstantArray;
   }
 
   private void Push(Value value)

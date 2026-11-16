@@ -17,6 +17,17 @@ internal class Chunk
 
   public IReadOnlyList<Span> Spans => _spans;
 
+  // The instructions and constants as arrays, for the VM, which reads them
+  // on every instruction: indexing an array is cheaper than going through
+  // IReadOnlyList. Made on first use and again after a change.
+  private Instruction[]? _code;
+
+  private Value[]? _constantArray;
+
+  public Instruction[] Code => _code ??= [.. _instructions];
+
+  public Value[] ConstantArray => _constantArray ??= [.. _constants];
+
   public int GlobalCount { get; set; }
 
   // The folder std.project.path starts from, decided when compiling (the
@@ -30,6 +41,7 @@ internal class Chunk
     var index = _instructions.Count;
     _instructions.Add(new Instruction(op, operand));
     _spans.Add(span);
+    _code = null;
     return index;
   }
 
@@ -37,6 +49,7 @@ internal class Chunk
   {
     var index = _constants.Count;
     _constants.Add(value);
+    _constantArray = null;
     return index;
   }
 
@@ -55,5 +68,6 @@ internal class Chunk
     }
 
     _instructions[index] = instruction with { Operand = target };
+    _code = null;
   }
 }
