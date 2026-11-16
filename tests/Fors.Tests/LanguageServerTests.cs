@@ -655,6 +655,47 @@ public class LanguageServerTests
     Assert.Contains("documentSymbol: file:///home/fors/other.fors not opened", session.Log);
   }
 
+  // Code lenses: "▶ Run test" above each test, for the editor's commands.
+
+  private static string CodeLensRequest(string uri = Uri) =>
+    """{"jsonrpc":"2.0","id":31,"method":"textDocument/codeLens","params":{"textDocument":{"uri":""" +
+    Json(uri) + "}}}";
+
+  private static JsonElement[] CodeLensesIn(string text) =>
+    [.. ResultOf(Run(Initialize, DidOpen(text), CodeLensRequest()), 31).EnumerateArray()];
+
+  [Fact]
+  public void Initialize_AdvertisesCodeLenses()
+  {
+    var capabilities = Single(Initialize).GetProperty("result").GetProperty("capabilities");
+
+    Assert.False(capabilities.GetProperty("codeLensProvider").GetProperty("resolveProvider").GetBoolean());
+  }
+
+  [Fact]
+  public void ATest_GetsARunLink_AndTheFirstOfSeveralARunAllLink()
+  {
+    var lenses = CodeLensesIn("fn f(): int { 1 }\ntest \"one\" { f() >> assert_eq(1) }\n\ntest \"two\" { 1 }");
+
+    Assert.Equal(
+      [
+        ("▶ Run all tests", "fors.runTests", (1, 0, 1, 10), new[] { Uri }),
+        ("▶ Run test", "fors.runTest", (1, 0, 1, 10), new[] { Uri, "one" }),
+        ("▶ Run test", "fors.runTest", (3, 0, 3, 10), new[] { Uri, "two" }),
+      ],
+      lenses.Select(l => (
+        l.GetProperty("command").GetProperty("title").GetString(),
+        l.GetProperty("command").GetProperty("command").GetString(),
+        RangeOf(l.GetProperty("range")),
+        l.GetProperty("command").GetProperty("arguments").EnumerateArray().Select(a => a.GetString()!).ToArray())));
+  }
+
+  [Fact]
+  public void AFileWithoutTests_GetsNoLinks()
+  {
+    Assert.Empty(CodeLensesIn("1 -> test\ntest >> print"));
+  }
+
   // Semantic tokens: what each name is, packed as the protocol wants.
 
   private static string SemanticTokensRequest(string uri = Uri) =>

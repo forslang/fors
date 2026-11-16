@@ -17,10 +17,14 @@ import {
 // A Fors task in tasks.json: { "type": "fors", "command": "run" }, with an
 // optional file (relative to the workspace folder); without one, the main
 // file of the project around the active editor, or of the workspace folder.
+// A test task runs the file's tests, or only the one named `test`.
 interface ForsTaskDefinition extends TaskDefinition {
-  command: "run" | "build";
+  command: Command;
   file?: string;
+  test?: string;
 }
+
+type Command = "run" | "build" | "test";
 
 const projectFileName = "fors.project";
 
@@ -35,6 +39,11 @@ export function registerTasks(context: ExtensionContext) {
     commands.registerCommand("fors.runFile", (uri?: Uri) => runFile(context, uri)),
     commands.registerCommand("fors.runProject", () => runProject(context, "run")),
     commands.registerCommand("fors.buildProject", () => runProject(context, "build")),
+    // From the language server's links above tests (a document's uri, and a
+    // test's name), and from the command palette for the open file.
+    commands.registerCommand("fors.runTest", (uri: string, name: string) => runTests(context, Uri.parse(uri), name)),
+    commands.registerCommand("fors.runTests", (uri: string) => runTests(context, Uri.parse(uri))),
+    commands.registerCommand("fors.testFile", (uri?: Uri) => runTests(context, uri)),
   );
 }
 
@@ -129,28 +138,32 @@ export function mainField(text: string): string | undefined {
 // the file itself, and every path in an error resolves against the folder.
 function forsTask(
   context: ExtensionContext,
-  command: "run" | "build",
+  command: Command,
   file: string,
   folder: WorkspaceFolder,
   definition?: ForsTaskDefinition,
+  test?: string,
 ): Task {
   const relative = path.relative(folder.uri.fsPath, file);
   const cli = cliCommand(context, folder);
+  const only = test === undefined ? [] : ["--filter", test, "--exact"];
   const execution = new ProcessExecution(
     cli.command,
-    [...cli.args, command, relative, "--error-format", "short"],
+    [...cli.args, command, relative, ...only, "--error-format", "short"],
     { cwd: folder.uri.fsPath },
   );
   const task = new Task(
-    definition ?? { type: "fors", command, file: relative },
+    definition ?? { type: "fors", command, file: relative, ...(test === undefined ? {} : { test }) },
     folder,
-    `${command} ${relative}`,
+    test === undefined ? `${command} ${relative}` : `test "${test}" in ${relative}`,
     "fors",
     execution,
     "$fors",
   );
   if (command === "build") {
     task.group = TaskGroup.Build;
+  } else if (command === "test") {
+    task.group = TaskGroup.Test;
   }
 
   return task;
@@ -205,7 +218,7 @@ function resolveTask(context: ExtensionContext, task: Task): Task | undefined {
   const definition = task.definition as ForsTaskDefinition;
   const folder =
     task.scope && typeof task.scope === "object" ? (task.scope as WorkspaceFolder) : workspace.workspaceFolders?.[0];
-  if (!folder || (definition.command !== "run" && definition.command !== "build")) {
+  if (!folder || !["run", "build", "test"].includes(definition.command)) {
     return undefined;
   }
 
@@ -217,7 +230,7 @@ function resolveTask(context: ExtensionContext, task: Task): Task | undefined {
     file = project && mainOf(project.projectFile);
   }
 
-  return file ? forsTask(context, definition.command, file, folder, definition) : undefined;
+  return file ? forsTask(context, definition.command, file, folder, definition, definition.test) : undefined;
 }
 
 async function runFile(context: ExtensionContext, uri?: Uri) {
@@ -241,4 +254,16 @@ async function runProject(context: ExtensionContext, command: "run" | "build") {
   }
 
   await tasks.executeTask(forsTask(context, command, mainOf(project.projectFile), project.folder));
+}
+
+// The tests of a file (the open one by default), or only the one named.
+async function runTests(context: ExtensionContext, uri?: Uri, test?: string) {
+  const file = uri?.fsPath ?? activeForsFile();
+  const folder = file && workspace.getWorkspaceFolder(Uri.file(file));
+  if (!file || !folder) {
+    window.showErrorMessage("Fors: open a .fors file in a workspace folder to run its tests");
+    return;
+  }
+
+  await tasks.executeTask(forsTask(context, "test", file, folder, undefined, test));
 }

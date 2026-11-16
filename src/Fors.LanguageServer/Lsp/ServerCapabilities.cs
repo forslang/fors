@@ -14,4 +14,5 @@ internal record ServerCapabilities(
   RenameOptions RenameProvider,
   CodeActionOptions CodeActionProvider,
   bool WorkspaceSymbolProvider,
-  bool ImplementationProvider);
+  bool ImplementationProvider,
+  CodeLensOptions CodeLensProvider);

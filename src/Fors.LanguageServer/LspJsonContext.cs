@@ -32,6 +32,7 @@ namespace Fors.LanguageServer;
 [JsonSerializable(typeof(Response<SymbolInformation[]?>))]
 [JsonSerializable(typeof(CodeActionParams))]
 [JsonSerializable(typeof(Response<CodeAction[]?>))]
+[JsonSerializable(typeof(Response<CodeLens[]?>))]
 [JsonSerializable(typeof(RenameParams))]
 [JsonSerializable(typeof(Response<WorkspaceEdit?>))]
 [JsonSerializable(typeof(Response<PrepareRenameResult?>))]

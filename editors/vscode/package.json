@@ -14,6 +14,7 @@
   "activationEvents": [
     "onCommand:workbench.action.tasks.runTask",
     "onCommand:workbench.action.tasks.build",
+    "onCommand:workbench.action.tasks.test",
     "workspaceContains:**/fors.project"
   ],
   "categories": [
@@ -100,6 +101,21 @@
         "command": "fors.buildProject",
         "title": "Build Project",
         "category": "Fors"
+      },
+      {
+        "command": "fors.testFile",
+        "title": "Test File",
+        "category": "Fors"
+      },
+      {
+        "command": "fors.runTest",
+        "title": "Run Test",
+        "category": "Fors"
+      },
+      {
+        "command": "fors.runTests",
+        "title": "Run All Tests in File",
+        "category": "Fors"
       }
     ],
     "menus": {
@@ -114,6 +130,18 @@
         {
           "command": "fors.runFile",
           "when": "editorLangId == fors"
+        },
+        {
+          "command": "fors.testFile",
+          "when": "editorLangId == fors"
+        },
+        {
+          "command": "fors.runTest",
+          "when": "false"
+        },
+        {
+          "command": "fors.runTests",
+          "when": "false"
         }
       ]
     },
@@ -135,9 +163,14 @@
             "type": "string",
             "enum": [
               "run",
-              "build"
+              "build",
+              "test"
             ],
-            "description": "Run or build a Fors file."
+            "description": "Run, build or test a Fors file."
+          },
+          "test": {
+            "type": "string",
+            "description": "With the test command, run only the test of this name."
           },
           "file": {
             "type": "string",

@@ -159,6 +159,9 @@ internal partial class LanguageServer(MessageTransport transport, TextWriter log
       case "textDocument/implementation":
         HandleImplementation(id, envelope);
         break;
+      case "textDocument/codeLens":
+        HandleCodeLens(id, envelope);
+        break;
       case "textDocument/prepareRename":
         HandlePrepareRename(id, envelope);
         break;
@@ -432,7 +435,8 @@ internal partial class LanguageServer(MessageTransport transport, TextWriter log
       new RenameOptions(PrepareProvider: true),
       new CodeActionOptions(["quickfix"]),
       WorkspaceSymbolProvider: true,
-      ImplementationProvider: true);
+      ImplementationProvider: true,
+      new CodeLensOptions(ResolveProvider: false));
     var result = new InitializeResult(capabilities);
     var response = new Response<InitializeResult>(id, result);
     Send(response, LspJsonContext.Default.ResponseInitializeResult);
@@ -524,6 +528,44 @@ internal partial class LanguageServer(MessageTransport transport, TextWriter log
       ? GetDocumentSymbols(text)
       : null;
     Send(new Response<DocumentSymbol[]?>(id, symbols), LspJsonContext.Default.ResponseDocumentSymbolArray);
+  }
+
+  private void HandleCodeLens(JsonElement id, Envelope envelope)
+  {
+    var lenses = TryGetDocumentRequest(envelope, "codeLens", out var text)
+      ? GetCodeLenses(_requestUri!, text)
+      : null;
+    Send(new Response<CodeLens[]?>(id, lenses), LspJsonContext.Default.ResponseCodeLensArray);
+  }
+
+  // "▶ Run test" above each test, and "▶ Run all tests" above the first,
+  // running the editor's commands fors.runTest (the document's uri and the
+  // test's name) and fors.runTests (the uri); a project file has none.
+  internal const string RunTestCommand = "fors.runTest";
+
+  internal const string RunTestsCommand = "fors.runTests";
+
+  private static CodeLens[] GetCodeLenses(string uri, string text)
+  {
+    if (IsProjectFile(uri))
+    {
+      return [];
+    }
+
+    var tests = Pipeline.Parse(text).Program.Tests.Where(t => t.Name.Trim() != "").ToList();
+    var lenses = new List<CodeLens>();
+    for (var i = 0; i < tests.Count; i++)
+    {
+      var line = ToRange(new Span(tests[i].Span.Start, tests[i].NameSpan.End));
+      if (i == 0 && tests.Count > 1)
+      {
+        lenses.Add(new CodeLens(line, new LspCommand("▶ Run all tests", RunTestsCommand, [uri])));
+      }
+
+      lenses.Add(new CodeLens(line, new LspCommand("▶ Run test", RunTestCommand, [uri, tests[i].Name])));
+    }
+
+    return [.. lenses];
   }
 
   // The outline: the file's top-level functions, structs with their fields,

@@ -214,6 +214,16 @@ public class TestBlockTests
   }
 
   [Fact]
+  public void Only_PicksTheTestsToRun()
+  {
+    var result = Pipeline.Test("test \"part 1\" { 1 }\ntest \"part 2\" { 2 }\ntest \"other\" { 3 }",
+      only: name => name.StartsWith("part"));
+
+    Assert.Equal(["part 1", "part 2"], result.Tests.Select(t => t.Name));
+    Assert.Equal(["part 1", "part 2", "other"], Pipeline.TestNames("test \"part 1\" { 1 }\ntest \"part 2\" { 2 }\ntest \"other\" { 3 }"));
+  }
+
+  [Fact]
   public void HasTests_TellsFilesWithTestsApart()
   {
     Assert.True(Pipeline.HasTests("test \"a\" { 1 }"));
@@ -311,6 +321,20 @@ public sealed class TestCommandTests : IDisposable
     var file = Write("a.fors", "test \"adds\" { 1 + \"x\" }");
 
     Assert.Equal(ExitCode.Failure, Invoke("test", file));
+  }
+
+  // --filter picks tests by part of their name, ignoring case; --exact by
+  // the whole name. Nothing matching isn't a failure, as in cargo test.
+  [Theory]
+  [InlineData(new[] { "--filter", "GOOD" }, 0)]
+  [InlineData(new[] { "--filter", "good", "--exact" }, 0)]
+  [InlineData(new[] { "--filter", "a good one", "--exact" }, 0)]
+  [InlineData(new[] { "--filter", "bad" }, 1)]
+  public void TheFilter_PicksTheTests(string[] options, int exitCode)
+  {
+    var file = Write("a.fors", "test \"a good one\" { 1 >> assert_eq(1) }\ntest \"a bad one\" { 1 >> assert_eq(2) }");
+
+    Assert.Equal(exitCode == 0 ? ExitCode.Success : ExitCode.Failure, Invoke(["test", file, .. options]));
   }
 
   [Fact]
