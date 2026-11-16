@@ -19,9 +19,13 @@ internal sealed class Formatter(string source, IReadOnlyList<Token> tokens, IRea
   private const string Indent = "  ";
 
   // A source line's tokens and its comment, if any; Blank when it has neither.
+  // A line inside a `"""` text is Covered: its tokens belong to the line the
+  // text starts on.
   private sealed record Line(List<Token> Tokens, Token? Comment)
   {
-    public bool Blank => Tokens.Count == 0 && Comment is null;
+    public bool Covered { get; init; }
+
+    public bool Blank => !Covered && Tokens.Count == 0 && Comment is null;
   }
 
   public string Format()
@@ -35,6 +39,11 @@ internal sealed class Formatter(string source, IReadOnlyList<Token> tokens, IRea
     for (var i = 0; i < lines.Count; i++)
     {
       var line = lines[i];
+      if (line.Covered)
+      {
+        continue;
+      }
+
       if (line.Blank)
       {
         if (KeepBlank(lines, output, i))
@@ -49,6 +58,9 @@ internal sealed class Formatter(string source, IReadOnlyList<Token> tokens, IRea
       // starting it may be binary (`(1` then `- 2)`).
       var open = brackets.TryPeek(out var top) ? top : default;
       var before = brackets.Count > 0 && open.Kind != TokenKind.LeftBrace ? lastToken : null;
+      // A `"""` text's token is written as it stands (its content and its
+      // closing line's indentation are what the text is); only the spaces
+      // around it and the first line's indentation change.
       output.Add((Code(line.Tokens, before, brackets.Count > 0 && open.Arms), line.Comment, indents[i]));
       for (var t = 0; t < line.Tokens.Count; t++)
       {
@@ -81,8 +93,9 @@ internal sealed class Formatter(string source, IReadOnlyList<Token> tokens, IRea
     return text.ToString();
   }
 
-  // The tokens and comments of each source line, in order; every token
-  // lies on one line, since strings and comments end at a line break.
+  // The tokens and comments of each source line, in order. Every token lies
+  // on one line but a `"""` text's: the lines it reaches into are Covered,
+  // and the tokens and comment on them go to the line it starts on.
   private List<Line> Lines()
   {
     var count = source.Count(c => c == '\n') + 1;
@@ -92,14 +105,37 @@ internal sealed class Formatter(string source, IReadOnlyList<Token> tokens, IRea
       lines.Add(new Line([], null));
     }
 
+    var owner = new int[count];
+    for (var i = 0; i < count; i++)
+    {
+      owner[i] = i;
+    }
+
+    var (regionStart, regionEnd) = (-1, -1);
     foreach (var token in tokens.Where(t => t.Kind is not (TokenKind.Newline or TokenKind.EOF)))
     {
-      lines[token.Span.Start.Line - 1].Tokens.Add(token);
+      var line = token.Span.Start.Line - 1;
+      if (line > regionEnd)
+      {
+        regionStart = line;
+      }
+
+      if (token.Span.End.Line - 1 > Math.Max(line, regionEnd))
+      {
+        regionEnd = token.Span.End.Line - 1;
+        for (var covered = regionStart + 1; covered <= regionEnd && covered < count; covered++)
+        {
+          owner[covered] = regionStart;
+          lines[covered] = lines[covered] with { Covered = true };
+        }
+      }
+
+      lines[owner[line]].Tokens.Add(token);
     }
 
     foreach (var comment in comments)
     {
-      var line = comment.Span.Start.Line - 1;
+      var line = owner[comment.Span.Start.Line - 1];
       lines[line] = lines[line] with { Comment = comment };
     }
 

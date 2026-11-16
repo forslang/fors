@@ -27,6 +27,15 @@ internal class Lexer(string source, DiagnosticBag diagnostics, string? file = nu
   // even with a block inside (`"{if a { 1 } else { 2 }}"`).
   private readonly Stack<int> _interpolations = new();
 
+  // For each of those interpolations, the `"""` text it is inside, or null
+  // in an ordinary one, so the text goes on in the right way after its `}`.
+  private readonly Stack<TextBlock?> _interpolationBlocks = new();
+
+  // A `"""` text: where its content ends (the line break before the closing
+  // line), where the closing `"""` starts, and the indentation before it,
+  // which every line of the content loses.
+  private sealed record TextBlock(int End, int Close, string Indent);
+
   private readonly List<Token> _comments = [];
 
   private Position _tokenStart = new(0, 1, 1) { File = file };
@@ -96,7 +105,15 @@ internal class Lexer(string source, DiagnosticBag diagnostics, string? file = nu
             _interpolations.Pop();
             if (open == 0)
             {
-              ReadString(continuation: true);
+              if (_interpolationBlocks.Pop() is { } block)
+              {
+                ReadTextBlock(block, continuation: true);
+              }
+              else
+              {
+                ReadString(continuation: true);
+              }
+
               break;
             }
 
@@ -187,7 +204,17 @@ internal class Lexer(string source, DiagnosticBag diagnostics, string? file = nu
 
           break;
         case '"':
-          ReadString();
+          if (Peek() == '"' && PeekAt(1) == '"')
+          {
+            _ = Advance();
+            _ = Advance();
+            ReadTextBlock();
+          }
+          else
+          {
+            ReadString();
+          }
+
           break;
         default:
           if (char.IsAsciiDigit(c))
@@ -247,58 +274,18 @@ internal class Lexer(string source, DiagnosticBag diagnostics, string? file = nu
       {
         AddToken(continuation ? TokenKind.StringMiddle : TokenKind.StringStart, builder.ToString());
         _interpolations.Push(0);
+        _interpolationBlocks.Push(null);
         return;
       }
 
       if (c == '\\')
       {
-        if (Match('n'))
+        if (Peek() == '\n' || Peek() == '\r' || IsAtEnd)
         {
-          builder.Append('\n');
+          continue;
         }
-        else if (Match('t'))
-        {
-          builder.Append('\t');
-        }
-        else if (Match('\\'))
-        {
-          builder.Append('\\');
-        }
-        else if (Match('"'))
-        {
-          builder.Append('"');
-        }
-        else if (Match('r'))
-        {
-          builder.Append('\r');
-        }
-        else
-        {
-          if (Peek() == '\n' || Peek() == '\r' || IsAtEnd)
-          {
-            continue;
-          }
 
-          if (Match('{'))
-          {
-            builder.Append('{');
-            continue;
-          }
-
-          if (Match('}'))
-          {
-            builder.Append('}');
-            continue;
-          }
-
-          var unknown = Advance().ToString();
-          if (char.IsHighSurrogate(unknown[0]) && char.IsLowSurrogate(Peek()))
-          {
-            unknown += Advance();
-          }
-
-          _diagnostics.Report($"unknown escape sequence '\\{unknown}'", new Span(escapeStart, CurrentPosition));
-        }
+        ReadEscape(builder, escapeStart);
       }
       else
       {
@@ -317,6 +304,242 @@ internal class Lexer(string source, DiagnosticBag diagnostics, string? file = nu
     // consume the closing "
     _ = Advance();
     AddToken(continuation ? TokenKind.StringEnd : TokenKind.String, builder.ToString());
+  }
+
+  // The character after a backslash (already read): what it stands for.
+  private void ReadEscape(StringBuilder builder, Position escapeStart)
+  {
+    if (Match('n'))
+    {
+      builder.Append('\n');
+    }
+    else if (Match('t'))
+    {
+      builder.Append('\t');
+    }
+    else if (Match('\\'))
+    {
+      builder.Append('\\');
+    }
+    else if (Match('"'))
+    {
+      builder.Append('"');
+    }
+    else if (Match('r'))
+    {
+      builder.Append('\r');
+    }
+    else if (Match('{'))
+    {
+      builder.Append('{');
+    }
+    else if (Match('}'))
+    {
+      builder.Append('}');
+    }
+    else
+    {
+      var unknown = Advance().ToString();
+      if (char.IsHighSurrogate(unknown[0]) && char.IsLowSurrogate(Peek()))
+      {
+        unknown += Advance();
+      }
+
+      _diagnostics.Report($"unknown escape sequence '\\{unknown}'", new Span(escapeStart, CurrentPosition));
+    }
+  }
+
+  // A `"""` text, as Swift's: `"""` ends its line, the content follows on
+  // the lines after it, and the closing `"""` stands on a line of its own;
+  // the closing line's indentation is taken off every line, so the text can
+  // be indented with the code, and the line break before the closing line
+  // isn't part of it. Escapes and `{…}` work as in ordinary text; a `\` at
+  // the end of a line joins it to the next. Line breaks are `\n`, also in a
+  // file written with `\r\n`. A continuation goes on after the `}` of an
+  // interpolation, in the middle of a line.
+  private void ReadTextBlock(TextBlock? block = null, bool continuation = false)
+  {
+    var atLineStart = false;
+    if (block is null)
+    {
+      var lineEnd = _source.IndexOf('\n', _current) is var end and >= 0 ? end : _source.Length;
+      if (_source[_current..lineEnd].Trim() != "")
+      {
+        var start = _current + (_source[_current..lineEnd].Length - _source[_current..lineEnd].TrimStart().Length);
+        _diagnostics.Report("a \"\"\" text starts on the line after the \"\"\"",
+          new Span(PositionAt(start), PositionAt(lineEnd > 0 && _source[lineEnd - 1] == '\r' ? lineEnd - 1 : lineEnd)));
+      }
+
+      block = FindTextBlockEnd(lineEnd);
+      if (block is null)
+      {
+        while (!IsAtEnd)
+        {
+          _ = Advance();
+        }
+
+        ReportError("this \"\"\" text has no closing \"\"\" on a line of its own", TokenKind.String, "");
+        return;
+      }
+
+      while (_current <= lineEnd && _current < block.Close)
+      {
+        _ = Advance();
+      }
+
+      atLineStart = true;
+    }
+
+    var builder = new StringBuilder();
+    while (_current < block.End)
+    {
+      if (atLineStart)
+      {
+        atLineStart = false;
+        StripIndent(block);
+        continue;
+      }
+
+      var escapeStart = CurrentPosition;
+      var c = Advance();
+      if (c == '\r' && Peek() == '\n')
+      {
+        continue;
+      }
+
+      if (c == '\n')
+      {
+        builder.Append('\n');
+        atLineStart = true;
+        continue;
+      }
+
+      if (c == '{')
+      {
+        AddToken(continuation ? TokenKind.StringMiddle : TokenKind.StringStart, builder.ToString());
+        _interpolations.Push(0);
+        _interpolationBlocks.Push(block);
+        return;
+      }
+
+      if (c == '\\')
+      {
+        if (Peek() == '\n' || (Peek() == '\r' && PeekAt(1) == '\n'))
+        {
+          // joins the line to the next
+          _ = Match('\r');
+          _ = Advance();
+          atLineStart = true;
+          continue;
+        }
+
+        ReadEscape(builder, escapeStart);
+        continue;
+      }
+
+      builder.Append(c);
+    }
+
+    // past the line break, the closing line's indentation and the `"""`
+    while (_current < block.Close + 3)
+    {
+      _ = Advance();
+    }
+
+    AddToken(continuation ? TokenKind.StringEnd : TokenKind.String, builder.ToString());
+  }
+
+  // The closing `"""`: the first line after the opening one that holds
+  // nothing but indentation before a `"""`.
+  private TextBlock? FindTextBlockEnd(int openingLineEnd)
+  {
+    var lineStart = openingLineEnd + 1;
+    while (lineStart <= _source.Length)
+    {
+      var first = lineStart;
+      while (first < _source.Length && _source[first] is ' ' or '\t')
+      {
+        first++;
+      }
+
+      if (_source.AsSpan(first).StartsWith("\"\"\""))
+      {
+        var end = lineStart - 1;
+        if (end > openingLineEnd && _source[end - 1] == '\r')
+        {
+          end--;
+        }
+
+        return new TextBlock(Math.Max(end, openingLineEnd), first, _source[lineStart..first]);
+      }
+
+      var next = _source.IndexOf('\n', lineStart);
+      if (next < 0)
+      {
+        return null;
+      }
+
+      lineStart = next + 1;
+    }
+
+    return null;
+  }
+
+  // At the start of a content line: its share of the closing line's
+  // indentation is skipped. A line holding only spaces needs none; one
+  // indented less is an error, and loses what indentation it has.
+  private void StripIndent(TextBlock block)
+  {
+    var lineEnd = _source.IndexOf('\n', _current) is var end and >= 0 ? end : _source.Length;
+    if (_source[_current..lineEnd].Trim() == "")
+    {
+      while (_current < block.End && Peek() is ' ' or '\t')
+      {
+        _ = Advance();
+      }
+
+      return;
+    }
+
+    if (_source.AsSpan(_current).StartsWith(block.Indent))
+    {
+      for (var i = 0; i < block.Indent.Length; i++)
+      {
+        _ = Advance();
+      }
+
+      return;
+    }
+
+    var start = CurrentPosition;
+    while (Peek() is ' ' or '\t')
+    {
+      _ = Advance();
+    }
+
+    _diagnostics.Report("this line is indented less than the closing \"\"\"",
+      new Span(start, CurrentPosition.Index == start.Index ? PositionAt(_current + 1) : CurrentPosition));
+  }
+
+  // The position of a place on the current line or after it, counted from
+  // the current one.
+  private Position PositionAt(int index)
+  {
+    var (line, column) = (_line, _column);
+    for (var i = _current; i < index; i++)
+    {
+      if (_source[i] == '\n')
+      {
+        line++;
+        column = 1;
+      }
+      else
+      {
+        column++;
+      }
+    }
+
+    return new Position(index, line, column) { File = _file };
   }
 
   // A line break or the end of the file inside an interpolation: strings
@@ -340,6 +563,7 @@ internal class Lexer(string source, DiagnosticBag diagnostics, string? file = nu
       _diagnostics.Report("unterminated string", Span.Empty(at));
     }
 
+    _interpolationBlocks.Clear();
     while (_interpolations.Count > 0)
     {
       _interpolations.Pop();
