@@ -13,6 +13,24 @@ internal static class DiagnosticsMapper
     return "file://" + (full.StartsWith('/') ? "" : "/") + string.Join('/', parts);
   }
 
+  // A file uri's path, or null for any other uri. On Windows, a drive's
+  // colon may be escaped (`file:///c%3A/…`, as VS Code and FileUri write
+  // it), which System.Uri reads as a folder named `c:` (`/c:/…`), so it is
+  // put back first. Elsewhere `/c:` is a folder like any other.
+  public static string? FilePath(string uri)
+  {
+    if (OperatingSystem.IsWindows()
+        && uri.Length > 12
+        && uri.StartsWith("file:///", StringComparison.OrdinalIgnoreCase)
+        && char.IsAsciiLetter(uri[8])
+        && uri.AsSpan(9, 3).Equals("%3A", StringComparison.OrdinalIgnoreCase))
+    {
+      uri = string.Concat(uri.AsSpan(0, 9), ":", uri.AsSpan(12));
+    }
+
+    return System.Uri.TryCreate(uri, UriKind.Absolute, out var parsed) && parsed.IsFile ? parsed.LocalPath : null;
+  }
+
   // The squiggle's text is the message with its hint in parentheses and
   // each note on a line of its own; related places become related
   // information, in the same document or in the module file they are in.

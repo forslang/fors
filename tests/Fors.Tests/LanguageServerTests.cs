@@ -850,7 +850,7 @@ public class LanguageServerTests
   // checked as one: its natives are no errors, its parse errors still are.
 
   private static string StdUri(string file) =>
-    new System.Uri(Path.Combine(Pipeline.StandardLibraryFolder, file)).AbsoluteUri;
+    Fors.LanguageServer.Lsp.DiagnosticsMapper.FileUri(Path.Combine(Pipeline.StandardLibraryFolder, file));
 
   [Fact]
   public void AStdFile_HasNoErrorsForItsNatives()
@@ -2767,7 +2767,7 @@ public class LanguageServerTests
   private static (string Uri, (int, int, int, int) Range)[] ExpectedLocations(string? module, string name) =>
   [
     .. Pipeline.Builtins.Single(b => b.Module == module && b.Name == name).Declarations.Select(d =>
-      (new System.Uri(d.File).AbsoluteUri,
+      (Fors.LanguageServer.Lsp.DiagnosticsMapper.FileUri(d.File),
         (d.Span.Start.Line - 1, d.Span.Start.Column - 1, d.Span.End.Line - 1, d.Span.End.Column - 1))),
   ];
 
@@ -2805,7 +2805,7 @@ public class LanguageServerTests
   public void TheLocation_IsTheDeclarationInTheStdFile()
   {
     var (uri, (line, start, _, _)) = Assert.Single(Locations(DefinitionAt("std.math.cl^amp(5, 0, 10)")));
-    var path = new System.Uri(uri).LocalPath;
+    var path = Fors.LanguageServer.Lsp.DiagnosticsMapper.FilePath(uri)!;
 
     Assert.Equal("math.fors", Path.GetFileName(path));
     Assert.StartsWith("fn clamp[", File.ReadAllLines(path)[line][start..]);
@@ -2819,7 +2819,7 @@ public class LanguageServerTests
   {
     var file = Pipeline.Modules.Single(m => m.Path == module).File!;
 
-    Assert.Equal([(new System.Uri(file).AbsoluteUri, (0, 0, 0, 0))], Locations(DefinitionAt(marked)));
+    Assert.Equal([(Fors.LanguageServer.Lsp.DiagnosticsMapper.FileUri(file), (0, 0, 0, 0))], Locations(DefinitionAt(marked)));
   }
 
   [Theory]
@@ -3208,7 +3208,7 @@ public class LanguageServerTests
       return file;
     }
 
-    public static string UriOf(string file) => new System.Uri(file).AbsoluteUri;
+    public static string UriOf(string file) => Fors.LanguageServer.Lsp.DiagnosticsMapper.FileUri(file);
 
     public void Dispose() => Directory.Delete(Path, recursive: true);
   }
@@ -3686,6 +3686,7 @@ public class LanguageServerTests
   [Theory]
   [InlineData("/home/a b/x.fors", "file:///home/a%20b/x.fors")]
   [InlineData("/tmp/od d#x é%41/m.fors", "file:///tmp/od%20d%23x%20%C3%A9%2541/m.fors")]
+  [InlineData("/c:/x.fors", "file:///c%3A/x.fors")]
   public void AFilesUri_EscapesEachPart(string path, string uri)
   {
     if (OperatingSystem.IsWindows())
@@ -3694,7 +3695,58 @@ public class LanguageServerTests
     }
 
     Assert.Equal(uri, Fors.LanguageServer.Lsp.DiagnosticsMapper.FileUri(path));
-    Assert.Equal(path, new System.Uri(uri).LocalPath);
+    Assert.Equal(path, Fors.LanguageServer.Lsp.DiagnosticsMapper.FilePath(uri)!);
+  }
+
+  // On Windows the drive's colon is escaped too, as VS Code writes it, and
+  // reads back as a drive however it is written.
+  [Theory]
+  [InlineData(@"C:\Users\a b\x%41\x.fors", "file:///C%3A/Users/a%20b/x%2541/x.fors")]
+  [InlineData(@"D:\x.fors", "file:///D%3A/x.fors")]
+  public void AWindowsFilesUri_EscapesTheDrivesColon(string path, string uri)
+  {
+    if (!OperatingSystem.IsWindows())
+    {
+      return;
+    }
+
+    Assert.Equal(uri, Fors.LanguageServer.Lsp.DiagnosticsMapper.FileUri(path));
+    Assert.Equal(path, Fors.LanguageServer.Lsp.DiagnosticsMapper.FilePath(uri)!);
+  }
+
+  [Theory]
+  [InlineData("file:///c%3A/Users/x/a.fors", @"c:\Users\x\a.fors")]
+  [InlineData("file:///c%3a/Users/x/a.fors", @"c:\Users\x\a.fors")]
+  [InlineData("file:///C:/Users/x/a.fors", @"C:\Users\x\a.fors")]
+  [InlineData("file:///c%3A/a%2541/b%20x.fors", @"c:\a%41\b x.fors")]
+  [InlineData("file://server/share/x.fors", @"\\server\share\x.fors")]
+  public void AWindowsFileUri_ReadsAsItsPath(string uri, string path)
+  {
+    if (!OperatingSystem.IsWindows())
+    {
+      return;
+    }
+
+    Assert.Equal(path, Fors.LanguageServer.Lsp.DiagnosticsMapper.FilePath(uri));
+  }
+
+  // VS Code writes a Windows drive in lower case with its colon escaped
+  // (`file:///c%3A/…`); the server still finds the document's modules.
+  [Fact]
+  public void ADocumentOpenedAsVsCodeWritesItsUri_FindsItsModules()
+  {
+    using var folder = new TempFolder();
+    folder.Write("common.fors", "pub fn f(): int { 1 + \"a\" }\n");
+    var main = TempFolder.UriOf(folder.Write("main.fors", ""));
+    if (OperatingSystem.IsWindows())
+    {
+      main = main[..8] + char.ToLowerInvariant(main[8]) + main[9..];
+    }
+
+    var diagnostic = Assert.Single(Diagnostics(Assert.Single(Published(
+      Run(Initialize, DidOpen("use common\ncommon.f() >> print\n", main))))));
+
+    Assert.Equal("common.fors has an error: expected int, found string", diagnostic.GetProperty("message").GetString());
   }
 
   [Fact]

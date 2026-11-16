@@ -19,7 +19,7 @@ public sealed class LanguageServerReferenceTests : IDisposable
   {
     var file = Path.Combine(_folder, name);
     File.WriteAllText(file, text);
-    return new Uri(file).AbsoluteUri;
+    return Fors.LanguageServer.Lsp.DiagnosticsMapper.FileUri(file);
   }
 
   private const string Initialize = """{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}""";
@@ -360,7 +360,7 @@ public sealed class LanguageServerReferenceTests : IDisposable
 
   private string InitializeIn(string folder) =>
     "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"workspaceFolders\":[{\"uri\":"
-    + Json(new Uri(folder).AbsoluteUri) + ",\"name\":\"w\"}]}}";
+    + Json(Fors.LanguageServer.Lsp.DiagnosticsMapper.FileUri(folder)) + ",\"name\":\"w\"}]}}";
 
   private static string WorkspaceSymbol(string query) =>
     "{\"jsonrpc\":\"2.0\",\"id\":24,\"method\":\"workspace/symbol\",\"params\":{\"query\":" + Json(query) + "}}";

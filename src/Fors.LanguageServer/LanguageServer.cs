@@ -352,8 +352,7 @@ internal partial class LanguageServer(MessageTransport transport, TextWriter log
   // A file's path, or null for a uri that isn't a file or names no file
   // (`file:///`, or a NUL in it).
   private static string? PathOf(string uri) =>
-    System.Uri.TryCreate(uri, UriKind.Absolute, out var parsed) && parsed.IsFile
-    && parsed.LocalPath is var path && !path.Contains('\0') && Path.GetFileName(path) != ""
+    DiagnosticsMapper.FilePath(uri) is { } path && !path.Contains('\0') && Path.GetFileName(path) != ""
       ? path
       : null;
 
@@ -386,8 +385,7 @@ internal partial class LanguageServer(MessageTransport transport, TextWriter log
   // A standard library file, opened through go-to-definition or edited,
   // may declare natives; the library decides which files those are.
   private static SourceKind SourceKindOf(string uri) =>
-    System.Uri.TryCreate(uri, UriKind.Absolute, out var parsed) && parsed.IsFile &&
-    Pipeline.IsStandardLibraryFile(parsed.LocalPath)
+    DiagnosticsMapper.FilePath(uri) is { } path && Pipeline.IsStandardLibraryFile(path)
       ? SourceKind.StandardLibrary
       : SourceKind.Program;
 
