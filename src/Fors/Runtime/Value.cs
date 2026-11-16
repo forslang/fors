@@ -10,9 +10,6 @@ namespace Fors.Runtime;
 
 internal readonly struct Value : IEquatable<Value>
 {
-  private static readonly ImmutableSortedDictionary<Value, Value> EmptyDictionary =
-    ImmutableSortedDictionary.Create<Value, Value>(MapKeyComparer.Instance);
-
   private readonly ValueKind _kind;
 
   private readonly long _number;
@@ -88,13 +85,11 @@ internal readonly struct Value : IEquatable<Value>
   public RangeBounds AsRange =>
     IsRange ? (RangeBounds)_ref! : throw new RuntimeError($"expected range, found {_kind.Name()}");
 
-  public ImmutableSortedDictionary<Value, Value> AsMap =>
-    IsMap
-      ? (ImmutableSortedDictionary<Value, Value>)_ref!
-      : throw new RuntimeError($"expected map, found {_kind.Name()}");
+  public ValueMap AsMap =>
+    IsMap ? (ValueMap)_ref! : throw new RuntimeError($"expected map, found {_kind.Name()}");
 
-  public ImmutableSortedSet<Value> AsSet =>
-    IsSet ? (ImmutableSortedSet<Value>)_ref! : throw new RuntimeError($"expected set, found {_kind.Name()}");
+  public ValueSet AsSet =>
+    IsSet ? (ValueSet)_ref! : throw new RuntimeError($"expected set, found {_kind.Name()}");
 
   public FunctionObject AsFunction =>
     IsFunction ? (FunctionObject)_ref! : throw new RuntimeError($"expected function, found {_kind.Name()}");
@@ -190,31 +185,15 @@ internal readonly struct Value : IEquatable<Value>
 
   public static Value Range(long start, long end) => new(ValueKind.Range, 0, new RangeBounds(start, end));
 
-  public static Value Map(ImmutableSortedDictionary<Value, Value> dictionary)
-  {
-    if (!ReferenceEquals(dictionary.KeyComparer, MapKeyComparer.Instance))
-    {
-      throw new UnreachableException("a map's dictionary must use MapKeyComparer (build it from EmptyDictionary)");
-    }
+  public static Value Map(ValueMap entries) => new(ValueKind.Map, 0, entries);
 
-    return new Value(ValueKind.Map, 0, dictionary);
-  }
-
-  public static readonly Value EmptyMap = Map(EmptyDictionary);
+  public static readonly Value EmptyMap = Map(ValueMap.Empty);
 
   // A set's items are kept by the map keys' order, so a set prints and
   // loops the same every run and only holds what can be a map key.
-  public static Value Set(ImmutableSortedSet<Value> items)
-  {
-    if (!ReferenceEquals(items.KeyComparer, MapKeyComparer.Instance))
-    {
-      throw new UnreachableException("a set must use MapKeyComparer (build it from EmptySet)");
-    }
+  public static Value Set(ValueSet items) => new(ValueKind.Set, 0, items);
 
-    return new Value(ValueKind.Set, 0, items);
-  }
-
-  public static readonly Value EmptySet = Set(ImmutableSortedSet.Create<Value>(MapKeyComparer.Instance));
+  public static readonly Value EmptySet = Set(ValueSet.Empty);
 
   public static Value Function(FunctionObject func) => new(ValueKind.Function, 0, func);
 

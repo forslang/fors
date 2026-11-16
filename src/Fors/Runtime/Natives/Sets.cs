@@ -32,14 +32,13 @@ internal static class Sets
   // A set of the list's items, each once; also the prelude's Set(items).
   internal static Value FromList(Value list)
   {
-    var builder = Value.EmptySet.AsSet.ToBuilder();
-    foreach (var item in list.AsList)
+    var items = list.AsList.ToArray();
+    foreach (var item in items)
     {
       MapKeyComparer.EnsureKey(item);
-      builder.Add(item);
     }
 
-    return Value.Set(builder.ToImmutable());
+    return Value.Set(ValueSet.From(items));
   }
 
   private static NativeFunctionObject Native(string name, int arity, NativeBody implementation) =>

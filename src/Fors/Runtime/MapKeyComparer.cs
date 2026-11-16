@@ -12,6 +12,20 @@ internal sealed class MapKeyComparer : IComparer<Value>
 
   public int Compare(Value x, Value y)
   {
+    // the keys most maps and sets hold, before the general order
+    if (x.Kind == y.Kind)
+    {
+      if (x.IsInt)
+      {
+        return x.UncheckedInt.CompareTo(y.UncheckedInt);
+      }
+
+      if (x.IsString)
+      {
+        return TextOrder.Compare(x.AsString, y.AsString);
+      }
+    }
+
     x.EnsureStackFor();
     var xRank = Rank(x);
     var yRank = Rank(y);
@@ -60,9 +74,10 @@ internal sealed class MapKeyComparer : IComparer<Value>
         // Item by item, a shorter one first; tuples of one type have one length.
         var xTuple = x.AsTuple;
         var yTuple = y.AsTuple;
-        foreach (var (xItem, yItem) in xTuple.Zip(yTuple))
+        var length = Math.Min(xTuple.Length, yTuple.Length);
+        for (var i = 0; i < length; i++)
         {
-          var comparison = Compare(xItem, yItem);
+          var comparison = Compare(xTuple[i], yTuple[i]);
           if (comparison != 0)
           {
             return comparison;

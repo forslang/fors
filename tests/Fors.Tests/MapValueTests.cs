@@ -75,18 +75,6 @@ public class MapValueTests
     Assert.Equal("expected list, found map", Assert.Throws<RuntimeError>(() => Value.EmptyMap.AsList.Length).Message);
   }
 
-  // A dictionary made without MapKeyComparer would fall back to a default
-  // comparer that Value doesn't support, so the factory refuses it at once.
-  [Fact]
-  public void Map_OfADictionaryWithAnotherComparer_IsABug()
-  {
-    var withoutComparer = ImmutableSortedDictionary<Value, Value>.Empty;
-    var withOtherComparer = ImmutableSortedDictionary.Create<Value, Value>(Comparer<Value>.Create((_, _) => 0));
-
-    Assert.Throws<UnreachableException>(() => Value.Map(withoutComparer));
-    Assert.Throws<UnreachableException>(() => Value.Map(withOtherComparer));
-  }
-
   [Fact]
   public void Changing_AMapsDictionary_LeavesTheMapAlone()
   {

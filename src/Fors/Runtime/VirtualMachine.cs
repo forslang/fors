@@ -773,20 +773,18 @@ internal class VirtualMachine
           break;
         }
 
-        var builder = Value.EmptyMap.AsMap.ToBuilder();
+        var map = ValueMap.Empty;
         for (var i = instruction.Operand - 1; i >= 0; i--)
         {
           var value = Pop();
           var key = Pop();
           MapKeyComparer.EnsureKey(key);
 
-          if (!builder.TryAdd(key, value))
-          {
-            throw new RuntimeError($"duplicate key {Value.QuotedIfString(key)} in map literal");
-          }
+          map = map.TryAdd(key, value)
+                ?? throw new RuntimeError($"duplicate key {Value.QuotedIfString(key)} in map literal");
         }
 
-        Push(Value.Map(builder.ToImmutable()));
+        Push(Value.Map(map));
         break;
       }
       case OpCode.MakeRange:

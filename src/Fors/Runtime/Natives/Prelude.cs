@@ -195,8 +195,7 @@ internal static class Prelude
             return fallback;
           }
 
-          var map = collection.AsMap;
-          return map.GetValueOrDefault(indexer, fallback);
+          return collection.AsMap.TryGetValue(indexer, out var found) ? found : fallback;
         }
         default:
           throw new UnreachableException($"expected list, map or range, found {collection.Kind.Name()}");
