@@ -27,7 +27,7 @@ internal static class Prelude
       {
         ValueKind.List => Value.Int(value.AsList.Length),
         ValueKind.Range => Value.Int(Math.Max(0, checked(value.AsRange.End - value.AsRange.Start))),
-        ValueKind.String => Value.Int(value.AsString.EnumerateRunes().Count()),
+        ValueKind.String => Value.Int(Strings.CodePoints(value.AsString)),
         ValueKind.Map => Value.Int(value.AsMap.Count),
         ValueKind.Set => Value.Int(value.AsSet.Count),
         _ => throw new RuntimeError($"expected string, list, map, range or set, found {value.Kind.Name()}")

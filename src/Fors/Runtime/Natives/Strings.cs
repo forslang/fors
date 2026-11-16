@@ -11,8 +11,15 @@ internal static class Strings
   [
     Native("chars", 1, (_, arguments) =>
     {
-      var value = arguments[0].AsString;
-      return Value.List([.. value.EnumerateRunes().Select(x => Value.String(x.ToString()))]);
+      var text = arguments[0].AsString;
+      var characters = new Value[CodePoints(text)];
+      var i = 0;
+      foreach (var rune in text.EnumerateRunes())
+      {
+        characters[i++] = Character(rune);
+      }
+
+      return Value.List(characters);
     }),
 
     Native("lines", 1, (_, arguments) =>
@@ -144,21 +151,42 @@ internal static class Strings
     {
       var code = arguments[0].AsInt;
       return code is >= 0 and <= 0x10FFFF && Rune.IsValid((int)code)
-        ? Value.String(new Rune((int)code).ToString())
+        ? Character(new Rune((int)code))
         : throw new RuntimeError($"{code} is not a character's code");
     }),
   ];
 
-  private static int CodePoints(ReadOnlySpan<char> text)
+  // The same count as EnumerateRunes (a lone surrogate counts as one): the
+  // UTF-16 length less one for each surrogate pair. Text without surrogates,
+  // the usual case, is answered by one vectorized search.
+  internal static int CodePoints(ReadOnlySpan<char> text)
   {
-    var count = 0;
-    foreach (var _ in text.EnumerateRunes())
+    var first = text.IndexOfAnyInRange('\uD800', '\uDFFF');
+    if (first < 0)
     {
-      count++;
+      return text.Length;
+    }
+
+    var count = text.Length;
+    for (var i = first; i + 1 < text.Length; i++)
+    {
+      if (char.IsHighSurrogate(text[i]) && char.IsLowSurrogate(text[i + 1]))
+      {
+        count--;
+        i++;
+      }
     }
 
     return count;
   }
+
+  // One shared string per ASCII character, so splitting text into its
+  // characters makes a new string only for the others.
+  private static readonly Value[] AsciiCharacters =
+    [.. Enumerable.Range(0, 128).Select(code => Value.String(((char)code).ToString()))];
+
+  private static Value Character(Rune rune) =>
+    rune.Value < AsciiCharacters.Length ? AsciiCharacters[rune.Value] : Value.String(rune.ToString());
 
   private static bool Every(string text, Func<Rune, bool> test)
   {

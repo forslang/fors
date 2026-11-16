@@ -21,6 +21,44 @@ public class StringBuiltinsTests
   private static string CallError(string name, params string[] arguments) =>
     Assert.Throws<RuntimeError>(() => Call(name, arguments)).Message;
 
+  // length and chars count code points without walking the runes one by
+  // one; the count must still be EnumerateRunes', lone surrogates included,
+  // which no Fors literal can write.
+  [Theory]
+  [InlineData("")]
+  [InlineData("abc")]
+  [InlineData("héj")]
+  [InlineData("👋")]
+  [InlineData("a👋b👋")]
+  [InlineData("\ud83d")]
+  [InlineData("\udc4b")]
+  [InlineData("a\ud83d")]
+  [InlineData("\udc4b\ud83d")]
+  [InlineData("\ud83d👋")]
+  [InlineData("👋\udc4b")]
+  public void CodePoints_CountAsEnumerateRunesDoes(string text)
+  {
+    var expected = text.EnumerateRunes().Count();
+
+    Assert.Equal(expected, Fors.Runtime.Natives.Strings.CodePoints(text));
+    Assert.Equal(expected, Call("length", text).AsInt);
+    Assert.Equal(expected, Call("chars", text).AsList.Length);
+  }
+
+  [Fact]
+  public void Chars_GivesEachCharacterAsItsOwnText_SharedOrNot()
+  {
+    Assert.Equal(["a", "é", "👋", "a", "\u007f", "\0"], Strings(Call("chars", "aé👋a\u007f\0")));
+  }
+
+  [Fact]
+  public void FromCode_GivesTheCharacter_AsciiOrNot()
+  {
+    const string source = "use std.strings\n[97, 233, 128075, 0] >> for c { c >> strings.from_code } >> print";
+
+    Assert.Equal("[\"a\", \"é\", \"👋\", \"\0\"]\n", Run(source));
+  }
+
   private static (string Output, IReadOnlyList<Diagnostic> Diagnostics) RunWithDiagnostics(string source)
   {
     var output = new StringWriter { NewLine = "\n" };
