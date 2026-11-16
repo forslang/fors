@@ -48,6 +48,8 @@ internal class VirtualMachine
 
   private readonly IReadOnlyList<string> _arguments;
 
+  private readonly NativeContext _nativeContext;
+
   public VirtualMachine(Chunk chunk, TextWriter writer, TextWriter? debug = null, TextReader? input = null,
     IReadOnlyList<string>? arguments = null)
   {
@@ -61,6 +63,7 @@ internal class VirtualMachine
     _writer = writer;
     _debug = debug ?? writer;
     _globals = new Value[chunk.GlobalCount];
+    _nativeContext = new NativeContext(_writer, _debug, ErrorSpan, _projectFolder, _input, _arguments);
 
     for (var i = 0; i < Builtins.Functions.Count; i++)
     {
@@ -501,6 +504,18 @@ internal class VirtualMachine
     return span;
   }
 
+  // Calls the native in calleeSlot with the values above it, puts its result
+  // in the callee's place and gives the new stack top. Kept out of
+  // RunInvariant, whose loop gets slower as it grows.
+  [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+  private int CallNative(int calleeSlot, int argCount)
+  {
+    var native = _stack[calleeSlot].AsNativeFunction;
+    AssertArity(native.FullPath, native.Arity, argCount);
+    _stack[calleeSlot] = native.Implementation(_nativeContext, new ReadOnlySpan<Value>(_stack, calleeSlot + 1, argCount));
+    return calleeSlot + 1;
+  }
+
   // One instruction on the fields: the slow path of RunInvariant's loop.
   // `next` is the instruction after this one, which a jump or call changes.
   private void Step(Instruction instruction, ref int next)
@@ -869,13 +884,7 @@ internal class VirtualMachine
 
         if (callee.IsNativeFunction)
         {
-          var nativeFn = callee.AsNativeFunction;
-          AssertArity(nativeFn.FullPath, nativeFn.Arity, argCount);
-
-          var args = _stack[(calleeSlot + 1).._top];
-          var result = nativeFn.Implementation(new NativeContext(_writer, _debug, ErrorSpan(), _projectFolder, _input, _arguments), args);
-          _top = calleeSlot;
-          Push(result);
+          _top = CallNative(calleeSlot, argCount);
           break;
         }
 
@@ -898,11 +907,8 @@ internal class VirtualMachine
         {
           // A native has no frame to reuse: call it, then return its
           // value as Return does.
-          var nativeFn = callee.AsNativeFunction;
-          AssertArity(nativeFn.FullPath, nativeFn.Arity, argCount);
-          var args = _stack[(calleeSlot + 1).._top];
-          var result = nativeFn.Implementation(
-            new NativeContext(_writer, _debug, ErrorSpan(), _projectFolder, _input, _arguments), args);
+          CallNative(calleeSlot, argCount);
+          var result = _stack[calleeSlot];
           _top = _base;
           Push(result);
           var frame = _frames[--_frameCount];
