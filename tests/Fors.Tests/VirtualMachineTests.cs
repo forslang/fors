@@ -274,13 +274,21 @@ public class VirtualMachineTests
   // Deeply right-nested expressions keep every left operand on the stack;
   // 300 of them fit easily. Running out of stack is tested with deep
   // recursion, since an expression deep enough would first exhaust the
-  // parser's own recursion.
+  // parser's own recursion. It runs on a stack the size the CLI uses: the
+  // test runner's own thread may be too small for 300 levels, as on
+  // Windows, where compiling them then stops at the depth check instead.
   [Fact]
   public void DeeplyNestedExpression_Runs()
   {
     var source = string.Concat(Enumerable.Repeat("1 + (", 300)) + "1" + new string(')', 300) + " >> print";
+    (string Output, IReadOnlyList<Diagnostic> Diagnostics) result = ("", []);
+    var thread = new Thread(() => result = RunWithDiagnostics(source), 256 * 1024 * 1024);
 
-    Assert.Equal("301\n", Run(source));
+    thread.Start();
+    thread.Join();
+
+    Assert.Empty(result.Diagnostics);
+    Assert.Equal("301\n", result.Output);
   }
 
   [Fact]
