@@ -1031,6 +1031,18 @@ internal class VirtualMachine
           : throw new UnreachableException($"case value {instruction.Operand} is out of range");
         break;
       }
+      case OpCode.MatchSwitch:
+      {
+        if (_top == 0)
+        {
+          ThrowStackUnderflow();
+        }
+
+        var table = _chunk.MatchTables[_ip] ??= MatchTable.Read(_code, _constants, _ip, instruction.Operand);
+        var target = table.Find(_stack[_top - 1]);
+        next = target >= 0 ? target : _ip + 1 + 2 * instruction.Operand;
+        break;
+      }
       case OpCode.NoMatch:
         throw new RuntimeError($"no arm of the match fits {Value.QuotedIfString(Pop())}");
       case OpCode.MakeTuple:

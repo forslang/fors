@@ -62,6 +62,9 @@ internal static class Disassembler
         case OpCode.Interpolate:
           builder.Append($"parts {instruction.Operand}");
           break;
+        case OpCode.MatchSwitch:
+          builder.Append($"arms {instruction.Operand}");
+          break;
       }
 
       builder.Append('\n');

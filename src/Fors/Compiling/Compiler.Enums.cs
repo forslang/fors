@@ -312,7 +312,10 @@ internal partial class Compiler
   // next arm when they fail; then its names are bound to the values they
   // stand for, as locals, its body runs, they are dropped and it jumps to
   // the end. Without an arm that fits anything, the end of the arms stops
-  // the program with NoMatch.
+  // the program with NoMatch. When the first arms (MinSwitchArms or more)
+  // each test only a literal or a case, a MatchSwitch jumps straight to the
+  // body of the one that fits, and those arms emit no tests; a value none of
+  // them fits goes on to the other arms, tested in turn.
   private void CompileMatch(MatchExpression e)
   {
     var traced = IsTraced(e);
@@ -325,10 +328,54 @@ internal partial class Compiler
     var subject = _stackHeight - 1;
     var ends = new List<int>();
     var fitsAnything = false;
+
+    var keys = new List<Value>();
     foreach (var arm in e.Arms)
     {
+      if (!TrySwitchKey(arm.Pattern, out var key))
+      {
+        break;
+      }
+
+      keys.Add(key);
+    }
+
+    var switched = keys.Count >= MinSwitchArms ? keys.Count : 0;
+    var armStarts = new List<int>();
+    var rest = -1;
+    if (switched > 0)
+    {
+      // The pairs are data: added straight to the chunk, without Emit's
+      // stack bookkeeping, since they never run.
+      Emit(OpCode.MatchSwitch, e.KeywordSpan, switched);
+      for (var i = 0; i < switched; i++)
+      {
+        var span = e.Arms[i].Pattern.Span;
+        _chunk.Add(OpCode.Constant, span, _chunk.AddConstant(keys[i]));
+        armStarts.Add(_chunk.Add(OpCode.Jump, span));
+      }
+
+      rest = Emit(OpCode.Jump, e.KeywordSpan);
+    }
+
+    for (var a = 0; a < e.Arms.Count; a++)
+    {
+      var arm = e.Arms[a];
       var fails = new List<int>();
-      CompileTest(arm.Pattern, subject, [], fails);
+      if (a < switched)
+      {
+        _chunk.Patch(armStarts[a], _chunk.Count);
+      }
+      else
+      {
+        if (a == switched && rest >= 0)
+        {
+          _chunk.Patch(rest, _chunk.Count);
+        }
+
+        CompileTest(arm.Pattern, subject, [], fails);
+        fitsAnything |= fails.Count == 0;
+      }
 
       var bindings = new List<(string Name, Span Span, int[]? Path)>();
       CollectBindings(arm.Pattern, [], bindings);
@@ -363,8 +410,12 @@ internal partial class Compiler
       {
         _chunk.Patch(fail, _chunk.Count);
       }
+    }
 
-      fitsAnything |= fails.Count == 0;
+    // every arm in the table: a value none of them fits ends here
+    if (switched == e.Arms.Count && rest >= 0)
+    {
+      _chunk.Patch(rest, _chunk.Count);
     }
 
     if (fitsAnything)
@@ -389,6 +440,37 @@ internal partial class Compiler
       TraceStage(">>", e);
     }
   }
+
+  // Below this many arms, testing them in turn costs no more than the table.
+  private const int MinSwitchArms = 3;
+
+  // The key a MatchSwitch finds an arm by: the literal a literal pattern
+  // tests, or the case of a case pattern whose values are only names or `_`,
+  // which test nothing.
+  private bool TrySwitchKey(Pattern pattern, out Value key)
+  {
+    switch (pattern)
+    {
+      case LiteralPattern p when TryGetLiteral(p.Value, out var literal):
+        key = literal;
+        return true;
+      case CasePattern p when _cases.TryGetValue(p.Name, out var compiled)
+                              && (CasePatterns.ByPosition(p, compiled.Declaration) ?? p.Arguments ?? [])
+                              .All(TestsNothing):
+        key = Value.EnumCase(compiled.Shape);
+        return true;
+      default:
+        key = default;
+        return false;
+    }
+  }
+
+  private static bool TestsNothing(Pattern pattern) => pattern switch
+  {
+    WildcardPattern or BindingPattern => true,
+    NamedPattern p => TestsNothing(p.Pattern),
+    _ => false,
+  };
 
   // Pushes the matched value, or the value at `path` inside it: each step
   // a case value's place, or a tuple item's written as its complement

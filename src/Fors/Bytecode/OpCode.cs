@@ -75,4 +75,10 @@ internal enum OpCode
   // and its arguments take the current frame's place instead of a new
   // frame, so recursion in tail position runs in constant stack.
   TailCall,
+  // A match's first arms as one table: the operand counts the pairs of a
+  // Constant (a literal, or an enum case) and a Jump (to that arm's body)
+  // that follow it, which are read as data and never run. Jumps to the arm
+  // whose key the value on top of the stack is, or past the pairs when no
+  // arm in the table fits; the value stays on the stack.
+  MatchSwitch,
 }

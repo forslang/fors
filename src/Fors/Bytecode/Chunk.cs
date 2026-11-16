@@ -34,6 +34,11 @@ internal class Chunk
 
   public (StructShape? Shape, int Index)[] FieldCache => _fieldCache ??= new (StructShape?, int)[_instructions.Count];
 
+  // For each MatchSwitch, its table, read on first use.
+  private MatchTable?[]? _matchTables;
+
+  public MatchTable?[] MatchTables => _matchTables ??= new MatchTable?[_instructions.Count];
+
   public int GlobalCount { get; set; }
 
   // The folder std.project.path starts from, decided when compiling (the
@@ -57,6 +62,7 @@ internal class Chunk
     _spans.Add(span);
     _code = null;
     _fieldCache = null;
+    _matchTables = null;
     return index;
   }
 
@@ -84,6 +90,7 @@ internal class Chunk
 
     _instructions[index] = instruction with { Operand = target };
     _code = null;
+    _matchTables = null;
   }
 }
 

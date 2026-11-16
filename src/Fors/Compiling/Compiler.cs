@@ -2470,7 +2470,7 @@ internal partial class Compiler
     OpCode.SetField => -1,
     OpCode.Trace => 0,
     OpCode.MakeVariant => -operand,
-    OpCode.IsCase or OpCode.GetCaseValue or OpCode.NoMatch => 0,
+    OpCode.IsCase or OpCode.GetCaseValue or OpCode.NoMatch or OpCode.MatchSwitch => 0,
     _ => throw new UnreachableException($"unhandled opcode: {opCode}")
   };
 

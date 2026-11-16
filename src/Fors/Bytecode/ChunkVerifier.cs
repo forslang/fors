@@ -23,8 +23,9 @@ internal static class ChunkVerifier
       return;
     }
 
-    foreach (var instruction in chunk.Instructions)
+    for (var i = 0; i < chunk.Instructions.Count; i++)
     {
+      var instruction = chunk.Instructions[i];
       switch (instruction.Op)
       {
         case OpCode.Constant:
@@ -73,6 +74,17 @@ internal static class ChunkVerifier
                   || chunk.Constants[instruction.Operand].Kind != ValueKind.EnumCase);
           break;
         case OpCode.NoMatch:
+          break;
+        // its pairs follow it, each a Constant and a Jump, checked as those;
+        // a pair can't be another MatchSwitch, so they are read once in all
+        case OpCode.MatchSwitch:
+          ThrowIf(instruction.Operand < 0 || i + 2L * instruction.Operand >= chunk.Count);
+          for (var pair = 0; pair < instruction.Operand; pair++)
+          {
+            ThrowIf(chunk.Instructions[i + 1 + 2 * pair].Op != OpCode.Constant
+                    || chunk.Instructions[i + 2 + 2 * pair].Op != OpCode.Jump);
+          }
+
           break;
 
         // the field's name, or the trace's label, is a string constant

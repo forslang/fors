@@ -230,7 +230,9 @@ public class BytecodeFileTests
     chunk.AddConstant(Value.EnumCase(new EnumCaseShape("Shape", "Circle", 0, 1)));
     foreach (var op in Enum.GetValues<OpCode>())
     {
-      chunk.Add(op, Nowhere, op == OpCode.IsCase ? 2 : 1);
+      // a MatchSwitch of no pairs, since one of one needs a Constant and a
+      // Jump right after it
+      chunk.Add(op, Nowhere, op switch { OpCode.IsCase => 2, OpCode.MatchSwitch => 0, _ => 1 });
     }
 
     AssertSameChunk(chunk, RoundTrip(chunk));
