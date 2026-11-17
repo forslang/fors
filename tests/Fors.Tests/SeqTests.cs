@@ -68,7 +68,7 @@ public class SeqTests
   [InlineData("[1, 2] >> seqs.from >> seqs.any(fn(n) { n > 3 })", "false")]
   [InlineData("1.. >> seqs.all(fn(n) { n < 3 })", "false")]
   [InlineData("[1, 2] >> seqs.from >> seqs.all(fn(n) { n < 3 })", "true")]
-  [InlineData("[7] >> seqs.from >> seqs.pull", "(7, Seq(pull: <fn lambda>))")]
+  [InlineData("[7] >> seqs.from >> seqs.pull", "(7, Seq(pull: <native fn std.seqs.from>))")]
   public void ASequence_IsRead(string expression, string expected)
   {
     Assert.Equal(expected + "\n", Show(expression));
@@ -112,7 +112,7 @@ public class SeqTests
   [Fact]
   public void ASequence_PrintsAsTheStructItIs()
   {
-    Assert.Equal("Seq(pull: <fn lambda>)\n", Show("1.."));
+    Assert.Equal("Seq(pull: <native fn std.seqs.count_from>)\n", Show("1.."));
   }
 
   // 100,000 items through several stages: nothing deepens the stack.
@@ -245,4 +245,134 @@ public class SeqTests
     Assert.Equal("expected list, range, set or sequence, found int",
       Assert.Single(RunWithErrors("5 >> for n { n } -> _").Errors).Message);
   }
+
+  // The stages are written in C# and call the functions they are given
+  // through the VM; what those functions do works as anywhere.
+
+  [Fact]
+  public void AFunctionCalledFromCSharp_CanBeAnyFunctionValue()
+  {
+    const string source = """
+      use std.seqs
+      fn triple(n: int): int { n * 3 }
+      10 -> step
+      [1, 2] >> seqs.from >> seqs.map(triple) >> seqs.to_list >> print
+      [1, 2] >> seqs.from >> seqs.map(fn(n) { n + step }) >> seqs.to_list >> print
+      [1, 2] >> seqs.from >> seqs.map(string) >> seqs.to_list >> print
+      [1, 2] >> seqs.from >> seqs.map(fn(n) { n >> string }) >> seqs.to_list >> print
+      """;
+
+    Assert.Equal("[3, 6]\n[11, 12]\n[\"1\", \"2\"]\n[\"1\", \"2\"]\n", Run(source));
+  }
+
+  // A function C# calls may itself use stages that call back again.
+  [Fact]
+  public void CallsFromCSharp_Nest()
+  {
+    const string source = """
+      use std.seqs
+      1.. >> seqs.take(3)
+        >> seqs.flat_map(fn(n) { 1.. >> seqs.take(n) >> seqs.map(fn(k) { n * 10 + k }) })
+        >> seqs.to_list >> print
+      """;
+
+    Assert.Equal("[11, 21, 22, 31, 32, 33]\n", Run(source));
+  }
+
+  [Fact]
+  public void AnErrorInAFunctionCalledFromCSharp_IsReportedWhereItIs()
+  {
+    const string source = "use std.seqs\n1.. >> seqs.map(fn(n) { 10 / (n - 3) }) >> seqs.to_list >> print";
+
+    var (_, errors) = RunWithErrors(source);
+
+    var error = Assert.Single(errors);
+    Assert.Equal("division by zero", error.Message);
+    Assert.Equal("10 / (n - 3)", source[error.Span.Start.Index..error.Span.End.Index]);
+  }
+
+  [Fact]
+  public void AWrongNumberOfArguments_FromCSharp_IsAnError()
+  {
+    var (_, errors) = RunWithErrors("use std.seqs\nnone -> mut two\nfn(a: int, b: int): int { a + b } => two\n"
+                                    + "[1] >> seqs.from >> seqs.map(two) >> seqs.to_list >> print");
+
+    Assert.Equal("'lambda' takes 2 arguments, got 1", Assert.Single(errors).Message);
+  }
+
+  [Fact]
+  public void Exit_FromAFunctionCalledFromCSharp_EndsTheProgram()
+  {
+    var output = new StringWriter { NewLine = "\n" };
+    int? code = null;
+    var errors = Pipeline.Run("use std.seqs\n1.. >> seqs.map(fn(n) { if n == 3 { exit(4) }\nn }) "
+                              + ">> seqs.take(5) >> for n { n >> print }", output, exited: c => code = c);
+
+    Assert.Empty(errors);
+    Assert.Equal("1\n2\n", output.ToString());
+    Assert.Equal(4, code);
+  }
+
+  // Each call from C# takes the thread's own stack: recursion through one
+  // ends in a runtime error, not a crash, even on a small stack.
+  [Fact]
+  public void RecursionThroughCSharp_IsAStackOverflow_NotACrash()
+  {
+    const string source = """
+      use std.seqs
+      fn down(n: int): int {
+        if n == 0 { 0 } else { [n] >> seqs.from >> seqs.map(fn(x) { down(x - 1) }) >> seqs.to_list >> get(0) ?? 0 }
+      }
+      down(1000000) >> print
+      """;
+
+    IReadOnlyList<Diagnostic> errors = [];
+    var thread = new Thread(() => errors = RunWithErrors(source).Errors, 1024 * 1024);
+    thread.Start();
+    thread.Join();
+
+    Assert.Equal("stack overflow", Assert.Single(errors).Message);
+  }
+
+  [Fact]
+  public void ShallowRecursionThroughCSharp_Works()
+  {
+    const string source = """
+      use std.seqs
+      fn down(n: int): int {
+        if n == 0 { 0 } else { [n] >> seqs.from >> seqs.map(fn(x) { 1 + down(x - 1) }) >> seqs.to_list >> get(0) ?? 0 }
+      }
+      down(200) >> print
+      """;
+
+    Assert.Equal("200\n", Run(source));
+  }
+
+  // windows reads on from where its first window ended, so a stage before
+  // it runs once per item.
+  [Fact]
+  public void Windows_RunsTheStagesBeforeItOncePerItem()
+  {
+    const string source = """
+      use std.seqs
+      0 -> mut calls
+      fn tick(n: int): int {
+        calls + 1 => calls
+        n
+      }
+      [1, 2, 3, 4] >> seqs.from >> seqs.map(tick) >> seqs.windows(2) >> seqs.to_list >> print
+      calls >> print
+      """;
+
+    Assert.Equal("[[1, 2], [2, 3], [3, 4]]\n4\n", Run(source));
+  }
+
+  // A long run of items whose sequences are empty doesn't deepen the stack.
+  [Fact]
+  public void FlatMap_SkipsAnyNumberOfEmptySequences()
+  {
+    Assert.Equal("[100000]\n", Show("1.. >> seqs.flat_map(fn(n) { if n % 100000 == 0 { seqs.repeat(n) } "
+                                     + "else { seqs.empty() } }) >> seqs.take(1) >> seqs.to_list"));
+  }
 }
+

@@ -80,3 +80,66 @@ native fn item[T](items: [T], index: int): T
 # codes, bools false first, tuples, lists, structs and enums item by item.
 # Anything else is an error.
 native fn compare[T](left: T, right: T): int
+
+# std.seqs' sources and stages, written in C#: each gives a Seq (`R`) as
+# lazy as the std.seqs function that calls it, which checks its arguments.
+
+# The sequence of nothing.
+native fn seq_empty[R](): R
+
+# A list's items.
+native fn seq_from[T, R](items: [T]): R
+
+# `start` and each int after it.
+native fn seq_count_from[R](start: int): R
+
+# `value`, for ever.
+native fn seq_repeat[T, R](value: T): R
+
+# `start`, then `next` of the one before, for ever.
+native fn seq_iterate[T, F, R](start: T, next: F): R
+
+# The items `step` gives from a state until it gives none.
+native fn seq_unfold[S, F, R](state: S, step: F): R
+
+# The items of `first`, then those of `second`.
+native fn seq_concat[S](first: S, second: S): S
+
+# `run` of each item.
+native fn seq_map[S, F, R](items: S, run: F): R
+
+# The items `keep` says yes to.
+native fn seq_filter[S, F](items: S, keep: F): S
+
+# The first `amount` items.
+native fn seq_take[S](items: S, amount: int): S
+
+# The items before the first one `keep` says no to.
+native fn seq_take_while[S, F](items: S, keep: F): S
+
+# The items after the first `amount`.
+native fn seq_drop[S](items: S, amount: int): S
+
+# The items from the first one `skip` says no to.
+native fn seq_drop_while[S, F](items: S, skip: F): S
+
+# Each item with its place, from 0.
+native fn seq_enumerate[S, R](items: S): R
+
+# The items of both side by side, until either ends.
+native fn seq_zip[A, B, R](left: A, right: B): R
+
+# The items of the sequence `run` gives for each item.
+native fn seq_flat_map[S, F, R](items: S, run: F): R
+
+# The items in lists of `size`.
+native fn seq_chunks[S, R](items: S, size: int): R
+
+# Every run of `size` items next to each other.
+native fn seq_windows[S, R](items: S, size: int): R
+
+# Each step of folding the items from `start`.
+native fn seq_scan[S, A, F, R](items: S, start: A, combine: F): R
+
+# All the items of a sequence, as a list.
+native fn seq_to_list[S, T](items: S): [T]

@@ -7,13 +7,16 @@ namespace Fors.Runtime;
 // Arguments the command-line arguments given after its file.
 // The VM makes one context and passes it to every native call, so Call, the
 // place of the current call, is only worked out when a native asks for it.
+// Run calls a function value (a lambda, a Fors function or a native) and
+// gives what it returns.
 internal sealed class NativeContext(
   TextWriter output,
   TextWriter debug,
   Func<Span> call,
   string? projectFolder = null,
   TextReader? input = null,
-  IReadOnlyList<string>? arguments = null)
+  IReadOnlyList<string>? arguments = null,
+  FunctionCaller? caller = null)
 {
   public NativeContext(TextWriter output, TextWriter debug, Span call, string? projectFolder = null,
     TextReader? input = null, IReadOnlyList<string>? arguments = null)
@@ -32,4 +35,11 @@ internal sealed class NativeContext(
   public TextReader? Input { get; } = input;
 
   public IReadOnlyList<string>? Arguments { get; } = arguments;
+
+  public Value Run(Value function, params ReadOnlySpan<Value> arguments) =>
+    caller is not null
+      ? caller(function, arguments)
+      : throw new System.Diagnostics.UnreachableException("this context can't call functions");
 }
+
+internal delegate Value FunctionCaller(Value function, ReadOnlySpan<Value> arguments);

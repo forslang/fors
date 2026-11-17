@@ -64,7 +64,8 @@ internal class VirtualMachine
     _writer = writer;
     _debug = debug ?? writer;
     _globals = new Value[chunk.GlobalCount];
-    _nativeContext = new NativeContext(_writer, _debug, ErrorSpan, _projectFolder, _input, _arguments);
+    _nativeContext = new NativeContext(_writer, _debug, ErrorSpan, _projectFolder, _input, _arguments,
+      CallFunction);
 
     for (var i = 0; i < Builtins.Functions.Count; i++)
     {
@@ -185,6 +186,109 @@ internal class VirtualMachine
   private Diagnostic? RunInvariant()
   {
     try
+    {
+      Execute();
+      return null;
+    }
+    catch (AssertionFailure failure)
+    {
+      Assertion = failure;
+      return new Diagnostic(failure.Message, ErrorSpan(),
+        Notes: failure is { Expected: { } expected, Actual: { } actual }
+          ? [$"expected: {expected}", $"actual:   {actual}"]
+          : null);
+    }
+    catch (RuntimeError ex)
+    {
+      return new Diagnostic(ex.Message, ErrorSpan());
+    }
+
+    catch (ProgramExit exit)
+    {
+      ExitCode = exit.Code;
+      return null;
+    }
+
+    catch (OverflowException)
+    {
+      return new Diagnostic("integer overflow", ErrorSpan());
+    }
+
+    catch (DivideByZeroException)
+    {
+      return new Diagnostic("division by zero", ErrorSpan());
+    }
+
+    catch (OutOfMemoryException)
+    {
+      return new Diagnostic("out of memory", ErrorSpan());
+    }
+
+    catch (InsufficientExecutionStackException)
+    {
+      return new Diagnostic("a value is nested too deeply for this thread's stack", ErrorSpan());
+    }
+  }
+
+  // A chunk of no instructions, the frame a native's call to a Fors
+  // function returns into: the loop below ends when its chunk runs out, so
+  // returning into it ends the call with no check on the hot path.
+  private static readonly Chunk StopChunk = new();
+
+  // A native calling a function value (a lambda, a declared function or
+  // another native) with arguments, and getting what it returns. The
+  // function runs on this VM's stack above everything there now, its
+  // caller being a stop frame; its errors pass out through the native, as
+  // if the native had failed there.
+  private Value CallFunction(Value function, ReadOnlySpan<Value> arguments)
+  {
+    var savedTop = _top;
+    var savedBase = _base;
+    var savedIp = _ip;
+    var savedFrames = _frameCount;
+    var calleeSlot = _top;
+    Push(function);
+    foreach (var argument in arguments)
+    {
+      Push(argument);
+    }
+
+    if (function.IsNativeFunction)
+    {
+      CallNative(calleeSlot, arguments.Length);
+      var value = _stack[calleeSlot];
+      _top = savedTop;
+      return value;
+    }
+
+    var callee = function.AsFunction;
+    AssertArity(callee.Name, callee.Arity, arguments.Length);
+    if (_frameCount + 2 >= _frames.Length || !System.Runtime.CompilerServices.RuntimeHelpers.TryEnsureSufficientExecutionStack())
+    {
+      ThrowStackOverflow();
+    }
+
+    // The frame running the native is calling here, as for any call.
+    ref var caller = ref _frames[_frameCount];
+    caller.Ip = _ip + 1;
+    caller.Base = _base;
+    _frames[++_frameCount] = new CallFrame(StopChunk, 0, _base);
+    _frames[++_frameCount].Chunk = callee.Chunk;
+    _base = calleeSlot;
+    Execute();
+
+    var result = _stack[_top - 1];
+    _top = savedTop;
+    _base = savedBase;
+    _ip = savedIp;
+    _frameCount = savedFrames;
+    return result;
+  }
+
+  // Runs instructions from the current frame's start until its chunk runs
+  // out: the program's end, or a return into a stop frame.
+  private void Execute()
+  {
     {
       // The hot state lives in locals, which the JIT keeps in registers;
       // the fields are brought up to date before anything else runs (the
@@ -469,45 +573,8 @@ internal class VirtualMachine
         constants = current.ConstantArray;
       }
 
-      return null;
-    }
-    catch (AssertionFailure failure)
-    {
-      Assertion = failure;
-      return new Diagnostic(failure.Message, ErrorSpan(),
-        Notes: failure is { Expected: { } expected, Actual: { } actual }
-          ? [$"expected: {expected}", $"actual:   {actual}"]
-          : null);
-    }
-    catch (RuntimeError ex)
-    {
-      return new Diagnostic(ex.Message, ErrorSpan());
-    }
-
-    catch (ProgramExit exit)
-    {
-      ExitCode = exit.Code;
-      return null;
-    }
-
-    catch (OverflowException)
-    {
-      return new Diagnostic("integer overflow", ErrorSpan());
-    }
-
-    catch (DivideByZeroException)
-    {
-      return new Diagnostic("division by zero", ErrorSpan());
-    }
-
-    catch (OutOfMemoryException)
-    {
-      return new Diagnostic("out of memory", ErrorSpan());
-    }
-
-    catch (InsufficientExecutionStackException)
-    {
-      return new Diagnostic("a value is nested too deeply for this thread's stack", ErrorSpan());
+      _top = top;
+      _base = bp;
     }
   }
 
@@ -525,6 +592,11 @@ internal class VirtualMachine
     for (var i = _frameCount - 1; i >= 0; i--)
     {
       var frame = _frames[i];
+      if (ReferenceEquals(frame.Chunk, StopChunk))
+      {
+        continue;
+      }
+
       var call = frame.Chunk.Spans[frame.Ip - 1];
       if (!call.IsHidden)
       {

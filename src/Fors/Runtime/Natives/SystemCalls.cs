@@ -263,6 +263,29 @@ internal static class SystemCalls
 
     // sort's order, for the standard library's functions that order by a key.
     Native("compare", 2, (_, arguments) => Value.Int(Math.Sign(Lists.Compare(arguments[0], arguments[1])))),
+
+    // std.seqs' stages, as loops in C# that call the sequence's pull and the
+    // functions they are given.
+    Native("seq_empty", 0, (_, _) => SeqStages.Empty()),
+    Native("seq_from", 1, (_, arguments) => SeqStages.From(arguments[0])),
+    Native("seq_count_from", 1, (_, arguments) => SeqStages.CountFrom(arguments[0].AsInt)),
+    Native("seq_repeat", 1, (_, arguments) => SeqStages.Repeat(arguments[0])),
+    Native("seq_iterate", 2, (_, arguments) => SeqStages.Iterate(arguments[0], arguments[1])),
+    Native("seq_unfold", 2, (_, arguments) => SeqStages.Unfold(arguments[0], arguments[1])),
+    Native("seq_concat", 2, (_, arguments) => SeqStages.Concat(arguments[0], arguments[1])),
+    Native("seq_map", 2, (_, arguments) => SeqStages.Map(arguments[0], arguments[1])),
+    Native("seq_filter", 2, (_, arguments) => SeqStages.Filter(arguments[0], arguments[1])),
+    Native("seq_take", 2, (_, arguments) => SeqStages.Take(arguments[0], arguments[1].AsInt)),
+    Native("seq_take_while", 2, (_, arguments) => SeqStages.TakeWhile(arguments[0], arguments[1])),
+    Native("seq_drop", 2, (_, arguments) => SeqStages.Drop(arguments[0], arguments[1].AsInt)),
+    Native("seq_drop_while", 2, (_, arguments) => SeqStages.DropWhile(arguments[0], arguments[1])),
+    Native("seq_enumerate", 1, (_, arguments) => SeqStages.Enumerate(arguments[0], 0)),
+    Native("seq_zip", 2, (_, arguments) => SeqStages.Zip(arguments[0], arguments[1])),
+    Native("seq_flat_map", 2, (_, arguments) => SeqStages.FlatMap(arguments[0], arguments[1])),
+    Native("seq_chunks", 2, (_, arguments) => SeqStages.Chunks(arguments[0], arguments[1].AsInt)),
+    Native("seq_windows", 2, (_, arguments) => SeqStages.Windows(arguments[0], arguments[1].AsInt)),
+    Native("seq_scan", 3, (_, arguments) => SeqStages.Scan(arguments[0], arguments[1], arguments[2])),
+    Native("seq_to_list", 1, (context, arguments) => SeqStages.ToList(context, arguments[0])),
   ];
 
   private static NativeFunctionObject Native(string name, int arity, NativeBody implementation) =>

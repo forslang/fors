@@ -5,6 +5,8 @@
 #
 # A sequence is a recipe rather than a store: reading it again works it out
 # again from the start, so binding it to another name never changes it.
+# The sources, the stages and `to_list` are written in C# (std.system's
+# `seq_…`), the other readers in Fors.
 # A `for` reads one item per round and stops with `break`; `to_list` reads
 # them all, which never ends for an endless one. Lists stay the faster
 # choice when every item is needed anyway.
@@ -21,261 +23,89 @@ pub fn pull[T](items: Seq[T]): (T, Seq[T])? { items.pull() }
 # Starting one
 
 # A sequence of nothing.
-pub fn empty[T](): Seq[T] {
-  Seq(pull: fn(): (T, Seq[T])? { none })
-}
+pub fn empty[T](): Seq[T] { std.system.seq_empty() }
 
 # A list's items, one at a time.
-pub fn from[T](items: [T]): Seq[T] {
-  Seq(pull: fn(): (T, Seq[T])? {
-    if items >> length == 0 { none } else { (std.system.item(items, 0), from(items >> std.lists.drop(1))) }
-  })
-}
+pub fn from[T](items: [T]): Seq[T] { std.system.seq_from(items) }
 
 # `start`, then each int after it, for ever: what `start..` gives.
-pub fn count_from(start: int): Seq[int] {
-  Seq(pull: fn(): (int, Seq[int])? { (start, count_from(start + 1)) })
-}
+pub fn count_from(start: int): Seq[int] { std.system.seq_count_from(start) }
 
 # `value`, for ever.
-pub fn repeat[T](value: T): Seq[T] {
-  Seq(pull: fn(): (T, Seq[T])? { (value, repeat(value)) })
-}
+pub fn repeat[T](value: T): Seq[T] { std.system.seq_repeat(value) }
 
 # `start`, then `next` of it, then `next` of that, for ever:
 # `seqs.iterate(1, fn(n) { n * 2 })` is 1, 2, 4, 8, … Each `next` runs only
 # when its item is asked for.
-pub fn iterate[T](start: T, next: fn(T): T): Seq[T] {
-  Seq(pull: fn(): (T, Seq[T])? { (start, iterate_after(start, next)) })
-}
-
-fn iterate_after[T](current: T, next: fn(T): T): Seq[T] {
-  Seq(pull: fn(): (T, Seq[T])? {
-    next(current) -> value
-    (value, iterate_after(value, next))
-  })
-}
+pub fn iterate[T](start: T, next: fn(T): T): Seq[T] { std.system.seq_iterate(start, next) }
 
 # The items `step` gives from a state, until it gives none: `step` takes
 # the state and gives the next item and the next state.
-pub fn unfold[S, T](state: S, step: fn(S): (T, S)?): Seq[T] {
-  Seq(pull: fn(): (T, Seq[T])? {
-    step(state) >> match {
-      none { none }
-      (item, next) { (item, unfold(next, step)) }
-    }
-  })
-}
+pub fn unfold[S, T](state: S, step: fn(S): (T, S)?): Seq[T] { std.system.seq_unfold(state, step) }
 
 # The items of `first`, then those of `second`.
-pub fn concat[T](first: Seq[T], second: Seq[T]): Seq[T] {
-  Seq(pull: fn(): (T, Seq[T])? {
-    first.pull() >> match {
-      none { second.pull() }
-      (item, rest) { (item, concat(rest, second)) }
-    }
-  })
-}
+pub fn concat[T](first: Seq[T], second: Seq[T]): Seq[T] { std.system.seq_concat(first, second) }
 
 # Changing it, lazily
 
 # `run` of each item, as it is asked for.
-pub fn map[T, U](items: Seq[T], run: fn(T): U): Seq[U] {
-  Seq(pull: fn(): (U, Seq[U])? {
-    items.pull() >> match {
-      none { none }
-      (item, rest) { (run(item), map(rest, run)) }
-    }
-  })
-}
+pub fn map[T, U](items: Seq[T], run: fn(T): U): Seq[U] { std.system.seq_map(items, run) }
 
 # The items `keep` says yes to.
-pub fn filter[T](items: Seq[T], keep: fn(T): bool): Seq[T] {
-  Seq(pull: fn(): (T, Seq[T])? {
-    items -> mut rest
-    while true {
-      rest.pull() >> match {
-        none { return none }
-        (item, next) {
-          if keep(item) { return (item, filter(next, keep)) }
-          next => rest
-        }
-      }
-    }
-    none
-  })
-}
+pub fn filter[T](items: Seq[T], keep: fn(T): bool): Seq[T] { std.system.seq_filter(items, keep) }
 
 # The first `amount` items, or fewer when it ends sooner. A negative amount
 # is an error.
 pub fn take[T](items: Seq[T], amount: int): Seq[T] {
   if amount < 0 { std.system.fail("can't take a negative amount: {amount}") }
-  Seq(pull: fn(): (T, Seq[T])? {
-    if amount == 0 {
-      none
-    } else {
-      items.pull() >> match {
-        none { none }
-        (item, rest) { (item, take(rest, amount - 1)) }
-      }
-    }
-  })
+  std.system.seq_take(items, amount)
 }
 
 # The items before the first one `keep` says no to.
-pub fn take_while[T](items: Seq[T], keep: fn(T): bool): Seq[T] {
-  Seq(pull: fn(): (T, Seq[T])? {
-    items.pull() >> match {
-      none { none }
-      (item, rest) { if keep(item) { (item, take_while(rest, keep)) } else { none } }
-    }
-  })
-}
+pub fn take_while[T](items: Seq[T], keep: fn(T): bool): Seq[T] { std.system.seq_take_while(items, keep) }
 
 # The items after the first `amount`. A negative amount is an error.
 pub fn drop[T](items: Seq[T], amount: int): Seq[T] {
   if amount < 0 { std.system.fail("can't drop a negative amount: {amount}") }
-  Seq(pull: fn(): (T, Seq[T])? {
-    items -> mut rest
-    0 -> mut dropped
-    while dropped < amount {
-      rest.pull() >> match {
-        none { return none }
-        (_, next) { next => rest }
-      }
-      dropped + 1 => dropped
-    }
-    rest.pull()
-  })
+  std.system.seq_drop(items, amount)
 }
 
 # The items from the first one `skip` says no to.
-pub fn drop_while[T](items: Seq[T], skip: fn(T): bool): Seq[T] {
-  Seq(pull: fn(): (T, Seq[T])? {
-    items -> mut rest
-    while true {
-      rest.pull() >> match {
-        none { return none }
-        (item, next) {
-          if !skip(item) { return (item, next) }
-          next => rest
-        }
-      }
-    }
-    none
-  })
-}
+pub fn drop_while[T](items: Seq[T], skip: fn(T): bool): Seq[T] { std.system.seq_drop_while(items, skip) }
 
 # Each item with its place, counted from 0.
-pub fn enumerate[T](items: Seq[T]): Seq[(int, T)] { enumerate_from(items, 0) }
-
-fn enumerate_from[T](items: Seq[T], index: int): Seq[(int, T)] {
-  Seq(pull: fn(): ((int, T), Seq[(int, T)])? {
-    items.pull() >> match {
-      none { none }
-      (item, rest) { ((index, item), enumerate_from(rest, index + 1)) }
-    }
-  })
-}
+pub fn enumerate[T](items: Seq[T]): Seq[(int, T)] { std.system.seq_enumerate(items) }
 
 # The items of both, side by side, until either ends.
-pub fn zip[A, B](left: Seq[A], right: Seq[B]): Seq[(A, B)] {
-  Seq(pull: fn(): ((A, B), Seq[(A, B)])? {
-    left.pull() >> match {
-      none { none }
-      (a, left_rest) {
-        right.pull() >> match {
-          none { none }
-          (b, right_rest) { ((a, b), zip(left_rest, right_rest)) }
-        }
-      }
-    }
-  })
-}
+pub fn zip[A, B](left: Seq[A], right: Seq[B]): Seq[(A, B)] { std.system.seq_zip(left, right) }
 
 # The items of the sequence `run` gives for each item, one after another.
-pub fn flat_map[T, U](items: Seq[T], run: fn(T): Seq[U]): Seq[U] {
-  Seq(pull: fn(): (U, Seq[U])? {
-    items >> pull >> match {
-      none { none }
-      (item, rest) { concat(run(item), flat_map(rest, run)).pull() }
-    }
-  })
-}
+pub fn flat_map[T, U](items: Seq[T], run: fn(T): Seq[U]): Seq[U] { std.system.seq_flat_map(items, run) }
 
 # The items in lists of `size`, the last one shorter when they don't divide
 # evenly. A size below 1 is an error.
 pub fn chunks[T](items: Seq[T], size: int): Seq[[T]] {
   if size < 1 { std.system.fail("a chunk's size must be at least 1, not {size}") }
-  Seq(pull: fn(): ([T], Seq[[T]])? {
-    [] -> mut chunk: [T]
-    items -> mut rest
-    while chunk >> length < size {
-      rest.pull() >> match {
-        none { break }
-        (item, next) {
-          chunk >> push(item) => chunk
-          next => rest
-        }
-      }
-    }
-    if chunk >> length == 0 { none } else { (chunk, chunks(rest, size)) }
-  })
+  std.system.seq_chunks(items, size)
 }
 
 # Every run of `size` items next to each other, moving one item at a time.
 # A size below 1 is an error.
 pub fn windows[T](items: Seq[T], size: int): Seq[[T]] {
   if size < 1 { std.system.fail("a window's size must be at least 1, not {size}") }
-  Seq(pull: fn(): ([T], Seq[[T]])? {
-    items >> take(size) >> to_list -> window
-    if window >> length < size { none } else { (window, windows_after(window, items >> drop(size))) }
-  })
-}
-
-fn windows_after[T](window: [T], items: Seq[T]): Seq[[T]] {
-  Seq(pull: fn(): ([T], Seq[[T]])? {
-    items.pull() >> match {
-      none { none }
-      (item, rest) {
-        window >> std.lists.drop(1) >> push(item) -> next
-        (next, windows_after(next, rest))
-      }
-    }
-  })
+  std.system.seq_windows(items, size)
 }
 
 # Each step of folding the items: `[1, 2, 3]` scanned from 0 with `+` is
 # 1, 3, 6.
 pub fn scan[T, A](items: Seq[T], start: A, combine: fn(A, T): A): Seq[A] {
-  Seq(pull: fn(): (A, Seq[A])? {
-    items.pull() >> match {
-      none { none }
-      (item, rest) {
-        combine(start, item) -> value
-        (value, scan(rest, value, combine))
-      }
-    }
-  })
+  std.system.seq_scan(items, start, combine)
 }
 
 # Reading it
 
 # All the items, as a list; this never ends for an endless sequence.
-pub fn to_list[T](items: Seq[T]): [T] {
-  [] -> mut result: [T]
-  items -> mut rest
-  while true {
-    rest.pull() >> match {
-      none { return result }
-      (item, next) {
-        result >> push(item) => result
-        next => rest
-      }
-    }
-  }
-  result
-}
+pub fn to_list[T](items: Seq[T]): [T] { std.system.seq_to_list(items) }
 
 # The first item, or none when there is none.
 pub fn first[T](items: Seq[T]): T? {
