@@ -47,7 +47,7 @@ public sealed class LlvmTests : IDisposable
   [InlineData("\"{1.5}\" >> print", "--experimental-llvm doesn't support floats yet", "1.5")]
   [InlineData("[1: 2] -> m", "--experimental-llvm doesn't support maps yet", "[1: 2]")]
   [InlineData("[] -> xs\nxs >> print",
-    "--experimental-llvm doesn't support an empty list without its type here (write '-> xs: [int]') yet", "[]")]
+    "--experimental-llvm doesn't support a list whose items nothing tells the type of (write '-> xs: [int]') yet", "[]")]
   [InlineData("[1, 2] >> get(0) >> print",
     "--experimental-llvm doesn't support 'get' without '??' (it gives an optional) yet", "[1, 2] >> get(0)")]
   [InlineData("fn f(s: float): int { 1 }\n1 >> print",

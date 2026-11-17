@@ -1,0 +1,133 @@
+using Fors.Syntax;
+
+namespace Fors.Tests;
+
+// What the checker can't tell where a value is made it infers from how the
+// value is used later: an empty list from what is pushed onto it, a
+// `none -> mut x` from what is assigned, a generic call from where its value
+// goes. The editor's hovers and hints show what was inferred, and the native
+// backend compiles with it.
+public class InferenceTests
+{
+  private static IReadOnlyList<Diagnostic> Errors(string source) => Pipeline.Compile(source).Diagnostics;
+
+  // The type hint after a bound name, as the editor shows it.
+  private static string HintFor(string source, string name)
+  {
+    var analysis = Pipeline.Analyze(source);
+    var declaration = analysis.Symbols.First(s => s.Name == name && s.Span == s.Definition);
+    return analysis.BindHints.Single(h => h.End == declaration.Span.End).Type;
+  }
+
+  // The hover's type of a name at its declaration.
+  private static string TypeOf(string source, string name) =>
+    Pipeline.Analyze(source).Symbols.First(s => s.Name == name && s.Span == s.Definition).Type;
+
+  [Fact]
+  public void AnEmptyList_TakesItsTypeFromWhatIsPushed_AndAnotherTypeIsAnError()
+  {
+    const string source = """
+      [] -> mut xs
+      xs >> push(2) => xs
+      xs >> push("hello") => xs
+      """;
+
+    var error = Assert.Single(Errors(source));
+
+    Assert.Equal("expected int, found string", error.Message);
+    Assert.Equal("\"hello\"", source[error.Span.Start.Index..error.Span.End.Index]);
+  }
+
+  [Theory]
+  [InlineData("[] -> mut xs\nxs >> push(2) => xs", "[int]")]
+  [InlineData("[] -> mut xs\nxs >> push(2)", "[int]")]
+  [InlineData("[] -> mut xs\nxs >> for x { x + 1 } >> print", "[int]")]
+  [InlineData("[] -> mut words\n\"a b\" >> std.strings.words => words", "[string]")]
+  [InlineData("[:] -> mut ages\nages >> set(\"Sebastian\", 30) => ages", "[string: int]")]
+  [InlineData("[] -> mut grid\ngrid >> push([1, 2]) => grid", "[[int]]")]
+  [InlineData("[] -> mut seen\nseen >> push((1, \"a\")) => seen", "[(int, string)]")]
+  public void ABindsHint_ShowsWhatWasInferredLater(string source, string expected)
+  {
+    var name = source[(source.IndexOf("mut ", StringComparison.Ordinal) + 4)..].Split('\n')[0];
+
+    Assert.Equal(expected, HintFor(source, name));
+    Assert.Empty(Errors(source));
+  }
+
+  [Fact]
+  public void AMutNone_IsAnOptionalOfWhatIsAssigned()
+  {
+    const string source = """
+      none -> mut best
+      [3, 9, 4] >> for n {
+        if best == none || n > (best ?? 0) { n => best }
+      }
+      best >> print
+      """;
+
+    Assert.Empty(Errors(source));
+    Assert.Equal("int?", TypeOf(source, "best"));
+  }
+
+  [Fact]
+  public void AnEmptyListPassedOn_TakesTheParametersType()
+  {
+    const string source = """
+      fn total(xs: [int]): int { 0 }
+      total([]) >> print
+      """;
+    var (program, types, _, _) = Pipeline.CheckProgram(source, null);
+    var call = (CallExpression)((CallExpression)((ExpressionStatement)program!.Statements[0]).Expression).Arguments[0];
+
+    Assert.Equal("[int]", types![call.Arguments[0]].ToString());
+  }
+
+  [Fact]
+  public void AGenericCallsType_IsInferredFromWhereItGoes()
+  {
+    const string source = """
+      fn empty[T](): [T] { [] }
+      empty() -> mut names
+      names >> push("Ada") => names
+      names >> push(1) => names
+      """;
+
+    Assert.Equal("expected string, found int", Assert.Single(Errors(source)).Message);
+    Assert.Equal("[string]", TypeOf(source, "names"));
+  }
+
+  // Nothing ever says what the list holds: it stays as free as before.
+  [Theory]
+  [InlineData("[] -> xs\nxs >> length >> print")]
+  [InlineData("[] -> mut xs\nxs >> print")]
+  [InlineData("none -> mut best\nbest >> print")]
+  public void WhatNothingTells_StaysUnknown(string source)
+  {
+    Assert.Empty(Errors(source));
+  }
+
+  [Fact]
+  public void WhatNothingTells_ShowsAsUnknown()
+  {
+    Assert.Equal("[unknown]", HintFor("[] -> mut xs\nxs >> print", "xs"));
+  }
+
+  // Written `unknown`, a value is untyped on purpose, and nothing is
+  // inferred for it.
+  [Fact]
+  public void AnUnknownWrittenOut_IsNeverInferred()
+  {
+    Assert.Empty(Errors("5 -> mut v: unknown\n\"a\" => v\nv >> print"));
+  }
+
+  // The native backend builds with what was inferred, without the type
+  // written.
+  [Fact]
+  public void TheNativeBackend_UsesWhatWasInferred()
+  {
+    var result = Pipeline.EmitLlvm("[] -> mut xs\n0..3 >> for i { xs >> push(i) => xs }\nxs >> print", "x.fors");
+
+    Assert.Empty(result.Diagnostics);
+    Assert.Contains("@fors_list_push_value(", result.Text);
+  }
+}

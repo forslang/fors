@@ -446,7 +446,14 @@ internal sealed class LlvmEmitter(
       return;
     }
 
+    // an empty list's items: what the checker inferred from how it is used
     var variableKind = declared ?? kind;
+    if (HasUnknown(variableKind) && types.TryGetValue(s.Value, out var inferred) && KindOf(inferred) is { } known
+        && !HasUnknown(known))
+    {
+      variableKind = known;
+    }
+
     if (!Fits(variableKind, kind))
     {
       Unsupported("this value for its type", s.Value.Span);
@@ -455,7 +462,7 @@ internal sealed class LlvmEmitter(
 
     if (HasUnknown(variableKind))
     {
-      Unsupported($"an empty list without its type here (write '-> {s.Name}: [int]')", s.Value.Span);
+      Unsupported($"a list whose items nothing tells the type of (write '-> {s.Name}: [int]')", s.Value.Span);
       return;
     }
 
