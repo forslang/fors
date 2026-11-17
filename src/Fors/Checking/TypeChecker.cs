@@ -1623,8 +1623,10 @@ internal partial class TypeChecker(
   {
     PushScope([], block.Span.End);
     var type = TypeSymbol.None;
-    foreach (var statement in block.Statements)
+    for (var index = 0; index < block.Statements.Count; index++)
     {
+      var statement = block.Statements[index];
+      DeclareLocalFunctionGroupAt(block, index);
       if (statement is ExpressionStatement s)
       {
         var isLast = ReferenceEquals(statement, block.Statements[^1]);
@@ -2398,16 +2400,53 @@ internal partial class TypeChecker(
   // before its body is checked so the body may call it, and checked as a
   // declared function, with the type parameters and traits of the function
   // around it as well as its own.
-  private void CheckLocalFunction(FunctionDeclaration function)
+  // The local functions of a group declared ahead of their statements.
+  private readonly Dictionary<FunctionDeclaration, (FunctionTypeSymbol Signature, HashSet<string> TypeParameters)>
+    _declaredLocalFunctions = [];
+
+  // Local functions written one after another, with nothing between them,
+  // can call each other: all of them are declared before any body is
+  // checked (the compiler makes them together, see CompileLocalFunctionGroupAt).
+  private void DeclareLocalFunctionGroupAt(BlockExpression block, int index)
   {
-    var outerTypeParameters = _typeParameters;
-    var outerConstraints = _constraints;
+    if (block.Statements[index] is not LocalFunctionStatement
+        || (index > 0 && block.Statements[index - 1] is LocalFunctionStatement))
+    {
+      return;
+    }
+
+    var group = block.Statements.Skip(index).TakeWhile(s => s is LocalFunctionStatement)
+      .Select(s => ((LocalFunctionStatement)s).Function).ToList();
+    if (group.Count < 2)
+    {
+      return;
+    }
+
+    var seen = new Dictionary<string, Span>();
+    foreach (var function in group)
+    {
+      if (function.Name != "" && !seen.TryAdd(function.Name, function.NameSpan))
+      {
+        _diagnostics.Report($"'{function.Name}' is already defined", function.NameSpan,
+          related: [new DiagnosticLabel(seen[function.Name], "first defined here")]);
+      }
+
+      _declaredLocalFunctions[function] = DeclareLocalFunction(function, group[0].Span.Start);
+    }
+  }
+
+  // The function's local, seen from here (or from the start of its group)
+  // to the end of the block, and the signature its body and its calls are
+  // checked against.
+  private (FunctionTypeSymbol Signature, HashSet<string> TypeParameters) DeclareLocalFunction(
+    FunctionDeclaration function, Position? visibleFrom = null)
+  {
     var typeParameters = new HashSet<string>(_typeParameters);
     typeParameters.UnionWith(TypeParameterNames(function.TypeParameters));
     var signature = FunctionType(function.Parameters, function.ReturnType, typeParameters, _diagnostics, _structs,
       _enumTypes, _typeAliases);
     // used as a value it keeps the outer type parameters, and erases its own
-    var outer = outerTypeParameters.ToDictionary(n => n, TypeSymbol (n) => new TypeParameterSymbol(n));
+    var outer = _typeParameters.ToDictionary(n => n, TypeSymbol (n) => new TypeParameterSymbol(n));
     var type = (FunctionTypeSymbol)TypeSymbol.Substitute(signature, outer);
     var variable = new Variable(type, false, SymbolKind.Function, function.NameSpan, function, Signature: signature);
     MarkTypeNames(function.ReturnType);
@@ -2424,11 +2463,21 @@ internal partial class TypeChecker(
       if (_scopeEnds.Count > 0)
       {
         _locals.Add(new CheckedLocal(function.Name, SymbolKind.Function, false, type, function.NameSpan,
-          new Span(function.NameSpan.End, _scopeEnds[^1])) { Function = function });
+          new Span(visibleFrom ?? function.NameSpan.End, _scopeEnds[^1])) { Function = function });
       }
     }
 
     RegisterConstraints(function);
+    return (signature, typeParameters);
+  }
+
+  private void CheckLocalFunction(FunctionDeclaration function)
+  {
+    var outerTypeParameters = _typeParameters;
+    var outerConstraints = _constraints;
+    var (signature, typeParameters) = _declaredLocalFunctions.Remove(function, out var declared)
+      ? declared
+      : DeclareLocalFunction(function);
     _typeParameters = typeParameters;
     EnterConstraints(function);
     foreach (var (name, traits) in outerConstraints)

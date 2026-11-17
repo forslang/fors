@@ -81,4 +81,10 @@ internal enum OpCode
   // whose key the value on top of the stack is, or past the pairs when no
   // arm in the table fits; the value stays on the stack.
   MatchSwitch,
+
+  // Pops a value and a function just made, and puts the value among the
+  // function's copied values at the operand's place: how local functions
+  // that call each other get the ones made after them (it is only used right
+  // after they are made, before any of them runs).
+  SetCapture,
 }

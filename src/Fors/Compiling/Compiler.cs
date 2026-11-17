@@ -675,7 +675,12 @@ internal partial class Compiler
         AssignFromStack(s.Name, s.Span);
         break;
       case LocalFunctionStatement s:
-        CompileLocalFunction(s.Function);
+        // one of a group, made with the first of it
+        if (!_madeInGroup.Remove(s.Function))
+        {
+          CompileLocalFunction(s.Function);
+        }
+
         break;
       case WhileStatement s:
         CompileWhile(s);
@@ -1286,6 +1291,65 @@ internal partial class Compiler
     _locals.Add(new Local(declaration.Name, _stackHeight - 1, false, _blockDepth, declaration.NameSpan, "declared"));
   }
 
+  // The local functions of a group already made, whose statements make
+  // nothing more.
+  private readonly HashSet<FunctionDeclaration> _madeInGroup = [];
+
+  // Local functions written one after another, with nothing between them,
+  // are a group that can call each other (`is_even` calling `is_odd` and
+  // back). Before any body is compiled, each gets its local at the slot its
+  // function will take, so a body copies the others as it copies any local
+  // around it. They are then made in order: one made before a function is
+  // copied as it stands, one made after is left open (none) and filled in
+  // with SetCapture once all are made, before any can run.
+  private void CompileLocalFunctionGroupAt(BlockExpression block, int index)
+  {
+    if (block.Statements[index] is not LocalFunctionStatement
+        || (index > 0 && block.Statements[index - 1] is LocalFunctionStatement))
+    {
+      return;
+    }
+
+    var group = block.Statements.Skip(index).TakeWhile(s => s is LocalFunctionStatement)
+      .Select(s => ((LocalFunctionStatement)s).Function).ToList();
+    if (group.Count < 2)
+    {
+      return;
+    }
+
+    var first = _stackHeight;
+    for (var i = 0; i < group.Count; i++)
+    {
+      _locals.Add(new Local(group[i].Name, first + i, false, _blockDepth, group[i].NameSpan, "declared"));
+    }
+
+    var open = new List<(int Function, int Capture, int Sibling)>();
+    for (var i = 0; i < group.Count; i++)
+    {
+      var declaration = group[i];
+      var function = new FunctionObject(declaration.Name,
+        declaration.Parameters.Count + DictionaryCount(declaration), new Chunk());
+      var compiler = InnerCompiler(function.Chunk);
+      compiler._selfName = declaration.Name;
+      compiler._innerName = $"'{declaration.Name}'";
+      compiler.CompileFunction(declaration);
+      var later = group.Skip(i + 1).Select(d => d.Name).ToHashSet();
+      foreach (var (capture, name) in MakeClosure(compiler, function, declaration.Span, declaration.Name, later))
+      {
+        open.Add((i, capture, first + group.FindLastIndex(d => d.Name == name)));
+      }
+
+      _madeInGroup.Add(declaration);
+    }
+
+    foreach (var (i, capture, sibling) in open)
+    {
+      Emit(OpCode.GetLocal, group[i].Span, first + i);
+      Emit(OpCode.GetLocal, group[i].Span, sibling);
+      Emit(OpCode.SetCapture, group[i].Span, capture);
+    }
+  }
+
   // The function its own name means inside a local function's body, and
   // how messages call the function being compiled inside another.
   private string? _selfName;
@@ -1303,7 +1367,11 @@ internal partial class Compiler
 
   // The compiled function as a value: a constant, or, when it copies values
   // from around it, a closure made from them.
-  private void MakeClosure(Compiler compiler, FunctionObject function, Span span, string name)
+  // A name in `later` is a local not made yet (another function of a local
+  // group): it is left open, none for now, and given back with its place
+  // among the copied values, for the caller to fill in.
+  private List<(int Capture, string Name)> MakeClosure(Compiler compiler, FunctionObject function, Span span,
+    string name, IReadOnlySet<string>? later = null)
   {
     if (_program is null)
     {
@@ -1322,15 +1390,27 @@ internal partial class Compiler
     }
 
     EmitConstant(Value.Function(function), span);
-    foreach (var captured in compiler._captures)
+    var open = new List<(int, string)>();
+    for (var i = 0; i < compiler._captures.Count; i++)
     {
-      CompileExpression(new NameExpression(captured, span));
+      var captured = compiler._captures[i];
+      if (later?.Contains(captured) == true)
+      {
+        EmitConstant(Value.None, span);
+        open.Add((i, captured));
+      }
+      else
+      {
+        CompileExpression(new NameExpression(captured, span));
+      }
     }
 
     if (compiler._captures.Count > 0)
     {
       Emit(OpCode.MakeClosure, span, compiler._captures.Count);
     }
+
+    return open;
   }
 
   // A local of this code, or one it can copy from further out, as seen from
@@ -1750,7 +1830,13 @@ internal partial class Compiler
     // Compile all statements except the last one, which is treated as an expression if it's an expression statement.
     for (var i = 0; i < block.Statements.Count - 1; i++)
     {
+      CompileLocalFunctionGroupAt(block, i);
       CompileStatement(block.Statements[i]);
+    }
+
+    if (block.Statements.Count > 0)
+    {
+      CompileLocalFunctionGroupAt(block, block.Statements.Count - 1);
     }
 
     var lastStatement = block.Statements.Count == 0 ? null : block.Statements[^1];
@@ -2489,6 +2575,7 @@ internal partial class Compiler
     OpCode.MakeMap => 1 - 2 * operand,
     OpCode.GetCapture => 1,
     OpCode.MakeClosure => -operand,
+    OpCode.SetCapture => -2,
     OpCode.Interpolate => 1 - operand,
     OpCode.MakeStruct => -operand,
     OpCode.GetField => 0,

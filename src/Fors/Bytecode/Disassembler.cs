@@ -41,7 +41,7 @@ internal static class Disassembler
         case OpCode.Call or OpCode.TailCall:
           builder.Append($"args {instruction.Operand}");
           break;
-        case OpCode.GetCapture:
+        case OpCode.GetCapture or OpCode.SetCapture:
           builder.Append($"capture {instruction.Operand}");
           break;
         case OpCode.MakeStruct or OpCode.MakeVariant:

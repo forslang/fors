@@ -54,7 +54,7 @@ internal static class ChunkVerifier
           break;
 
         // the number of captures is only known when the closure is made, at runtime
-        case OpCode.GetCapture:
+        case OpCode.GetCapture or OpCode.SetCapture:
           ThrowIfNegative(instruction.Operand);
           break;
 

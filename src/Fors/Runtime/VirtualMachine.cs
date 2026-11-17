@@ -1120,6 +1120,12 @@ internal class VirtualMachine
         Push(captures[instruction.Operand]);
         break;
       }
+      case OpCode.SetCapture:
+      {
+        var value = Pop();
+        Pop().AsFunction.SetCapture(instruction.Operand, value);
+        break;
+      }
       case OpCode.MakeClosure:
       {
         var captures = new Value[instruction.Operand];

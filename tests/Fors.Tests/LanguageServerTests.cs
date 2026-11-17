@@ -3604,6 +3604,18 @@ public class LanguageServerTests
     Assert.Equal("fn twice(n: int): int", item.GetProperty("detail").GetString());
   }
 
+  // In a group of local functions, the first is offered the later ones too,
+  // since it can call them.
+  [Fact]
+  public void ALocalFunctionsGroup_IsOfferedInsideItsFirstFunction()
+  {
+    var labels = LabelsAt("fn f(): bool {\n  fn is_even(k: int): bool { is_^ }\n  fn is_odd(k: int): bool { true }\n  "
+                          + "is_even(1)\n}");
+
+    Assert.Contains("is_odd", labels);
+    Assert.Contains("is_even", labels);
+  }
+
   // A bug in handling one message is logged, a request is answered as an
   // internal error, and the server goes on.
   [Fact]
