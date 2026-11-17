@@ -128,12 +128,12 @@ internal static class Strings
     Native("is_digit", 1, (_, arguments) =>
     {
       var text = arguments[0].AsString;
-      return Value.Bool(text.Length > 0 && text.All(char.IsAsciiDigit));
+      return Value.Bool(text.Length > 0 && !text.AsSpan().ContainsAnyExceptInRange('0', '9'));
     }),
 
-    Native("is_letter", 1, (_, arguments) => Value.Bool(Every(arguments[0].AsString, Rune.IsLetter))),
+    Native("is_letter", 1, (_, arguments) => Value.Bool(Every(arguments[0].AsString, static rune => Rune.IsLetter(rune)))),
 
-    Native("is_space", 1, (_, arguments) => Value.Bool(Every(arguments[0].AsString, Rune.IsWhiteSpace))),
+    Native("is_space", 1, (_, arguments) => Value.Bool(Every(arguments[0].AsString, static rune => Rune.IsWhiteSpace(rune)))),
 
     Native("code", 1, (_, arguments) =>
     {

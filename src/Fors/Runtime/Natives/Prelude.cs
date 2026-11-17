@@ -9,14 +9,14 @@ internal static class Prelude
   [
     new("print", 1, (context, arguments) =>
     {
-      context.Output.Write(arguments[0].ToString());
+      context.Output.Write(ValueText.Of(arguments[0]));
       context.Output.Write('\n');
       return Value.None;
     }),
 
     new("write", 1, (context, arguments) =>
     {
-      context.Output.Write(arguments[0].ToString());
+      context.Output.Write(ValueText.Of(arguments[0]));
       return Value.None;
     }),
 
@@ -34,7 +34,7 @@ internal static class Prelude
       };
     }),
 
-    new("string", 1, (_, arguments) => Value.String(arguments[0].ToString())),
+    new("string", 1, (_, arguments) => Value.String(ValueText.Of(arguments[0]))),
 
     // The type's name makes one, as string and int convert, and as a set
     // prints: Set([1, 2]).

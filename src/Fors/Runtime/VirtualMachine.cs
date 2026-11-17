@@ -969,7 +969,7 @@ internal class VirtualMachine
         var parts = new string[instruction.Operand];
         for (var i = parts.Length - 1; i >= 0; i--)
         {
-          parts[i] = Pop().ToString();
+          parts[i] = ValueText.Of(Pop());
         }
 
         Push(Value.String(string.Concat(parts)));
@@ -977,19 +977,22 @@ internal class VirtualMachine
       }
       case OpCode.MakeStruct:
       {
-        var values = new Value[instruction.Operand];
-        for (var i = values.Length - 1; i >= 0; i--)
+        // the creation, then its values, each going straight to its field
+        var count = instruction.Operand;
+        if (_top < count + 1)
         {
-          values[i] = Pop();
+          ThrowStackUnderflow();
         }
 
-        var creation = Pop().AsStructCreation;
+        var first = _top - count;
+        var creation = _stack[first - 1].AsStructCreation;
         var fields = new Value[creation.Shape.FieldNames.Count];
-        for (var i = 0; i < values.Length; i++)
+        for (var i = 0; i < count; i++)
         {
-          fields[creation.Slots[i]] = values[i];
+          fields[creation.Slots[i]] = _stack[first + i];
         }
 
+        _top = first - 1;
         Push(Value.Struct(creation.Shape, fields));
         break;
       }
