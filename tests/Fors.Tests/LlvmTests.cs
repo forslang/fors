@@ -45,9 +45,13 @@ public sealed class LlvmTests : IDisposable
   [InlineData("(\"a\" < \"b\") >> print", "--experimental-llvm doesn't support this operator on text yet",
     "\"a\" < \"b\"")]
   [InlineData("\"{1.5}\" >> print", "--experimental-llvm doesn't support floats yet", "1.5")]
-  [InlineData("[1, 2] -> xs", "--experimental-llvm doesn't support lists yet", "[1, 2]")]
+  [InlineData("[1: 2] -> m", "--experimental-llvm doesn't support maps yet", "[1: 2]")]
+  [InlineData("[] -> xs\nxs >> print",
+    "--experimental-llvm doesn't support an empty list without its type here (write '-> xs: [int]') yet", "[]")]
+  [InlineData("[1, 2] >> get(0) >> print",
+    "--experimental-llvm doesn't support 'get' without '??' (it gives an optional) yet", "[1, 2] >> get(0)")]
   [InlineData("fn f(s: float): int { 1 }\n1 >> print",
-    "--experimental-llvm doesn't support types other than int, bool, string and none yet", "float")]
+    "--experimental-llvm doesn't support types other than int, bool, string, none and lists of them yet", "float")]
   [InlineData("struct P { x: int }\n1 >> print", "--experimental-llvm doesn't support structs yet", "struct P { x: int }")]
   [InlineData("fn id[T](x: T): T { x }\n1 >> print", "--experimental-llvm doesn't support generic functions yet", "id")]
   [InlineData("[1] >> for x { x } -> ys", "--experimental-llvm doesn't support a for whose list is used yet",
@@ -142,6 +146,42 @@ public sealed class LlvmTests : IDisposable
     Assert.DoesNotContain("@fors_text_release(ptr @text", ir);
     Assert.DoesNotContain("@fors_text_retain(ptr @text", ir);
     Assert.Contains("call void @fors_check_leaks()", ir);
+  }
+
+  // Lists
+
+  [Fact]
+  public void AListLiteral_IsMadeByTheRuntime_WithItsItemsWrittenInIt()
+  {
+    var ir = Ir("[5, 6] >> print");
+
+    Assert.Contains("call ptr @fors_list_new(i64 0, i64 2)", ir);
+    Assert.Contains("getelementptr inbounds %list, ptr", ir);
+    Assert.Contains("store i64 6, ptr", ir);
+    Assert.Contains("call void @fors_print_list(", ir);
+    Assert.Contains("call void @fors_list_release(", ir);
+  }
+
+  [Theory]
+  [InlineData("[true] >> print", "@fors_list_new(i64 1, i64 1)")]
+  [InlineData("[\"a\"] >> print", "@fors_list_new(i64 2, i64 1)")]
+  [InlineData("[[1]] >> print", "@fors_list_new(i64 3, i64 1)")]
+  [InlineData("[] -> xs: [string]\nxs >> push(\"a\") >> print", "@fors_list_push_pointer(ptr")]
+  [InlineData("[] -> xs: [bool]\nxs >> push(true) >> print", "@fors_list_push_value(ptr")]
+  public void ALists_ItemsKind_IsToldToTheRuntime(string source, string expected)
+  {
+    Assert.Contains(expected, Ir(source));
+  }
+
+  [Fact]
+  public void ALength_AndAnItem_AreReadFromTheListItself()
+  {
+    var ir = Ir("[1, 2] -> xs\n(xs >> get(1) ?? 0) + (xs >> length) >> print");
+
+    Assert.Contains("getelementptr inbounds %list, ptr", ir);
+    Assert.Contains("i32 1", ir);
+    Assert.Contains("phi i64", ir);
+    Assert.DoesNotContain("@fors_list_length", ir);
   }
 
   [Fact]
@@ -268,6 +308,78 @@ public sealed class LlvmTests : IDisposable
     g ++ g => g
     g >> print
     "{g}{g}" >> length >> print
+    """,
+    // lists of every kind of item, made, joined, pushed onto, read, compared,
+    // looped over and printed as the VM prints them
+    """
+    fn total(xs: [int]): int {
+      0 -> mut sum
+      xs >> for x { sum + x => sum }
+      sum
+    }
+    fn words(n: int): [string] {
+      [] -> mut out: [string]
+      0..n >> for i { out >> push("w{i}") => out }
+      out
+    }
+    [1, 2, 3] -> xs
+    xs >> print
+    xs >> length >> print
+    xs >> total >> print
+    total([]) >> print
+    xs ++ [4] >> print
+    [] >> print
+    xs >> push(9) >> print
+    (xs >> get(1) ?? -1) >> print
+    (xs >> get(7) ?? -1) >> print
+    (xs >> get(-1) ?? -1) >> print
+    words(3) >> print
+    ["a \"q\"", "tab\t", "\{x}", "é 👋", "back\\slash"] >> print
+    [true, false] >> print
+    [[1, 2], [], [3]] >> print
+    "list: {xs} and {["a"]}" >> print
+    xs >> string >> length >> print
+    (xs == [1, 2, 3]) >> print
+    (xs != [1, 2]) >> print
+    ([["a"], []] == [["a"], []]) >> print
+    ([[1]] == [[2]]) >> print
+    """,
+    // lists holding lists and texts, through loops left by break, continue
+    // and return, so every reference is given up
+    """
+    fn first_long(xs: [string]): string {
+      xs >> for w {
+        if w >> length > 2 { return w }
+      }
+      "none"
+    }
+    fn grid(size: int): [[int]] {
+      [] -> mut rows: [[int]]
+      0..size >> for row {
+        [] -> mut line: [int]
+        0..row >> for column { line >> push(column) => line }
+        rows >> push(line) => rows
+      }
+      rows
+    }
+    ["a", "abc", "de"] >> first_long >> print
+    ["a"] >> first_long >> print
+    grid(4) -> g
+    g >> print
+    g >> for line {
+      if line >> length == 0 { continue }
+      if line >> length > 2 { break }
+      line >> print
+    }
+    [["x", "y"], ["z"]] >> for pair {
+      pair >> for w { w >> print }
+    }
+    ["kept"] -> mut held
+    held >> push("more") => held
+    held ++ held => held
+    held >> print
+    (g >> get(2) ?? []) >> print
+    (g >> get(9) ?? [7]) >> print
     """,
   };
 

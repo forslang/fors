@@ -5,13 +5,15 @@ using Fors.Syntax;
 namespace Fors.Llvm;
 
 // The LLVM experiment: a checked program written as textual LLVM IR, which
-// clang compiles and links with the Rust runtime (runtime/). It covers what
-// covers ints, bools, arithmetic (checked for overflow, as the VM's),
-// comparisons, locals and top-level variables, if, while, `a..b >> for i
-// { … }` as a statement, functions and print, and text: literals, `++`,
-// interpolation, `string`, `==`, `length` and printing it. Anything else is
-// reported as not supported yet. The VM stays the reference: a program
-// must print exactly what the VM prints, and fail with the same errors.
+// clang compiles and links with the Rust runtime (runtime/). It covers ints,
+// bools, arithmetic (checked for overflow, as the VM's), comparisons, locals
+// and top-level variables, if, while, `for` over a range or a list as a
+// statement, functions and print; text: literals, `++`, interpolation,
+// `string`, `==`, `length` and printing it; and lists of any of these:
+// literals, `++`, `push`, `length`, `get(i) ?? fallback`, `==`, `for`,
+// printing them and `string`. Anything else is reported as not supported
+// yet. The VM stays the reference: a program must print exactly what the VM
+// prints, and fail with the same errors.
 //
 // Each local is an alloca in its function's entry block, which LLVM's
 // mem2reg turns into registers; top-level variables are globals, which
@@ -21,16 +23,21 @@ namespace Fors.Llvm;
 // Text is a pointer to one block: a header of two i64s, its reference count
 // and its length in bytes, then its UTF-8 bytes. A literal is a constant of
 // that shape whose count is -1, never changed or freed; the runtime makes
-// any other text, and its functions borrow their arguments.
+// any other text. A list is a pointer to one block too (`%list`): its
+// count, its length and the kind of its items (a tag, see `Tag`), then the
+// items, 8 bytes each: an int as it is, a bool as 0 or 1, a text or a list
+// as its pointer. The runtime's functions borrow their arguments, and what a
+// list holds it holds a reference to.
 //
-// Texts are reference counted. An expression of text gives a reference of
-// its own: a new text from the runtime has the count 1, reading a variable
-// retains, and a literal needs nothing, since retaining and releasing it do
-// nothing. Whatever takes the value gives that reference up: a bind hands it
-// to the variable, `=>` releases the variable's old text, `++`, `==`,
-// `length`, `print` and calls release their arguments after using them (a
-// function only borrows its parameters), and a text thrown away is
-// released. A variable's text is released when its block ends, or when a
+// Texts and lists are reference counted. An expression of one gives a
+// reference of its own: a new one from the runtime has the count 1, reading
+// a variable or an item retains, and a text literal needs nothing, since
+// retaining and releasing it do nothing. Whatever takes the value gives that
+// reference up: a bind hands it to the variable, `=>` releases the
+// variable's old value, an item put in a new list is the list's, operators,
+// `length`, `print`, `push` and calls release their arguments after using
+// them (a function only borrows its parameters), and a value thrown away is
+// released. A variable's value is released when its block ends, or when a
 // `break`, `continue` or `return` leaves the block, and a top-level
 // variable's when the program ends, after which the runtime checks (when
 // FORS_CHECK_LEAKS is set) that nothing is left. Not covered: a jump out of
@@ -38,19 +45,42 @@ namespace Fors.Llvm;
 // worked out of it.
 internal sealed class LlvmEmitter(string file, DiagnosticBag diagnostics)
 {
-  private enum Kind
+  private enum Shape
   {
     Int,
     Bool,
     None,
     Text,
+    List,
+
+    // The items of `[]`, which nothing says the kind of.
+    Unknown,
 
     // Code that never finishes (a break, a return), or a value already
     // reported as not supported.
     Never,
   }
 
-  // Owned: the variable holds a reference of its own to its text, which is
+  // A value's kind; a list's says what its items are. Equal by shape and
+  // item, so `[[int]]` is one kind wherever it is made.
+  private sealed record Kind(Shape Shape, Kind? Item = null)
+  {
+    public static readonly Kind Int = new(Shape.Int);
+    public static readonly Kind Bool = new(Shape.Bool);
+    public static readonly Kind None = new(Shape.None);
+    public static readonly Kind Text = new(Shape.Text);
+    public static readonly Kind Unknown = new(Shape.Unknown);
+    public static readonly Kind Never = new(Shape.Never);
+
+    public static Kind ListOf(Kind item) => new(Shape.List, item);
+
+    public bool IsList => Shape == Shape.List;
+
+    // Held by reference count: text and lists.
+    public bool IsCounted => Shape is Shape.Text or Shape.List;
+  }
+
+  // Owned: the variable holds a reference of its own to its value, which is
   // released when it goes; a parameter only borrows its caller's.
   private sealed record Variable(string Pointer, Kind Kind, bool Owned = true);
 
@@ -62,7 +92,8 @@ internal sealed class LlvmEmitter(string file, DiagnosticBag diagnostics)
   // as the VM's do.
   private readonly Dictionary<string, Variable> _globals = [];
 
-  // Every top-level variable holding text, released when the program ends.
+  // Every top-level variable holding text or a list, released when the
+  // program ends.
   private readonly List<Variable> _ownedGlobals = [];
 
   private readonly StringBuilder _globalDefinitions = new();
@@ -79,7 +110,7 @@ internal sealed class LlvmEmitter(string file, DiagnosticBag diagnostics)
   private StringBuilder _body = new();
   private readonly List<Dictionary<string, Variable>> _scopes = [];
 
-  // Beside each scope, the variables declared in it whose text to release
+  // Beside each scope, the variables declared in it whose value to release
   // when it ends (a name bound twice in a scope is two variables).
   private readonly List<List<Variable>> _owned = [];
 
@@ -88,7 +119,7 @@ internal sealed class LlvmEmitter(string file, DiagnosticBag diagnostics)
   private readonly Stack<(string Continue, string Break, int Scopes)> _loops = new();
   private bool _inMain;
   private int _blockDepth;
-  private Kind _returns;
+  private Kind _returns = Kind.None;
   private bool _terminated;
   private string _label = "entry";
   private int _next;
@@ -126,6 +157,8 @@ internal sealed class LlvmEmitter(string file, DiagnosticBag diagnostics)
   private const string Header = """
     ; Written by fors build --experimental-llvm.
 
+    %list = type { i64, i64, i64, [0 x i64] }
+
     declare void @fors_set_file(ptr, i64)
     declare void @fors_print_int(i64)
     declare void @fors_print_bool(i1 zeroext)
@@ -138,6 +171,15 @@ internal sealed class LlvmEmitter(string file, DiagnosticBag diagnostics)
     declare i64 @fors_text_length(ptr)
     declare void @fors_text_retain(ptr)
     declare void @fors_text_release(ptr)
+    declare ptr @fors_list_new(i64, i64)
+    declare void @fors_list_retain(ptr)
+    declare void @fors_list_release(ptr)
+    declare ptr @fors_list_concat(ptr, ptr, i64)
+    declare ptr @fors_list_push_value(ptr, i64, i64)
+    declare ptr @fors_list_push_pointer(ptr, ptr, i64)
+    declare zeroext i1 @fors_list_equal(ptr, ptr)
+    declare ptr @fors_text_from_list(ptr)
+    declare void @fors_print_list(ptr)
     declare void @fors_check_leaks()
     declare { i64, i1 } @llvm.sadd.with.overflow.i64(i64, i64)
     declare { i64, i1 } @llvm.ssub.with.overflow.i64(i64, i64)
@@ -191,14 +233,27 @@ internal sealed class LlvmEmitter(string file, DiagnosticBag diagnostics)
     _functions[function.Name] = new Function($"@fors.{function.Name}", parameters, returns);
   }
 
-  private Kind KindOf(TypeNode type) => type switch
+  private Kind KindOf(TypeNode type)
   {
-    NamedType { Name: "int", Arguments: null or [] } => Kind.Int,
-    NamedType { Name: "bool", Arguments: null or [] } => Kind.Bool,
-    NamedType { Name: "none", Arguments: null or [] } => Kind.None,
-    NamedType { Name: "string", Arguments: null or [] } => Kind.Text,
-    _ => Unsupported("types other than int, bool, string and none", type.Span).Kind,
-  };
+    switch (type)
+    {
+      case NamedType { Name: "int", Arguments: null or [] }:
+        return Kind.Int;
+      case NamedType { Name: "bool", Arguments: null or [] }:
+        return Kind.Bool;
+      case NamedType { Name: "none", Arguments: null or [] }:
+        return Kind.None;
+      case NamedType { Name: "string", Arguments: null or [] }:
+        return Kind.Text;
+      case ListType list:
+      {
+        var item = KindOf(list.Element);
+        return item == Kind.Never ? Kind.Never : Kind.ListOf(item);
+      }
+      default:
+        return Unsupported("types other than int, bool, string, none and lists of them", type.Span).Kind;
+    }
+  }
 
   // The program's top-level code, as `main`: the file's name for errors
   // first, then the statements, then exit code 0.
@@ -245,7 +300,7 @@ internal sealed class LlvmEmitter(string file, DiagnosticBag diagnostics)
         Discard(value, bodyKind);
         Terminate("ret void");
       }
-      else if (bodyKind == function.Return)
+      else if (Fits(function.Return, bodyKind))
       {
         Terminate($"ret {Type(function.Return)} {value}");
       }
@@ -291,51 +346,34 @@ internal sealed class LlvmEmitter(string file, DiagnosticBag diagnostics)
         break;
       }
       case BindStatement s:
-      {
-        var (value, kind) = EmitExpression(s.Value);
-        if (kind is Kind.None)
-        {
-          Unsupported("binding none", s.Value.Span);
-          break;
-        }
-
-        if (kind is Kind.Never)
-        {
-          break;
-        }
-
-        // Top-level code outside any block binds globals; anything else,
-        // locals.
-        var variable = _inMain && _blockDepth == 0 ? Global(s.Name, kind) : Local(s.Name, kind);
-        Emit($"store {Type(kind)} {value}, ptr {variable.Pointer}");
+        EmitBind(s);
         break;
-      }
       case AssignStatement { Fields: null } s:
       {
         var (value, kind) = EmitExpression(s.Value);
-        if (kind is Kind.Never)
+        if (kind == Kind.Never)
         {
           break;
         }
 
-        if (Lookup(s.Name) is not { } variable || variable.Kind != kind)
+        if (Lookup(s.Name) is not { } variable || !Fits(variable.Kind, kind))
         {
           Unsupported("this assignment", s.Span);
           break;
         }
 
-        // the old text goes once the new one is in
+        // the old value goes once the new one is in
         var old = "";
-        if (kind is Kind.Text)
+        if (kind.IsCounted)
         {
           old = Temp();
           Emit($"{old} = load ptr, ptr {variable.Pointer}");
         }
 
-        Emit($"store {Type(kind)} {value}, ptr {variable.Pointer}");
-        if (kind is Kind.Text)
+        Emit($"store {Type(variable.Kind)} {value}, ptr {variable.Pointer}");
+        if (kind.IsCounted)
         {
-          Release(old);
+          Release(old, variable.Kind);
         }
 
         break;
@@ -362,7 +400,7 @@ internal sealed class LlvmEmitter(string file, DiagnosticBag diagnostics)
       case ReturnStatement s when !_inMain:
       {
         var (value, kind) = s.Value is null ? ("", Kind.None) : EmitExpression(s.Value);
-        if (kind is Kind.Never)
+        if (kind == Kind.Never)
         {
           break;
         }
@@ -381,6 +419,41 @@ internal sealed class LlvmEmitter(string file, DiagnosticBag diagnostics)
         Unsupported(Describe(statement), statement.Span);
         break;
     }
+  }
+
+  // A bind's variable has the kind written after its name, if any, or its
+  // value's; an empty list needs it written, since its items have no kind.
+  private void EmitBind(BindStatement s)
+  {
+    var declared = s.Type is null ? null : KindOf(s.Type);
+    var (value, kind) = EmitExpression(s.Value);
+    if (kind == Kind.Never || declared == Kind.Never)
+    {
+      return;
+    }
+
+    if (kind == Kind.None)
+    {
+      Unsupported("binding none", s.Value.Span);
+      return;
+    }
+
+    var variableKind = declared ?? kind;
+    if (!Fits(variableKind, kind))
+    {
+      Unsupported("this value for its type", s.Value.Span);
+      return;
+    }
+
+    if (HasUnknown(variableKind))
+    {
+      Unsupported($"an empty list without its type here (write '-> {s.Name}: [int]')", s.Value.Span);
+      return;
+    }
+
+    // Top-level code outside any block binds globals; anything else, locals.
+    var variable = _inMain && _blockDepth == 0 ? Global(s.Name, variableKind) : Local(s.Name, variableKind);
+    Emit($"store {Type(variableKind)} {value}, ptr {variable.Pointer}");
   }
 
   private void EmitWhile(WhileStatement loop)
@@ -404,17 +477,30 @@ internal sealed class LlvmEmitter(string file, DiagnosticBag diagnostics)
     StartBlock(end, jumpTo: condition);
   }
 
-  // `a..b >> for i { … }` as a statement: its list is thrown away, so none
-  // is made. The bounds are worked out once; `..=` adds one to the end,
-  // checked as the VM's range is.
+  // A `for` as a statement: the list it would make is thrown away, so none
+  // is made.
   private void EmitFor(ForExpression loop)
   {
-    if (Unparenthesized(loop.Iterable) is not RangeExpression range || loop.Pattern is not null)
+    if (loop.Pattern is not null)
     {
-      Unsupported("a for over anything but a range", loop.Iterable.Span);
+      Unsupported("a for taking items apart", loop.VariableSpan);
       return;
     }
 
+    if (Unparenthesized(loop.Iterable) is RangeExpression range)
+    {
+      EmitForRange(loop, range);
+    }
+    else
+    {
+      EmitForList(loop);
+    }
+  }
+
+  // `a..b >> for i { … }`: the bounds are worked out once; `..=` adds one to
+  // the end, checked as the VM's range is.
+  private void EmitForRange(ForExpression loop, RangeExpression range)
+  {
     var (start, startKind) = EmitExpression(range.Start);
     var (end, endKind) = EmitExpression(range.End);
     if (startKind != Kind.Int || endKind != Kind.Int)
@@ -427,6 +513,41 @@ internal sealed class LlvmEmitter(string file, DiagnosticBag diagnostics)
       end = Checked("sadd", end, "1", range.Span);
     }
 
+    EmitCountedLoop(loop, start, end, index => (index, Kind.Int));
+  }
+
+  // `xs >> for x { … }`: the list is held for the whole loop, as a hidden
+  // variable in a scope of its own (so a `return` inside releases it, and a
+  // `break` leaves it for the loop's end), and each round takes an item.
+  private void EmitForList(ForExpression loop)
+  {
+    PushScope();
+    var (list, kind) = EmitExpression(loop.Iterable);
+    if (kind == Kind.Never)
+    {
+      PopScope();
+      return;
+    }
+
+    if (!kind.IsList || HasUnknown(kind.Item!))
+    {
+      Discard(list, kind);
+      Unsupported("a for over anything but a range or a list", loop.Iterable.Span);
+      PopScope();
+      return;
+    }
+
+    var held = Local("for.list", kind);
+    Emit($"store ptr {list}, ptr {held.Pointer}");
+    var length = LengthOf(list);
+    EmitCountedLoop(loop, "0", length, index => (LoadItem(ItemAddress(list, index), kind.Item!), kind.Item!));
+    PopScope();
+  }
+
+  // A loop counting from start up to end (not included); each round binds
+  // the loop's variable to what item gives for the index.
+  private void EmitCountedLoop(ForExpression loop, string start, string end, Func<string, (string, Kind)> item)
+  {
     var counter = Alloca(Kind.Int, "for.index");
     Emit($"store i64 {start}, ptr {counter}");
     var condition = NewLabel("for.condition");
@@ -444,10 +565,11 @@ internal sealed class LlvmEmitter(string file, DiagnosticBag diagnostics)
     _loops.Push((next, done, _scopes.Count));
     PushScope();
     _blockDepth++;
-    var variable = Local(loop.Variable, Kind.Int);
-    Emit($"store i64 {index}, ptr {variable.Pointer}");
-    var (value, valueKind) = EmitBlock(loop.Body);
-    Discard(value, valueKind);
+    var (value, kind) = item(index);
+    var variable = Local(loop.Variable, kind);
+    Emit($"store {Type(kind)} {value}, ptr {variable.Pointer}");
+    var (bodyValue, bodyKind) = EmitBlock(loop.Body);
+    Discard(bodyValue, bodyKind);
     _blockDepth--;
     PopScope();
     _loops.Pop();
@@ -475,23 +597,28 @@ internal sealed class LlvmEmitter(string file, DiagnosticBag diagnostics)
         return (Text(e.Value), Kind.Text);
       case InterpolatedStringExpression e:
         return EmitInterpolation(e);
+      case ListLiteralExpression e:
+        return EmitList(e);
       case ParenthesizedExpression e:
         return EmitExpression(e.Inner);
       case NameExpression e when Lookup(e.Name) is { } variable:
       {
         var value = Temp();
         Emit($"{value} = load {Type(variable.Kind)}, ptr {variable.Pointer}");
-        if (variable.Kind is Kind.Text)
-        {
-          Retain(value);
-        }
-
+        Retain(value, variable.Kind);
         return (value, variable.Kind);
       }
       case UnaryExpression e:
         return EmitUnary(e);
       case BinaryExpression { Operator: BinaryOperator.And or BinaryOperator.Or } e:
         return EmitAndOr(e);
+      case BinaryExpression { Operator: BinaryOperator.Fallback } e
+        when Unparenthesized(e.Left) is CallExpression
+             {
+               Callee: NameExpression { Name: "get" }, Arguments: [var list, var index],
+             }
+             && IsBuiltin("get"):
+        return EmitGetOr(list, index, e.Right, e.Span);
       case BinaryExpression e:
         return EmitBinary(e);
       case CallExpression e:
@@ -533,57 +660,65 @@ internal sealed class LlvmEmitter(string file, DiagnosticBag diagnostics)
   private (string Value, Kind Kind) EmitUnary(UnaryExpression e)
   {
     var (operand, kind) = EmitExpression(e.Operand);
-    switch (e.Operator, kind)
+    if (kind == Kind.Never)
     {
-      case (UnaryOperator.Negate, Kind.Int):
-        return (Checked("ssub", "0", operand, e.Span), Kind.Int);
-      case (UnaryOperator.Not, Kind.Bool):
-      {
-        var value = Temp();
-        Emit($"{value} = xor i1 {operand}, true");
-        return (value, Kind.Bool);
-      }
-      case (_, Kind.Never):
-        return ("", Kind.Never);
-      default:
-        return Unsupported("this operator", e.Span);
+      return ("", Kind.Never);
     }
+
+    if (e.Operator == UnaryOperator.Negate && kind == Kind.Int)
+    {
+      return (Checked("ssub", "0", operand, e.Span), Kind.Int);
+    }
+
+    if (e.Operator == UnaryOperator.Not && kind == Kind.Bool)
+    {
+      var value = Temp();
+      Emit($"{value} = xor i1 {operand}, true");
+      return (value, Kind.Bool);
+    }
+
+    return Unsupported("this operator", e.Span);
   }
 
   private (string Value, Kind Kind) EmitBinary(BinaryExpression e)
   {
     var (left, leftKind) = EmitExpression(e.Left);
     var (right, rightKind) = EmitExpression(e.Right);
-    if (leftKind is Kind.Never || rightKind is Kind.Never)
+    if (leftKind == Kind.Never || rightKind == Kind.Never)
     {
       return ("", Kind.Never);
     }
 
-    if (leftKind != rightKind || leftKind is Kind.None)
+    if (leftKind.IsList && rightKind.IsList)
+    {
+      return EmitListOperator(e, left, right, Joined(leftKind, rightKind));
+    }
+
+    if (leftKind != rightKind || leftKind == Kind.None)
     {
       return Unsupported("this operator on these values", e.Span);
     }
 
-    if (leftKind is Kind.Text)
+    if (leftKind == Kind.Text)
     {
       return EmitTextOperator(e, left, right);
     }
 
     switch (e.Operator)
     {
-      case BinaryOperator.Add when leftKind is Kind.Int:
+      case BinaryOperator.Add when leftKind == Kind.Int:
         return (Checked("sadd", left, right, e.Span), Kind.Int);
-      case BinaryOperator.Subtract when leftKind is Kind.Int:
+      case BinaryOperator.Subtract when leftKind == Kind.Int:
         return (Checked("ssub", left, right, e.Span), Kind.Int);
-      case BinaryOperator.Multiply when leftKind is Kind.Int:
+      case BinaryOperator.Multiply when leftKind == Kind.Int:
         return (Checked("smul", left, right, e.Span), Kind.Int);
-      case BinaryOperator.Divide or BinaryOperator.Remainder when leftKind is Kind.Int:
+      case BinaryOperator.Divide or BinaryOperator.Remainder when leftKind == Kind.Int:
         return (Divide(e.Operator == BinaryOperator.Divide ? "sdiv" : "srem", left, right, e.Span), Kind.Int);
       case BinaryOperator.Equal or BinaryOperator.NotEqual or BinaryOperator.Less or BinaryOperator.Greater
         or BinaryOperator.LessEqual or BinaryOperator.GreaterEqual:
       {
         // Ints by sign; bools as 0 and 1, so false comes first.
-        var signed = leftKind is Kind.Int;
+        var signed = leftKind == Kind.Int;
         var condition = e.Operator switch
         {
           BinaryOperator.Equal => "eq",
@@ -610,28 +745,57 @@ internal sealed class LlvmEmitter(string file, DiagnosticBag diagnostics)
       case BinaryOperator.Concat:
       {
         var joined = Concat(left, right);
-        Release(left);
-        Release(right);
+        Release(left, Kind.Text);
+        Release(right, Kind.Text);
         return (joined, Kind.Text);
       }
       case BinaryOperator.Equal or BinaryOperator.NotEqual:
-      {
-        var equal = Temp();
-        Emit($"{equal} = call zeroext i1 @fors_text_equal(ptr {left}, ptr {right})");
-        Release(left);
-        Release(right);
-        if (e.Operator == BinaryOperator.Equal)
-        {
-          return (equal, Kind.Bool);
-        }
-
-        var value = Temp();
-        Emit($"{value} = xor i1 {equal}, true");
-        return (value, Kind.Bool);
-      }
+        return Equality(e, "@fors_text_equal", left, right, Kind.Text);
       default:
         return Unsupported("this operator on text", e.Span);
     }
+  }
+
+  // `++` and `==`, `!=` on lists of one kind; lists aren't ordered here yet.
+  private (string Value, Kind Kind) EmitListOperator(BinaryExpression e, string left, string right, Kind? kind)
+  {
+    if (kind is null)
+    {
+      return Unsupported("this operator on lists of different kinds", e.Span);
+    }
+
+    switch (e.Operator)
+    {
+      case BinaryOperator.Concat:
+      {
+        var joined = Temp();
+        Emit($"{joined} = call ptr @fors_list_concat(ptr {left}, ptr {right}, i64 {Tag(kind.Item!)})");
+        Release(left, kind);
+        Release(right, kind);
+        return (joined, kind);
+      }
+      case BinaryOperator.Equal or BinaryOperator.NotEqual:
+        return Equality(e, "@fors_list_equal", left, right, kind);
+      default:
+        return Unsupported("this operator on lists", e.Span);
+    }
+  }
+
+  // `==` or `!=` through the runtime's comparison, the two released after.
+  private (string Value, Kind Kind) Equality(BinaryExpression e, string compare, string left, string right, Kind kind)
+  {
+    var equal = Temp();
+    Emit($"{equal} = call zeroext i1 {compare}(ptr {left}, ptr {right})");
+    Release(left, kind);
+    Release(right, kind);
+    if (e.Operator == BinaryOperator.Equal)
+    {
+      return (equal, Kind.Bool);
+    }
+
+    var value = Temp();
+    Emit($"{value} = xor i1 {equal}, true");
+    return (value, Kind.Bool);
   }
 
   // Each part as text, joined from the left with `++`.
@@ -641,7 +805,7 @@ internal sealed class LlvmEmitter(string file, DiagnosticBag diagnostics)
     foreach (var part in e.Parts)
     {
       var (value, kind) = EmitExpression(part);
-      if (kind is Kind.Never)
+      if (kind == Kind.Never)
       {
         return ("", Kind.Never);
       }
@@ -658,37 +822,44 @@ internal sealed class LlvmEmitter(string file, DiagnosticBag diagnostics)
       }
 
       var longer = Concat(joined, text);
-      Release(joined);
-      Release(text);
+      Release(joined, Kind.Text);
+      Release(text, Kind.Text);
       joined = longer;
     }
 
     return (joined ?? Text(""), Kind.Text);
   }
 
-  // A value as `string` shows it: text as it is, ints and bools through the
-  // runtime; null for any other kind.
+  // A value as `string` shows it, taking the value's reference: text as it
+  // is, ints, bools and lists through the runtime; null for any other kind.
   private string? AsText(string value, Kind kind)
   {
-    switch (kind)
+    if (kind == Kind.Text)
     {
-      case Kind.Text:
-        return value;
-      case Kind.Int:
-      {
-        var text = Temp();
-        Emit($"{text} = call ptr @fors_text_from_int(i64 {value})");
-        return text;
-      }
-      case Kind.Bool:
-      {
-        var text = Temp();
-        Emit($"{text} = call ptr @fors_text_from_bool(i1 zeroext {value})");
-        return text;
-      }
-      default:
-        return null;
+      return value;
     }
+
+    var text = Temp();
+    if (kind == Kind.Int)
+    {
+      Emit($"{text} = call ptr @fors_text_from_int(i64 {value})");
+      return text;
+    }
+
+    if (kind == Kind.Bool)
+    {
+      Emit($"{text} = call ptr @fors_text_from_bool(i1 zeroext {value})");
+      return text;
+    }
+
+    if (kind.IsList)
+    {
+      Emit($"{text} = call ptr @fors_text_from_list(ptr {value})");
+      Release(value, kind);
+      return text;
+    }
+
+    return null;
   }
 
   private string Concat(string left, string right)
@@ -705,7 +876,7 @@ internal sealed class LlvmEmitter(string file, DiagnosticBag diagnostics)
     var (left, leftKind) = EmitExpression(e.Left);
     if (leftKind != Kind.Bool)
     {
-      return leftKind is Kind.Never ? ("", Kind.Never) : Unsupported("this operator", e.Span);
+      return leftKind == Kind.Never ? ("", Kind.Never) : Unsupported("this operator", e.Span);
     }
 
     var leftEnd = _label;
@@ -747,7 +918,7 @@ internal sealed class LlvmEmitter(string file, DiagnosticBag diagnostics)
     var (thenValue, thenKind) = EmitBlock(e.Then);
     if (e.Else is null)
     {
-      // an if without an else gives no value here, so its text goes
+      // an if without an else gives no value here, so its value goes
       Discard(thenValue, thenKind);
     }
 
@@ -773,14 +944,14 @@ internal sealed class LlvmEmitter(string file, DiagnosticBag diagnostics)
 
     // An if without an else, or with branches of different kinds, gives no
     // value here (the VM's would be optional).
-    if (e.Else is null || thenKind != elseKind || thenKind is Kind.None)
+    if (e.Else is null || Joined(thenKind, elseKind) is not { } joined || joined == Kind.None)
     {
       return ("", Kind.None);
     }
 
     var value = Temp();
-    Emit($"{value} = phi {Type(thenKind)} [ {thenValue}, %{thenEnd} ], [ {elseValue}, %{elseEnd} ]");
-    return (value, thenKind);
+    Emit($"{value} = phi {Type(joined)} [ {thenValue}, %{thenEnd} ], [ {elseValue}, %{elseEnd} ]");
+    return (value, joined);
   }
 
   private (string Value, Kind Kind) EmitCall(CallExpression e)
@@ -794,7 +965,7 @@ internal sealed class LlvmEmitter(string file, DiagnosticBag diagnostics)
     foreach (var argument in e.Arguments)
     {
       var emitted = EmitExpression(argument);
-      if (emitted.Kind is Kind.Never)
+      if (emitted.Kind == Kind.Never)
       {
         return ("", Kind.Never);
       }
@@ -805,12 +976,12 @@ internal sealed class LlvmEmitter(string file, DiagnosticBag diagnostics)
     if (_functions.TryGetValue(name, out var function))
     {
       if (arguments.Count != function.Parameters.Count
-          || arguments.Where((a, i) => a.Kind != function.Parameters[i]).Any())
+          || arguments.Where((a, i) => !Fits(function.Parameters[i], a.Kind)).Any())
       {
         return Unsupported("this call", e.Span);
       }
 
-      var list = string.Join(", ", arguments.Select(a => $"{Type(a.Kind)} {a.Value}"));
+      var list = string.Join(", ", arguments.Select((a, i) => $"{Type(function.Parameters[i])} {a.Value}"));
       var value = "";
       if (function.Return == Kind.None)
       {
@@ -834,34 +1005,230 @@ internal sealed class LlvmEmitter(string file, DiagnosticBag diagnostics)
     switch (name, arguments)
     {
       case ("print", [var printed]):
-        switch (printed.Kind)
+        if (printed.Kind == Kind.Int)
         {
-          case Kind.Int:
-            Emit($"call void @fors_print_int(i64 {printed.Value})");
-            return ("", Kind.None);
-          case Kind.Bool:
-            Emit($"call void @fors_print_bool(i1 zeroext {printed.Value})");
-            return ("", Kind.None);
-          case Kind.Text:
-            Emit($"call void @fors_print_text(ptr {printed.Value})");
-            Release(printed.Value);
-            return ("", Kind.None);
+          Emit($"call void @fors_print_int(i64 {printed.Value})");
+          return ("", Kind.None);
+        }
+
+        if (printed.Kind == Kind.Bool)
+        {
+          Emit($"call void @fors_print_bool(i1 zeroext {printed.Value})");
+          return ("", Kind.None);
+        }
+
+        if (printed.Kind.IsCounted)
+        {
+          Emit($"call void @fors_print_{(printed.Kind.IsList ? "list" : "text")}(ptr {printed.Value})");
+          Release(printed.Value, printed.Kind);
+          return ("", Kind.None);
         }
 
         break;
       case ("string", [var shown]) when AsText(shown.Value, shown.Kind) is { } text:
         return (text, Kind.Text);
-      case ("length", [{ Kind: Kind.Text } measured]):
+      case ("length", [var measured]) when measured.Kind == Kind.Text:
       {
         var value = Temp();
         Emit($"{value} = call i64 @fors_text_length(ptr {measured.Value})");
-        Release(measured.Value);
+        Release(measured.Value, Kind.Text);
         return (value, Kind.Int);
       }
+      case ("length", [var measured]) when measured.Kind.IsList:
+      {
+        var value = LengthOf(measured.Value);
+        Release(measured.Value, measured.Kind);
+        return (value, Kind.Int);
+      }
+      case ("push", [var list, var item]) when list.Kind.IsList && item.Kind != Kind.None
+                                               && Joined(list.Kind.Item!, item.Kind) is { } itemKind:
+        return EmitPush(list.Value, list.Kind, item.Value, itemKind);
+      case ("get", _):
+        return Unsupported("'get' without '??' (it gives an optional)", e.Span);
     }
 
     return Unsupported($"'{name}' here", e.Callee.Span);
   }
+
+  // Lists
+
+  // `[a, b]`: a new list of the items' kind, each item's reference handed to
+  // the list.
+  private (string Value, Kind Kind) EmitList(ListLiteralExpression e)
+  {
+    var items = new List<string>();
+    var itemKind = Kind.Unknown;
+    foreach (var element in e.Elements)
+    {
+      var (value, kind) = EmitExpression(element);
+      if (kind == Kind.Never)
+      {
+        return ("", Kind.Never);
+      }
+
+      if (kind == Kind.None || Joined(itemKind, kind) is not { } joined)
+      {
+        return Unsupported("a list of these values", e.Span);
+      }
+
+      itemKind = joined;
+      items.Add(value);
+    }
+
+    var list = Temp();
+    Emit($"{list} = call ptr @fors_list_new(i64 {Tag(itemKind)}, i64 {items.Count})");
+    for (var i = 0; i < items.Count; i++)
+    {
+      StoreItem(ItemAddress(list, i.ToString(CultureInfo.InvariantCulture)), items[i], itemKind);
+    }
+
+    return (list, Kind.ListOf(itemKind));
+  }
+
+  // `xs >> push(x)`: a new list, the old one and the item released after.
+  private (string Value, Kind Kind) EmitPush(string list, Kind listKind, string item, Kind itemKind)
+  {
+    var value = Temp();
+    var pushed = itemKind.IsCounted
+      ? $"@fors_list_push_pointer(ptr {list}, ptr {item}"
+      : $"@fors_list_push_value(ptr {list}, i64 {AsInt64(item, itemKind)}";
+    Emit($"{value} = call ptr {pushed}, i64 {Tag(itemKind)})");
+    Release(list, listKind);
+    Discard(item, itemKind);
+    return (value, Kind.ListOf(itemKind));
+  }
+
+  // `xs >> get(i) ?? fallback`: the item at i, or the fallback (which only
+  // runs then) when i is outside the list, negative included.
+  private (string Value, Kind Kind) EmitGetOr(Expression listExpression, Expression indexExpression,
+    Expression fallbackExpression, Span span)
+  {
+    var (list, listKind) = EmitExpression(listExpression);
+    if (listKind == Kind.Never)
+    {
+      return ("", Kind.Never);
+    }
+
+    var (index, indexKind) = EmitExpression(indexExpression);
+    if (indexKind == Kind.Never)
+    {
+      return ("", Kind.Never);
+    }
+
+    if (!listKind.IsList || indexKind != Kind.Int)
+    {
+      return Unsupported("'get' on this", span);
+    }
+
+    var length = LengthOf(list);
+    var notNegative = Temp();
+    Emit($"{notNegative} = icmp sge i64 {index}, 0");
+    var belowLength = Temp();
+    Emit($"{belowLength} = icmp slt i64 {index}, {length}");
+    var inside = Temp();
+    Emit($"{inside} = and i1 {notNegative}, {belowLength}");
+    var found = NewLabel("get.found");
+    var missing = NewLabel("get.missing");
+    var end = NewLabel("get.end");
+    Terminate($"br i1 {inside}, label %{found}, label %{missing}");
+
+    StartBlock(found);
+    var item = LoadItem(ItemAddress(list, index), listKind.Item!);
+    var foundEnd = _label;
+    StartBlock(missing, jumpTo: end);
+
+    var (fallback, fallbackKind) = EmitExpression(fallbackExpression);
+    var missingEnd = _label;
+    var missingLive = !_terminated;
+    // the list goes where the two ways meet, after the phi, which LLVM wants
+    // first in its block
+    StartBlock(end);
+    if (!missingLive)
+    {
+      Release(list, listKind);
+      return HasUnknown(listKind.Item!) ? Unsupported("'get' on an empty list", span) : (item, listKind.Item!);
+    }
+
+    if (Joined(listKind.Item!, fallbackKind) is not { } kind || HasUnknown(kind) || kind == Kind.None)
+    {
+      return Unsupported("this fallback for the list's items", fallbackExpression.Span);
+    }
+
+    var value = Temp();
+    Emit($"{value} = phi {Type(kind)} [ {item}, %{foundEnd} ], [ {fallback}, %{missingEnd} ]");
+    Release(list, listKind);
+    return (value, kind);
+  }
+
+  // The address of a list's item.
+  private string ItemAddress(string list, string index)
+  {
+    var address = Temp();
+    Emit($"{address} = getelementptr inbounds %list, ptr {list}, i64 0, i32 3, i64 {index}");
+    return address;
+  }
+
+  private string LengthOf(string list)
+  {
+    var address = Temp();
+    Emit($"{address} = getelementptr inbounds %list, ptr {list}, i64 0, i32 1");
+    var length = Temp();
+    Emit($"{length} = load i64, ptr {address}");
+    return length;
+  }
+
+  // An item taken out of a list: a reference of its own when it is counted.
+  private string LoadItem(string address, Kind kind)
+  {
+    var value = Temp();
+    if (kind.IsCounted)
+    {
+      Emit($"{value} = load ptr, ptr {address}");
+      Retain(value, kind);
+      return value;
+    }
+
+    Emit($"{value} = load i64, ptr {address}");
+    if (kind != Kind.Bool)
+    {
+      return value;
+    }
+
+    var flag = Temp();
+    Emit($"{flag} = icmp ne i64 {value}, 0");
+    return flag;
+  }
+
+  private void StoreItem(string address, string value, Kind kind)
+  {
+    Emit(kind.IsCounted
+      ? $"store ptr {value}, ptr {address}"
+      : $"store i64 {AsInt64(value, kind)}, ptr {address}");
+  }
+
+  // An int or bool as the 8 bytes of an item.
+  private string AsInt64(string value, Kind kind)
+  {
+    if (kind != Kind.Bool)
+    {
+      return value;
+    }
+
+    var widened = Temp();
+    Emit($"{widened} = zext i1 {value} to i64");
+    return widened;
+  }
+
+  // What the runtime knows a list's items by (runtime/src/list.rs): 0 ints
+  // (and the items of an empty list, which has none), 1 bools, 2 texts, 3
+  // lists.
+  private static int Tag(Kind item) => item.Shape switch
+  {
+    Shape.Bool => 1,
+    Shape.Text => 2,
+    Shape.List => 3,
+    _ => 0,
+  };
 
   // Checked arithmetic: LLVM's overflow intrinsics, failing as the VM does.
   private string Checked(string operation, string left, string right, Span span)
@@ -909,39 +1276,47 @@ internal sealed class LlvmEmitter(string file, DiagnosticBag diagnostics)
 
   // Reference counting
 
-  private void Retain(string text)
+  private void Retain(string value, Kind kind)
   {
-    if (!IsLiteral(text))
+    if (kind == Kind.Text && !IsLiteral(value))
     {
-      Emit($"call void @fors_text_retain(ptr {text})");
+      Emit($"call void @fors_text_retain(ptr {value})");
+    }
+    else if (kind.IsList)
+    {
+      Emit($"call void @fors_list_retain(ptr {value})");
     }
   }
 
-  private void Release(string text)
+  private void Release(string value, Kind kind)
   {
-    if (!IsLiteral(text))
+    if (kind == Kind.Text && !IsLiteral(value))
     {
-      Emit($"call void @fors_text_release(ptr {text})");
+      Emit($"call void @fors_text_release(ptr {value})");
+    }
+    else if (kind.IsList)
+    {
+      Emit($"call void @fors_list_release(ptr {value})");
     }
   }
 
-  // A literal's count is -1, so retaining or releasing it does nothing.
-  private static bool IsLiteral(string text) => text.StartsWith("@text.", StringComparison.Ordinal);
+  // A text literal's count is -1, so retaining or releasing it does nothing.
+  private static bool IsLiteral(string value) => value.StartsWith("@text.", StringComparison.Ordinal);
 
-  // A value nothing takes: its text, if it is one, goes.
+  // A value nothing takes: its text or list, if it is one, goes.
   private void Discard(string value, Kind kind)
   {
-    if (kind is Kind.Text)
+    if (kind.IsCounted)
     {
-      Release(value);
+      Release(value, kind);
     }
   }
 
   private void ReleaseVariable(Variable variable)
   {
-    var text = Temp();
-    Emit($"{text} = load ptr, ptr {variable.Pointer}");
-    Release(text);
+    var value = Temp();
+    Emit($"{value} = load ptr, ptr {variable.Pointer}");
+    Release(value, variable.Kind);
   }
 
   private void PushScope()
@@ -950,7 +1325,7 @@ internal sealed class LlvmEmitter(string file, DiagnosticBag diagnostics)
     _owned.Add([]);
   }
 
-  // Ends the innermost scope, releasing its variables' texts (unless the
+  // Ends the innermost scope, releasing its variables' values (unless the
   // code here never runs, after a jump that released them).
   private void PopScope()
   {
@@ -963,7 +1338,7 @@ internal sealed class LlvmEmitter(string file, DiagnosticBag diagnostics)
     _owned.RemoveAt(_owned.Count - 1);
   }
 
-  // Before a jump out of scopes: releases the texts of every scope from
+  // Before a jump out of scopes: releases the values of every scope from
   // `first` on, innermost first, leaving the scopes open for the code after.
   private void ReleaseScopesFrom(int first)
   {
@@ -981,7 +1356,33 @@ internal sealed class LlvmEmitter(string file, DiagnosticBag diagnostics)
     }
   }
 
+  // Kinds
+
+  // The kind values of kinds a and b both are: the same kind, with an empty
+  // list's unknown items taking the other's; null when they differ.
+  private static Kind? Joined(Kind a, Kind b)
+  {
+    if (a == b || b == Kind.Unknown)
+    {
+      return a;
+    }
+
+    if (a == Kind.Unknown)
+    {
+      return b;
+    }
+
+    return a.IsList && b.IsList && Joined(a.Item!, b.Item!) is { } item ? Kind.ListOf(item) : null;
+  }
+
+  // Whether a value of kind actual can go where expected is wanted.
+  private static bool Fits(Kind expected, Kind actual) => Joined(expected, actual) == expected;
+
+  private static bool HasUnknown(Kind kind) => kind == Kind.Unknown || kind.IsList && HasUnknown(kind.Item!);
+
   // Names
+
+  private bool IsBuiltin(string name) => !_functions.ContainsKey(name) && Lookup(name) is null;
 
   private Variable? Lookup(string name)
   {
@@ -1000,16 +1401,11 @@ internal sealed class LlvmEmitter(string file, DiagnosticBag diagnostics)
   private Variable Global(string name, Kind kind)
   {
     var pointer = $"@g.{name}.{_next++}";
-    var zero = kind switch
-    {
-      Kind.Bool => "false",
-      Kind.Text => "null",
-      _ => "0",
-    };
+    var zero = kind == Kind.Bool ? "false" : kind.IsCounted ? "null" : "0";
     _globalDefinitions.Append($"{pointer} = internal global {Type(kind)} {zero}\n");
     var variable = new Variable(pointer, kind);
     _globals[name] = variable;
-    if (kind is Kind.Text)
+    if (kind.IsCounted)
     {
       _ownedGlobals.Add(variable);
     }
@@ -1021,7 +1417,7 @@ internal sealed class LlvmEmitter(string file, DiagnosticBag diagnostics)
   {
     var variable = new Variable(Alloca(kind, name), kind, owned);
     _scopes[^1][name] = variable;
-    if (kind is Kind.Text && owned)
+    if (kind.IsCounted && owned)
     {
       _owned[^1].Add(variable);
     }
@@ -1130,11 +1526,11 @@ internal sealed class LlvmEmitter(string file, DiagnosticBag diagnostics)
 
   private string NewLabel(string hint) => $"{hint}.{_next++}";
 
-  private static string Type(Kind kind) => kind switch
+  private static string Type(Kind kind) => kind.Shape switch
   {
-    Kind.Int => "i64",
-    Kind.Bool => "i1",
-    Kind.Text => "ptr",
+    Shape.Int => "i64",
+    Shape.Bool => "i1",
+    Shape.Text or Shape.List => "ptr",
     _ => "void",
   };
 
@@ -1151,7 +1547,6 @@ internal sealed class LlvmEmitter(string file, DiagnosticBag diagnostics)
   {
     FloatLiteralExpression => "floats",
     NoneLiteralExpression => "none",
-    ListLiteralExpression => "lists",
     MapLiteralExpression => "maps",
     TupleExpression => "tuples",
     LambdaExpression => "lambdas",
