@@ -345,7 +345,16 @@ public class SeqTests
       down(200) >> print
       """;
 
-    Assert.Equal("200\n", Run(source));
+    // Each level goes through C# and takes the thread's real stack, so the
+    // test sets the stack's size: the test runner's own threads have much
+    // less on Windows than on Linux (the CLI runs on 256 MB).
+    (string Output, IReadOnlyList<Diagnostic> Errors) result = ("", []);
+    var thread = new Thread(() => result = RunWithErrors(source), 16 * 1024 * 1024);
+    thread.Start();
+    thread.Join();
+
+    Assert.Empty(result.Errors);
+    Assert.Equal("200\n", result.Output);
   }
 
   // windows reads on from where its first window ended, so a stage before
