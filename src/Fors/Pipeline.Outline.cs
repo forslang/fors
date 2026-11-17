@@ -37,6 +37,9 @@ public static partial class Pipeline
               (c.ValueNames is { } names ? $"{names[i].Text}: " : "") + Text(source, t.Span)))})",
             c.Span, c.NameSpan, []))
         ])),
+      // `type Grid`, the type it names as its detail.
+      .. program.TypeAliases.Select(a => Item(a.Name, SymbolKind.TypeAlias,
+        $"{TypeParameters(a.TypeParameters)} = {Text(source, a.Type.Span)}".TrimStart(), a.Span, a.NameSpan, [])),
       .. program.Traits.Select(t => Item(t.Name, SymbolKind.Trait, "", t.Span, t.NameSpan,
         [
           .. t.Functions.Select(f => Item(f.Name, SymbolKind.Function, Between(source, f.NameSpan.End, f.Span.End),

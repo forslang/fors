@@ -211,14 +211,21 @@ internal partial class TypeChecker(
         {
           UseEnum(definition, $"{path}.{name}", $"{path}.", path);
         }
+
+        foreach (var (name, definition) in module.TypeAliases)
+        {
+          _typeAliases.TryAdd($"{path}.{name}", definition);
+        }
       }
     }
 
     RegisterUses();
 
     RegisterEnumNames();
+    RegisterTypeAliases();
     RegisterStructs();
     RegisterEnumCases();
+    CheckTypeAliases();
     RegisterTraits();
     RegisterPreludeTraits();
     CheckTypeTraits();
@@ -229,7 +236,7 @@ internal partial class TypeChecker(
     foreach (var native in _program.NativeFunctions)
     {
       FunctionType(native.Parameters, native.ReturnType, TypeParameterNames(native.TypeParameters), _diagnostics,
-        _structs, _enumTypes);
+        _structs, _enumTypes, _typeAliases);
     }
 
     // A function keeps its type parameters in its signature, which its body
@@ -241,7 +248,7 @@ internal partial class TypeChecker(
     foreach (var function in _program.Functions)
     {
       var signature = FunctionType(function.Parameters, function.ReturnType,
-        TypeParameterNames(function.TypeParameters), _diagnostics, _structs, _enumTypes);
+        TypeParameterNames(function.TypeParameters), _diagnostics, _structs, _enumTypes, _typeAliases);
       signatures.Add(signature);
       var type = (FunctionTypeSymbol)TypeSymbol.Substitute(signature, NoBindings);
       var variable = new Variable(type, false, SymbolKind.Function, function.NameSpan, function,
@@ -452,7 +459,7 @@ internal partial class TypeChecker(
         // With an annotation, the value must fit it and the name has its type;
         // without one, a mut variable starting as none is meant to be filled
         // in later, so it is unknown rather than none.
-        var annotated = s.Type is null ? null : TypeSymbol.FromNode(s.Type, _typeParameters, _diagnostics, _structs, _enumTypes);
+        var annotated = s.Type is null ? null : TypeSymbol.FromNode(s.Type, _typeParameters, _diagnostics, _structs, _enumTypes, _typeAliases);
         var valueType = CheckExpression(s.Value, annotated);
         if (annotated is not null)
         {
@@ -802,7 +809,7 @@ internal partial class TypeChecker(
       if (parameter.Type is not InferredType)
       {
         MarkTypeNames(parameter.Type);
-        parameterTypes.Add(TypeSymbol.FromNode(parameter.Type, _typeParameters, _diagnostics, _structs, _enumTypes));
+        parameterTypes.Add(TypeSymbol.FromNode(parameter.Type, _typeParameters, _diagnostics, _structs, _enumTypes, _typeAliases));
         continue;
       }
 
@@ -820,7 +827,7 @@ internal partial class TypeChecker(
     MarkTypeNames(e.ReturnType);
     var declared = e.ReturnType is null
       ? null
-      : TypeSymbol.FromNode(e.ReturnType, _typeParameters, _diagnostics, _structs, _enumTypes);
+      : TypeSymbol.FromNode(e.ReturnType, _typeParameters, _diagnostics, _structs, _enumTypes, _typeAliases);
     var returnType = CheckFunctionBody(e.Parameters, parameterTypes, declared, e.Body, e.ReturnType, "the lambda");
     return new FunctionTypeSymbol(parameterTypes, returnType);
   }
@@ -1793,11 +1800,14 @@ internal partial class TypeChecker(
   private static FunctionTypeSymbol FunctionType(IReadOnlyList<ParameterDeclaration> parameters, TypeNode? returnType,
     IReadOnlySet<string> typeParameters, DiagnosticBag diagnostics,
     IReadOnlyDictionary<string, StructDefinition>? structs = null,
-    IReadOnlyDictionary<string, EnumDefinition>? enums = null)
+    IReadOnlyDictionary<string, EnumDefinition>? enums = null,
+    IReadOnlyDictionary<string, TypeAliasDefinition>? aliases = null)
   {
     return new FunctionTypeSymbol(
-      [.. parameters.Select(p => TypeSymbol.FromNode(p.Type, typeParameters, diagnostics, structs, enums))],
-      returnType is null ? TypeSymbol.None : TypeSymbol.FromNode(returnType, typeParameters, diagnostics, structs, enums));
+      [.. parameters.Select(p => TypeSymbol.FromNode(p.Type, typeParameters, diagnostics, structs, enums, aliases))],
+      returnType is null
+        ? TypeSymbol.None
+        : TypeSymbol.FromNode(returnType, typeParameters, diagnostics, structs, enums, aliases));
   }
 
   private static HashSet<string> TypeParameterNames(IReadOnlyList<TypeParameter> typeParameters)
@@ -1942,6 +1952,12 @@ internal partial class TypeChecker(
         UseEnum(definition, $"{alias}.{name}", $"{alias}.", alias);
       }
 
+      foreach (var (name, definition) in whole.TypeAliases)
+      {
+        _typeAliases.TryAdd($"{alias}.{name}", definition);
+        _structUseNames[$"{alias}.{name}"] = alias;
+      }
+
       return;
     }
 
@@ -1957,6 +1973,14 @@ internal partial class TypeChecker(
     if (used.Text != "" && module.Enums.TryGetValue(name, out var enumDefinition))
     {
       UseEnum(enumDefinition, used.Text, "", used.Text);
+      _useNames.TryAdd(used.Text, used.Span);
+      return;
+    }
+
+    if (used.Text != "" && module.TypeAliases.TryGetValue(name, out var aliasDefinition))
+    {
+      _typeAliases.TryAdd(used.Text, aliasDefinition);
+      _structUseNames[used.Text] = used.Text;
       _useNames.TryAdd(used.Text, used.Span);
       return;
     }
@@ -1996,6 +2020,10 @@ internal partial class TypeChecker(
         else if (_enumTypes.TryGetValue(named.Name, out var enumType))
         {
           Record(named.Span, named.Name[(named.Name.LastIndexOf('.') + 1)..], EnumVariable(enumType));
+        }
+        else if (((IReadOnlyDictionary<string, TypeAliasDefinition>)_typeAliases).TryGetValue(named.Name, out var alias))
+        {
+          Record(named.Span, named.Name[(named.Name.LastIndexOf('.') + 1)..], TypeAliasVariable(alias));
         }
 
         foreach (var argument in named.Arguments ?? [])
@@ -2061,6 +2089,9 @@ internal partial class TypeChecker(
       .ToDictionary(e => e.Name, e => _enumTable[e.Name]);
 
     var traits = new Dictionary<string, TraitDefinition>();
+    var aliases = _program.TypeAliases
+      .Where(a => a.IsPublic && a.Name != "" && _typeAliases.TryGetValue(a.Name, out var d) && d.Declaration == a)
+      .ToDictionary(a => a.Name, a => _typeAliases[a.Name]);
 
     // `pub use common.report`: what it brings in, under the name it has here.
     foreach (var (module, member, name) in _program.Uses.Where(u => u.IsPublic).SelectMany(u => u.Members()))
@@ -2088,6 +2119,10 @@ internal partial class TypeChecker(
         {
           enums.TryAdd(name, enumType);
         }
+        else if (types.TypeAliases.TryGetValue(member.Text, out var aliasType))
+        {
+          aliases.TryAdd(name, aliasType);
+        }
       }
     }
 
@@ -2107,7 +2142,10 @@ internal partial class TypeChecker(
       }
     }
 
-    return new ModuleTypes(members, structs) { Enums = enums, Traits = traits, Constraints = _functionConstraints };
+    return new ModuleTypes(members, structs)
+    {
+      Enums = enums, Traits = traits, Constraints = _functionConstraints, TypeAliases = aliases,
+    };
   }
 
   private void AddUsedNative(string fullPath, UseName name)
@@ -2367,7 +2405,7 @@ internal partial class TypeChecker(
     var typeParameters = new HashSet<string>(_typeParameters);
     typeParameters.UnionWith(TypeParameterNames(function.TypeParameters));
     var signature = FunctionType(function.Parameters, function.ReturnType, typeParameters, _diagnostics, _structs,
-      _enumTypes);
+      _enumTypes, _typeAliases);
     // used as a value it keeps the outer type parameters, and erases its own
     var outer = outerTypeParameters.ToDictionary(n => n, TypeSymbol (n) => new TypeParameterSymbol(n));
     var type = (FunctionTypeSymbol)TypeSymbol.Substitute(signature, outer);

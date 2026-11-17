@@ -144,6 +144,15 @@
           }
         },
         {
+          "comment": "type is a keyword only at the start of a line (after pub), before a name: type Grid = …",
+          "match": "^\\s*(?:(pub)\\s+)?(type)\\s+([A-Za-z_][A-Za-z0-9_]*)",
+          "captures": {
+            "1": { "name": "storage.modifier.fors" },
+            "2": { "name": "storage.type.struct.fors" },
+            "3": { "name": "entity.name.type.alias.fors" }
+          }
+        },
+        {
           "match": "\\b(struct|enum|trait)\\s+([A-Za-z_][A-Za-z0-9_]*)",
           "captures": {
             "1": { "name": "storage.type.struct.fors" },

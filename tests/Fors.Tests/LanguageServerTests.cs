@@ -715,7 +715,8 @@ public class LanguageServerTests
       .GetProperty("semanticTokensProvider");
 
     Assert.True(provider.GetProperty("full").GetBoolean());
-    Assert.Equal(["namespace", "struct", "enum", "enumMember", "parameter", "variable", "property", "function", "interface"],
+    Assert.Equal(
+      ["namespace", "struct", "enum", "enumMember", "parameter", "variable", "property", "function", "interface", "type"],
       provider.GetProperty("legend").GetProperty("tokenTypes").EnumerateArray().Select(t => t.GetString()));
     Assert.Equal(["declaration", "defaultLibrary", "mutable"],
       provider.GetProperty("legend").GetProperty("tokenModifiers").EnumerateArray().Select(t => t.GetString()));
@@ -739,6 +740,7 @@ public class LanguageServerTests
       use std.strings
       trait Show { fn show(value: Self): string }
       struct P { x: int }
+      type Q = P
       enum E { A }
       impl Show for P { fn show(p: P): string { "{p.x}" } }
       fn f(n: int): int { n }
@@ -746,6 +748,8 @@ public class LanguageServerTests
       A >> print
       P(x: 1).x >> f >> print
       v >> strings.chars >> print
+      P(x: 2) -> q: Q
+      q >> print
       """;
     var kinds = Pipeline.Analyze(text).Highlights.Select(h => h.Kind).Distinct().ToList();
 

@@ -74,6 +74,8 @@ public sealed record ProgramNode(
 
   public IReadOnlyList<TraitDeclaration> Traits { get; init; } = [];
 
+  public IReadOnlyList<TypeAliasDeclaration> TypeAliases { get; init; } = [];
+
   public IReadOnlyList<ImplDeclaration> Impls { get; init; } = [];
 
   public IReadOnlyList<TestDeclaration> Tests { get; init; } = [];
@@ -84,6 +86,17 @@ public sealed record ProgramNode(
 // here, at the start of a top-level line before a text, so it stays a name
 // everywhere else.
 public sealed record TestDeclaration(string Name, Span NameSpan, BlockExpression Body, Span Span);
+
+// `type Grid = [(int, int): string]`: another name for a type, which is the
+// same type wherever either is written; `type Pair[T] = (T, T)` takes type
+// arguments, `Pair[int]`.
+public sealed record TypeAliasDeclaration(string Name, Span NameSpan, TypeNode Type, Span Span)
+{
+  public IReadOnlyList<TypeParameter> TypeParameters { get; init; } = [];
+
+  // `pub type`: other files that use the module can use it.
+  public bool IsPublic { get; init; }
+}
 
 // `trait Show { fn show(value: Self): string }`: functions a type can
 // have, written for the type as Self; an impl gives their bodies.

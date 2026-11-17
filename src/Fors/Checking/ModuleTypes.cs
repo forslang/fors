@@ -11,6 +11,9 @@ internal sealed record ModuleTypes(
   public IReadOnlyDictionary<string, TraitDefinition> Traits { get; init; } =
     new Dictionary<string, TraitDefinition>();
 
+  public IReadOnlyDictionary<string, TypeAliasDefinition> TypeAliases { get; init; } =
+    new Dictionary<string, TypeAliasDefinition>();
+
   // The traits its generic functions take, so a call from another file
   // passes their dictionaries.
   public IReadOnlyDictionary<Syntax.FunctionDeclaration,

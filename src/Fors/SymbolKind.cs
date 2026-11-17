@@ -10,4 +10,5 @@ public enum SymbolKind
   Enum,
   Case,
   Trait,
+  TypeAlias,
 }

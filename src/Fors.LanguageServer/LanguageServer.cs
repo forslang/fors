@@ -588,6 +588,7 @@ internal partial class LanguageServer(MessageTransport transport, TextWriter log
       SymbolKind.Enum => Lsp.SymbolKind.Enum,
       SymbolKind.Case => Lsp.SymbolKind.EnumMember,
       SymbolKind.Trait => Lsp.SymbolKind.Interface,
+      SymbolKind.TypeAlias => Lsp.SymbolKind.TypeParameter,
       _ => Lsp.SymbolKind.Variable,
     };
 
@@ -730,7 +731,7 @@ internal partial class LanguageServer(MessageTransport transport, TextWriter log
   // Fors's own (as in rust-analyzer); the rest are the LSP's standard names,
   // which themes colour.
   private static readonly string[] TokenTypes =
-    ["namespace", "struct", "enum", "enumMember", "parameter", "variable", "property", "function", "interface"];
+    ["namespace", "struct", "enum", "enumMember", "parameter", "variable", "property", "function", "interface", "type"];
 
   private static readonly string[] TokenModifiers = ["declaration", "defaultLibrary", "mutable"];
 
@@ -746,6 +747,7 @@ internal partial class LanguageServer(MessageTransport transport, TextWriter log
       HighlightKind.Field => 6,
       HighlightKind.Function => 7,
       HighlightKind.Trait => 8,
+      HighlightKind.TypeAlias => 9,
       _ => throw new UnreachableException($"unhandled highlight kind: {kind}"),
     };
 
@@ -1211,7 +1213,7 @@ internal partial class LanguageServer(MessageTransport transport, TextWriter log
       .Where(m => pathPlace switch
       {
         Place.Trait => m.Kind == SymbolKind.Trait,
-        Place.Type => m.Kind is SymbolKind.Struct or SymbolKind.Enum,
+        Place.Type => m.Kind is SymbolKind.Struct or SymbolKind.Enum or SymbolKind.TypeAlias,
         _ => m.Kind != SymbolKind.Trait,
       })
       .ToList();
@@ -1768,6 +1770,7 @@ internal partial class LanguageServer(MessageTransport transport, TextWriter log
         SymbolKind.Enum => CompletionItemKind.Enum,
         SymbolKind.Case => CompletionItemKind.EnumMember,
         SymbolKind.Trait => CompletionItemKind.Interface,
+        SymbolKind.TypeAlias => CompletionItemKind.TypeParameter,
         _ => CompletionItemKind.Variable,
       }, m.Detail,
       m.Documentation == "" ? null : new MarkupContent(m.Documentation));

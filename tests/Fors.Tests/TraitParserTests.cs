@@ -93,7 +93,7 @@ public class TraitParserTests
   [InlineData("fn f[T: ](x: T) {}", "expected a trait's name", "]")]
   [InlineData("{ trait A {} }", "traits can only be declared at the top level", "trait")]
   [InlineData("{ impl A for B {} }", "impls can only be written at the top level", "impl")]
-  [InlineData("pub impl A for B {}", "'pub' goes before 'fn', 'struct', 'enum', 'trait' or 'use', or after '->' in a bind",
+  [InlineData("pub impl A for B {}", "'pub' goes before 'fn', 'struct', 'enum', 'trait', 'type' or 'use', or after '->' in a bind",
     "pub")]
   public void Mistakes_AreReported(string source, string message, string covered)
   {

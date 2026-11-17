@@ -91,6 +91,7 @@ public static partial class Pipeline
       SymbolKind.Enum => HighlightKind.Enum,
       SymbolKind.Case => HighlightKind.Case,
       SymbolKind.Trait => HighlightKind.Trait,
+      SymbolKind.TypeAlias => HighlightKind.TypeAlias,
       _ => HighlightKind.Variable,
     };
 
@@ -243,10 +244,10 @@ public static partial class Pipeline
   // (`common.Point`), when the checker knows a type by that name.
   private static IEnumerable<Highlight> TypeNameHighlights(IReadOnlyList<Token> tokens, TypeChecker checker)
   {
-    var types = new Dictionary<string, (bool IsEnum, Span Declaration)>();
-    foreach (var (name, isEnum, declaration) in checker.TypeNames)
+    var types = new Dictionary<string, (SymbolKind Kind, Span Declaration)>();
+    foreach (var (name, kind, declaration) in checker.TypeNames)
     {
-      types.TryAdd(name, (isEnum, declaration));
+      types.TryAdd(name, (kind, declaration));
     }
 
     for (var i = 0; i < tokens.Count; i++)
@@ -267,7 +268,7 @@ public static partial class Pipeline
 
       if (types.TryGetValue(name, out var type))
       {
-        yield return new Highlight(token.Span, type.IsEnum ? HighlightKind.Enum : HighlightKind.Struct,
+        yield return new Highlight(token.Span, KindOf(type.Kind),
           IsLibrary(type.Declaration) ? HighlightModifiers.Library : HighlightModifiers.None);
       }
     }

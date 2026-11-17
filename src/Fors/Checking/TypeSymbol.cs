@@ -23,27 +23,28 @@ internal abstract record TypeSymbol
   // The type of code that never finishes, such as break and continue.
   public static readonly TypeSymbol Never = new PrimitiveTypeSymbol("never");
 
-  // structs and enums are the program's own types, by name.
+  // structs, enums and type aliases are the program's own types, by name.
   public static TypeSymbol FromNode(TypeNode node, IReadOnlySet<string> typeParameters, DiagnosticBag diagnostics,
     IReadOnlyDictionary<string, StructDefinition>? structs = null,
-    IReadOnlyDictionary<string, EnumDefinition>? enums = null)
+    IReadOnlyDictionary<string, EnumDefinition>? enums = null,
+    IReadOnlyDictionary<string, TypeAliasDefinition>? aliases = null)
   {
     return node switch
     {
-      NamedType named => FromName(named, typeParameters, diagnostics, structs, enums),
-      ListType list => new ListTypeSymbol(FromNode(list.Element, typeParameters, diagnostics, structs, enums)),
-      MapType map => new MapTypeSymbol(FromNode(map.Key, typeParameters, diagnostics, structs, enums),
-        FromNode(map.Value, typeParameters, diagnostics, structs, enums)),
+      NamedType named => FromName(named, typeParameters, diagnostics, structs, enums, aliases),
+      ListType list => new ListTypeSymbol(FromNode(list.Element, typeParameters, diagnostics, structs, enums, aliases)),
+      MapType map => new MapTypeSymbol(FromNode(map.Key, typeParameters, diagnostics, structs, enums, aliases),
+        FromNode(map.Value, typeParameters, diagnostics, structs, enums, aliases)),
       FunctionType func => new FunctionTypeSymbol(
-        [.. func.Parameters.Select(n => FromNode(n, typeParameters, diagnostics, structs, enums))],
-        func.ReturnType is null ? None : FromNode(func.ReturnType, typeParameters, diagnostics, structs, enums)),
+        [.. func.Parameters.Select(n => FromNode(n, typeParameters, diagnostics, structs, enums, aliases))],
+        func.ReturnType is null ? None : FromNode(func.ReturnType, typeParameters, diagnostics, structs, enums, aliases)),
       ErrorType => Unknown,
       // Only a lambda leaves a type out, and the checker works it out from
       // the context before it gets here.
       InferredType => Unknown,
-      OptionalType optional => Optional(FromNode(optional.Inner, typeParameters, diagnostics, structs, enums)),
+      OptionalType optional => Optional(FromNode(optional.Inner, typeParameters, diagnostics, structs, enums, aliases)),
       TupleType tuple => new TupleTypeSymbol(
-        [.. tuple.Elements.Select(n => FromNode(n, typeParameters, diagnostics, structs, enums))]),
+        [.. tuple.Elements.Select(n => FromNode(n, typeParameters, diagnostics, structs, enums, aliases))]),
       _ => throw new UnreachableException("unhandled node type"),
     };
   }
@@ -195,7 +196,8 @@ internal abstract record TypeSymbol
   }
 
   private static TypeSymbol FromName(NamedType named, IReadOnlySet<string> typeParameters, DiagnosticBag diagnostics,
-    IReadOnlyDictionary<string, StructDefinition>? structs, IReadOnlyDictionary<string, EnumDefinition>? enums)
+    IReadOnlyDictionary<string, StructDefinition>? structs, IReadOnlyDictionary<string, EnumDefinition>? enums,
+    IReadOnlyDictionary<string, TypeAliasDefinition>? aliases)
   {
     switch (named.Name)
     {
@@ -225,21 +227,36 @@ internal abstract record TypeSymbol
         if (structs is not null && structs.TryGetValue(named.Name, out var definition))
         {
           var arguments = TypeArguments(named, definition.Name, definition.TypeParameters, typeParameters, diagnostics,
-            structs, enums);
+            structs, enums, aliases);
           return new StructTypeSymbol(definition, arguments);
         }
 
         if (enums is not null && enums.TryGetValue(named.Name, out var enumDefinition))
         {
           var arguments = TypeArguments(named, enumDefinition.Name, enumDefinition.TypeParameters, typeParameters,
-            diagnostics, structs, enums);
+            diagnostics, structs, enums, aliases);
           return new EnumTypeSymbol(enumDefinition, arguments);
+        }
+
+        // A type alias is the type it names, with its type arguments put in:
+        // nothing of it is left, so messages show the type itself.
+        if (aliases is not null && aliases.TryGetValue(named.Name, out var alias))
+        {
+          var arguments = TypeArguments(named, alias.Name, alias.TypeParameters, typeParameters, diagnostics,
+            structs, enums, aliases);
+          var bindings = new Dictionary<string, TypeSymbol>();
+          for (var i = 0; i < alias.TypeParameters.Count; i++)
+          {
+            bindings[alias.TypeParameters[i]] = arguments[i];
+          }
+
+          return Substitute(alias.Body(named.Span, diagnostics), bindings);
         }
 
         // The built-in Set[T], unless the program declares a type of that name.
         if (named.Name == "Set")
         {
-          var arguments = TypeArguments(named, "Set", ["T"], typeParameters, diagnostics, structs, enums);
+          var arguments = TypeArguments(named, "Set", ["T"], typeParameters, diagnostics, structs, enums, aliases);
           return new SetTypeSymbol(arguments[0]);
         }
 
@@ -253,9 +270,10 @@ internal abstract record TypeSymbol
   // parameters; a wrong count is reported, and missing ones are unknown.
   private static TypeSymbol[] TypeArguments(NamedType named, string name, IReadOnlyList<string> declared,
     IReadOnlySet<string> typeParameters, DiagnosticBag diagnostics,
-    IReadOnlyDictionary<string, StructDefinition>? structs, IReadOnlyDictionary<string, EnumDefinition>? enums)
+    IReadOnlyDictionary<string, StructDefinition>? structs, IReadOnlyDictionary<string, EnumDefinition>? enums,
+    IReadOnlyDictionary<string, TypeAliasDefinition>? aliases)
   {
-    var arguments = (named.Arguments ?? []).Select(a => FromNode(a, typeParameters, diagnostics, structs, enums)).ToList();
+    var arguments = (named.Arguments ?? []).Select(a => FromNode(a, typeParameters, diagnostics, structs, enums, aliases)).ToList();
     var expected = declared.Count;
     if (arguments.Count != expected)
     {

@@ -266,9 +266,20 @@ public static class Printer
     var traits = programNode.Traits.Select(Print);
     var impls = programNode.Impls.Select(Print);
     var tests = programNode.Tests.Select(t => Node("test", $"\"{t.Name}\"", Print(t.Body)));
+    var aliases = programNode.TypeAliases.Select(Print);
     var statements = programNode.Statements.Select(Print);
     return string.Join("\n",
-      [.. uses, .. structs, .. enums, .. traits, .. impls, .. functions, .. nativeFunctions, .. tests, .. statements]);
+      [.. uses, .. aliases, .. structs, .. enums, .. traits, .. impls, .. functions, .. nativeFunctions, .. tests,
+        .. statements]);
+  }
+
+  // `(type Pair [T] (tuple T T))`
+  public static string Print(TypeAliasDeclaration declaration)
+  {
+    var name = declaration.TypeParameters.Count > 0
+      ? $"{NameOrMissing(declaration.Name)} [{string.Join(" ", declaration.TypeParameters.Select(Print))}]"
+      : NameOrMissing(declaration.Name);
+    return Node(declaration.IsPublic ? "pub type" : "type", name, Print(declaration.Type));
   }
 
   public static string Print(StructDeclaration declaration)

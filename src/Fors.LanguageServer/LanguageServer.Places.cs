@@ -246,6 +246,8 @@ internal partial class LanguageServer
       .Select(s => new CompletionItem(s.Name, CompletionItemKind.Struct)),
     .. analysis.Enums.Select(e => new CompletionItem(e.Name, CompletionItemKind.Enum, e.Detail,
       e.Documentation == "" ? null : new MarkupContent(e.Documentation))),
+    .. analysis.TypeAliases.Select(a => new CompletionItem(a.Name, CompletionItemKind.TypeParameter, a.Detail,
+      a.Documentation == "" ? null : new MarkupContent(a.Documentation))),
     .. ModuleAliases(program),
   ];
 

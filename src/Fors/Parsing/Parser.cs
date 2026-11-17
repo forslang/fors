@@ -33,6 +33,8 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
 
   private readonly List<TestDeclaration> _tests = [];
 
+  private readonly List<TypeAliasDeclaration> _typeAliases = [];
+
   // How deep a tree may get: each nested expression, type or pattern counts
   // one, and so does each link of a chain built in a loop (`a + b + c`,
   // `f(1)(2)`, `x >> f >> g`), since every later stage walks the tree by
@@ -81,7 +83,7 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
       statements = [];
     }
 
-    return new ProgramNode([.. _uses], [.. _functions], [.. _nativeFunctions], statements) { Structs = [.. _structs], Enums = [.. _enums], Traits = [.. _traits], Impls = [.. _impls], Tests = [.. _tests] };
+    return new ProgramNode([.. _uses], [.. _functions], [.. _nativeFunctions], statements) { Structs = [.. _structs], Enums = [.. _enums], Traits = [.. _traits], Impls = [.. _impls], Tests = [.. _tests], TypeAliases = [.. _typeAliases] };
   }
 
   private Expression ParsePrimary()
@@ -1702,16 +1704,23 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
       {
         // `pub fn`, `pub struct` and `pub enum`: what other files may use.
         var pub = Advance();
-        if (!Check(TokenKind.Fn, TokenKind.Struct, TokenKind.Enum, TokenKind.Trait, TokenKind.Use))
+        if (!Check(TokenKind.Fn, TokenKind.Struct, TokenKind.Enum, TokenKind.Trait, TokenKind.Use)
+            && !IsTypeAliasStart())
         {
-          ReportError("'pub' goes before 'fn', 'struct', 'enum', 'trait' or 'use', or after '->' in a bind",
+          ReportError("'pub' goes before 'fn', 'struct', 'enum', 'trait', 'type' or 'use', or after '->' in a bind",
             pub.Span);
         }
         else if (!topLevel)
         {
           ReportError("'pub' only goes on a module's top-level names", pub.Span);
           _ = Check(TokenKind.Fn) ? ParseFunction() : Check(TokenKind.Struct) ? ParseStruct()
-            : Check(TokenKind.Use) ? ParseUse() : Check(TokenKind.Trait) ? ParseTrait() : (object)ParseEnum();
+            : Check(TokenKind.Use) ? ParseUse() : Check(TokenKind.Trait) ? ParseTrait()
+            : IsTypeAliasStart() ? ParseTypeAlias() : (object)ParseEnum();
+        }
+        else if (IsTypeAliasStart())
+        {
+          var declaration = ParseTypeAlias();
+          _typeAliases.Add(declaration with { IsPublic = true, Span = Span.Join(pub.Span, declaration.Span) });
         }
         else if (Check(TokenKind.Trait))
         {
@@ -1812,6 +1821,18 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
           _ = ParseImpl();
         }
       }
+      else if (IsTypeAliasStart())
+      {
+        if (topLevel)
+        {
+          _typeAliases.Add(ParseTypeAlias());
+        }
+        else
+        {
+          ReportError("type aliases can only be declared at the top level", Peek().Span);
+          _ = ParseTypeAlias();
+        }
+      }
       else if (IsTestStart())
       {
         if (topLevel)
@@ -1866,6 +1887,25 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
   private bool IsTestStart() =>
     Check(TokenKind.Identifier) && Peek().Text == "test"
                                  && Peek(1).Kind is TokenKind.String or TokenKind.StringStart;
+
+  // `type Grid = …`: the word `type` before a name, which nothing else can
+  // be (two names never stand side by side), so `type` stays a name
+  // everywhere else.
+  private bool IsTypeAliasStart() =>
+    Check(TokenKind.Identifier) && Peek().Text == "type" && Peek(1).Kind == TokenKind.Identifier;
+
+  private TypeAliasDeclaration ParseTypeAlias()
+  {
+    var keyword = Advance();
+    var name = Expect(TokenKind.Identifier, "expected a type alias's name");
+    var typeParameters = ParseTypeParameters();
+    _ = Expect(TokenKind.Equal, "expected '=' after the type alias's name");
+    var type = ParseType();
+    return new TypeAliasDeclaration(name.Text, name.Span, type, Span.Join(keyword.Span, Previous().Span))
+    {
+      TypeParameters = typeParameters,
+    };
+  }
 
   private TestDeclaration ParseTest()
   {

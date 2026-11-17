@@ -7,7 +7,7 @@ namespace Fors.Formatting;
 // where it was written (so the newline rule can't give the program another
 // meaning), and only what is around the tokens changes: indentation (two
 // spaces per open bracket, one more for a line that continues a flow with
-// `>>`, `->`, `=>`, `?>>` or `??`), the spaces between tokens on a line,
+// `>>`, `->`, `=>`, `?>>` or `??`, or follows a line ending in `=`), the spaces between tokens on a line,
 // blank lines (at most one, none at the start or end of the file or a
 // block) and trailing whitespace. Comments come back from the lexer's side
 // list; trailing comments on neighbouring lines are aligned. Tokens are
@@ -300,6 +300,8 @@ internal sealed class Formatter(string source, IReadOnlyList<Token> tokens, IRea
     // For each open bracket, the indentation of the line it was opened on,
     // which the lines inside it are indented from.
     var open = new Stack<int>();
+    // A line after one ending in `=` (`type F =`) continues it.
+    var afterEqual = false;
     for (var i = 0; i < lines.Count; i++)
     {
       var line = lines[i];
@@ -317,13 +319,14 @@ internal sealed class Formatter(string source, IReadOnlyList<Token> tokens, IRea
       else
       {
         indent = open.Count > 0 ? open.Peek() + 1 : 0;
-        if (ContinuesFlow(first.Kind))
+        if (ContinuesFlow(first.Kind) || afterEqual)
         {
           indent++;
         }
       }
 
       indents[i] = indent;
+      afterEqual = line.Tokens[^1].Kind == TokenKind.Equal;
       foreach (var token in line.Tokens)
       {
         if (IsOpening(token.Kind))

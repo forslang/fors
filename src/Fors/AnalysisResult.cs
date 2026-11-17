@@ -23,6 +23,10 @@ public sealed record AnalysisResult(
   // The enums the file can name bare, for completion.
   public IReadOnlyList<EnumInfo> Enums { get; init; } = [];
 
+  // The type aliases the file can name without a module's name, each with
+  // its declaration and the comments above it.
+  public IReadOnlyList<EnumInfo> TypeAliases { get; init; } = [];
+
   // The file's top-level names in source order, for the editor's outline.
   public IReadOnlyList<OutlineItem> Outline { get; init; } = [];
 

@@ -281,6 +281,14 @@ public static partial class Pipeline
         .. checker.CaseNames.Select(c => new CaseInfo(c.Name, CaseDetail(c.Info, c.Info.Enum.Generic),
           CaseDocumentation(c.Info, FileOf(c.Info.Declaration.Span).Parsed)))
       ],
+      TypeAliases =
+      [
+        .. checker.TypeAliasNames.Where(a => !a.Name.Contains('.')).Select(a => new EnumInfo(a.Name,
+          FileOf(a.Definition.Declaration.Span).Source[a.Definition.Declaration.Span.Start.Index..
+            a.Definition.Declaration.Span.End.Index],
+          DocumentationComments.Above(FileOf(a.Definition.Declaration.Span).Parsed.Comments,
+            a.Definition.Declaration.Span.Start.Line)))
+      ],
       Enums =
       [
         .. checker.EnumNames.Select(e => new EnumInfo(e.Name,
@@ -371,6 +379,12 @@ public static partial class Pipeline
         && file.Program.Structs.FirstOrDefault(s => s.NameSpan == symbol.Definition) is { } structDeclaration)
     {
       return DocumentationComments.Above(file.Comments, structDeclaration.Span.Start.Line);
+    }
+
+    if (symbol.Kind == SymbolKind.TypeAlias
+        && file.Program.TypeAliases.FirstOrDefault(a => a.NameSpan == symbol.Definition) is { } aliasDeclaration)
+    {
+      return DocumentationComments.Above(file.Comments, aliasDeclaration.Span.Start.Line);
     }
 
     if (symbol.Kind == SymbolKind.Trait
@@ -494,6 +508,15 @@ public static partial class Pipeline
         var file = fileOf(trait.Declaration.Span);
         var span = trait.Declaration.Span;
         yield return new ModuleMemberInfo(prefix, name, SymbolKind.Trait, file.Source[span.Start.Index..span.End.Index],
+          DocumentationComments.Above(file.Parsed.Comments, span.Start.Line));
+      }
+
+      foreach (var (name, definition) in module.TypeAliases)
+      {
+        var file = fileOf(definition.Declaration.Span);
+        var span = definition.Declaration.Span;
+        yield return new ModuleMemberInfo(prefix, name, SymbolKind.TypeAlias,
+          file.Source[span.Start.Index..span.End.Index],
           DocumentationComments.Above(file.Parsed.Comments, span.Start.Line));
       }
 
@@ -688,6 +711,13 @@ public static partial class Pipeline
         && program.Enums.FirstOrDefault(e => e.NameSpan == symbol.Definition) is { } enumDeclaration)
     {
       return EnumText(enumDeclaration, source);
+    }
+
+    // A type alias shows its declaration: `type Grid = [Pos: string]`.
+    if (symbol.Kind == SymbolKind.TypeAlias
+        && program.TypeAliases.FirstOrDefault(a => a.NameSpan == symbol.Definition) is { } alias)
+    {
+      return source[alias.Span.Start.Index..alias.Span.End.Index];
     }
 
     // A trait shows its declaration, a trait's function its signature there.

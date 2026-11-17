@@ -109,6 +109,7 @@ public static partial class Pipeline
       .Concat(program.Enums.Select(e => e.Span))
       .Concat(program.Traits.Select(t => t.Span))
       .Concat(program.Impls.Select(i => i.Span))
+      .Concat(program.TypeAliases.Select(a => a.Span))
       .OrderBy(s => s.Start.Index)
       .ToList();
     if (declarations.Count > 0)

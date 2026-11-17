@@ -17,6 +17,7 @@ public enum HighlightKind
   Field,
   Function,
   Trait,
+  TypeAlias,
 }
 
 [Flags]

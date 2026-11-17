@@ -129,7 +129,7 @@ internal partial class TypeChecker
         }
 
         var signature = FunctionType(function.Parameters, function.ReturnType, SelfOnly, _diagnostics, _structs,
-          _enumTypes);
+          _enumTypes, _typeAliases);
         if (!signature.Parameters.Append(signature.ReturnType).Any(MentionsSelf))
         {
           _diagnostics.Report($"'{function.Name}' doesn't use Self, so no type could be told from it",
@@ -592,11 +592,11 @@ internal partial class TypeChecker
       }
 
       var trait = LookupTrait(impl.Trait);
-      var type = TypeSymbol.FromNode(impl.Type, NoTypeParameters, _diagnostics, _structs, _enumTypes);
+      var type = TypeSymbol.FromNode(impl.Type, NoTypeParameters, _diagnostics, _structs, _enumTypes, _typeAliases);
       var selfBinding = new Dictionary<string, TypeSymbol> { ["Self"] = type };
       var signatures = impl.Functions
         .Select(f => (FunctionTypeSymbol)TypeSymbol.Substitute(
-          FunctionType(f.Parameters, f.ReturnType, SelfOnly, _diagnostics, _structs, _enumTypes), selfBinding))
+          FunctionType(f.Parameters, f.ReturnType, SelfOnly, _diagnostics, _structs, _enumTypes, _typeAliases), selfBinding))
         .ToList();
       for (var i = 0; i < impl.Functions.Count; i++)
       {
@@ -734,7 +734,7 @@ internal partial class TypeChecker
     foreach (var function in _program.Traits.SelectMany(t => t.Functions).Select(f => f.Default).OfType<FunctionDeclaration>())
     {
       var signature = FunctionType(function.Parameters, function.ReturnType,
-        TypeParameterNames(function.TypeParameters), _diagnostics, _structs, _enumTypes);
+        TypeParameterNames(function.TypeParameters), _diagnostics, _structs, _enumTypes, _typeAliases);
       _typeParameters = TypeParameterNames(function.TypeParameters);
       RegisterConstraints(function);
       EnterConstraints(function);

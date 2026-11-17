@@ -122,10 +122,13 @@ internal partial class TypeChecker
   // Every struct and enum by each name the file can write it as
   // (`Point`, `common.Point`), with whether it is an enum and where it is
   // declared, for highlighting type names.
-  internal IEnumerable<(string Name, bool IsEnum, Span Declaration)> TypeNames =>
+  // Every name a type can be written as, with its kind (struct, enum or
+  // type alias).
+  internal IEnumerable<(string Name, SymbolKind Kind, Span Declaration)> TypeNames =>
   [
-    .. _structs.Select(s => (s.Key, false, s.Value.Declaration.NameSpan)),
-    .. _enumTable.Select(e => (e.Key, true, e.Value.Declaration.NameSpan)),
+    .. _structs.Select(s => (s.Key, SymbolKind.Struct, s.Value.Declaration.NameSpan)),
+    .. _enumTable.Select(e => (e.Key, SymbolKind.Enum, e.Value.Declaration.NameSpan)),
+    .. _typeAliases.Select(a => (a.Key, SymbolKind.TypeAlias, a.Value.Declaration.NameSpan)),
   ];
 
   internal IEnumerable<(string Name, EnumDefinition Definition)> EnumNames =>
@@ -206,7 +209,7 @@ internal partial class TypeChecker
     {
       var enumCase = declaration.Cases[i];
       var types = enumCase.Types
-        .Select(t => TypeSymbol.FromNode(t, typeParameters, _diagnostics, _structs, _enumTypes))
+        .Select(t => TypeSymbol.FromNode(t, typeParameters, _diagnostics, _structs, _enumTypes, _typeAliases))
         .ToList();
       var info = new EnumCaseInfo(enumCase.Name, i, types, enumCase, definition);
       definition.Cases.Add(info);

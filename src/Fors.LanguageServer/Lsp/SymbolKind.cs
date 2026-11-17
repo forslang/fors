@@ -10,5 +10,6 @@ internal enum SymbolKind
   Function = 12,
   Variable = 13,
   EnumMember = 22,
-  Struct = 23
+  Struct = 23,
+  TypeParameter = 26
 }

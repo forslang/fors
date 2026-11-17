@@ -170,6 +170,10 @@ internal partial class Compiler
     public IReadOnlyDictionary<string, IReadOnlyList<CompiledCase>> Enums { get; init; } =
       new Dictionary<string, IReadOnlyList<CompiledCase>>();
 
+    // Its pub type aliases' names: nothing of them is left when compiling,
+    // but a `use` may name them.
+    public IReadOnlySet<string> TypeAliases { get; init; } = new HashSet<string>();
+
     // Its pub traits' functions' names, by the trait's name.
     public IReadOnlyDictionary<string, IReadOnlyList<string>> Traits { get; init; } =
       new Dictionary<string, IReadOnlyList<string>>();
@@ -1956,6 +1960,12 @@ internal partial class Compiler
       return;
     }
 
+    // A type alias is only the checker's.
+    if (module.TypeAliases.Contains(member.Text))
+    {
+      return;
+    }
+
     if (module.Enums.TryGetValue(member.Text, out var cases))
     {
       // The checker reports a case clashing with a name of this file's.
@@ -2125,6 +2135,13 @@ internal partial class Compiler
       hidden[declaration.Name] = declaration.NameSpan;
     }
 
+    foreach (var declaration in _program.TypeAliases.Where(a => a.Name != "" && !a.IsPublic))
+    {
+      hidden[declaration.Name] = declaration.NameSpan;
+    }
+
+    var aliases = _program.TypeAliases.Where(a => a.IsPublic && a.Name != "").Select(a => a.Name).ToHashSet();
+
     var enums = _program.Enums
       .Where(e => e.IsPublic && _enums.TryGetValue(e.Name, out var registered) && registered == e)
       .ToDictionary(e => e.Name, IReadOnlyList<CompiledCase> (e) =>
@@ -2158,6 +2175,10 @@ internal partial class Compiler
         {
           enums.TryAdd(name, cases);
         }
+        else if (imported.TypeAliases.Contains(member.Text))
+        {
+          aliases.Add(name);
+        }
       }
       else if (_modules.TryGetValue(module, out var standard) && standard.TryGetValue(member.Text, out var native))
       {
@@ -2165,7 +2186,10 @@ internal partial class Compiler
       }
     }
 
-    return new CompiledModule(members, structs, hidden) { Enums = enums, Traits = traits, ImplSlots = _implSlots };
+    return new CompiledModule(members, structs, hidden)
+    {
+      Enums = enums, Traits = traits, ImplSlots = _implSlots, TypeAliases = aliases,
+    };
   }
 
   private void UseMember(string modulePath, Dictionary<string, Global> module, UseName member, UseName? alias)
