@@ -11,9 +11,12 @@
 //!   first) and `fors_fail` (a runtime error, ending the program).
 //! - [`print`]: `fors_print_int`, `fors_print_bool` and `fors_print_text`,
 //!   each writing its value and `\n` to stdout, as `print` does.
-//! - [`text`]: what text is at the boundary, and `fors_text_concat`,
+//! - [`text`]: what text is at the boundary, `fors_text_retain` and
+//!   `fors_text_release` (reference counting), and `fors_text_concat`,
 //!   `fors_text_from_int`, `fors_text_from_bool`, `fors_text_equal` and
 //!   `fors_text_length`.
+//! - [`memory`]: `fors_check_leaks`, which `main` calls last, to check
+//!   (when `FORS_CHECK_LEAKS` is set) that everything made was freed.
 //!
 //! Build with `cargo build --release`; the library is
 //! `target/release/libfors_runtime.a` (`fors_runtime.lib` on Windows). What
@@ -21,5 +24,6 @@
 //! `cargo rustc --release -- --print native-static-libs`.
 
 pub mod errors;
+pub mod memory;
 pub mod print;
 pub mod text;

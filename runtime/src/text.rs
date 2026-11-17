@@ -6,13 +6,18 @@
 //! whose count is -1: it is never changed or freed. Any other text is made
 //! here, with the count 1.
 //!
-//! These functions borrow their arguments and never free them. Nothing is
-//! freed yet: reference counting (`fors_retain`, `fors_release`) is the
-//! experiment's next step, and the count is there for it.
+//! Texts are reference counted: the compiled code calls
+//! [`fors_text_retain`] for each reference it takes and
+//! [`fors_text_release`] for each it gives up, and the last release frees
+//! the text. The other functions here borrow their arguments, never keeping
+//! or freeing them, and a text they return is new, with the count 1.
 
-use std::alloc::{Layout, alloc, handle_alloc_error};
+use std::alloc::{Layout, alloc, dealloc, handle_alloc_error};
+use std::io::Write;
 use std::mem::{align_of, size_of};
 use std::ptr::copy_nonoverlapping;
+
+use crate::memory;
 
 /// A text's header; its UTF-8 bytes follow it in the same block.
 #[repr(C)]
@@ -25,6 +30,19 @@ pub struct Text {
 
 /// Where a text's bytes start, counted from the header.
 const HEADER: usize = size_of::<Text>();
+
+/// The count of a literal, which retaining and releasing leave alone.
+const LITERAL: i64 = -1;
+
+/// The block of a text of `length` bytes.
+///
+/// # Panics
+///
+/// If the text would be larger than memory allows; with `panic = "abort"`
+/// the process stops.
+fn layout(length: usize) -> Layout {
+    Layout::from_size_align(HEADER + length, align_of::<Text>()).expect("a text fits in memory")
+}
 
 /// The bytes of a text.
 ///
@@ -42,14 +60,24 @@ pub(crate) unsafe fn bytes<'a>(text: *const Text) -> &'a [u8] {
 }
 
 /// A new text holding a copy of `content`, its count 1.
+fn make(content: &[u8]) -> *mut Text {
+    make_joined(&[content])
+}
+
+/// A new text with the count 1, holding a copy of each part, one after the
+/// other. The parts are copied straight into the text's block, with nothing
+/// in between.
 ///
 /// # Panics
 ///
 /// If the text would be larger than memory allows; with `panic = "abort"`
 /// the process stops.
-fn make(content: &[u8]) -> *mut Text {
-    let layout = Layout::from_size_align(HEADER + content.len(), align_of::<Text>())
+fn make_joined(parts: &[&[u8]]) -> *mut Text {
+    let length = parts
+        .iter()
+        .try_fold(0usize, |total, part| total.checked_add(part.len()))
         .expect("a text fits in memory");
+    let layout = layout(length);
     // SAFETY: the layout is never zero-sized, since it holds the header
     let block = unsafe { alloc(layout) };
     if block.is_null() {
@@ -57,17 +85,66 @@ fn make(content: &[u8]) -> *mut Text {
     }
 
     let text = block.cast::<Text>();
-    // SAFETY: the block was just allocated with room for the header and the
-    // bytes, aligned for the header, and `content` can't overlap it
+    // SAFETY: the block was just allocated with room for the header and all
+    // the parts' bytes, aligned for the header, and no part can overlap it
     unsafe {
         text.write(Text {
             count: 1,
-            length: content.len() as i64,
+            length: length as i64,
         });
-        copy_nonoverlapping(content.as_ptr(), block.add(HEADER), content.len());
+        let mut at = block.add(HEADER);
+        for part in parts {
+            copy_nonoverlapping(part.as_ptr(), at, part.len());
+            at = at.add(part.len());
+        }
     }
 
+    memory::allocated();
     text
+}
+
+/// Takes another reference to a text. Nothing for a literal or null.
+///
+/// # Safety
+///
+/// `text` must be null or point to a valid text (see [`bytes`]) that is
+/// still alive.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn fors_text_retain(text: *mut Text) {
+    // SAFETY: the caller guarantees a live text, or null
+    unsafe {
+        if text.is_null() || (*text).count == LITERAL {
+            return;
+        }
+
+        (*text).count += 1;
+    }
+}
+
+/// Gives up a reference to a text, freeing it when it was the last.
+/// Nothing for a literal or null.
+///
+/// # Safety
+///
+/// `text` must be null or point to a valid text (see [`bytes`]) that is
+/// still alive, and the caller must hold the reference it gives up: after
+/// this, it may not use the text again.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn fors_text_release(text: *mut Text) {
+    // SAFETY: the caller guarantees a live text, or null, and a reference
+    // to give up; the block was allocated by `make` with this layout
+    unsafe {
+        if text.is_null() || (*text).count == LITERAL {
+            return;
+        }
+
+        (*text).count -= 1;
+        if (*text).count == 0 {
+            let length = (*text).length as usize;
+            dealloc(text.cast::<u8>(), layout(length));
+            memory::freed();
+        }
+    }
 }
 
 /// `a ++ b`: a new text of `a`'s bytes then `b`'s.
@@ -79,16 +156,20 @@ fn make(content: &[u8]) -> *mut Text {
 pub unsafe extern "C" fn fors_text_concat(a: *const Text, b: *const Text) -> *mut Text {
     // SAFETY: the caller guarantees two valid texts
     let (left, right) = unsafe { (bytes(a), bytes(b)) };
-    let mut joined = Vec::with_capacity(left.len() + right.len());
-    joined.extend_from_slice(left);
-    joined.extend_from_slice(right);
-    make(&joined)
+    make_joined(&[left, right])
 }
 
-/// An int as text, as `string` shows it: `-5`, `42`.
+/// An int as text, as `string` shows it: `-5`, `42`. Written in a buffer on
+/// the stack first, so the text is the only allocation.
 #[unsafe(no_mangle)]
 pub extern "C" fn fors_text_from_int(value: i64) -> *mut Text {
-    make(value.to_string().as_bytes())
+    // the longest is the smallest int, -9223372036854775808
+    const SIZE: usize = 20;
+    let mut buffer = [0u8; SIZE];
+    let mut free = &mut buffer[..];
+    write!(free, "{value}").expect("an int fits in 20 bytes");
+    let written = SIZE - free.len();
+    make(&buffer[..written])
 }
 
 /// A bool as text: `true` or `false`.
