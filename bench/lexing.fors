@@ -3,7 +3,7 @@
 # library and the calculator, kept fixed so times stay comparable) and
 # tokenizes it 20 times.
 
-use std.io
+use std.io.files
 use std.project
 use std.strings
 
@@ -87,7 +87,7 @@ fn tokenize(source: string): [Token] {
   tokens
 }
 
-"lexing.input" >> project.path >> io.read_file -> source
+"lexing.input" >> project.path >> files.read ?? "" -> source
 
 [0, 0, 0, 0, 0, 0, 0] -> mut counts
 0 -> mut characters

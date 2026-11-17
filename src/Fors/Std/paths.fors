@@ -1,0 +1,64 @@
+# Taking paths apart and putting them together, as text. Nothing here looks
+# at the disk; `std.io.files` does. Paths are written with `/`, which works
+# on every system, and a `\` (as Windows writes them) counts as one too.
+
+# The two joined with a `/`: `paths.join("data", "day1.txt")` is
+# `"data/day1.txt"`. An absolute `right` is given as it is.
+pub fn join(left: string, right: string): string {
+  if left == "" || right >> std.strings.starts_with("/") {
+    right
+  } else left >> std.strings.ends_with("/") || left >> std.strings.ends_with("\\") {
+    left ++ right
+  } else {
+    "{left}/{right}"
+  }
+}
+
+# The folder the path is in: `paths.parent("data/day1.txt")` is `"data"`,
+# `""` for a name alone.
+pub fn parent(path: string): string {
+  path >> last_separator >> match {
+    none { "" }
+    0 { path >> slice(0..1) }
+    at { path >> slice(0..at) }
+  }
+}
+
+# The last part of the path: `paths.name("data/day1.txt")` is `"day1.txt"`.
+pub fn name(path: string): string {
+  path >> last_separator >> match {
+    none { path }
+    at { path >> slice(at + 1..(path >> length)) }
+  }
+}
+
+# What follows the last `.` in the path's name, or none:
+# `paths.extension("data/day1.txt")` is `"txt"`; a name starting with its
+# only dot, such as `.gitignore`, has none.
+pub fn extension(path: string): string? {
+  path >> name -> file
+  file >> last_dot >> match {
+    none { none }
+    0 { none }
+    at { file >> slice(at + 1..(file >> length)) }
+  }
+}
+
+# The path without its name's extension: `"data/day1.txt"` gives
+# `"data/day1"`.
+pub fn without_extension(path: string): string {
+  path >> extension >> match {
+    none { path }
+    found { path >> slice(0..(path >> length) - (found >> length) - 1) }
+  }
+}
+
+fn last_separator(path: string): int? {
+  path >> std.strings.chars >> std.lists.enumerate
+    >> for (i, c) { if c == "/" || c == "\\" { i } }
+    >> last
+}
+
+fn last_dot(file: string): int? {
+  file >> std.strings.chars >> std.lists.enumerate >> for (i, c) { if c == "." { i } } >> last
+}

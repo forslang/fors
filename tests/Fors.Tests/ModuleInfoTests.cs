@@ -25,7 +25,8 @@ public class ModuleInfoTests
   {
     Assert.Equal(
       [
-        "std", "std.env", "std.floats", "std.io", "std.lists", "std.maps", "std.math", "std.project", "std.sets", "std.strings", "std.system",
+        "std", "std.env", "std.floats", "std.io", "std.io.console", "std.io.files", "std.lists", "std.maps", "std.math", "std.paths",
+        "std.project", "std.sets", "std.strings", "std.system",
         "std.time", "std.time.date_times", "std.time.dates", "std.time.durations", "std.time.times", "std.time.timestamps",
       ],
       Pipeline.Modules.Select(m => m.Path));
@@ -55,7 +56,11 @@ public class ModuleInfoTests
     // std.time's modules are written as modules (with `pub`): their
     // functions are compiled like a module's of the program's own, not
     // built-ins.
-    string[] timeModules = ["std.time.date_times", "std.time.dates", "std.time.durations", "std.time.times", "std.time.timestamps"];
+    string[] timeModules =
+    [
+      "std.io.console", "std.io.files", "std.paths", "std.time.date_times", "std.time.dates", "std.time.durations",
+      "std.time.times", "std.time.timestamps",
+    ];
     var fromBuiltins = Pipeline.Builtins.Select(b => b.Module).OfType<string>().Concat(timeModules).Distinct()
       .Order(StringComparer.Ordinal);
     var listed = Pipeline.Modules.Where(m => !m.IsNamespace).Select(m => m.Path);
@@ -109,9 +114,9 @@ public class ModuleInfoTests
 
   // A folder is a namespace: Std/time holds std.time's modules.
   [Fact]
-  public void StdAndTime_AreTheNamespaces()
+  public void StdIoAndTime_AreTheNamespaces()
   {
-    Assert.Equal(["std", "std.time"], Pipeline.Modules.Where(m => m.IsNamespace).Select(m => m.Path));
+    Assert.Equal(["std", "std.io", "std.time"], Pipeline.Modules.Where(m => m.IsNamespace).Select(m => m.Path));
   }
 
   [Fact]
@@ -124,7 +129,6 @@ public class ModuleInfoTests
   }
 
   [Theory]
-  [InlineData("std.io", "Reading files and the program's input.")]
   [InlineData("std.lists", "Sorting, summing and transforming lists.")]
   [InlineData("std.maps", "Views of a map's keys, values and entries.")]
   [InlineData("std.math", "Arithmetic on numbers: ints, and floats where it says so.")]
@@ -153,7 +157,7 @@ public class ModuleInfoTests
   }
 
   [Theory]
-  [InlineData("std.io", "io.fors")]
+  [InlineData("std.paths", "paths.fors")]
   [InlineData("std.lists", "lists.fors")]
   [InlineData("std.maps", "maps.fors")]
   [InlineData("std.math", "math.fors")]

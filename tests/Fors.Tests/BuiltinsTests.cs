@@ -56,7 +56,7 @@ public class BuiltinsTests
   [InlineData("split", "std.strings")]
   [InlineData("trim", "std.strings")]
   [InlineData("entries", "std.maps")]
-  [InlineData("read_file", "std.io")]
+  [InlineData("read_text", "std.system")]
   public void Builtin_IsInItsModule(string name, string? module)
   {
     var native = Assert.Single(Builtins.Functions, f => f.Name == name);
@@ -82,7 +82,7 @@ public class BuiltinsTests
     var text = System.Text.Encoding.UTF8.GetString(bytes);
 
     Assert.Contains("std.strings.lines", text);
-    Assert.Contains("std.io.read_file", text);
+    Assert.Contains("std.system.read_text", text);
   }
 
   [Theory]
@@ -93,7 +93,7 @@ public class BuiltinsTests
   [InlineData("int")]
   [InlineData("chars")]
   [InlineData("get")]
-  [InlineData("read_file")]
+  [InlineData("read_text")]
   [InlineData("lines")]
   [InlineData("split")]
   [InlineData("trim")]

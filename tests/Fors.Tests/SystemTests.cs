@@ -3,7 +3,7 @@ using Fors.Runtime;
 namespace Fors.Tests;
 
 // std.system: the operating system's primitives, only for the standard
-// library, under std.io's read_line and std.env, which are written in Fors.
+// library, under std.io.console's read_line and std.env, which are written in Fors.
 public class SystemTests
 {
   private static string Run(string source, TextReader? input = null, IReadOnlyList<string>? arguments = null)
@@ -30,7 +30,7 @@ public class SystemTests
   {
     var error = Assert.Single(Pipeline.Compile(source).Diagnostics, d => d.Message.Contains("std.system"));
 
-    Assert.Equal("'std.system' is only for the standard library (use what is built on it, such as std.io.read_line "
+    Assert.Equal("'std.system' is only for the standard library (use what is built on it, such as std.io.console.read_line "
                  + "or std.env.get)", error.MessageWithHint);
   }
 
@@ -40,7 +40,7 @@ public class SystemTests
   [InlineData("use std.env")]
   [InlineData("use std.env -> e")]
   [InlineData("use std.env.{arguments}\nfn f(): [string] { arguments() }")]
-  [InlineData("use std.io\nfn f(): string? { io.read_line() }")]
+  [InlineData("use std.io.console\nfn f(): string? { console.read_line() }")]
   public void AModuleOfFunctionsWrittenInFors_CanBeUsed(string source)
   {
     Assert.Empty(Pipeline.Compile(source).Diagnostics);
@@ -49,7 +49,7 @@ public class SystemTests
   [Fact]
   public void ReadLine_ReadsTheInput_ThenGivesNone()
   {
-    const string source = "use std.io\n0..3 >> for _ { io.read_line() ?? \"(end)\" } >> print";
+    const string source = "use std.io.console\n0..3 >> for _ { console.read_line() ?? \"(end)\" } >> print";
 
     Assert.Equal("[\"first\", \"second\", \"(end)\"]\n", Run(source, new StringReader("first\nsecond\n")));
   }
@@ -57,14 +57,14 @@ public class SystemTests
   [Fact]
   public void ReadLine_WithoutInput_GivesNone()
   {
-    Assert.Equal("none\n", Run("use std.io\nio.read_line() >> print"));
+    Assert.Equal("none\n", Run("use std.io.console\nconsole.read_line() >> print"));
   }
 
   [Fact]
   public void ReadLine_WritesThePromptFirst()
   {
     var output = new FlushRecorder();
-    Pipeline.Run("use std.io\n\"name? \" >> write\nio.read_line() >> print", output, input: new StringReader("x\n"));
+    Pipeline.Run("use std.io.console\n\"name? \" >> write\nconsole.read_line() >> print", output, input: new StringReader("x\n"));
 
     Assert.Equal("name? ", output.AtFirstFlush);
   }

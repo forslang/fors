@@ -61,9 +61,9 @@ public class OptionalToolTests
   public void ALineReadAndParsed_GivesUpOnEitherFailure(string input, string output)
   {
     const string source = """
-      use std.io
+      use std.io.console
       fn f() {
-        io.read_line() ?? return >> parse_int ?? return -> amount
+        console.read_line() ?? return >> parse_int ?? return -> amount
         amount >> print
       }
       f()

@@ -9,7 +9,6 @@ internal static class Builtins
     .. Prelude.Functions,
     .. Strings.Functions,
     .. Maps.Functions,
-    .. IO.Functions,
     .. Lists.Functions,
     .. StdMath.Functions,
     .. StdFloats.Functions,

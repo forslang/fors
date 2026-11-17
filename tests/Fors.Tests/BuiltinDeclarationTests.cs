@@ -153,7 +153,7 @@ public class BuiltinDeclarationTests
   [InlineData(null, "print", "prelude.fors")]
   [InlineData("std.strings", "split", "strings.fors")]
   [InlineData("std.maps", "keys", "maps.fors")]
-  [InlineData("std.io", "read_file", "io.fors")]
+  [InlineData("std.system", "read_text", "system.fors")]
   [InlineData("std.lists", "sum", "lists.fors")]
   [InlineData("std.math", "abs", "math.fors")]
   public void TheFile_IsTheModulesDeclarationFile(string? module, string name, string file)

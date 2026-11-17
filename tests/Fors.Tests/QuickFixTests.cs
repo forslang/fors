@@ -38,10 +38,10 @@ public class QuickFixTests
   [Fact]
   public void AModulesUse_GoesBeforeAUseListingSeveralModules()
   {
-    const string source = "use std.time.{date_times, timestamps}\n\nio.read_line() -> _line\ntimestamps.now() >> timestamps.to_local >> date_times.format >> print";
+    const string source = "use std.time.{date_times, timestamps}\n\nconsole.read_line() -> _line\ntimestamps.now() >> timestamps.to_local >> date_times.format >> print";
 
-    Assert.Equal("use std.io\nuse std.time.{date_times, timestamps}\n\nio.read_line() -> _line\ntimestamps.now() >> timestamps.to_local >> date_times.format >> print",
-      Fixed(source, "'io' is not defined", "Add 'use std.io'"));
+    Assert.Equal("use std.io.console\nuse std.time.{date_times, timestamps}\n\nconsole.read_line() -> _line\ntimestamps.now() >> timestamps.to_local >> date_times.format >> print",
+      Fixed(source, "'console' is not defined", "Add 'use std.io.console'"));
   }
 
   [Fact]

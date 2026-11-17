@@ -1,6 +1,6 @@
 # The operating system's primitives, for the standard library only: a
-# program uses std.time, std.io and std.env, which are written in Fors on
-# top of these.
+# program uses std.time, std.io.files, std.io.console and std.env, which are
+# written in Fors on top of these.
 
 # The wall clock: nanoseconds since 1970-01-01 00:00 UTC. It can jump when
 # the clock is set, so use `monotonic_nanoseconds` to measure time.
@@ -26,6 +26,41 @@ native fn arguments(): [string]
 # The next line of the program's input, without its line break, or none at
 # the end of the input. What was written goes out first, so a prompt shows.
 native fn read_line(): string?
+
+# All of the program's input that is left, as one text. What was written
+# goes out first.
+native fn read_all(): string
+
+# Writes the text to the error output (stderr), where `dbg` writes, without
+# a line break.
+native fn write_error(text: string): none
+
+# The whole file as text. A failure's error is (kind, message), the kind
+# one of `not_found`, `not_allowed`, `is_a_directory`, `not_a_directory`,
+# `already_exists` or `other`, as for every file primitive here.
+native fn read_text(path: string): Result[string, (string, string)]
+
+# Writes the text to the file, replacing what it held, or adding it at the
+# end when `append` is true; the file is made when it isn't there.
+native fn write_text(path: string, text: string, append: bool): Result[none, (string, string)]
+
+# `"file"`, `"directory"`, or `"none"` when nothing is there.
+native fn path_kind(path: string): string
+
+# The names of what the folder holds, in text order.
+native fn list_directory(path: string): Result[[string], (string, string)]
+
+# Makes the folder, and the folders above it that aren't there yet.
+native fn create_directory(path: string): Result[none, (string, string)]
+
+# Removes a file, or a folder that is empty.
+native fn remove_path(path: string): Result[none, (string, string)]
+
+# Moves or renames a file or a folder; nothing at `to` is replaced.
+native fn move_path(from: string, to: string): Result[none, (string, string)]
+
+# Copies a file; nothing at `to` is replaced.
+native fn copy_file(from: string, to: string): Result[none, (string, string)]
 
 # Stops the program with `message` as its runtime error.
 native fn fail(message: string): never

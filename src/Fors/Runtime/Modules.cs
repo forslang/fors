@@ -10,8 +10,6 @@ internal static class Modules
 
   public const string Lists = $"{Root}.lists";
 
-  public const string IO = $"{Root}.io";
-
   public const string Math = $"{Root}.math";
 
   public const string Floats = $"{Root}.floats";

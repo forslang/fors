@@ -2492,7 +2492,7 @@ internal partial class Compiler
 
   private void ReportSystem(Span span) =>
     _diagnostics.Report("'std.system' is only for the standard library", span,
-      hint: "use what is built on it, such as std.io.read_line or std.env.get");
+      hint: "use what is built on it, such as std.io.console.read_line or std.env.get");
 
   // How many items a list literal's MakeList takes at once.
   private const int ListPiece = 1024;

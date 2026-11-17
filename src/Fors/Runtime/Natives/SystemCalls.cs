@@ -58,6 +58,181 @@ internal static class SystemCalls
       return context.Input?.ReadLine() is { } line ? Value.String(line) : Value.None;
     }),
 
+    // All of the program's input that is left, as one text.
+    Native("read_all", 0, (context, _) =>
+    {
+      context.Output.Flush();
+      return Value.String(context.Input?.ReadToEnd() ?? "");
+    }),
+
+    // Writes the text to the error output (stderr), where dbg writes.
+    Native("write_error", 1, (context, arguments) =>
+    {
+      context.Output.Flush();
+      context.Debug.Write(arguments[0].AsString);
+      return Value.None;
+    }),
+
+    // Files and folders: each gives a Result whose error is (kind, message),
+    // the kind one of not_found, not_allowed, is_a_directory,
+    // not_a_directory, already_exists or other, which std.io.files turns
+    // into a FileError. Text is UTF-8: a byte order mark is skipped when
+    // reading and none is written.
+    Native("read_text", 1, (_, arguments) =>
+    {
+      var path = arguments[0].AsString;
+      return Files.Attempt(path, () => Directory.Exists(path)
+        ? Files.Failure("is_a_directory", path)
+        : Results.Ok(Value.String(File.ReadAllText(path))));
+    }),
+
+    Native("write_text", 3, (_, arguments) =>
+    {
+      var path = arguments[0].AsString;
+      var text = arguments[1].AsString;
+      var append = arguments[2].AsBool;
+      return Files.Attempt(path, () =>
+      {
+        if (Directory.Exists(path))
+        {
+          return Files.Failure("is_a_directory", path);
+        }
+
+        if (append)
+        {
+          File.AppendAllText(path, text, Files.Utf8);
+        }
+        else
+        {
+          File.WriteAllText(path, text, Files.Utf8);
+        }
+
+        return Results.Ok(Value.None);
+      });
+    }),
+
+    // "file", "directory", or "none" when nothing is there (or it can't be
+    // looked at).
+    Native("path_kind", 1, (_, arguments) =>
+    {
+      var path = arguments[0].AsString;
+      return Value.String(File.Exists(path) ? "file" : Directory.Exists(path) ? "directory" : "none");
+    }),
+
+    // The names of what a folder holds, in text order, so a program lists
+    // them the same way every run.
+    Native("list_directory", 1, (_, arguments) =>
+    {
+      var path = arguments[0].AsString;
+      return Files.Attempt(path, () =>
+      {
+        if (File.Exists(path))
+        {
+          return Files.Failure("not_a_directory", path);
+        }
+
+        var names = Directory.EnumerateFileSystemEntries(path).Select(entry => Path.GetFileName(entry)).ToList();
+        names.Sort(TextOrder.Compare);
+        return Results.Ok(Value.List([.. names.Select(Value.String)]));
+      });
+    }),
+
+    // A folder, and the folders above it that aren't there yet.
+    Native("create_directory", 1, (_, arguments) =>
+    {
+      var path = arguments[0].AsString;
+      return Files.Attempt(path, () =>
+      {
+        if (File.Exists(path))
+        {
+          return Files.Failure("already_exists", path);
+        }
+
+        Directory.CreateDirectory(path);
+        return Results.Ok(Value.None);
+      });
+    }),
+
+    // A file, or a folder that is empty.
+    Native("remove_path", 1, (_, arguments) =>
+    {
+      var path = arguments[0].AsString;
+      return Files.Attempt(path, () =>
+      {
+        if (File.Exists(path))
+        {
+          File.Delete(path);
+        }
+        else if (Directory.Exists(path))
+        {
+          if (Directory.EnumerateFileSystemEntries(path).Any())
+          {
+            return Files.Failure("other", "the folder isn't empty");
+          }
+
+          Directory.Delete(path);
+        }
+        else
+        {
+          return Files.Failure("not_found", path);
+        }
+
+        return Results.Ok(Value.None);
+      });
+    }),
+
+    // A file or folder moved or renamed; nothing already at the new path is
+    // replaced.
+    Native("move_path", 2, (_, arguments) =>
+    {
+      var from = arguments[0].AsString;
+      var to = arguments[1].AsString;
+      return Files.Attempt(from, () =>
+      {
+        if (File.Exists(to) || Directory.Exists(to))
+        {
+          return Files.Failure("already_exists", to);
+        }
+
+        if (File.Exists(from))
+        {
+          File.Move(from, to);
+        }
+        else if (Directory.Exists(from))
+        {
+          Directory.Move(from, to);
+        }
+        else
+        {
+          return Files.Failure("not_found", from);
+        }
+
+        return Results.Ok(Value.None);
+      });
+    }),
+
+    // A file copied; nothing already at the new path is replaced.
+    Native("copy_file", 2, (_, arguments) =>
+    {
+      var from = arguments[0].AsString;
+      var to = arguments[1].AsString;
+      return Files.Attempt(from, () =>
+      {
+        if (Directory.Exists(from))
+        {
+          return Files.Failure("is_a_directory", from);
+        }
+
+        if (File.Exists(to) || Directory.Exists(to))
+        {
+          return Files.Failure("already_exists", to);
+        }
+
+        File.Copy(from, to);
+        return Results.Ok(Value.None);
+      });
+    }),
+
     // Stops the program with a runtime error, for errors raised from Fors.
     Native("fail", 1, (_, arguments) => throw new RuntimeError(arguments[0].AsString)),
 
@@ -79,4 +254,38 @@ internal static class SystemCalls
 
   private static NativeFunctionObject Native(string name, int arity, NativeBody implementation) =>
     new(name, arity, implementation, Module);
+}
+
+// What the file natives share: turning .NET's exceptions into a Result's
+// error of (kind, message), as std.io.files reads it.
+internal static class Files
+{
+  public static readonly System.Text.UTF8Encoding Utf8 = new(encoderShouldEmitUTF8Identifier: false);
+
+  public static Value Failure(string kind, string message) =>
+    Results.Err(Value.Tuple([Value.String(kind), Value.String(message)]));
+
+  public static Value Attempt(string path, Func<Value> action)
+  {
+    try
+    {
+      return action();
+    }
+    catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+    {
+      return Failure("not_found", path);
+    }
+    catch (UnauthorizedAccessException)
+    {
+      return Failure("not_allowed", path);
+    }
+    catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+    {
+      return Failure("other", "it isn't a path");
+    }
+    catch (IOException ex)
+    {
+      return Failure(File.Exists(path) || Directory.Exists(path) ? "other" : "not_found", ex.Message);
+    }
+  }
 }

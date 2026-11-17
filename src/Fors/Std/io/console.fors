@@ -1,0 +1,16 @@
+# The program's input, and its error output. Its ordinary output is `print`
+# and `write`, in the prelude.
+
+# The next line of the program's input (what is typed, or a file given
+# with `fors run day1.fors < input.txt`), without its line break; none at
+# the end of the input. What the program wrote goes out first, so a prompt
+# shows before it waits.
+pub fn read_line(): string? { std.system.read_line() }
+
+# All of the program's input that is left, as one text.
+pub fn read_all(): string { std.system.read_all() }
+
+# Writes the value to the error output (stderr) and a line break, as
+# `print` writes to the ordinary output; for messages that shouldn't mix
+# with the program's results.
+pub fn eprint[T](value: T): none { std.system.write_error("{value}\n") }

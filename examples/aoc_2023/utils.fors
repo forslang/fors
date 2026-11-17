@@ -1,4 +1,4 @@
-use std.io.read_file
+use std.io.{console, files}
 use std.project
 use std.strings
 
@@ -14,6 +14,12 @@ pub fn report(actual: int, part: int, expected: int): none {
 pub fn read_input_lines(day: int): [string] {
   "day{day}.input"
     >> project.path
-    >> read_file
-    >> strings.lines
+    >> files.read_lines
+    >> match {
+      Ok(lines) { lines }
+      Err(error) {
+        error >> files.describe >> console.eprint
+        1 >> exit
+      }
+    }
 }

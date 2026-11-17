@@ -1,0 +1,115 @@
+# Reading and writing files, and the folders they are in. Each function
+# gives a `Result`, so a missing file is something to handle rather than a
+# crash: `"input.txt" >> files.read ?? ""`, or `files.read(path)?` inside a
+# function that gives a `Result` too.
+#
+# Paths are relative to the current folder (`std.project.path` gives one
+# from the project's folder), and `std.paths` takes them apart. Text is
+# UTF-8: a byte order mark is skipped when reading, and none is written.
+
+# Why a file or folder couldn't be used, with the path it is about.
+pub enum FileError {
+  # Nothing is there.
+  NotFound(path: string),
+  # The system doesn't allow it.
+  NotAllowed(path: string),
+  # A folder is there, where a file was meant.
+  IsADirectory(path: string),
+  # A file is there, where a folder was meant.
+  NotADirectory(path: string),
+  # Something is there already.
+  AlreadyExists(path: string),
+  # Anything else, with what the system said.
+  Other(path: string, message: string),
+}
+
+# The whole file as text, keeping its line endings.
+pub fn read(path: string): Result[string, FileError] {
+  checked(path, std.system.read_text(path))
+}
+
+# The file's lines, without their line breaks (as `strings.lines` splits).
+pub fn read_lines(path: string): Result[[string], FileError] {
+  read(path) ?>> std.strings.lines
+}
+
+# Writes the text to the file, replacing what it held; the file is made
+# when it isn't there, but not the folder it goes in.
+pub fn write(text: string, path: string): Result[none, FileError] {
+  checked(path, std.system.write_text(path, text, false))
+}
+
+# Adds the text at the end of the file, which is made when it isn't there.
+pub fn append(text: string, path: string): Result[none, FileError] {
+  checked(path, std.system.write_text(path, text, true))
+}
+
+# Whether anything, a file or a folder, is at the path.
+pub fn exists(path: string): bool { std.system.path_kind(path) != "none" }
+
+# Whether a file is at the path.
+pub fn is_file(path: string): bool { std.system.path_kind(path) == "file" }
+
+# Whether a folder is at the path.
+pub fn is_directory(path: string): bool { std.system.path_kind(path) == "directory" }
+
+# The names of what the folder holds (not full paths), in text order, the
+# same every run: `files.list(folder)? >> for name { paths.join(folder, name) }`.
+pub fn list(path: string): Result[[string], FileError] {
+  checked(path, std.system.list_directory(path))
+}
+
+# Makes the folder, and the folders above it that aren't there yet; one
+# that is there already is fine.
+pub fn create_directory(path: string): Result[none, FileError] {
+  checked(path, std.system.create_directory(path))
+}
+
+# Removes a file, or a folder that is empty.
+pub fn remove(path: string): Result[none, FileError] {
+  checked(path, std.system.remove_path(path))
+}
+
+# Moves or renames a file or a folder. Something already at `to` is an
+# `AlreadyExists`, never replaced.
+pub fn rename(from: string, to: string): Result[none, FileError] {
+  checked(from, std.system.move_path(from, to))
+}
+
+# Copies a file. Something already at `to` is an `AlreadyExists`, never
+# replaced.
+pub fn copy(from: string, to: string): Result[none, FileError] {
+  checked(from, std.system.copy_file(from, to))
+}
+
+# The error as a sentence, for a message: `"input.txt" not found`.
+pub fn describe(error: FileError): string {
+  error >> match {
+    NotFound(path) { "\"{path}\" not found" }
+    NotAllowed(path) { "\"{path}\" can't be used: permission denied" }
+    IsADirectory(path) { "\"{path}\" is a folder, not a file" }
+    NotADirectory(path) { "\"{path}\" is a file, not a folder" }
+    AlreadyExists(path) { "\"{path}\" exists already" }
+    Other(path, message) { "\"{path}\" can't be used: {message}" }
+  }
+}
+
+# A primitive's result, its error (kind, detail) made a FileError; the
+# detail is the path it is about, or what the system said.
+fn checked[T](path: string, result: Result[T, (string, string)]): Result[T, FileError] {
+  result >> match {
+    Ok(value) { Ok(value) }
+    Err((kind, detail)) { Err(error(path, kind, detail)) }
+  }
+}
+
+fn error(path: string, kind: string, detail: string): FileError {
+  kind >> match {
+    "not_found" { NotFound(path: detail) }
+    "not_allowed" { NotAllowed(path: detail) }
+    "is_a_directory" { IsADirectory(path: detail) }
+    "not_a_directory" { NotADirectory(path: detail) }
+    "already_exists" { AlreadyExists(path: detail) }
+    _ { Other(path: path, message: detail) }
+  }
+}

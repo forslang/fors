@@ -1322,7 +1322,7 @@ public class LanguageServerTests
   private const int ModuleKind = 9;
   private const int KeywordKind = 14;
 
-  private static readonly string[] StdModules = ["env", "floats", "io", "lists", "maps", "math", "project", "sets", "strings", "time"];
+  private static readonly string[] StdModules = ["env", "floats", "io", "lists", "maps", "math", "paths", "project", "sets", "strings", "time"];
 
   [Fact]
   public void Initialize_AdvertisesCompletionAfterADotAndASpace()
@@ -1450,7 +1450,7 @@ public class LanguageServerTests
   [Theory]
   [InlineData("std.strings.", new[] { "chars", "code", "contains", "count", "ends_with", "from_code", "index_of", "ints", "is_digit", "is_letter", "is_space", "join", "lines", "lower", "pad_left", "pad_right", "repeat", "replace", "reverse", "split", "split_once", "starts_with", "trim", "trim_end", "trim_start", "upper", "words" })]
   [InlineData("std.maps.", new[] { "entries", "filter", "from_entries", "keys", "map_values", "merge", "update", "values" })]
-  [InlineData("std.io.", new[] { "read_file", "read_line" })]
+  [InlineData("std.io.console.", new[] { "eprint", "read_all", "read_line" })]
   [InlineData("std.math.", new[] { "abs", "clamp", "gcd", "lcm", "max", "min", "mod", "pow", "sign", "sum_range" })]
   [InlineData("std.lists.", new[] { "all", "any", "chunks", "count", "drop", "drop_while", "enumerate", "filter", "find", "first", "flat_map", "flatten", "fold", "frequencies", "group_by", "index_of", "insert", "map", "max", "max_by", "min", "min_by", "partition", "product", "repeat", "reverse", "sort", "sort_by", "sum", "take", "take_while", "transpose", "unique", "unzip", "windows", "zip" })]
   [InlineData("x >> std.strings.", new[] { "chars", "code", "contains", "count", "ends_with", "from_code", "index_of", "ints", "is_digit", "is_letter", "is_space", "join", "lines", "lower", "pad_left", "pad_right", "repeat", "replace", "reverse", "split", "split_once", "starts_with", "trim", "trim_end", "trim_start", "upper", "words" })]
@@ -2081,7 +2081,7 @@ public class LanguageServerTests
   [InlineData("std.lists.")]
   [InlineData("std.maps.")]
   [InlineData("use std.math\nmath.")]
-  [InlineData("use std.io -> files\nfiles.")]
+  [InlineData("use std.strings -> s\ns.")]
   public void EveryBuiltinOffered_HasDetails(string text)
   {
     var builtins = CompleteAtEnd(text)
@@ -2323,7 +2323,7 @@ public class LanguageServerTests
 
   [Theory]
   [InlineData("std.math.cl^amp(5, 0, 10)", "fn clamp(value: int, low: int, high: int): int")]
-  [InlineData("std.io.read_f^ile(\"x\")", "fn read_file(path: string): string")]
+  [InlineData("std.strings.tr^im(\"x\")", "fn trim(text: string): string")]
   [InlineData("m >> std.maps.k^eys", "fn keys[K, V](entries: [K: V]): [K]")]
   [InlineData("xs >> std.lists.su^m", "fn sum[T: Number](numbers: [T]): T")]
   public void EveryModule_HasHover(string marked, string signature)
@@ -2364,7 +2364,6 @@ public class LanguageServerTests
   }
 
   [Theory]
-  [InlineData("std.io", "Reading files and the program's input.")]
   [InlineData("std.lists", "Sorting, summing and transforming lists.")]
   [InlineData("std.maps", "Views of a map's keys, values and entries.")]
   [InlineData("std.math", "Arithmetic on numbers: ints, and floats where it says so.")]
@@ -2400,10 +2399,11 @@ public class LanguageServerTests
       + "\n"
       + "- `std.env`: The program's environment: its environment variables and its arguments.\n"
       + "- `std.floats`: Numbers with a fraction.\n"
-      + "- `std.io`: Reading files and the program's input.\n"
+      + "- `std.io`\n"
       + "- `std.lists`: Sorting, summing and transforming lists.\n"
       + "- `std.maps`: Views of a map's keys, values and entries.\n"
       + "- `std.math`: Arithmetic on numbers: ints, and floats where it says so.\n"
+      + "- `std.paths`: Taking paths apart and putting them together, as text.\n"
       + "- `std.project`: Projects: their file, and paths inside them.\n"
       + "- `std.sets`: Making sets and combining them.\n"
       + "- `std.strings`: Taking text apart.\n"
@@ -2469,10 +2469,10 @@ public class LanguageServerTests
   [Fact]
   public void AWordWithUnderscores_IsOneWord()
   {
-    var hover = HoverAt("\"f\" >> std.io.read^_file");
+    var hover = HoverAt("\"f\" >> std.strings.trim^_start");
 
-    Assert.Equal((0, 14, 0, 23), HoverRange(hover));
-    Assert.Contains("fn read_file", HoverMarkdown(hover));
+    Assert.Equal((0, 19, 0, 29), HoverRange(hover));
+    Assert.Contains("fn trim_start", HoverMarkdown(hover));
   }
 
   // Nothing to show

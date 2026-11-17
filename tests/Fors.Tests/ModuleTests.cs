@@ -73,7 +73,7 @@ public class ModuleTests
   [Theory]
   [InlineData("\"a\" >> lines", "'lines' is not defined (did you mean 'std.strings.lines'?)", "lines")]
   [InlineData("[\"a\": 1] >> keys", "'keys' is not defined (did you mean 'std.maps.keys'?)", "keys")]
-  [InlineData("\"x\" >> read_file", "'read_file' is not defined (did you mean 'std.io.read_file'?)", "read_file")]
+  [InlineData("\"x\" >> trim_start", "'trim_start' is not defined (did you mean 'std.strings.trim_start'?)", "trim_start")]
   public void ModuleNative_HasNoBareName(string source, string message, string covered)
   {
     AssertError(source, message, covered);
@@ -148,7 +148,7 @@ public class ModuleTests
   [InlineData("use std.maps -> m\n[\"x\": 1] >> m.keys >> print", "[\"x\"]\n")]
   [InlineData("use std.maps -> m\n[\"x\": 1] >> std.maps.keys >> print", "[\"x\"]\n")]
   [InlineData("use std.strings.{lines, words}\nuse std.maps.{keys}\n\"a b\" >> words >> print", "[\"a\", \"b\"]\n")]
-  [InlineData("use std.io.read_file\nread_file >> print", "<native fn std.io.read_file>\n")]
+  [InlineData("use std.strings.trim_start\ntrim_start >> print", "<native fn std.strings.trim_start>\n")]
   public void Use_GivesAName(string source, string expected)
   {
     Assert.Equal(expected, Run(source));

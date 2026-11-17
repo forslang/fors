@@ -74,7 +74,7 @@ public sealed class ProjectPathTests : IDisposable
     Write("fors.project", "Project(name: \"p\")\n");
     Write("day1.input", "a\nb\n");
     var day = Write("days/day1.fors",
-      "use std.project\nuse std.io.read_file\n\"day1.input\" >> project.path >> read_file >> print\n");
+      "use std.project\nuse std.io.files\n\"day1.input\" >> project.path >> files.read ?? \"\" >> print\n");
 
     Assert.Equal("a\nb\n\n", Runs(day));
   }
