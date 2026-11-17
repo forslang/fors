@@ -111,7 +111,8 @@ public static class NativeBuild
   }
 
   // The runtime crate's folder: FORS_RUNTIME, or a runtime/ next to a folder
-  // above the CLI's own (the repository it was built in).
+  // above the CLI's own (the repository it was built in), found through a
+  // link to the CLI as well.
   public static string? FindRuntime()
   {
     if (Environment.GetEnvironmentVariable("FORS_RUNTIME") is { Length: > 0 } given)
@@ -119,7 +120,7 @@ public static class NativeBuild
       return File.Exists(Path.Combine(given, "Cargo.toml")) ? given : null;
     }
 
-    for (var folder = new DirectoryInfo(AppContext.BaseDirectory); folder is not null; folder = folder.Parent)
+    for (var folder = new DirectoryInfo(Pipeline.InstallationFolder); folder is not null; folder = folder.Parent)
     {
       var runtime = Path.Combine(folder.FullName, "runtime");
       if (File.Exists(Path.Combine(runtime, "Cargo.toml")))

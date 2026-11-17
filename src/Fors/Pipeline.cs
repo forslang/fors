@@ -23,10 +23,48 @@ public static partial class Pipeline
 
   public static readonly IReadOnlyList<string> Keywords = [.. Lexer.Keywords.Keys];
 
+  // The folder the running program is installed in. Started through a link
+  // (`fors` in a bin folder on the PATH, pointing at a build), the folder of
+  // the file the link points to: .NET's AppContext.BaseDirectory follows
+  // links on Linux, but on Windows it is the link's own folder, where
+  // neither Std nor anything else of the build is. Declared before
+  // StandardLibraryFolder, which reads it as the class is set up.
+  public static string InstallationFolder { get; } =
+    InstallationFolderOf(Environment.ProcessPath, AppContext.BaseDirectory);
+
   // Where the standard library's declaration files are, next to the binary
   // that uses them, wherever it is installed: the one place that decides it,
   // as GOROOT does for Go.
-  public static string StandardLibraryFolder { get; } = Path.Combine(AppContext.BaseDirectory, "Std");
+  public static string StandardLibraryFolder { get; } = Path.Combine(InstallationFolder, "Std");
+
+  // A link is followed only when the program is its own executable (an
+  // apphost or a native build, in the base folder). Started as
+  // `dotnet Fors.Cli.dll`, the process is dotnet, whose links (Fedora's
+  // /usr/bin/dotnet is one) say nothing about where Fors is.
+  internal static string InstallationFolderOf(string? processPath, string baseDirectory)
+  {
+    if (processPath is null || !SameFolder(Path.GetDirectoryName(processPath), baseDirectory))
+    {
+      return baseDirectory;
+    }
+
+    try
+    {
+      return File.ResolveLinkTarget(processPath, returnFinalTarget: true) is { } target
+        ? Path.GetDirectoryName(target.FullName) ?? baseDirectory
+        : baseDirectory;
+    }
+    catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+    {
+      return baseDirectory;
+    }
+  }
+
+  private static bool SameFolder(string? a, string b) =>
+    a is not null && string.Equals(
+      Path.TrimEndingDirectorySeparator(Path.GetFullPath(a)),
+      Path.TrimEndingDirectorySeparator(Path.GetFullPath(b)),
+      OperatingSystem.IsLinux() ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase);
 
   // Whether a module is the standard library's own, which programs can't use
   // (std.system), so editors leave it out of what they offer a program.
