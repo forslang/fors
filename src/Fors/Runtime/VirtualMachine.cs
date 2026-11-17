@@ -7,11 +7,11 @@ internal class VirtualMachine
 {
   internal const int StackSize = 65_536;
 
+  // A function running: its chunk, and, once it has called another, where
+  // it goes on and its base. The chunk is written once, when the function
+  // is entered, so a call writes one reference (which the garbage collector
+  // has to note) and a return none.
   private record struct CallFrame(Chunk Chunk, int Ip, int Base);
-
-  // The current function's chunk; RunInvariant keeps its instructions and
-  // constants in locals (see Chunk.Code).
-  private Chunk _chunk;
 
   private int _base;
 
@@ -23,17 +23,23 @@ internal class VirtualMachine
 
   private readonly Value[] _globals;
 
-  // The callers' frames, the innermost last. Each frame's callee takes a
-  // stack slot, so there are never more frames than slots.
-  private readonly CallFrame[] _frames = new CallFrame[StackSize];
+  // The running functions' frames, the top level's first and the current
+  // one at _frameCount; those below it are its callers. Each call's callee
+  // takes a stack slot, so there are never more calls than slots.
+  private readonly CallFrame[] _frames = new CallFrame[StackSize + 1];
 
   private int _frameCount;
+
+  // The current function's chunk; RunInvariant keeps its instructions and
+  // constants in locals (see Chunk.Code).
+  private Chunk CurrentChunk => _frames[_frameCount].Chunk;
 
   private int _top;
 
   private int _ip;
 
-  // The top-level chunk's, kept since _chunk changes with every call.
+  // The top-level chunk's, kept since the current chunk changes with every
+  // call.
   private readonly string? _projectFolder;
 
   // The top-level chunk, where the trace's column widths are measured from.
@@ -52,7 +58,7 @@ internal class VirtualMachine
   {
     _input = input;
     _arguments = arguments ?? [];
-    _chunk = chunk;
+    _frames[0] = new CallFrame(chunk, 0, 0);
     _program = chunk;
     _projectFolder = chunk.ProjectFolder;
     _writer = writer;
@@ -186,8 +192,8 @@ internal class VirtualMachine
       // before every instruction, since errors are reported from it.
       var stack = _stack;
       var globals = _globals;
-      var code = _chunk.Code;
-      var constants = _chunk.ConstantArray;
+      var code = _frames[_frameCount].Chunk.Code;
+      var constants = _frames[_frameCount].Chunk.ConstantArray;
       var ip = 0;
       var top = _top;
       var bp = _base;
@@ -418,9 +424,11 @@ internal class VirtualMachine
             if (calleeSlot >= 0 && stack[calleeSlot].FunctionOrNull is { } function
                 && function.Arity == instruction.Operand)
             {
-              _frames[_frameCount++] = new CallFrame(_chunk, ip, bp);
+              ref var caller = ref _frames[_frameCount];
+              caller.Ip = ip;
+              caller.Base = bp;
               var callee = function.Chunk;
-              _chunk = callee;
+              _frames[++_frameCount].Chunk = callee;
               code = callee.Code;
               constants = callee.ConstantArray;
               bp = calleeSlot;
@@ -437,7 +445,6 @@ internal class VirtualMachine
               top = bp;
               stack[top++] = result;
               var frame = _frames[--_frameCount];
-              _chunk = frame.Chunk;
               code = frame.Chunk.Code;
               constants = frame.Chunk.ConstantArray;
               bp = frame.Base;
@@ -457,8 +464,9 @@ internal class VirtualMachine
         ip = next;
         top = _top;
         bp = _base;
-        code = _chunk.Code;
-        constants = _chunk.ConstantArray;
+        var current = CurrentChunk;
+        code = current.Code;
+        constants = current.ConstantArray;
       }
 
       return null;
@@ -508,7 +516,7 @@ internal class VirtualMachine
   // program (Span.Hidden), the call that led into it from the program.
   private Span ErrorSpan()
   {
-    var span = _chunk.Spans[_ip];
+    var span = CurrentChunk.Spans[_ip];
     if (!span.IsHidden)
     {
       return span;
@@ -546,7 +554,7 @@ internal class VirtualMachine
     switch (instruction.Op)
     {
       case OpCode.Constant:
-        Push(_chunk.ConstantArray[instruction.Operand]);
+        Push(CurrentChunk.ConstantArray[instruction.Operand]);
         break;
       case OpCode.Add:
         if (BothInts())
@@ -904,8 +912,7 @@ internal class VirtualMachine
             AssertArity(function.Name, function.Arity, argCount);
           }
 
-          _frames[_frameCount++] = new CallFrame(_chunk, _ip + 1, _base);
-          Enter(function.Chunk);
+          EnterCall(function.Chunk);
           _base = calleeSlot;
           next = 0;
           break;
@@ -920,8 +927,7 @@ internal class VirtualMachine
         var fn = callee.AsFunction;
         AssertArity(fn.Name, fn.Arity, argCount);
 
-        _frames[_frameCount++] = new CallFrame(_chunk, _ip + 1, _base);
-        Enter(fn.Chunk);
+        EnterCall(fn.Chunk);
         _base = calleeSlot;
         next = 0;
 
@@ -941,7 +947,6 @@ internal class VirtualMachine
           _top = _base;
           Push(result);
           var frame = _frames[--_frameCount];
-          Enter(frame.Chunk);
           _base = frame.Base;
           next = frame.Ip;
           break;
@@ -954,7 +959,7 @@ internal class VirtualMachine
         // so the caller's frame, locals and all, is gone.
         Array.Copy(_stack, calleeSlot, _stack, _base, argCount + 1);
         _top = _base + argCount + 1;
-        Enter(fn.Chunk);
+        _frames[_frameCount].Chunk = fn.Chunk;
         next = 0;
         break;
       }
@@ -1010,7 +1015,7 @@ internal class VirtualMachine
         }
 
         var value = _stack[_top - 1];
-        var shape = _chunk.ConstantArray[instruction.Operand].AsEnumCase;
+        var shape = CurrentChunk.ConstantArray[instruction.Operand].AsEnumCase;
         _stack[_top - 1] = Value.Bool(value.IsVariant && value.AsVariant.Shape.IsSameCase(shape));
         break;
       }
@@ -1034,7 +1039,7 @@ internal class VirtualMachine
           ThrowStackUnderflow();
         }
 
-        var table = _chunk.MatchTables[_ip] ??= MatchTable.Read(_chunk.Code, _chunk.ConstantArray, _ip, instruction.Operand);
+        var table = CurrentChunk.MatchTables[_ip] ??= MatchTable.Read(CurrentChunk.Code, CurrentChunk.ConstantArray, _ip, instruction.Operand);
         var target = table.Find(_stack[_top - 1]);
         next = target >= 0 ? target : _ip + 1 + 2 * instruction.Operand;
         break;
@@ -1065,7 +1070,7 @@ internal class VirtualMachine
       case OpCode.Trace:
       {
         _traceLayout ??= TraceLayout.Measure(_program);
-        _debug.Write(_traceLayout.Line(_chunk.Spans[_ip].Start, _chunk.ConstantArray[instruction.Operand].AsString,
+        _debug.Write(_traceLayout.Line(CurrentChunk.Spans[_ip].Start, CurrentChunk.ConstantArray[instruction.Operand].AsString,
           _stack[_top - 1]));
         break;
       }
@@ -1077,10 +1082,10 @@ internal class VirtualMachine
         }
 
         var target = _stack[_top - 1].AsStruct;
-        ref var cached = ref _chunk.FieldCache[_ip];
+        ref var cached = ref CurrentChunk.FieldCache[_ip];
         if (!ReferenceEquals(cached.Shape, target.Shape))
         {
-          var name = _chunk.ConstantArray[instruction.Operand].AsString;
+          var name = CurrentChunk.ConstantArray[instruction.Operand].AsString;
           var index = target.Shape.IndexOf(name);
           cached = index < 0 ? throw new RuntimeError($"{target.Shape.Name} has no field '{name}'") : (target.Shape, index);
         }
@@ -1092,7 +1097,7 @@ internal class VirtualMachine
       {
         var value = Pop();
         var target = Pop().AsStruct;
-        var name = _chunk.ConstantArray[instruction.Operand].AsString;
+        var name = CurrentChunk.ConstantArray[instruction.Operand].AsString;
         var index = target.Shape.IndexOf(name);
         if (index < 0)
         {
@@ -1133,7 +1138,6 @@ internal class VirtualMachine
         _top = _base;
         Push(result);
         var frame = _frames[--_frameCount];
-        Enter(frame.Chunk);
         _base = frame.Base;
         next = frame.Ip;
         break;
@@ -1149,9 +1153,14 @@ internal class VirtualMachine
   [System.Diagnostics.CodeAnalysis.DoesNotReturn]
   private static void ThrowStackUnderflow() => throw new UnreachableException("stack underflow");
 
-  private void Enter(Chunk chunk)
+  // Enters a function from the slow path: the caller goes on after the
+  // current instruction, and the function's base is set by the caller.
+  private void EnterCall(Chunk chunk)
   {
-    _chunk = chunk;
+    ref var caller = ref _frames[_frameCount];
+    caller.Ip = _ip + 1;
+    caller.Base = _base;
+    _frames[++_frameCount].Chunk = chunk;
   }
 
   private void Push(Value value)
