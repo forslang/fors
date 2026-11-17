@@ -42,10 +42,12 @@ public sealed class LlvmTests : IDisposable
   }
 
   [Theory]
-  [InlineData("\"hi\" >> print", "--experimental-llvm doesn't support text yet", "\"hi\"")]
+  [InlineData("(\"a\" < \"b\") >> print", "--experimental-llvm doesn't support this operator on text yet",
+    "\"a\" < \"b\"")]
+  [InlineData("\"{1.5}\" >> print", "--experimental-llvm doesn't support floats yet", "1.5")]
   [InlineData("[1, 2] -> xs", "--experimental-llvm doesn't support lists yet", "[1, 2]")]
-  [InlineData("fn f(s: string): int { 1 }\n1 >> print", "--experimental-llvm doesn't support types other than int, bool and none yet",
-    "string")]
+  [InlineData("fn f(s: float): int { 1 }\n1 >> print",
+    "--experimental-llvm doesn't support types other than int, bool, string and none yet", "float")]
   [InlineData("struct P { x: int }\n1 >> print", "--experimental-llvm doesn't support structs yet", "struct P { x: int }")]
   [InlineData("fn id[T](x: T): T { x }\n1 >> print", "--experimental-llvm doesn't support generic functions yet", "id")]
   [InlineData("[1] >> for x { x } -> ys", "--experimental-llvm doesn't support a for whose list is used yet",
@@ -57,6 +59,77 @@ public sealed class LlvmTests : IDisposable
 
     Assert.Equal(message, error.Message);
     Assert.Equal(covered, Text(source, error.Span));
+  }
+
+  // Text
+
+  private static string Ir(string source)
+  {
+    var result = Pipeline.EmitLlvm(source, "x.fors");
+    Assert.Empty(result.Diagnostics);
+    return result.Text;
+  }
+
+  [Fact]
+  public void ALiteral_IsAConstantWithTheHeaderOfAnyText()
+  {
+    var ir = Ir("\"hello\" >> print\n\"hello\" >> print");
+
+    Assert.Contains("@text.0 = private unnamed_addr constant { i64, i64, [5 x i8] } "
+                    + "{ i64 -1, i64 5, [5 x i8] c\"hello\" }, align 8", ir);
+    Assert.DoesNotContain("@text.1", ir);
+    Assert.Contains("call void @fors_print_text(ptr @text.0)", ir);
+  }
+
+  [Fact]
+  public void ALiteralsLength_CountsItsUtf8Bytes()
+  {
+    Assert.Contains("{ i64 -1, i64 7, [7 x i8] c\"\\C3\\A9 \\F0\\9F\\91\\8B\" }", Ir("\"é 👋\" >> print"));
+    Assert.Contains("{ i64 -1, i64 3, [3 x i8] c\"a\\0Ab\" }", Ir("\"a\\nb\" >> print"));
+    Assert.Contains("{ i64 -1, i64 0, [0 x i8] c\"\" }", Ir("\"\" >> print"));
+  }
+
+  [Fact]
+  public void Joining_CallsTheRuntime()
+  {
+    Assert.Contains("call ptr @fors_text_concat(ptr @text.0, ptr @text.1)", Ir("\"a\" ++ \"b\" >> print"));
+  }
+
+  [Fact]
+  public void Interpolation_JoinsEachPartAsText()
+  {
+    var ir = Ir("1 -> n\n\"n is {n}, {n > 0}\" >> print");
+
+    Assert.Contains("call ptr @fors_text_from_int(i64", ir);
+    Assert.Contains("call ptr @fors_text_from_bool(i1 zeroext", ir);
+    Assert.Equal(3, ir.Split("call ptr @fors_text_concat(").Length - 1);
+  }
+
+  [Fact]
+  public void StringOfAValue_CallsTheRuntime_AndOfTextIsTheTextItself()
+  {
+    Assert.Contains("call ptr @fors_text_from_int(i64 5)", Ir("5 >> string >> print"));
+    Assert.Contains("call ptr @fors_text_from_bool(i1 zeroext true)", Ir("string(true) >> print"));
+    Assert.DoesNotContain("@fors_text_from", Ir("\"a\" >> string >> print").Split("define i32 @main")[1]);
+  }
+
+  [Fact]
+  public void EqualityAndLength_CallTheRuntime()
+  {
+    var ir = Ir("(\"a\" == \"b\") >> print\n(\"a\" != \"b\") >> print\n\"abc\" >> length >> print");
+
+    Assert.Equal(2, ir.Split("call zeroext i1 @fors_text_equal(ptr @text.0, ptr @text.1)").Length - 1);
+    Assert.Contains("call i64 @fors_text_length(ptr @text.2)", ir);
+  }
+
+  [Fact]
+  public void TextInFunctionsAndVariables_IsAPointer()
+  {
+    var ir = Ir("fn shout(s: string): string { s ++ \"!\" }\n\"hi\" -> mut t\nt >> shout => t\nt >> print");
+
+    Assert.Contains("define internal ptr @fors.shout(ptr %p.s)", ir);
+    Assert.Contains("@g.t.", ir);
+    Assert.Contains("internal global ptr null", ir);
   }
 
   [Fact]
@@ -105,6 +178,30 @@ public sealed class LlvmTests : IDisposable
     "1 >> print\n9223372036854775807 + 1 >> print",
     "fn f(n: int): int { 10 / n }\n2 >> f >> print\n0 >> f >> print",
     "(-9223372036854775807 - 1) % -1 >> print",
+    """
+    "hello" >> print
+    "héllo 👋" -> greeting
+    greeting >> print
+    greeting >> length >> print
+    "" >> length >> print
+    "a" ++ "b" ++ "c" >> print
+    "tab\there, a \"quote\" and \\ \{braces\}" >> print
+    "n = {6 * 7}, {true}, {-5} and {"x"}" >> print
+    -9223372036854775807 - 1 >> string >> print
+    ("ab" == "a" ++ "b") >> print
+    ("ab" != "ab") >> print
+    """,
+    """
+    fn shout(s: string): string { s ++ "!" }
+    fn pick(yes: bool): string { if yes { "yes" } else { "no" } }
+    "hi" >> shout >> print
+    pick(false) >> print
+    "" -> mut acc
+    1..=3 >> for i { acc ++ "{i}," => acc }
+    acc >> print
+    acc >> length >> print
+    """,
+    "\"before\" >> print\n1 / 0 >> print",
   };
 
   [Theory]
@@ -115,7 +212,7 @@ public sealed class LlvmTests : IDisposable
     File.WriteAllText(path, source);
     var emitted = Pipeline.EmitLlvm(source, path);
     Assert.Empty(emitted.Diagnostics);
-    if (!ToolsAreThere())
+    if (!ToolsAreThere(RuntimeFunctionsCalled(emitted.Text)))
     {
       return;
     }
@@ -231,9 +328,23 @@ public sealed class LlvmTests : IDisposable
     Assert.False(Directory.Exists(InFolder("build")));
   }
 
-  // clang, cargo and a runtime that defines what the compiled code calls.
-  private static bool ToolsAreThere()
+  // The runtime's functions the IR calls.
+  private static string[] RuntimeFunctionsCalled(string ir) =>
+  [
+    .. System.Text.RegularExpressions.Regex.Matches(ir, @"call [^@]*@(fors_\w+)\(")
+      .Select(m => m.Groups[1].Value)
+      .Distinct(),
+  ];
+
+  // clang, cargo and a runtime that defines what the compiled code calls
+  // (by default what every program calls; text needs more).
+  private static bool ToolsAreThere(params string[] needed)
   {
+    if (needed.Length == 0)
+    {
+      needed = ["fors_set_file", "fors_print_int", "fors_print_bool", "fors_fail"];
+    }
+
     if (!NativeBuild.IsSupported || NativeBuild.FindRuntime() is not { } runtime)
     {
       return false;
@@ -254,12 +365,20 @@ public sealed class LlvmTests : IDisposable
     }
 
     var library = File.ReadAllText(NativeBuild.RuntimeLibrary(runtime));
-    return new[] { "fors_set_file", "fors_print_int", "fors_print_bool", "fors_fail" }.All(library.Contains);
+    return needed.All(library.Contains);
   }
 
   private static (int ExitCode, string Output, string Errors) Execute(string program, params string[] arguments)
   {
-    var start = new ProcessStartInfo(program) { RedirectStandardOutput = true, RedirectStandardError = true };
+    // The runtime writes UTF-8; Windows would read it in the console's code
+    // page otherwise.
+    var start = new ProcessStartInfo(program)
+    {
+      RedirectStandardOutput = true,
+      RedirectStandardError = true,
+      StandardOutputEncoding = System.Text.Encoding.UTF8,
+      StandardErrorEncoding = System.Text.Encoding.UTF8,
+    };
     foreach (var argument in arguments)
     {
       start.ArgumentList.Add(argument);

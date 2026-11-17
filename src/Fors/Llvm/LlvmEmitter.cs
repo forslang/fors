@@ -6,16 +6,23 @@ namespace Fors.Llvm;
 
 // The LLVM experiment: a checked program written as textual LLVM IR, which
 // clang compiles and links with the Rust runtime (runtime/). It covers what
-// needs nothing on the heap: ints, bools, arithmetic (checked for overflow,
-// as the VM's), comparisons, locals and top-level variables, if, while,
-// `a..b >> for i { … }` as a statement, functions and print. Anything else
-// is reported as not supported yet. The VM stays the reference: a program
+// covers ints, bools, arithmetic (checked for overflow, as the VM's),
+// comparisons, locals and top-level variables, if, while, `a..b >> for i
+// { … }` as a statement, functions and print, and text: literals, `++`,
+// interpolation, `string`, `==`, `length` and printing it. Anything else is
+// reported as not supported yet. The VM stays the reference: a program
 // must print exactly what the VM prints, and fail with the same errors.
 //
 // Each local is an alloca in its function's entry block, which LLVM's
 // mem2reg turns into registers; top-level variables are globals, which
 // functions read and write as the VM's do; a value is an LLVM operand (a
 // register or a constant) and its kind.
+//
+// Text is a pointer to one block: a header of two i64s, its reference count
+// and its length in bytes, then its UTF-8 bytes. A literal is a constant of
+// that shape whose count is -1, never changed or freed; the runtime makes
+// any other text, and its functions borrow their arguments. Nothing is
+// freed yet: reference counting is the experiment's next step.
 internal sealed class LlvmEmitter(string file, DiagnosticBag diagnostics)
 {
   private enum Kind
@@ -23,6 +30,7 @@ internal sealed class LlvmEmitter(string file, DiagnosticBag diagnostics)
     Int,
     Bool,
     None,
+    Text,
 
     // Code that never finishes (a break, a return), or a value already
     // reported as not supported.
@@ -44,6 +52,8 @@ internal sealed class LlvmEmitter(string file, DiagnosticBag diagnostics)
   private readonly Dictionary<string, (string Name, int Length)> _strings = [];
 
   private readonly StringBuilder _stringDefinitions = new();
+
+  private readonly Dictionary<string, string> _texts = [];
 
   // The function being written: its entry block's allocas, its other
   // instructions, the scopes of its locals and the loops it is in.
@@ -95,6 +105,12 @@ internal sealed class LlvmEmitter(string file, DiagnosticBag diagnostics)
     declare void @fors_print_int(i64)
     declare void @fors_print_bool(i1 zeroext)
     declare void @fors_fail(ptr, i64, i64, i64) noreturn
+    declare void @fors_print_text(ptr)
+    declare ptr @fors_text_concat(ptr, ptr)
+    declare ptr @fors_text_from_int(i64)
+    declare ptr @fors_text_from_bool(i1 zeroext)
+    declare zeroext i1 @fors_text_equal(ptr, ptr)
+    declare i64 @fors_text_length(ptr)
     declare { i64, i1 } @llvm.sadd.with.overflow.i64(i64, i64)
     declare { i64, i1 } @llvm.ssub.with.overflow.i64(i64, i64)
     declare { i64, i1 } @llvm.smul.with.overflow.i64(i64, i64)
@@ -152,7 +168,8 @@ internal sealed class LlvmEmitter(string file, DiagnosticBag diagnostics)
     NamedType { Name: "int", Arguments: null or [] } => Kind.Int,
     NamedType { Name: "bool", Arguments: null or [] } => Kind.Bool,
     NamedType { Name: "none", Arguments: null or [] } => Kind.None,
-    _ => Unsupported("types other than int, bool and none", type.Span).Kind,
+    NamedType { Name: "string", Arguments: null or [] } => Kind.Text,
+    _ => Unsupported("types other than int, bool, string and none", type.Span).Kind,
   };
 
   // The program's top-level code, as `main`: the file's name for errors
@@ -392,6 +409,10 @@ internal sealed class LlvmEmitter(string file, DiagnosticBag diagnostics)
         return (e.Value.ToString(CultureInfo.InvariantCulture), Kind.Int);
       case BoolLiteralExpression e:
         return (e.Value ? "true" : "false", Kind.Bool);
+      case StringLiteralExpression e:
+        return (Text(e.Value), Kind.Text);
+      case InterpolatedStringExpression e:
+        return EmitInterpolation(e);
       case ParenthesizedExpression e:
         return EmitExpression(e.Inner);
       case NameExpression e when Lookup(e.Name) is { } variable:
@@ -475,6 +496,11 @@ internal sealed class LlvmEmitter(string file, DiagnosticBag diagnostics)
       return Unsupported("this operator on these values", e.Span);
     }
 
+    if (leftKind is Kind.Text)
+    {
+      return EmitTextOperator(e, left, right);
+    }
+
     switch (e.Operator)
     {
       case BinaryOperator.Add when leftKind is Kind.Int:
@@ -506,6 +532,86 @@ internal sealed class LlvmEmitter(string file, DiagnosticBag diagnostics)
       default:
         return Unsupported("this operator", e.Span);
     }
+  }
+
+  // `++` and `==`, `!=` on text; text isn't ordered here yet.
+  private (string Value, Kind Kind) EmitTextOperator(BinaryExpression e, string left, string right)
+  {
+    switch (e.Operator)
+    {
+      case BinaryOperator.Concat:
+        return (Concat(left, right), Kind.Text);
+      case BinaryOperator.Equal or BinaryOperator.NotEqual:
+      {
+        var equal = Temp();
+        Emit($"{equal} = call zeroext i1 @fors_text_equal(ptr {left}, ptr {right})");
+        if (e.Operator == BinaryOperator.Equal)
+        {
+          return (equal, Kind.Bool);
+        }
+
+        var value = Temp();
+        Emit($"{value} = xor i1 {equal}, true");
+        return (value, Kind.Bool);
+      }
+      default:
+        return Unsupported("this operator on text", e.Span);
+    }
+  }
+
+  // Each part as text, joined from the left with `++`.
+  private (string Value, Kind Kind) EmitInterpolation(InterpolatedStringExpression e)
+  {
+    string? joined = null;
+    foreach (var part in e.Parts)
+    {
+      var (value, kind) = EmitExpression(part);
+      if (kind is Kind.Never)
+      {
+        return ("", Kind.Never);
+      }
+
+      if (AsText(value, kind) is not { } text)
+      {
+        return Unsupported("this value in text", part.Span);
+      }
+
+      joined = joined is null ? text : Concat(joined, text);
+    }
+
+    return (joined ?? Text(""), Kind.Text);
+  }
+
+  // A value as `string` shows it: text as it is, ints and bools through the
+  // runtime; null for any other kind.
+  private string? AsText(string value, Kind kind)
+  {
+    switch (kind)
+    {
+      case Kind.Text:
+        return value;
+      case Kind.Int:
+      {
+        var text = Temp();
+        Emit($"{text} = call ptr @fors_text_from_int(i64 {value})");
+        return text;
+      }
+      case Kind.Bool:
+      {
+        var text = Temp();
+        Emit($"{text} = call ptr @fors_text_from_bool(i1 zeroext {value})");
+        return text;
+      }
+      default:
+        return null;
+    }
+  }
+
+  private string Concat(string left, string right)
+  {
+    var value = Temp();
+    Emit($"{value} = call ptr @fors_text_concat(ptr {left}, ptr {right})");
+    return value;
   }
 
   // The right side runs only when it decides the answer.
@@ -626,16 +732,30 @@ internal sealed class LlvmEmitter(string file, DiagnosticBag diagnostics)
       return (value, function.Return);
     }
 
-    if (name == "print" && arguments is [var printed])
+    switch (name, arguments)
     {
-      switch (printed.Kind)
+      case ("print", [var printed]):
+        switch (printed.Kind)
+        {
+          case Kind.Int:
+            Emit($"call void @fors_print_int(i64 {printed.Value})");
+            return ("", Kind.None);
+          case Kind.Bool:
+            Emit($"call void @fors_print_bool(i1 zeroext {printed.Value})");
+            return ("", Kind.None);
+          case Kind.Text:
+            Emit($"call void @fors_print_text(ptr {printed.Value})");
+            return ("", Kind.None);
+        }
+
+        break;
+      case ("string", [var shown]) when AsText(shown.Value, shown.Kind) is { } text:
+        return (text, Kind.Text);
+      case ("length", [{ Kind: Kind.Text } measured]):
       {
-        case Kind.Int:
-          Emit($"call void @fors_print_int(i64 {printed.Value})");
-          return ("", Kind.None);
-        case Kind.Bool:
-          Emit($"call void @fors_print_bool(i1 zeroext {printed.Value})");
-          return ("", Kind.None);
+        var value = Temp();
+        Emit($"{value} = call i64 @fors_text_length(ptr {measured.Value})");
+        return (value, Kind.Int);
       }
     }
 
@@ -705,7 +825,13 @@ internal sealed class LlvmEmitter(string file, DiagnosticBag diagnostics)
   private Variable Global(string name, Kind kind)
   {
     var pointer = $"@g.{name}.{_next++}";
-    _globalDefinitions.Append($"{pointer} = internal global {Type(kind)} {(kind is Kind.Bool ? "false" : "0")}\n");
+    var zero = kind switch
+    {
+      Kind.Bool => "false",
+      Kind.Text => "null",
+      _ => "0",
+    };
+    _globalDefinitions.Append($"{pointer} = internal global {Type(kind)} {zero}\n");
     var variable = new Variable(pointer, kind);
     _globals[name] = variable;
     return variable;
@@ -725,7 +851,8 @@ internal sealed class LlvmEmitter(string file, DiagnosticBag diagnostics)
     return pointer;
   }
 
-  // Text, as a constant of its UTF-8 bytes; each one once.
+  // Bytes for the runtime to read (a file's name, an error's message), as a
+  // constant of their UTF-8 bytes; each one once.
   private (string Name, int Length) String(string text)
   {
     if (_strings.TryGetValue(text, out var known))
@@ -733,6 +860,34 @@ internal sealed class LlvmEmitter(string file, DiagnosticBag diagnostics)
       return known;
     }
 
+    var (bytes, length) = Bytes(text);
+    var name = $"@s.{_strings.Count}";
+    _stringDefinitions.Append($"{name} = private unnamed_addr constant [{length} x i8] {bytes}\n");
+    _strings[text] = (name, length);
+    return (name, length);
+  }
+
+  // A text literal: a constant with the header of any text, its count -1
+  // so it is never changed or freed; each one once.
+  private string Text(string text)
+  {
+    if (_texts.TryGetValue(text, out var known))
+    {
+      return known;
+    }
+
+    var (bytes, length) = Bytes(text);
+    var name = $"@text.{_texts.Count}";
+    _stringDefinitions.Append($"{name} = private unnamed_addr constant {{ i64, i64, [{length} x i8] }} "
+                              + $"{{ i64 -1, i64 {length}, [{length} x i8] {bytes} }}, align 8\n");
+    _texts[text] = name;
+    return name;
+  }
+
+  // Text's UTF-8 bytes as an LLVM constant, `c"…"` with anything but plain
+  // printable ASCII written as \XX.
+  private static (string Constant, int Length) Bytes(string text)
+  {
     var bytes = Encoding.UTF8.GetBytes(text);
     var escaped = new StringBuilder();
     foreach (var b in bytes)
@@ -747,11 +902,7 @@ internal sealed class LlvmEmitter(string file, DiagnosticBag diagnostics)
       }
     }
 
-    var name = $"@s.{_strings.Count}";
-    _stringDefinitions.Append(
-      $"{name} = private unnamed_addr constant [{bytes.Length} x i8] c\"{escaped}\"\n");
-    _strings[text] = (name, bytes.Length);
-    return (name, bytes.Length);
+    return ($"c\"{escaped}\"", bytes.Length);
   }
 
   // Writing instructions
@@ -798,6 +949,7 @@ internal sealed class LlvmEmitter(string file, DiagnosticBag diagnostics)
   {
     Kind.Int => "i64",
     Kind.Bool => "i1",
+    Kind.Text => "ptr",
     _ => "void",
   };
 
@@ -812,7 +964,6 @@ internal sealed class LlvmEmitter(string file, DiagnosticBag diagnostics)
 
   private static string Describe(object node) => node switch
   {
-    StringLiteralExpression or InterpolatedStringExpression => "text",
     FloatLiteralExpression => "floats",
     NoneLiteralExpression => "none",
     ListLiteralExpression => "lists",
