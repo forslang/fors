@@ -28,8 +28,8 @@ public class ListBuiltinsTests
   [InlineData("push([1], 2) >> print", "[1, 2]\n")]
   [InlineData("[1] >> push(2) >> push(3) >> print", "[1, 2, 3]\n")]
   [InlineData("[\"a\"] >> push(\"b\") >> print", "[\"a\", \"b\"]\n")]
-  [InlineData("none -> mut v\n[1] => v\nv >> push(none) >> print", "[1, none]\n")]
-  [InlineData("none -> mut v\n[1] => v\nv >> push(\"two\") >> print", "[1, \"two\"]\n")]
+  [InlineData("[1] -> mut v: unknown\nv >> push(none) >> print", "[1, none]\n")]
+  [InlineData("[1] -> mut v: unknown\nv >> push(\"two\") >> print", "[1, \"two\"]\n")]
   [InlineData("[] >> push([]) >> print", "[[]]\n")]
   [InlineData("[[1]] >> push([2, 3]) >> print", "[[1], [2, 3]]\n")]
   [InlineData("[] >> push(1..3) >> print", "[1..3]\n")]
@@ -213,7 +213,7 @@ public class ListBuiltinsTests
   {
     // Through a variable the checker can't type, since sort only takes
     // [int] or [string] in typed code.
-    Assert.Equal(expected + "\n", Run($"none -> mut v\n{list} => v\nv >> std.lists.sort >> print"));
+    Assert.Equal(expected + "\n", Run($"{list} -> mut v: unknown\nv >> std.lists.sort >> print"));
   }
 
   [Fact]
@@ -373,8 +373,8 @@ public class ListBuiltinsTests
   {
     // Through a variable the checker can't type, since min and max only
     // take [int] or [string] in typed code.
-    Assert.Equal(expected + "\n", Run($"none -> mut v\n{list} => v\nv >> std.lists.min >> print"));
-    Assert.Equal(expected + "\n", Run($"none -> mut v\n{list} => v\nv >> std.lists.max >> print"));
+    Assert.Equal(expected + "\n", Run($"{list} -> mut v: unknown\nv >> std.lists.min >> print"));
+    Assert.Equal(expected + "\n", Run($"{list} -> mut v: unknown\nv >> std.lists.max >> print"));
   }
 
   // min and max agree with the ends of the sorted list.
@@ -635,7 +635,7 @@ public class ListBuiltinsTests
   [InlineData("5", "std.lists.sum", "expected list, range or set, found int")]
   public void ListNatives_OnKindsTheyCantHandle_AreARuntimeError(string value, string call, string message)
   {
-    var source = $"none -> mut v\n{value} => v\nv >> {call}";
+    var source = $"{value} -> mut v: unknown\nv >> {call}";
     var output = new StringWriter { NewLine = "\n" };
     var error = Assert.Single(Pipeline.Run(source, output));
 
@@ -711,7 +711,7 @@ public class ListBuiltinsTests
   [InlineData("[\"a\": 1]", "expected list or range, found map")]
   public void Last_OnKindsItCantHandle_IsARuntimeError(string value, string message)
   {
-    var source = $"none -> mut v\n{value} => v\nv >> last";
+    var source = $"{value} -> mut v: unknown\nv >> last";
 
     Assert.Equal(message, RunError(source).Message);
   }
@@ -778,7 +778,7 @@ public class ListBuiltinsTests
   {
     Assert.Equal(
       "expected list, found range",
-      RunError("none -> mut v\n(1..4) => v\nv >> std.lists.reverse").Message);
+      RunError("(1..4) -> mut v: unknown\nv >> std.lists.reverse").Message);
   }
 
   [Fact]
@@ -811,7 +811,7 @@ public class ListBuiltinsTests
   [InlineData("[Big(1), Small, Big(0)]", "[Small, Big(0), Big(1)]")]
   public void EveryOrderedKind_Sorts(string value, string expected)
   {
-    var source = $"struct P {{ x: int, y: int }}\nenum E {{ Small, Big(int) }}\nnone -> mut v\n{value} => v\n"
+    var source = $"struct P {{ x: int, y: int }}\nenum E {{ Small, Big(int) }}\n{value} -> mut v: unknown\n"
                  + "v >> std.lists.sort >> print";
 
     Assert.Equal($"{expected}\n", Run(source));

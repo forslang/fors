@@ -303,6 +303,6 @@ public class LambdaTests
   public void AWrongArgumentCount_IsARuntimeErrorThroughAnUntypedValue()
   {
     Assert.Equal("'lambda' takes 1 argument, got 2",
-      Error("none -> mut f\nfn(x: int): int { x } => f\nf(1, 2)").Message);
+      Error("fn(x: int): int { x } -> mut f: unknown\nf(1, 2)").Message);
   }
 }

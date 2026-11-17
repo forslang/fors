@@ -154,7 +154,7 @@ public class StandardFunctionTests
   [Fact]
   public void AnErrorInsideTheBody_IsReportedAtTheCall()
   {
-    const string source = "use std.lists\nnone -> mut f\n5 => f\n[1] >> lists.map(f)";
+    const string source = "use std.lists\n5 -> mut f: unknown\n[1] >> lists.map(f)";
 
     Assert.Equal(("expected function, found int", "[1] >> lists.map(f)"), Error(source));
   }

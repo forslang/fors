@@ -722,8 +722,7 @@ public class VirtualMachineTests
   public void ConditionThatStopsBeingABool_FailsInThatRound()
   {
     const string source = """
-      none -> mut go
-      true => go
+      true -> mut go: unknown
       0 -> mut i
       while go {
         i + 1 => i

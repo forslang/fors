@@ -524,16 +524,23 @@ public class TypeCheckerTests
       diagnostics.Select(d => d.Message).Order(StringComparer.Ordinal));
   }
 
-  // A mut variable that starts as none is meant to be filled in later, so
-  // it is unknown and anything may be assigned; an immutable none stays none.
+  // A mut variable that starts as none is meant to be filled in later: the
+  // first value assigned tells its type (an optional of it), and until then
+  // it is free; an immutable none stays none.
   [Theory]
   [InlineData("none -> mut best\n5 => best")]
-  [InlineData("none -> mut best\n5 => best\n\"a\" => best")]
+  [InlineData("none -> mut best\n5 => best\nnone => best")]
   [InlineData("none -> mut best\nbest + 1")]
   [InlineData("none -> mut f\nprint => f")]
-  public void AMutNone_IsUnknown(string source)
+  public void AMutNone_TakesItsTypeFromWhatIsAssigned(string source)
   {
     AssertClean(source);
+  }
+
+  [Fact]
+  public void AMutNone_ThenAnotherType_IsAnError()
+  {
+    AssertError("none -> mut best\n5 => best\n\"a\" => best", "expected int?, found string", "\"a\"");
   }
 
   [Fact]

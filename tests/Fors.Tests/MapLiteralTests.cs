@@ -271,7 +271,7 @@ public class MapLiteralTests
   [Fact]
   public void AFunctionKeyNextToOtherKeys_IsReportedNotCrashed()
   {
-    var error = Error("none -> mut k\n[print] => k\n[k: 1, [1]: 2, [2]: 3] >> print");
+    var error = Error("[print] -> mut k: unknown\n[k: 1, [1]: 2, [2]: 3] >> print");
 
     Assert.StartsWith("can't use [<native fn print>] as a map key", error.Message);
   }

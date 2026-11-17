@@ -222,9 +222,9 @@ public class SliceAndSearchTests
 
   // Values the checker can't type still meet the native's own checks.
   [Theory]
-  [InlineData("none -> mut v\n5 => v\nv >> slice(0..1)", "expected string or list, found int")]
-  [InlineData("none -> mut v\n5 => v\n\"ab\" >> slice(v)", "expected range, found int")]
-  [InlineData("none -> mut v\n5 => v\nv >> std.strings.contains(\"a\")", "expected string, found int")]
+  [InlineData("5 -> mut v: unknown\nv >> slice(0..1)", "expected string or list, found int")]
+  [InlineData("5 -> mut v: unknown\n\"ab\" >> slice(v)", "expected range, found int")]
+  [InlineData("5 -> mut v: unknown\nv >> std.strings.contains(\"a\")", "expected string, found int")]
   public void UntypedValues_AreCheckedWhenTheProgramRuns(string source, string message)
   {
     Assert.Equal(message, Error(source).Message);

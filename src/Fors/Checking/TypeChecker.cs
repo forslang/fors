@@ -296,6 +296,7 @@ internal partial class TypeChecker(
     CheckImplBodies();
     CheckDefaultBodies();
     CheckTests();
+    ResolveRecords();
 
     WarnAboutUnusedNames();
     if (!library)
@@ -470,7 +471,7 @@ internal partial class TypeChecker(
         }
 
         var declared = annotated
-                       ?? (s.Mutable && valueType == TypeSymbol.None ? TypeSymbol.Unknown : valueType);
+                       ?? (s.Mutable && valueType == TypeSymbol.None ? NewOptionalHole() : valueType);
         Declare(s.Name, s.NameSpan, declared, s.Mutable);
         if (annotated is null)
         {
@@ -603,9 +604,13 @@ internal partial class TypeChecker(
 
   internal IReadOnlyDictionary<Expression, TypeSymbol> ExpressionTypes => _expressionTypes;
 
+  // What every expression's check gives goes through here: with what has
+  // been inferred so far put in (and an optional of a type still being
+  // inferred free, as `unknown?` is `unknown`), and recorded when asked.
   [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
   private TypeSymbol Recorded(Expression expression, TypeSymbol type)
   {
+    type = Resolve(type);
     if (RecordTypes)
     {
       _expressionTypes[expression] = type;
@@ -677,7 +682,7 @@ internal partial class TypeChecker(
         }
 
         Record(e.Span, e.Name, variable);
-        return variable.Type;
+        return Resolve(variable.Type);
       }
       case ParenthesizedExpression e:
         return CheckExpression(e.Inner);
@@ -1133,9 +1138,10 @@ internal partial class TypeChecker(
       Unify(signature.Parameters[i], argumentTypes[i], bindings);
     }
 
+    var withHoles = WithHoles(bindings, signature);
     for (var i = 0; i < argumentTypes.Count; i++)
     {
-      Expect(TypeSymbol.Substitute(signature.Parameters[i], bindings), argumentTypes[i], e.Arguments[i].Span,
+      Expect(TypeSymbol.Substitute(signature.Parameters[i], withHoles), argumentTypes[i], e.Arguments[i].Span,
         new DiagnosticLabel(ParameterNameSpan(function.Parameters[i]), $"'{function.Parameters[i].Name}' is declared here"));
     }
 
@@ -1146,7 +1152,7 @@ internal partial class TypeChecker(
 
     RecordDictionaries(e, function, bindings);
 
-    return TypeSymbol.Substitute(signature.ReturnType, bindings);
+    return TypeSymbol.Substitute(signature.ReturnType, withHoles);
   }
 
   private TypeSymbol CheckNativeCall(CallExpression e, Variable native, List<TypeSymbol> argumentTypes)
@@ -1169,9 +1175,10 @@ internal partial class TypeChecker(
       Unify(shape.Parameters[i], argumentTypes[i], bindings);
     }
 
+    var withHoles = WithHoles(bindings, shape);
     for (var i = 0; i < argumentTypes.Count; i++)
     {
-      Expect(TypeSymbol.Substitute(shape.Parameters[i], bindings), argumentTypes[i], e.Arguments[i].Span);
+      Expect(TypeSymbol.Substitute(shape.Parameters[i], withHoles), argumentTypes[i], e.Arguments[i].Span);
     }
 
     if (native.Declarations is { } declarations && CalleeNameSpan(e.Callee) is { } span)
@@ -1184,7 +1191,7 @@ internal partial class TypeChecker(
       RecordNativeDictionaries(e, shapeDeclarations[index], bindings);
     }
 
-    return TypeSymbol.Substitute(shape.ReturnType, bindings);
+    return TypeSymbol.Substitute(shape.ReturnType, withHoles);
   }
 
   // The span of the name a callee ends in: the whole name, or the last part
@@ -1290,7 +1297,7 @@ internal partial class TypeChecker(
   {
     if (e.Entries.Count == 0)
     {
-      return new MapTypeSymbol(TypeSymbol.Unknown, TypeSymbol.Unknown);
+      return new MapTypeSymbol(NewHole(), NewHole());
     }
 
     var keyType = TypeSymbol.Unknown;
@@ -1311,7 +1318,7 @@ internal partial class TypeChecker(
   {
     if (e.Elements.Count == 0)
     {
-      return new ListTypeSymbol(TypeSymbol.Unknown);
+      return new ListTypeSymbol(NewHole());
     }
 
     var elementType = TypeSymbol.Unknown;
@@ -2384,7 +2391,7 @@ internal partial class TypeChecker(
       {
         case BindingPattern binding:
         {
-          var itemType = mutable && items[i] == TypeSymbol.None ? TypeSymbol.Unknown : items[i];
+          var itemType = mutable && items[i] == TypeSymbol.None ? NewOptionalHole() : items[i];
           Declare(binding.Name, binding.Span, itemType, mutable);
           if (hint)
           {
@@ -2603,6 +2610,9 @@ internal partial class TypeChecker(
 
   private void Expect(TypeSymbol expected, TypeSymbol actual, Span span, DiagnosticLabel? related = null)
   {
+    Infer(expected, actual);
+    expected = Resolve(expected);
+    actual = Resolve(actual);
     if (TypeSymbol.IsAssignable(expected, actual))
     {
       return;

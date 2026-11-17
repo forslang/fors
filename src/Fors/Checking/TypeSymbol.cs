@@ -53,6 +53,14 @@ internal abstract record TypeSymbol
   // need no question mark (never? is just none).
   public static TypeSymbol Optional(TypeSymbol inner)
   {
+    // A type the checker is still inferring (an `unknown` of its own, see
+    // TypeChecker.Inference) keeps its question mark: `T?` with T not known
+    // yet mustn't take a none for T.
+    if (inner == Unknown && !ReferenceEquals(inner, Unknown))
+    {
+      return new OptionalTypeSymbol(inner);
+    }
+
     if (inner is OptionalTypeSymbol || inner == None || inner == Unknown)
     {
       return inner;

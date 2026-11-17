@@ -287,7 +287,7 @@ public class FlowBindTests
   {
     // The checker can't type a mut variable that starts as none, so the
     // wrong kind is only found when the stage runs.
-    const string source = "none -> mut v\n5 => v\nv -> x >> std.strings.chars";
+    const string source = "5 -> mut v: unknown\nv -> x >> std.strings.chars";
 
     var error = Assert.Single(RunWithDiagnostics(source).Diagnostics);
 

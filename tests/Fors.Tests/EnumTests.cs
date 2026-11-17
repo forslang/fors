@@ -233,7 +233,7 @@ public class EnumTests
   [Fact]
   public void AValueTheCheckerCouldntType_ThatNoArmFits_StopsTheProgram()
   {
-    const string source = Shapes + "none -> mut v\nRect(1, 2) => v\nv >> match { Circle(r) { r } }";
+    const string source = Shapes + "Rect(1, 2) -> mut v: unknown\nv >> match { Circle(r) { r } }";
     var (_, diagnostics) = RunWithDiagnostics(source);
 
     var error = Assert.Single(diagnostics);

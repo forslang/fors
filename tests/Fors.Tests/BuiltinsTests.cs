@@ -297,7 +297,7 @@ public class BuiltinsTests
   {
     // g is a variable the checker can't type, so the error is found when
     // the native runs.
-    const string source = "none -> mut g\n5 => g\nfn f(): int { g >> length }\nf()";
+    const string source = "5 -> mut g: unknown\nfn f(): int { g >> length }\nf()";
     var error = RunError(source);
 
     Assert.Equal("g >> length", Covered(source, error.Span));
@@ -656,7 +656,7 @@ public class BuiltinsTests
   {
     Assert.Equal(
       "expected list, map or range, found string (use 'std.strings.chars' first)",
-      RunError("none -> mut v\n\"abc\" => v\nv >> get(0)").Message);
+      RunError("\"abc\" -> mut v: unknown\nv >> get(0)").Message);
   }
 
   [Theory]
@@ -727,7 +727,7 @@ public class BuiltinsTests
   [InlineData("5", "get(0)", "expected list, map or range, found int")]
   public void Natives_OnTheWrongKinds_AreARuntimeError(string value, string call, string message)
   {
-    var source = $"none -> mut v\n{value} => v\nv >> {call}";
+    var source = $"{value} -> mut v: unknown\nv >> {call}";
     var output = new StringWriter { NewLine = "\n" };
     var error = Assert.Single(Pipeline.Run(source, output));
 

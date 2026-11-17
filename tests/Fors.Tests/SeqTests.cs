@@ -294,7 +294,7 @@ public class SeqTests
   [Fact]
   public void AWrongNumberOfArguments_FromCSharp_IsAnError()
   {
-    var (_, errors) = RunWithErrors("use std.seqs\nnone -> mut two\nfn(a: int, b: int): int { a + b } => two\n"
+    var (_, errors) = RunWithErrors("use std.seqs\nfn(a: int, b: int): int { a + b } -> mut two: unknown\n"
                                     + "[1] >> seqs.from >> seqs.map(two) >> seqs.to_list >> print");
 
     Assert.Equal("'lambda' takes 2 arguments, got 1", Assert.Single(errors).Message);
