@@ -23,21 +23,23 @@ public class StringBuiltinsTests
 
   // length and chars count code points without walking the runes one by
   // one; the count must still be EnumerateRunes', lone surrogates included,
-  // which no Fors literal can write.
+  // which no Fors literal can write. The texts are written escaped, since
+  // xUnit shows a lone surrogate as U+FFFD and would take two cases for one.
   [Theory]
   [InlineData("")]
   [InlineData("abc")]
   [InlineData("héj")]
   [InlineData("👋")]
   [InlineData("a👋b👋")]
-  [InlineData("\ud83d")]
-  [InlineData("\udc4b")]
-  [InlineData("a\ud83d")]
-  [InlineData("\udc4b\ud83d")]
-  [InlineData("\ud83d👋")]
-  [InlineData("👋\udc4b")]
-  public void CodePoints_CountAsEnumerateRunesDoes(string text)
+  [InlineData(@"\ud83d")]
+  [InlineData(@"\udc4b")]
+  [InlineData(@"a\ud83d")]
+  [InlineData(@"\udc4b\ud83d")]
+  [InlineData(@"\ud83d👋")]
+  [InlineData(@"👋\udc4b")]
+  public void CodePoints_CountAsEnumerateRunesDoes(string escaped)
   {
+    var text = System.Text.RegularExpressions.Regex.Unescape(escaped);
     var expected = text.EnumerateRunes().Count();
 
     Assert.Equal(expected, Fors.Runtime.Natives.Strings.CodePoints(text));
