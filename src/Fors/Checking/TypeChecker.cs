@@ -276,7 +276,10 @@ internal partial class TypeChecker(
     foreach (var statement in _program.Statements)
     {
       CheckStatement(statement);
+      ApplyGuard(statement);
     }
+
+    RestoreGlobals();
 
     for (var i = 0; i < _program.Functions.Count; i++)
     {
@@ -511,6 +514,9 @@ internal partial class TypeChecker(
         {
           var fieldType = narrowed is null ? null : FieldPathType(narrowed.Type, fields);
           var fieldValue = CheckExpression(s.Value, fieldType);
+
+          // Anything under the name may change.
+          EndPathNarrowings(s.Name);
           if (target is not null)
           {
             _writes.Add(target);
@@ -526,6 +532,7 @@ internal partial class TypeChecker(
         }
 
         var valueType = CheckExpression(s.Value, target?.Type);
+        EndPathNarrowings(s.Name);
         if (narrowed is { NarrowedFrom: not null } && MayBeNone(valueType))
         {
           EndNarrowing(s.Name, narrowed);
@@ -702,7 +709,9 @@ internal partial class TypeChecker(
           return found.Type;
         }
 
-        return CheckFieldAccess(e);
+        var fieldType = CheckFieldAccess(e);
+        _fieldTypes[e] = fieldType;
+        return NarrowedPathType(e) ?? fieldType;
       }
       case IfExpression e:
         return CheckIf(e);
@@ -2399,6 +2408,7 @@ internal partial class TypeChecker(
       {
         case BindingPattern binding when Lookup(binding.Name) is { } found:
         {
+          EndPathNarrowings(binding.Name);
           var target = found.NarrowedFrom ?? found;
           if (found.NarrowedFrom is not null && MayBeNone(items[i]))
           {

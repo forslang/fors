@@ -1122,6 +1122,50 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
     return pattern;
   }
 
+  // After `-> (a, b)` or `=> (a, b)`, a flow may go on with `>>`: its value
+  // is the tuple of the names, `(a, b)`, read again, as `-> x >> f` goes on
+  // with `x`. Null when it doesn't go on, or when a `_` left a value out
+  // (reported).
+  private Expression? TupleFlowGoesOn(TuplePattern pattern)
+  {
+    if (!Check(TokenKind.Pipe, TokenKind.QuestionPipe))
+    {
+      return null;
+    }
+
+    return TupleOfNames(pattern);
+  }
+
+  private Expression? TupleOfNames(Pattern pattern)
+  {
+    switch (pattern)
+    {
+      case BindingPattern { Name: var name } binding when name != "" && !name.Contains('.'):
+        return new NameExpression(name, binding.Span);
+      case TuplePattern tuple:
+      {
+        var elements = new List<Expression>();
+        foreach (var element in tuple.Elements)
+        {
+          if (TupleOfNames(element) is not { } value)
+          {
+            return null;
+          }
+
+          elements.Add(value);
+        }
+
+        return new TupleExpression(elements, tuple.Span);
+      }
+      case WildcardPattern wildcard:
+        ReportError("a flow goes on with the names a tuple was taken apart into, so '_' can't leave one out here",
+          wildcard.Span);
+        return null;
+      default:
+        return null;
+    }
+  }
+
   private void CheckTupleTarget(TuplePattern pattern)
   {
     foreach (var element in pattern.Elements)
@@ -1568,7 +1612,13 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
 
           var pattern = ParseTupleTarget();
           statements.Add(new TupleBindStatement(exp, pattern, mutable, Span.Join(exp.Span, pattern.Span)));
-          return;
+          if (TupleFlowGoesOn(pattern) is not { } value)
+          {
+            return;
+          }
+
+          exp = ParsePipeTail(value);
+          continue;
         }
 
         name = Expect(TokenKind.Identifier, "expected identifier after '->'");
@@ -1582,7 +1632,13 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
         {
           var targets = ParseTupleTarget();
           statements.Add(new TupleAssignStatement(exp, targets, Span.Join(exp.Span, targets.Span)));
-          return;
+          if (TupleFlowGoesOn(targets) is not { } value)
+          {
+            return;
+          }
+
+          exp = ParsePipeTail(value);
+          continue;
         }
 
         name = Expect(TokenKind.Identifier, "expected identifier after '=>'");

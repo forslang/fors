@@ -34,7 +34,7 @@ internal partial class TypeChecker
     // A name the condition assigns itself (`x != none && { none => x … }`)
     // may be none again by the time the condition is decided.
     var assigned = AssignedNames(condition).ToHashSet();
-    return [.. result.Where(n => !assigned.Contains(n.Name))];
+    return [.. result.Where(n => !assigned.Contains(Root(n.Name)))];
   }
 
   private void CollectNarrowings(Expression condition, bool whenTrue, List<(string Name, Variable Narrowed)> result)
@@ -53,6 +53,19 @@ internal partial class TypeChecker
         var both = (BinaryExpression)condition;
         CollectNarrowings(both.Left, whenTrue, result);
         CollectNarrowings(both.Right, whenTrue, result);
+        break;
+      }
+      case BinaryExpression { Operator: BinaryOperator.Equal or BinaryOperator.NotEqual } e
+        when (e.Left, e.Right) is (FieldExpression, NoneLiteralExpression) or (NoneLiteralExpression, FieldExpression):
+      {
+        var field = (FieldExpression)(e.Left is FieldExpression ? e.Left : e.Right);
+        var notNone = e.Operator == BinaryOperator.NotEqual ? whenTrue : !whenTrue;
+        if (notNone && NarrowablePath(field) is var (path, root)
+            && _fieldTypes.TryGetValue(field, out var type) && type is OptionalTypeSymbol optional)
+        {
+          result.Add((path, new Variable(optional.Inner, false, SymbolKind.Field, NarrowedFrom: root)));
+        }
+
         break;
       }
       case BinaryExpression { Operator: BinaryOperator.Equal or BinaryOperator.NotEqual } e:
@@ -76,16 +89,81 @@ internal partial class TypeChecker
     }
   }
 
+  // The type each field read last had, before any narrowing, so a condition
+  // comparing it with none knows whether it is optional.
+  private readonly Dictionary<FieldExpression, TypeSymbol> _fieldTypes = new(ReferenceEqualityComparer.Instance);
+
+  // Field paths are narrowed as names are, under a key such as "p.next"
+  // (no name holds a dot), with the root's variable as NarrowedFrom. Any
+  // assignment to the root or under it ends them, since it may change the
+  // field. A mut global's paths aren't narrowed: a lambda may read them
+  // after they change.
+  private static string Root(string name) => name.Split('.')[0];
+
+  // "p.next" and p's variable, for a path of fields from a variable.
+  private (string Path, Variable Root)? NarrowablePath(FieldExpression field)
+  {
+    var names = new List<string>();
+    Expression current = field;
+    while (current is FieldExpression { Name: not "" } step)
+    {
+      names.Add(step.Name);
+      current = step.Target;
+    }
+
+    if (current is not NameExpression { Name: not "" } root || Lookup(root.Name) is not { } variable)
+    {
+      return null;
+    }
+
+    var original = variable.NarrowedFrom ?? variable;
+    if (original.Kind is not (SymbolKind.Variable or SymbolKind.Parameter)
+        || (original.Mutable && Globals.TryGetValue(root.Name, out var global) && ReferenceEquals(global, original)))
+    {
+      return null;
+    }
+
+    names.Reverse();
+    return ($"{root.Name}.{string.Join('.', names)}", original);
+  }
+
+  // The narrowed type of a field path, when a condition narrowed it and its
+  // root is still the same variable.
+  private TypeSymbol? NarrowedPathType(FieldExpression field)
+  {
+    if (NarrowablePath(field) is not var (path, root) || Lookup(path) is not { NarrowedFrom: { } narrowedRoot } entry)
+    {
+      return null;
+    }
+
+    return ReferenceEquals(root, narrowedRoot) ? entry.Type : null;
+  }
+
+  // After an assignment to the name or under it, its paths are as declared.
+  private void EndPathNarrowings(string name)
+  {
+    var prefix = name + ".";
+    foreach (var scope in _scopes)
+    {
+      foreach (var key in scope.Keys.Where(k => k.StartsWith(prefix, StringComparison.Ordinal)).ToList())
+      {
+        scope.Remove(key);
+      }
+    }
+  }
+
   // The mut globals narrowed where the checker is, with their originals.
   private IEnumerable<(string Name, Variable Original)> NarrowedMutableGlobals()
   {
     var seen = new HashSet<string>();
-    for (var i = _scopes.Count - 1; i >= 1; i--)
+    for (var i = _scopes.Count - 1; i >= 0; i--)
     {
       foreach (var (name, variable) in _scopes[i])
       {
+        // a narrowed global at the top level stands in the globals themselves
         if (seen.Add(name) && variable.NarrowedFrom is { Mutable: true } original
-            && Globals.TryGetValue(name, out var global) && ReferenceEquals(global, original))
+            && Globals.TryGetValue(name, out var global)
+            && (ReferenceEquals(global, original) || ReferenceEquals(global, variable)))
         {
           yield return (name, original);
         }
@@ -136,6 +214,7 @@ internal partial class TypeChecker
     var candidates = new Dictionary<string, Variable>();
     foreach (var name in AssignedNames(body))
     {
+      EndPathNarrowings(name);
       if (Lookup(name) is { NarrowedFrom: { } original })
       {
         candidates[name] = original;
@@ -261,7 +340,9 @@ internal partial class TypeChecker
 
   // A statement `if c { … }` whose branch never finishes means c is false
   // from here on (an else that never finishes, that it is true), so the
-  // rest of the block sees the names it narrows.
+  // rest of the block sees the names it narrows. At the top level they are
+  // narrowed in the globals themselves, until the top-level code ends
+  // (RestoreGlobals), since functions may run before the guard.
   private void ApplyGuard(Statement statement)
   {
     if (statement is not ExpressionStatement { Expression: var expression }
@@ -285,9 +366,26 @@ internal partial class TypeChecker
     // (`if x != none { none => x } else { return 0 }`).
     var goesOn = ends.ThenNever ? (object?)guard.Else : guard.Then;
     var assigned = goesOn is null ? [] : AssignedNames(goesOn).ToHashSet();
-    foreach (var (name, narrowed) in narrowings.Where(n => !assigned.Contains(n.Name)))
+    foreach (var (name, narrowed) in narrowings.Where(n => !assigned.Contains(Root(n.Name))))
     {
       _scopes[^1][name] = narrowed;
+    }
+  }
+
+  // After the top-level code: the globals as declared, for the bodies of
+  // functions, which may run before any guard.
+  private void RestoreGlobals()
+  {
+    foreach (var (name, variable) in Globals.ToList())
+    {
+      if (name.Contains('.'))
+      {
+        Globals.Remove(name);
+      }
+      else if (variable.NarrowedFrom is { } original)
+      {
+        Globals[name] = original;
+      }
     }
   }
 
