@@ -2246,12 +2246,14 @@ internal partial class Compiler
     }
 
     var name = names[length];
-    var holder = VisibleStandardModules
+    // Every module holding the name (`lines` is in std.strings and in
+    // std.io.files), or else the closest module's own name.
+    var holders = VisibleStandardModules
       .Where(m => m.StartsWith($"{space}.", StringComparison.Ordinal)
                   && ((_modules.TryGetValue(m, out var members) && members.ContainsKey(name.Text))
                       || (StandardModuleNames.TryGetValue(m, out var given) && given.Contains(name.Text))))
       .Order(StringComparer.Ordinal)
-      .FirstOrDefault();
+      .ToList();
     var closest = children
       .Select(c => (Path: c, Distance: EditDistance(c[(space.Length + 1)..], name.Text)))
       .Where(c => c.Distance <= (name.Text.Length + 2) / 3)
@@ -2259,15 +2261,17 @@ internal partial class Compiler
       .Select(c => c.Path)
       .FirstOrDefault();
 
-    // The name a fix writes in its place: the module holding it, then the
+    // What a fix writes in the name's place: the module holding it, then the
     // name (`timestamps.now`), or the closest module's own name.
-    var replacement = holder is not null ? $"{holder[(space.Length + 1)..]}.{name.Text}"
-      : closest?[(space.Length + 1)..];
-    var suggested = holder is not null ? $"{holder}.{name.Text}" : closest;
+    List<(string Suggested, string Replacement)> suggestions = holders.Count > 0
+      ? [.. holders.Select(h => ($"{h}.{name.Text}", $"{h[(space.Length + 1)..]}.{name.Text}"))]
+      : closest is not null ? [(closest, closest[(space.Length + 1)..])] : [];
     _diagnostics.Report($"'{space}' has no module '{name.Text}'", name.Span,
-      hint: suggested is not null ? $"did you mean '{suggested}'?" : $"its modules are {list}",
-      fixes: replacement is not null && fixable
-        ? [new DiagnosticFix($"Write '{suggested}'", [new TextChange(name.Span, replacement)])]
+      hint: suggestions.Count > 0
+        ? $"did you mean {OneOf(suggestions.Select(s => $"'{s.Suggested}'").ToList())}?"
+        : $"its modules are {list}",
+      fixes: suggestions.Count > 0 && fixable
+        ? [.. suggestions.Select(s => new DiagnosticFix($"Write '{s.Suggested}'", [new TextChange(name.Span, s.Replacement)]))]
         : null);
   }
 

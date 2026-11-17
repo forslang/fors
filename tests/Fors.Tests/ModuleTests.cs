@@ -84,7 +84,7 @@ public class ModuleTests
   [InlineData("std >> print", "'std' is a module, not a value", "std")]
   [InlineData("\"a\" >> std.strings.splitt(\",\")", "'std.strings' has no member 'splitt'", "std.strings.splitt")]
   [InlineData("\"a\" >> std.strng.split(\",\")", "'std' has no module 'strng' (did you mean 'std.strings'?)", "std.strng.split")]
-  [InlineData("\"a\" >> std.lines", "'std' has no module 'lines' (did you mean 'std.strings.lines'?)", "std.lines")]
+  [InlineData("\"a\" >> std.lines", "'std' has no module 'lines' (did you mean 'std.io.files.lines' or 'std.strings.lines'?)", "std.lines")]
   [InlineData("1 -> x\nx.y", "int has no fields", "y")]
   [InlineData("print(1).y", "none has no fields", "y")]
   public void BadPath_IsAnError(string source, string message, string covered)

@@ -7,6 +7,8 @@
 # from the project's folder), and `std.paths` takes them apart. Text is
 # UTF-8: a byte order mark is skipped when reading, and none is written.
 
+use std.seqs
+
 # Why a file or folder couldn't be used, with the path it is about.
 pub enum FileError {
   # Nothing is there.
@@ -31,6 +33,31 @@ pub fn read(path: string): Result[string, FileError] {
 # The file's lines, without their line breaks (as `strings.lines` splits).
 pub fn read_lines(path: string): Result[[string], FileError] {
   read(path) ?>> std.strings.lines
+}
+
+# The file's lines as a lazy sequence, read a block at a time as they are
+# asked for, so a big file needn't fit in memory and reading can stop early:
+# `files.lines(path)? >> seqs.find(fn(l) { l >> strings.starts_with("#") })`.
+# A file that can't be opened is the error; one that can't be read further
+# on (removed while being read) stops the program. Reading the sequence
+# again reads the file again.
+pub fn lines(path: string): Result[seqs.Seq[string], FileError] {
+  checked(path, std.system.read_lines_at(path, 0)) ?>> then (first, next) { lines_from(path, first, next) }
+}
+
+fn lines_from(path: string, block: [string], next: int): seqs.Seq[string] {
+  seqs.Seq(pull: fn(): (string, seqs.Seq[string])? {
+    if block >> length > 0 {
+      (std.system.item(block, 0), lines_from(path, block >> std.lists.drop(1), next))
+    } else next < 0 {
+      none
+    } else {
+      checked(path, std.system.read_lines_at(path, next)) >> match {
+        Ok((more, after)) { lines_from(path, more, after).pull() }
+        Err(error) { std.system.fail("{error >> describe} while reading its lines") }
+      }
+    }
+  })
 }
 
 # Writes the text to the file, replacing what it held; the file is made

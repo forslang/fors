@@ -44,6 +44,11 @@ native fn read_text(path: string): Result[string, (string, string)]
 # end when `append` is true; the file is made when it isn't there.
 native fn write_text(path: string, text: string, append: bool): Result[none, (string, string)]
 
+# The lines of a block of the file from a byte position (about 64 KB, cut
+# after its last line break), and where the next block starts, -1 at the
+# end; a byte order mark at the start is skipped.
+native fn read_lines_at(path: string, offset: int): Result[([string], int), (string, string)]
+
 # `"file"`, `"directory"`, or `"none"` when nothing is there.
 native fn path_kind(path: string): string
 

@@ -111,6 +111,19 @@ internal static class SystemCalls
       });
     }),
 
+    // The lines of a block of the file from a byte position: about 64 KB, cut
+    // after its last line break (a byte no UTF-8 character holds, so no
+    // character or \r\n is split), and where the next block starts, -1 at the
+    // end. The file is opened and closed each time, so no handle is kept.
+    Native("read_lines_at", 2, (_, arguments) =>
+    {
+      var path = arguments[0].AsString;
+      var offset = arguments[1].AsInt;
+      return Files.Attempt(path, () => Directory.Exists(path)
+        ? Files.Failure("is_a_directory", path)
+        : Results.Ok(Files.ReadLinesAt(path, offset)));
+    }),
+
     // "file", "directory", or "none" when nothing is there (or it can't be
     // looked at).
     Native("path_kind", 1, (_, arguments) =>
@@ -261,6 +274,55 @@ internal static class SystemCalls
 internal static class Files
 {
   public static readonly System.Text.UTF8Encoding Utf8 = new(encoderShouldEmitUTF8Identifier: false);
+
+  private const int BlockSize = 64 * 1024;
+
+  // (lines, next position) for read_lines_at; lines split as strings.lines
+  // splits them.
+  public static Value ReadLinesAt(string path, long offset)
+  {
+    using var stream = File.OpenRead(path);
+    if (offset < 0 || offset >= stream.Length)
+    {
+      return Value.Tuple([Value.List([]), Value.Int(-1)]);
+    }
+
+    stream.Position = offset;
+    var bytes = new List<byte>();
+    var chunk = new byte[BlockSize];
+    var cut = -1;
+    var atEnd = false;
+    while (cut < 0)
+    {
+      var read = stream.Read(chunk, 0, chunk.Length);
+      if (read == 0)
+      {
+        atEnd = true;
+        break;
+      }
+
+      var lastBreak = Array.LastIndexOf(chunk, (byte)'\n', read - 1);
+      if (lastBreak >= 0)
+      {
+        cut = bytes.Count + lastBreak + 1;
+      }
+
+      bytes.AddRange(chunk.AsSpan(0, read));
+    }
+
+    var length = atEnd ? bytes.Count : cut;
+    var block = System.Runtime.InteropServices.CollectionsMarshal.AsSpan(bytes)[..length];
+    var start = offset == 0 && block.StartsWith((ReadOnlySpan<byte>)[0xEF, 0xBB, 0xBF]) ? 3 : 0;
+    using var reader = new StringReader(Utf8.GetString(block[start..]));
+    var lines = new List<Value>();
+    while (reader.ReadLine() is { } line)
+    {
+      lines.Add(Value.String(line));
+    }
+
+    var next = offset + length;
+    return Value.Tuple([Value.List([.. lines]), Value.Int(atEnd || next >= stream.Length ? -1 : next)]);
+  }
 
   public static Value Failure(string kind, string message) =>
     Results.Err(Value.Tuple([Value.String(kind), Value.String(message)]));

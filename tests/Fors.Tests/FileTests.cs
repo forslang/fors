@@ -212,6 +212,76 @@ public sealed class FileTests : IDisposable
     Assert.Equal($"[Ok(2), Err(NotFound(path: \"{InFolder("missing.txt")}\"))]\n", Run(source));
   }
 
+  // Lines as a lazy sequence, read a block (about 64 KB) at a time: the
+  // same lines as read_lines gives, whatever the line endings and wherever
+  // the blocks are cut.
+  [Theory]
+  [InlineData("")]
+  [InlineData("one")]
+  [InlineData("one\ntwo\n")]
+  [InlineData("one\r\ntwo\r\n\r\nthree")]
+  [InlineData("a\rb\rc")]
+  [InlineData("\n\n\n")]
+  public void Lines_AreTheSameAsReadLines(string text)
+  {
+    var path = WriteFile("input.txt", text);
+
+    Assert.Equal("true\n", SameAsReadLines(path));
+  }
+
+  [Fact]
+  public void Lines_AcrossManyBlocks_AreTheSameAsReadLines()
+  {
+    var text = new StringBuilder();
+    for (var i = 0; i < 60000; i++)
+    {
+      text.Append($"line {i} ").Append('é', i % 23).Append(i % 3 == 0 ? "\r\n" : i % 7 == 0 ? "\r" : "\n");
+    }
+
+    Assert.Equal("true\n", SameAsReadLines(WriteFile("big.txt", text.ToString())));
+  }
+
+  // A line longer than a block, and a byte order mark, which is skipped.
+  [Fact]
+  public void Lines_TakeALongLine_AndSkipAByteOrderMark()
+  {
+    var path = WriteFile("long.txt", new string('x', 200000) + "\nend",
+      new UTF8Encoding(encoderShouldEmitUTF8Identifier: true));
+
+    Assert.Equal("[200000, 3]\n", Show($"\"{path}\" >> files.lines ?? std.seqs.empty() >> std.seqs.map(fn(l) {{ l >> length }}) >> std.seqs.to_list"));
+  }
+
+  [Fact]
+  public void Lines_StopsReadingWhenAskedToStop()
+  {
+    var path = WriteFile("input.txt", "a\nb\nfind me\nc\n");
+    var source = $"\"{path}\" >> files.lines ?? std.seqs.empty() >> std.seqs.find(fn(l) {{ l >> std.strings.starts_with(\"find\") }})";
+
+    Assert.Equal("find me\n", Show(source));
+  }
+
+  [Fact]
+  public void Lines_OfAMissingFile_IsTheError_AndOfAFolder_IsADirectory()
+  {
+    var missing = InFolder("missing.txt");
+    var folder = _folder.Replace('\\', '/');
+
+    Assert.Equal($"Err(NotFound(path: \"{missing}\"))\n", Show($"\"{missing}\" >> files.lines"));
+    Assert.Equal($"Err(IsADirectory(path: \"{folder}\"))\n", Show($"\"{folder}\" >> files.lines"));
+  }
+
+  [Fact]
+  public void Lines_GoIntoAFor()
+  {
+    var path = WriteFile("input.txt", "3\n4\n5\n");
+    var source = $"\"{path}\" >> files.lines ?? std.seqs.empty() >> for line {{ line >> int }}";
+
+    Assert.Equal("[3, 4, 5]\n", Show(source));
+  }
+
+  private static string SameAsReadLines(string path) =>
+    Show($"((\"{path}\" >> files.lines ?>> std.seqs.to_list) == (\"{path}\" >> files.read_lines))");
+
   // Writing
 
   [Fact]
@@ -264,10 +334,12 @@ public sealed class FileTests : IDisposable
   {
     WriteFile("b.txt", "");
     WriteFile("a.txt", "");
-    WriteFile("B.txt", "");
+    // a capital letter comes before the small ones (names that differ only
+    // in case would be one file on Windows and macOS)
+    WriteFile("C.txt", "");
     Directory.CreateDirectory(InFolder("sub"));
 
-    Assert.Equal("Ok([\"B.txt\", \"a.txt\", \"b.txt\", \"sub\"])\n", Show($"\"{_folder.Replace('\\', '/')}\" >> files.list"));
+    Assert.Equal("Ok([\"C.txt\", \"a.txt\", \"b.txt\", \"sub\"])\n", Show($"\"{_folder.Replace('\\', '/')}\" >> files.list"));
   }
 
   [Fact]
