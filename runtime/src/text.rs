@@ -60,7 +60,7 @@ pub(crate) unsafe fn bytes<'a>(text: *const Text) -> &'a [u8] {
 }
 
 /// A new text holding a copy of `content`, its count 1.
-fn make(content: &[u8]) -> *mut Text {
+pub(crate) fn make(content: &[u8]) -> *mut Text {
     make_joined(&[content])
 }
 
