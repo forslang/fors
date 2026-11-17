@@ -5,7 +5,7 @@ namespace Fors.Tests;
 // Code nested very deeply, and values nested very deeply, are errors
 // rather than .NET stack overflows, which can't be caught and end the
 // process. The parser keeps a tree within Parser.MaxDepth (1,000) levels;
-// values are as deep as the stack allows (the CLI runs on a 256 MB one).
+// values are walked without recursion, so any depth works on any stack.
 public class DepthTests
 {
   private const int BigStack = 256 * 1024 * 1024;
@@ -92,21 +92,66 @@ public class DepthTests
     Assert.Equal("true\n1\nCons(49999\n", output);
   }
 
+  // Values are walked with a list of work rather than by recursion, so a
+  // deep one works on any stack: equality, hashing (a map key), printing,
+  // ordering (sort, <, a set) and the key check, on 1 MB, as a host may give.
   [Fact]
-  public void AValueNestedTooDeeplyForTheStack_IsARuntimeError()
+  public void AValueNestedDeeply_WorksOnASmallStack()
   {
     const string code = """
-      enum L { Nil, Cons(int, L) }
+      enum L: Ordered { Nil, Cons(int, L) }
       Nil -> mut xs: L
-      0..50000 >> for i { Cons(i, xs) => xs }
-      "built" >> print
-      (xs == xs) >> print
+      Nil -> mut ys: L
+      0..100000 >> for i { Cons(i, xs) => xs }
+      0..100000 >> for i { Cons(i, ys) => ys }
+      (xs == ys) >> print
+      (xs == Cons(1, ys)) >> print
+      [xs: 1] >> has(ys) >> print
+      [xs, ys] >> Set >> length >> print
+      (xs < Cons(100000, ys)) >> print
+      [Cons(5, xs), xs] >> std.lists.sort >> std.lists.first ?>> string ?>> slice(0..12) ?? "" >> print
+      "{xs}" >> length >> print
       """;
 
     var (output, diagnostics) = Run(code, 1024 * 1024);
 
-    Assert.Equal("built\n", output);
-    Assert.Equal("a value is nested too deeply for this thread's stack", Assert.Single(diagnostics).Message);
+    Assert.Empty(diagnostics);
+    Assert.Equal("true\nfalse\ntrue\n1\ntrue\nCons(5, Cons\n1288893\n", output);
+  }
+
+  // Lists in lists, tuples and maps, nested deeply.
+  [Fact]
+  public void NestedListsTuplesAndMaps_WorkOnASmallStack()
+  {
+    const string code = """
+      [] -> mut deep: [unknown]
+      0..20000 >> for i { [(i, ["k": deep])] => deep }
+      deep -> copy
+      (deep == copy) >> print
+      [deep: "x"] >> get(copy) >> print
+      "{deep}" >> std.strings.count("k") >> print
+      """;
+
+    var (output, diagnostics) = Run(code, 1024 * 1024);
+
+    Assert.Empty(diagnostics);
+    Assert.Equal("true\nx\n20000\n", output);
+  }
+
+  // A function deep inside is found, so it can't be a key.
+  [Fact]
+  public void AFunctionDeepInsideAKey_IsStillFound()
+  {
+    const string code = """
+      [] -> mut deep: [unknown]
+      0..20000 >> for i { [deep] => deep }
+      [[print], deep] -> key
+      [key: 1] -> _
+      """;
+
+    var (_, diagnostics) = Run(code, 1024 * 1024);
+
+    Assert.StartsWith("can't use", Assert.Single(diagnostics).Message);
   }
 
   // Array.Sort wraps what the comparison throws; sort's check only compares

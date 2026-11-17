@@ -106,7 +106,38 @@ internal static class Lists
       return TextOrder.Compare(a.AsString, b.AsString);
     }
 
-    a.EnsureStackFor();
+    // Values holding others are walked with a list of what is still to
+    // compare rather than by recursion, so their depth costs memory, not
+    // stack. The pairs are visited in the order recursion would visit them
+    // (each item in full before the next, a container's count after its
+    // items), every one of them, and the first difference met decides.
+    Stack<Step>? pending = null;
+    var result = 0;
+    var step = new Step(a, b);
+    while (true)
+    {
+      var found = step.Tail ?? CompareShallow(step.A, step.B, ref pending);
+      if (result == 0)
+      {
+        result = found;
+      }
+
+      if (pending is null || !pending.TryPop(out step))
+      {
+        return result;
+      }
+    }
+  }
+
+  // A pair to compare, or (Tail) a container's counts compared, which count
+  // only when its items were all equal.
+  private readonly record struct Step(Value A, Value B, int? Tail = null);
+
+  // A pair in itself: a plain value's order, or a container's items put on
+  // pending (and 0 for now). A container's items must all be compared, so
+  // its count comparison goes after them.
+  private static int CompareShallow(Value a, Value b, ref Stack<Step>? pending)
+  {
     return (a.Kind, b.Kind) switch
     {
       (ValueKind.Int, ValueKind.Int) => a.AsInt.CompareTo(b.AsInt),
@@ -115,13 +146,16 @@ internal static class Lists
       (ValueKind.Bool, ValueKind.Bool) => a.AsBool.CompareTo(b.AsBool),
       (ValueKind.Tuple, ValueKind.Tuple) when a.AsTuple.Length != b.AsTuple.Length =>
         throw new RuntimeError($"can't compare a tuple of {a.AsTuple.Length} items with one of {b.AsTuple.Length}"),
-      (ValueKind.Tuple, ValueKind.Tuple) => CompareItems(a.AsTuple.AsSpan(), b.AsTuple.AsSpan()),
-      (ValueKind.List, ValueKind.List) => CompareItems(a.AsList, b.AsList),
-      (ValueKind.Set, ValueKind.Set) => CompareItems([.. a.AsSet], [.. b.AsSet]),
+      (ValueKind.Tuple, ValueKind.Tuple) => CompareItems(a.AsTuple.AsSpan(), b.AsTuple.AsSpan(), ref pending),
+      (ValueKind.List, ValueKind.List) => CompareItems(a.AsList, b.AsList, ref pending),
+      (ValueKind.Set, ValueKind.Set) => CompareItems([.. a.AsSet], [.. b.AsSet], ref pending),
       (ValueKind.Struct, ValueKind.Struct) when a.AsStruct.Shape.Name == b.AsStruct.Shape.Name =>
-        CompareItems(a.AsStruct.CopyFields(), b.AsStruct.CopyFields()),
+        CompareItems(a.AsStruct.CopyFields(), b.AsStruct.CopyFields(), ref pending),
+      // by the cases' order, then a case's values
       (ValueKind.Variant, ValueKind.Variant) when a.AsVariant.Shape.EnumName == b.AsVariant.Shape.EnumName =>
-        CompareVariants(a.AsVariant, b.AsVariant),
+        a.AsVariant.Shape.Index != b.AsVariant.Shape.Index
+          ? a.AsVariant.Shape.Index.CompareTo(b.AsVariant.Shape.Index)
+          : CompareItems([.. a.AsVariant.Values], [.. b.AsVariant.Values], ref pending),
       (ValueKind.Struct, ValueKind.Struct) =>
         throw new RuntimeError($"can't compare {a.AsStruct.Shape.Name} with {b.AsStruct.Shape.Name}"),
       (ValueKind.Variant, ValueKind.Variant) =>
@@ -131,26 +165,43 @@ internal static class Lists
     };
   }
 
-  // Item by item, then a shorter one first.
-  private static int CompareItems(ReadOnlySpan<Value> a, ReadOnlySpan<Value> b)
+  // Item by item, then a shorter one first. Items that hold nothing (a
+  // pair of ints) are compared at once, needing no list.
+  private static int CompareItems(ReadOnlySpan<Value> a, ReadOnlySpan<Value> b, ref Stack<Step>? pending)
   {
-    var result = 0;
     var length = Math.Min(a.Length, b.Length);
-    for (var i = 0; i < length; i++)
+    var allPlain = true;
+    for (var i = 0; i < length && allPlain; i++)
     {
-      var item = Compare(a[i], b[i]);
-      if (result == 0)
-      {
-        result = item;
-      }
+      allPlain = IsPlain(a[i]) && IsPlain(b[i]);
     }
 
-    return result != 0 ? result : a.Length.CompareTo(b.Length);
+    if (allPlain)
+    {
+      var result = 0;
+      for (var i = 0; i < length; i++)
+      {
+        var item = Compare(a[i], b[i]);
+        if (result == 0)
+        {
+          result = item;
+        }
+      }
+
+      return result != 0 ? result : a.Length.CompareTo(b.Length);
+    }
+
+    pending ??= new Stack<Step>();
+    pending.Push(new Step(default, default, a.Length.CompareTo(b.Length)));
+    for (var i = length - 1; i >= 0; i--)
+    {
+      pending.Push(new Step(a[i], b[i]));
+    }
+
+    return 0;
   }
 
-  // By the cases' order, then a case's values.
-  private static int CompareVariants(VariantObject a, VariantObject b) =>
-    a.Shape.Index != b.Shape.Index
-      ? a.Shape.Index.CompareTo(b.Shape.Index)
-      : CompareItems([.. a.Values], [.. b.Values]);
+  private static bool IsPlain(Value value) =>
+    value.IsInt || value.IsString
+                || value.Kind is ValueKind.Float or ValueKind.Bool or ValueKind.None;
 }

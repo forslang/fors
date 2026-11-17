@@ -260,19 +260,14 @@ internal readonly struct Value : IEquatable<Value>
 
   public static Value EnumCase(EnumCaseShape shape) => new(0, shape);
 
-  // Lists, tuples, structs and enum values may hold one another to any
-  // depth (a linked list as an enum), and equality, hashing, printing and
-  // ordering walk them by recursion. The CLI runs on a large stack; on a
-  // smaller one this stops with a catchable exception, which the VM reports
-  // as "a value is nested too deeply", before .NET's stack overflow, which
-  // ends the process.
-  internal void EnsureStackFor()
-  {
-    if (_ref is not (null or string or KindTag))
-    {
-      RuntimeHelpers.EnsureSufficientExecutionStack();
-    }
-  }
+  // Lists, tuples, maps, sets, structs and enum values may hold one another
+  // to any depth (a linked list as an enum), so equality, hashing and
+  // printing walk them with a list of the work still to do rather than by
+  // recursion: a value's depth costs memory, never the thread's stack. Plain
+  // values (ints, floats, bools, text, none) never need the list.
+
+  // A value with nothing inside it to walk.
+  private static bool IsPlain(object? reference) => reference is null or KindTag or string;
 
   public bool Equals(Value other)
   {
@@ -287,59 +282,122 @@ internal readonly struct Value : IEquatable<Value>
       return other._ref is string otherText && string.Equals(text, otherText);
     }
 
-    var kind = Kind;
-    if (kind != other.Kind)
+    if (_ref is null)
     {
-      return false;
+      return other._ref is null;
     }
 
-    EnsureStackFor();
-
-    return kind switch
+    // the same object (a list also the same part of its storage)
+    if (ReferenceEquals(_ref, other._ref) && _number == other._number)
     {
-      ValueKind.Int or ValueKind.Bool => _number == other._number,
-      ValueKind.Float => Floats.Compare(AsFloat, other.AsFloat) == 0,
-      ValueKind.String => _ref!.Equals(other._ref),
-      ValueKind.List => AsList.SequenceEqual(other.AsList),
-      ValueKind.Tuple => AsTuple.SequenceEqual(other.AsTuple),
-      ValueKind.Map => MapEquals(other),
-      ValueKind.Set => AsSet.Count == other.AsSet.Count && AsSet.SequenceEqual(other.AsSet),
-      ValueKind.Range => AsRange.Equals(other.AsRange),
-      ValueKind.Function or ValueKind.NativeFunction => ReferenceEquals(_ref, other._ref),
-      ValueKind.Struct => AsStruct.Shape.Name == other.AsStruct.Shape.Name
-                          && AsStruct.Fields.SequenceEqual(other.AsStruct.Fields),
-      ValueKind.StructCreation => ReferenceEquals(_ref, other._ref),
-      ValueKind.Variant => AsVariant.Shape.IsSameCase(other.AsVariant.Shape)
-                           && AsVariant.Values.SequenceEqual(other.AsVariant.Values),
-      ValueKind.EnumCase => ReferenceEquals(_ref, other._ref),
-      ValueKind.None => true,
-      _ => throw new UnreachableException($"unhandled value kind: '{Kind.Name()}'")
-    };
+      return true;
+    }
+
+    Stack<(Value, Value)>? pending = null;
+    var (x, y) = (this, other);
+    while (true)
+    {
+      if (!EqualsShallow(x, y, ref pending))
+      {
+        return false;
+      }
+
+      if (pending is null || !pending.TryPop(out var next))
+      {
+        return true;
+      }
+
+      (x, y) = next;
+    }
   }
 
-  private bool MapEquals(Value other)
+  // Whether x and y agree in themselves (kind, count, name), the pairs of
+  // values they hold put on pending (plain ones compared at once).
+  private static bool EqualsShallow(Value x, Value y, ref Stack<(Value, Value)>? pending)
   {
-    var thisMap = AsMap;
-    var otherMap = other.AsMap;
+    if (IsPlain(x._ref))
+    {
+      return x.Equals(y);
+    }
 
-    if (thisMap.Count != otherMap.Count)
+    if (IsPlain(y._ref))
     {
       return false;
     }
 
-    foreach (var (thisEntry, otherEntry) in thisMap.Zip(otherMap))
+    if (ReferenceEquals(x._ref, y._ref) && x._number == y._number)
     {
-      if (thisEntry.Key != otherEntry.Key)
-      {
-        return false;
-      }
+      return true;
+    }
 
-      if (thisEntry.Value != otherEntry.Value)
+    switch (x._ref)
+    {
+      case ListStorage when y.IsList:
+        return EqualsItems(x.AsList, y.AsList, ref pending);
+      case Value[] when y.IsTuple:
+        return EqualsItems(x.AsTuple.AsSpan(), y.AsTuple.AsSpan(), ref pending);
+      case StructObject a when y._ref is StructObject b:
+        return a.Shape.Name == b.Shape.Name && EqualsItems([.. a.Fields], [.. b.Fields], ref pending);
+      case VariantObject a when y._ref is VariantObject b:
+        return a.Shape.IsSameCase(b.Shape) && EqualsItems([.. a.Values], [.. b.Values], ref pending);
+      case ValueMap a when y._ref is ValueMap b:
+      {
+        if (a.Count != b.Count)
+        {
+          return false;
+        }
+
+        foreach (var (first, second) in a.Zip(b))
+        {
+          if (!EqualsLater(first.Key, second.Key, ref pending) || !EqualsLater(first.Value, second.Value, ref pending))
+          {
+            return false;
+          }
+        }
+
+        return true;
+      }
+      case ValueSet a when y._ref is ValueSet b:
+        return a.Count == b.Count && EqualsItems([.. a], [.. b], ref pending);
+      case RangeBounds a when y._ref is RangeBounds b:
+        return a.Equals(b);
+      // functions, a struct's creation and an enum's case: the same object
+      case FunctionObject or NativeFunctionObject or Fors.Runtime.StructCreation or EnumCaseShape:
+        return false;
+      case ListStorage or Value[] or StructObject or VariantObject or ValueMap or ValueSet or RangeBounds:
+        return false;
+      default:
+        throw new UnreachableException($"unhandled value kind: '{x.Kind.Name()}'");
+    }
+  }
+
+  private static bool EqualsItems(ReadOnlySpan<Value> a, ReadOnlySpan<Value> b, ref Stack<(Value, Value)>? pending)
+  {
+    if (a.Length != b.Length)
+    {
+      return false;
+    }
+
+    for (var i = 0; i < a.Length; i++)
+    {
+      if (!EqualsLater(a[i], b[i], ref pending))
       {
         return false;
       }
     }
 
+    return true;
+  }
+
+  // Plain values compared now, others put on the list for later.
+  private static bool EqualsLater(Value a, Value b, ref Stack<(Value, Value)>? pending)
+  {
+    if (IsPlain(a._ref) || IsPlain(b._ref))
+    {
+      return a.Equals(b);
+    }
+
+    (pending ??= new Stack<(Value, Value)>()).Push((a, b));
     return true;
   }
 
@@ -358,83 +416,82 @@ internal readonly struct Value : IEquatable<Value>
     return obj is Value v && Equals(v);
   }
 
+  // Each part of the value in turn, with the kinds and counts of what holds
+  // them, so equal values give equal hashes.
   public override int GetHashCode()
   {
-    EnsureStackFor();
-    switch (Kind)
+    if (IsPlain(_ref))
     {
-      case ValueKind.List:
-      {
-        var hash = new HashCode();
-        foreach (var item in AsList)
-        {
-          hash.Add(item);
-        }
+      return PlainHash(this);
+    }
 
-        return hash.ToHashCode();
-      }
-      case ValueKind.Tuple:
+    var hash = new HashCode();
+    var pending = new Stack<Value>();
+    pending.Push(this);
+    while (pending.TryPop(out var value))
+    {
+      switch (value._ref)
       {
-        var hash = new HashCode();
-        hash.Add(ValueKind.Tuple);
-        foreach (var item in AsTuple)
-        {
-          hash.Add(item);
-        }
+        case null or KindTag or string:
+          hash.Add(PlainHash(value));
+          break;
+        case ListStorage:
+          AddItems(ref hash, ValueKind.List, value.AsList, pending);
+          break;
+        case Value[]:
+          AddItems(ref hash, ValueKind.Tuple, value.AsTuple.AsSpan(), pending);
+          break;
+        case ValueMap map:
+          hash.Add(ValueKind.Map);
+          hash.Add(map.Count);
+          foreach (var (key, item) in map)
+          {
+            pending.Push(key);
+            pending.Push(item);
+          }
 
-        return hash.ToHashCode();
+          break;
+        case ValueSet set:
+          AddItems(ref hash, ValueKind.Set, [.. set], pending);
+          break;
+        case RangeBounds range:
+          hash.Add(range);
+          break;
+        case StructObject structure:
+          hash.Add(structure.Shape.Name);
+          AddItems(ref hash, ValueKind.Struct, [.. structure.Fields], pending);
+          break;
+        case VariantObject variant:
+          hash.Add(variant.Shape.EnumName);
+          hash.Add(variant.Shape.Name);
+          AddItems(ref hash, ValueKind.Variant, [.. variant.Values], pending);
+          break;
+        default:
+          // functions and the like: by identity
+          hash.Add(value._ref);
+          break;
       }
-      case ValueKind.Map:
-      {
-        var hash = new HashCode();
-        foreach (var (key, value) in AsMap)
-        {
-          hash.Add(key);
-          hash.Add(value);
-        }
+    }
 
-        return hash.ToHashCode();
-      }
-      case ValueKind.Set:
-      {
-        var hash = new HashCode();
-        hash.Add(ValueKind.Set);
-        foreach (var item in AsSet)
-        {
-          hash.Add(item);
-        }
+    return hash.ToHashCode();
+  }
 
-        return hash.ToHashCode();
-      }
-      case ValueKind.Range:
-        return AsRange.GetHashCode();
-      case ValueKind.Float:
-        return HashCode.Combine(ValueKind.Float, Floats.Hash(AsFloat));
-      case ValueKind.Struct:
-      {
-        var hash = new HashCode();
-        hash.Add(AsStruct.Shape.Name);
-        foreach (var field in AsStruct.Fields)
-        {
-          hash.Add(field);
-        }
+  private static int PlainHash(Value value) => value._ref switch
+  {
+    null => 0,
+    string text => text.GetHashCode(),
+    KindTag tag when tag == FloatTag => HashCode.Combine(ValueKind.Float, Floats.Hash(value.AsFloat)),
+    KindTag tag => HashCode.Combine(tag.Kind, value._number),
+    _ => throw new UnreachableException("not a plain value"),
+  };
 
-        return hash.ToHashCode();
-      }
-      case ValueKind.Variant:
-      {
-        var hash = new HashCode();
-        hash.Add(AsVariant.Shape.EnumName);
-        hash.Add(AsVariant.Shape.Name);
-        foreach (var value in AsVariant.Values)
-        {
-          hash.Add(value);
-        }
-
-        return hash.ToHashCode();
-      }
-      default:
-        return HashCode.Combine(Kind, _number, _ref);
+  private static void AddItems(ref HashCode hash, ValueKind kind, ReadOnlySpan<Value> items, Stack<Value> pending)
+  {
+    hash.Add(kind);
+    hash.Add(items.Length);
+    foreach (var item in items)
+    {
+      pending.Push(item);
     }
   }
 
@@ -450,148 +507,157 @@ internal readonly struct Value : IEquatable<Value>
     return text.ToString();
   }
 
-  // Into one builder, so a value nested n deep prints in time proportional
-  // to its length, not to n times it.
+  // What is still to write: a value (quoted when it stands inside another,
+  // so its strings show as code) or a piece of text.
+  private readonly record struct Piece(Value Value, bool Quoted, string? Text = null);
+
+  // Into one builder, the pieces still to write on a list, so a value
+  // nested n deep prints in time proportional to its length and on any stack.
   private void Write(StringBuilder text)
   {
-    EnsureStackFor();
-    switch (Kind)
+    var pending = new Stack<Piece>();
+    pending.Push(new Piece(this, false));
+    while (pending.TryPop(out var piece))
+    {
+      if (piece.Text is { } literal)
+      {
+        text.Append(literal);
+      }
+      else if (piece.Quoted && piece.Value.IsString)
+      {
+        text.Append(QuotedIfString(piece.Value));
+      }
+      else
+      {
+        WriteShallow(piece.Value, text, pending);
+      }
+    }
+  }
+
+  // The value's own text, and the pieces of what it holds put on pending, in
+  // the reverse of their order (the list is taken from its end).
+  private static void WriteShallow(Value value, StringBuilder text, Stack<Piece> pending)
+  {
+    switch (value.Kind)
     {
       case ValueKind.Int:
-        text.Append(_number.ToString(CultureInfo.InvariantCulture));
+        text.Append(value._number.ToString(CultureInfo.InvariantCulture));
         break;
       case ValueKind.Float:
-        text.Append(Floats.Format(AsFloat));
+        text.Append(Floats.Format(value.AsFloat));
         break;
       case ValueKind.String:
-        text.Append((string)_ref!);
+        text.Append((string)value._ref!);
         break;
       case ValueKind.Bool:
-        text.Append(_number != 0 ? "true" : "false");
+        text.Append(value._number != 0 ? "true" : "false");
         break;
       case ValueKind.List:
         text.Append('[');
-        WriteItems(text, AsList);
-        text.Append(']');
+        PushItems(pending, value.AsList, "]");
         break;
       case ValueKind.Tuple:
         text.Append('(');
-        WriteItems(text, AsTuple.AsSpan());
-        text.Append(')');
+        PushItems(pending, value.AsTuple.AsSpan(), ")");
         break;
       case ValueKind.Range:
-        text.Append(AsRange.Start.ToString(CultureInfo.InvariantCulture)).Append("..")
-          .Append(AsRange.End.ToString(CultureInfo.InvariantCulture));
+        text.Append(value.AsRange.Start.ToString(CultureInfo.InvariantCulture)).Append("..")
+          .Append(value.AsRange.End.ToString(CultureInfo.InvariantCulture));
         break;
-      case ValueKind.Map when AsMap.IsEmpty:
+      case ValueKind.Map when value.AsMap.IsEmpty:
         text.Append("[:]");
         break;
       case ValueKind.Map:
       {
         text.Append('[');
-        var first = true;
-        foreach (var entry in AsMap)
+        var entries = value.AsMap.ToArray();
+        pending.Push(new Piece(None, false, "]"));
+        for (var i = entries.Length - 1; i >= 0; i--)
         {
-          if (!first)
+          pending.Push(new Piece(entries[i].Value, true));
+          pending.Push(new Piece(None, false, ": "));
+          pending.Push(new Piece(entries[i].Key, true));
+          if (i > 0)
           {
-            text.Append(", ");
+            pending.Push(new Piece(None, false, ", "));
           }
-
-          first = false;
-          WriteQuoted(text, entry.Key);
-          text.Append(": ");
-          WriteQuoted(text, entry.Value);
         }
 
-        text.Append(']');
         break;
       }
       case ValueKind.Set:
         text.Append("Set([");
-        WriteItems(text, [.. AsSet]);
-        text.Append("])");
+        PushItems(pending, [.. value.AsSet], "])");
         break;
       case ValueKind.Function:
-        text.Append("<fn ").Append(AsFunction.Name).Append('>');
+        text.Append("<fn ").Append(value.AsFunction.Name).Append('>');
         break;
       case ValueKind.NativeFunction:
-        text.Append("<native fn ").Append(AsNativeFunction.FullPath).Append('>');
+        text.Append("<native fn ").Append(value.AsNativeFunction.FullPath).Append('>');
         break;
       // As it is written, so it can be pasted back as code.
       case ValueKind.Struct:
       {
-        var value = AsStruct;
-        text.Append(value.Shape.Name).Append('(');
-        for (var i = 0; i < value.Fields.Count; i++)
+        var structure = value.AsStruct;
+        text.Append(structure.Shape.Name).Append('(');
+        pending.Push(new Piece(None, false, ")"));
+        for (var i = structure.Fields.Count - 1; i >= 0; i--)
         {
-          text.Append(i > 0 ? ", " : "").Append(value.Shape.FieldNames[i]).Append(": ");
-          WriteQuoted(text, value.Fields[i]);
+          pending.Push(new Piece(structure.Fields[i], true));
+          pending.Push(new Piece(None, false, $"{(i > 0 ? ", " : "")}{structure.Shape.FieldNames[i]}: "));
         }
 
-        text.Append(')');
         break;
       }
       case ValueKind.StructCreation:
-        text.Append("<struct ").Append(AsStructCreation.Shape.Name).Append('>');
+        text.Append("<struct ").Append(value.AsStructCreation.Shape.Name).Append('>');
         break;
       case ValueKind.Variant:
       {
-        var value = AsVariant;
-        text.Append(value.Shape.Name);
-        if (value.Values.Count == 0)
+        var variant = value.AsVariant;
+        text.Append(variant.Shape.Name);
+        if (variant.Values.Count == 0)
         {
           break;
         }
 
-        var names = value.Shape.ValueNames is { } n && n.Count == value.Values.Count ? n : null;
+        var names = variant.Shape.ValueNames is { } n && n.Count == variant.Values.Count ? n : null;
         text.Append('(');
-        for (var i = 0; i < value.Values.Count; i++)
+        pending.Push(new Piece(None, false, ")"));
+        for (var i = variant.Values.Count - 1; i >= 0; i--)
         {
-          text.Append(i > 0 ? ", " : "");
-          if (names is not null)
+          pending.Push(new Piece(variant.Values[i], true));
+          var prefix = (i > 0 ? ", " : "") + (names is not null ? $"{names[i]}: " : "");
+          if (prefix != "")
           {
-            text.Append(names[i]).Append(": ");
+            pending.Push(new Piece(None, false, prefix));
           }
-
-          WriteQuoted(text, value.Values[i]);
         }
 
-        text.Append(')');
         break;
       }
       case ValueKind.EnumCase:
-        text.Append("<case ").Append(AsEnumCase.EnumName).Append('.').Append(AsEnumCase.Name).Append('>');
+        text.Append("<case ").Append(value.AsEnumCase.EnumName).Append('.').Append(value.AsEnumCase.Name).Append('>');
         break;
       case ValueKind.None:
         text.Append("none");
         break;
       default:
-        throw new UnreachableException($"unhandled value kind: '{Kind.Name()}'");
+        throw new UnreachableException($"unhandled value kind: '{value.Kind.Name()}'");
     }
   }
 
-  private static void WriteItems(StringBuilder text, ReadOnlySpan<Value> items)
+  // Items separated by ", ", then the closing text, as pieces to write.
+  private static void PushItems(Stack<Piece> pending, ReadOnlySpan<Value> items, string closing)
   {
-    for (var i = 0; i < items.Length; i++)
+    pending.Push(new Piece(None, false, closing));
+    for (var i = items.Length - 1; i >= 0; i--)
     {
+      pending.Push(new Piece(items[i], true));
       if (i > 0)
       {
-        text.Append(", ");
+        pending.Push(new Piece(None, false, ", "));
       }
-
-      WriteQuoted(text, items[i]);
-    }
-  }
-
-  private static void WriteQuoted(StringBuilder text, Value value)
-  {
-    if (value.IsString)
-    {
-      text.Append(QuotedIfString(value));
-    }
-    else
-    {
-      value.Write(text);
     }
   }
 

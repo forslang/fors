@@ -12,9 +12,7 @@ internal sealed class MapKeyComparer : IComparer<Value>
 
   public int Compare(Value x, Value y)
   {
-    // the keys most maps and sets hold, before the general order; each
-    // check is one comparison of references, while working out a kind
-    // checks the reference's type, so each value's kind is worked out once
+    // the keys most maps and sets hold, before the general order
     if (x.IsInt)
     {
       if (y.IsInt)
@@ -27,6 +25,36 @@ internal sealed class MapKeyComparer : IComparer<Value>
       return TextOrder.Compare(x.AsString, y.AsString);
     }
 
+    // A value holding others is compared part by part, in order, with a list
+    // of what is still to compare rather than by recursion, so its depth
+    // costs memory, not stack: each pair of values, and after a pair's
+    // parts, how their counts compare (a shorter one first).
+    Stack<Step>? pending = null;
+    var step = new Step(x, y);
+    while (true)
+    {
+      var result = step.Tail is { } tail ? tail : CompareShallow(step.X, step.Y, ref pending);
+      if (result != 0)
+      {
+        return result;
+      }
+
+      if (pending is null || !pending.TryPop(out step))
+      {
+        return 0;
+      }
+    }
+  }
+
+  // A pair of values to compare, or (Tail) a comparison already worked out
+  // that decides only if everything before it was equal.
+  private readonly record struct Step(Value X, Value Y, int? Tail = null);
+
+  // The pair in itself (kind, plain value, name, case), the pairs of what it
+  // holds put on pending in order, then their counts, and 0 when only those
+  // can decide.
+  private static int CompareShallow(Value x, Value y, ref Stack<Step>? pending)
+  {
     var kind = x.Kind;
     var yKind = y.Kind;
     if (kind != yKind)
@@ -34,7 +62,6 @@ internal sealed class MapKeyComparer : IComparer<Value>
       return Rank(kind).CompareTo(Rank(yKind));
     }
 
-    x.EnsureStackFor();
     switch (kind)
     {
       case ValueKind.Int:
@@ -55,96 +82,24 @@ internal sealed class MapKeyComparer : IComparer<Value>
         return startCompare == 0 ? xRange.End.CompareTo(yRange.End) : startCompare;
       }
       case ValueKind.List:
-      {
-        var xList = x.AsList;
-        var yList = y.AsList;
-        var minLength = Math.Min(xList.Length, yList.Length);
-        for (var i = 0; i < minLength; i++)
-        {
-          var comparison = Compare(xList[i], yList[i]);
-          if (comparison != 0)
-          {
-            return comparison;
-          }
-        }
-
-        return xList.Length.CompareTo(yList.Length);
-      }
+        return CompareItems(x.AsList, y.AsList, ref pending);
       case ValueKind.Tuple:
-      {
-        // Item by item, a shorter one first; tuples of one type have one length.
-        var xTuple = x.AsTuple;
-        var yTuple = y.AsTuple;
-        var length = Math.Min(xTuple.Length, yTuple.Length);
-        for (var i = 0; i < length; i++)
-        {
-          var comparison = Compare(xTuple[i], yTuple[i]);
-          if (comparison != 0)
-          {
-            return comparison;
-          }
-        }
-
-        return xTuple.Length.CompareTo(yTuple.Length);
-      }
+        return CompareItems(x.AsTuple.AsSpan(), y.AsTuple.AsSpan(), ref pending);
       case ValueKind.Set:
-      {
-        // Item by item in their order, a smaller one first when one holds
-        // the start of the other.
-        var xSet = x.AsSet;
-        var ySet = y.AsSet;
-        foreach (var (xItem, yItem) in xSet.Zip(ySet))
-        {
-          var comparison = Compare(xItem, yItem);
-          if (comparison != 0)
-          {
-            return comparison;
-          }
-        }
-
-        return xSet.Count.CompareTo(ySet.Count);
-      }
+        return CompareItems([.. x.AsSet], [.. y.AsSet], ref pending);
       case ValueKind.Map:
       {
-        var xMap = x.AsMap;
-        var yMap = y.AsMap;
-        foreach (var (xEntry, yEntry) in xMap.Zip(yMap))
-        {
-          var keyCompare = Compare(xEntry.Key, yEntry.Key);
-          if (keyCompare != 0)
-          {
-            return keyCompare;
-          }
-
-          var valueCompare = Compare(xEntry.Value, yEntry.Value);
-          if (valueCompare != 0)
-          {
-            return valueCompare;
-          }
-        }
-
-        return xMap.Count.CompareTo(yMap.Count);
+        // entry by entry, the key then the value
+        Value[] xs = [.. x.AsMap.SelectMany(e => new[] { e.Key, e.Value })];
+        Value[] ys = [.. y.AsMap.SelectMany(e => new[] { e.Key, e.Value })];
+        return CompareItems(xs, ys, ref pending);
       }
       case ValueKind.Struct:
       {
         var xStruct = x.AsStruct;
         var yStruct = y.AsStruct;
         var nameCompare = string.CompareOrdinal(xStruct.Shape.Name, yStruct.Shape.Name);
-        if (nameCompare != 0)
-        {
-          return nameCompare;
-        }
-
-        foreach (var (xField, yField) in xStruct.Fields.Zip(yStruct.Fields))
-        {
-          var fieldCompare = Compare(xField, yField);
-          if (fieldCompare != 0)
-          {
-            return fieldCompare;
-          }
-        }
-
-        return xStruct.Fields.Count.CompareTo(yStruct.Fields.Count);
+        return nameCompare != 0 ? nameCompare : CompareItems([.. xStruct.Fields], [.. yStruct.Fields], ref pending);
       }
       case ValueKind.Variant:
       {
@@ -162,26 +117,60 @@ internal sealed class MapKeyComparer : IComparer<Value>
           shapeCompare = string.CompareOrdinal(xVariant.Shape.Name, yVariant.Shape.Name);
         }
 
-        if (shapeCompare != 0)
-        {
-          return shapeCompare;
-        }
-
-        foreach (var (xValue, yValue) in xVariant.Values.Zip(yVariant.Values))
-        {
-          var valueCompare = Compare(xValue, yValue);
-          if (valueCompare != 0)
-          {
-            return valueCompare;
-          }
-        }
-
-        return xVariant.Values.Count.CompareTo(yVariant.Values.Count);
+        return shapeCompare != 0
+          ? shapeCompare
+          : CompareItems([.. xVariant.Values], [.. yVariant.Values], ref pending);
       }
       default:
         throw new UnreachableException($"unhandled value kind {kind}");
     }
   }
+
+  // Item by item, then a shorter one first. Two ints or two texts (a grid
+  // position) are compared at once; from the first item holding others, the
+  // rest go on the list, with the counts after them.
+  private static int CompareItems(ReadOnlySpan<Value> xs, ReadOnlySpan<Value> ys, ref Stack<Step>? pending)
+  {
+    var length = Math.Min(xs.Length, ys.Length);
+    for (var i = 0; i < length; i++)
+    {
+      Value x = xs[i], y = ys[i];
+      int item;
+      if (x.IsInt && y.IsInt)
+      {
+        item = x.UncheckedInt.CompareTo(y.UncheckedInt);
+      }
+      else if (x.IsString && y.IsString)
+      {
+        item = TextOrder.Compare(x.AsString, y.AsString);
+      }
+      else if (IsPlain(x) && IsPlain(y))
+      {
+        item = CompareShallow(x, y, ref pending);
+      }
+      else
+      {
+        pending ??= new Stack<Step>();
+        pending.Push(new Step(default, default, xs.Length.CompareTo(ys.Length)));
+        for (var j = length - 1; j >= i; j--)
+        {
+          pending.Push(new Step(xs[j], ys[j]));
+        }
+
+        return 0;
+      }
+
+      if (item != 0)
+      {
+        return item;
+      }
+    }
+
+    return xs.Length.CompareTo(ys.Length);
+  }
+
+  private static bool IsPlain(Value value) => value.Kind is ValueKind.Int or ValueKind.Float or ValueKind.String
+    or ValueKind.Bool or ValueKind.None;
 
   private static int Rank(ValueKind kind)
   {
@@ -203,26 +192,64 @@ internal sealed class MapKeyComparer : IComparer<Value>
     };
   }
 
+  // Whether the value can be a key: everything but functions, at any depth,
+  // walked with a list rather than by recursion.
   internal static bool CanBeKey(Value key)
   {
-    key.EnsureStackFor();
-    return key.Kind switch
+    var pending = new Stack<Value>();
+    pending.Push(key);
+    while (pending.TryPop(out var value))
     {
-      ValueKind.Int => true,
-      ValueKind.Float => true,
-      ValueKind.Bool => true,
-      ValueKind.String => true,
-      ValueKind.List => key.AsList.ToArray().All(CanBeKey),
-      ValueKind.Range => true,
-      ValueKind.Map => key.AsMap.All(entry => CanBeKey(entry.Key) && CanBeKey(entry.Value)),
-      ValueKind.None => true,
-      ValueKind.Struct => key.AsStruct.Fields.All(CanBeKey),
-      ValueKind.Variant => key.AsVariant.Values.All(CanBeKey),
-      ValueKind.Tuple => key.AsTuple.All(CanBeKey),
-      // Only what can be a key gets into a set.
-      ValueKind.Set => true,
-      _ => false,
-    };
+      switch (value.Kind)
+      {
+        case ValueKind.Int or ValueKind.Float or ValueKind.Bool or ValueKind.String or ValueKind.Range
+          or ValueKind.None:
+          break;
+        // Only what can be a key gets into a set.
+        case ValueKind.Set:
+          break;
+        case ValueKind.List:
+          foreach (var item in value.AsList)
+          {
+            pending.Push(item);
+          }
+
+          break;
+        case ValueKind.Tuple:
+          foreach (var item in value.AsTuple)
+          {
+            pending.Push(item);
+          }
+
+          break;
+        case ValueKind.Map:
+          foreach (var (entryKey, entryValue) in value.AsMap)
+          {
+            pending.Push(entryKey);
+            pending.Push(entryValue);
+          }
+
+          break;
+        case ValueKind.Struct:
+          foreach (var field in value.AsStruct.Fields)
+          {
+            pending.Push(field);
+          }
+
+          break;
+        case ValueKind.Variant:
+          foreach (var item in value.AsVariant.Values)
+          {
+            pending.Push(item);
+          }
+
+          break;
+        default:
+          return false;
+      }
+    }
+
+    return true;
   }
 
   internal static void EnsureKey(Value key)
