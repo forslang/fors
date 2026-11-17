@@ -866,13 +866,16 @@ public static partial class Pipeline
   //
   // The program's own modules are checked and compiled first, each before
   // the files that use it, into the same chunk.
+  // onChecked, when given, gets the program as the checker checked it (its
+  // namespaces' uses expanded) and the checker, for the native backend.
   private static bool TryCompile(string source, SourceKind kind, string? path, Func<string, string?>? readFile,
     [NotNullWhen(true)] out Chunk? chunk, [NotNullWhen(false)] out IReadOnlyList<Diagnostic>? diagnostics,
-    out IReadOnlyList<Diagnostic> warnings, bool trace = false)
+    out IReadOnlyList<Diagnostic> warnings, bool trace = false, Action<ProgramNode, TypeChecker>? onChecked = null)
   {
     try
     {
-      return TryCompileInner(source, kind, path, readFile, out chunk, out diagnostics, out warnings, trace);
+      return TryCompileInner(source, kind, path, readFile, out chunk, out diagnostics, out warnings, trace,
+        onChecked);
     }
     catch (InsufficientExecutionStackException)
     {
@@ -896,7 +899,7 @@ public static partial class Pipeline
 
   private static bool TryCompileInner(string source, SourceKind kind, string? path, Func<string, string?>? readFile,
     [NotNullWhen(true)] out Chunk? chunk, [NotNullWhen(false)] out IReadOnlyList<Diagnostic>? diagnostics,
-    out IReadOnlyList<Diagnostic> warnings, bool trace = false)
+    out IReadOnlyList<Diagnostic> warnings, bool trace, Action<ProgramNode, TypeChecker>? onChecked)
   {
     // A standard library file may use other standard modules
     // (std.time.date_times uses std.time.dates), never a file of its own.
@@ -940,8 +943,12 @@ public static partial class Pipeline
     }
 
     var checker = new TypeChecker(parsed.Program, NativeDeclarations, bag, library: kind == SourceKind.StandardLibrary,
-      imports: types, preludeEnums: PreludeEnums, prelude: PreludeProgram);
+      imports: types, preludeEnums: PreludeEnums, prelude: PreludeProgram)
+    {
+      RecordTypes = onChecked is not null,
+    };
     checker.Check();
+    onChecked?.Invoke(parsed.Program, checker);
     found.AddRange(checker.Warnings);
     warnings = Sorted(found);
 

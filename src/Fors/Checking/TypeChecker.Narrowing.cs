@@ -441,8 +441,9 @@ internal partial class TypeChecker
       _ => [],
     };
 
-  // The node and everything inside it.
-  private static IEnumerable<object> Descendants(object node)
+  // The node and everything inside it (internal for the tests of the types
+  // the checker records).
+  internal static IEnumerable<object> Descendants(object node)
   {
     yield return node;
     foreach (var child in Children(node))

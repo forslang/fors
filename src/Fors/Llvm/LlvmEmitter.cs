@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text;
+using Fors.Checking;
 using Fors.Syntax;
 
 namespace Fors.Llvm;
@@ -43,7 +44,14 @@ namespace Fors.Llvm;
 // FORS_CHECK_LEAKS is set) that nothing is left. Not covered: a jump out of
 // the middle of an expression (`a ++ { break }`) leaks what was already
 // worked out of it.
-internal sealed class LlvmEmitter(string file, DiagnosticBag diagnostics)
+//
+// It is becoming a real backend (see "The native backend" in CLAUDE.md):
+// the checker's type for every expression is given (types), and the kinds
+// the emitter still works out itself move over to them step by step.
+internal sealed class LlvmEmitter(
+  string file,
+  IReadOnlyDictionary<Expression, TypeSymbol> types,
+  DiagnosticBag diagnostics)
 {
   private enum Shape
   {
@@ -1075,6 +1083,13 @@ internal sealed class LlvmEmitter(string file, DiagnosticBag diagnostics)
       items.Add(value);
     }
 
+    // the checker may know what an empty list will hold
+    if (HasUnknown(itemKind) && types.TryGetValue(e, out var type) && KindOf(type) is { IsList: true } known
+        && !HasUnknown(known))
+    {
+      itemKind = known.Item!;
+    }
+
     var list = Temp();
     Emit($"{list} = call ptr @fors_list_new(i64 {Tag(itemKind)}, i64 {items.Count})");
     for (var i = 0; i < items.Count; i++)
@@ -1373,6 +1388,38 @@ internal sealed class LlvmEmitter(string file, DiagnosticBag diagnostics)
     }
 
     return a.IsList && b.IsList && Joined(a.Item!, b.Item!) is { } item ? Kind.ListOf(item) : null;
+  }
+
+  // The kind of a value of the checker's type, or null for one the emitter
+  // doesn't handle yet.
+  private static Kind? KindOf(TypeSymbol type)
+  {
+    if (type == TypeSymbol.Int)
+    {
+      return Kind.Int;
+    }
+
+    if (type == TypeSymbol.Bool)
+    {
+      return Kind.Bool;
+    }
+
+    if (type == TypeSymbol.String)
+    {
+      return Kind.Text;
+    }
+
+    if (type == TypeSymbol.None)
+    {
+      return Kind.None;
+    }
+
+    if (type == TypeSymbol.Unknown)
+    {
+      return Kind.Unknown;
+    }
+
+    return type is ListTypeSymbol list && KindOf(list.Element) is { } item ? Kind.ListOf(item) : null;
   }
 
   // Whether a value of kind actual can go where expected is wanted.

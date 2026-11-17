@@ -592,7 +592,31 @@ internal partial class TypeChecker(
     }
   }
 
-  private TypeSymbol CheckExpression(Expression expression)
+  // The type every expression was found to have, as the last check of it
+  // saw it (a loop's body is checked twice, the second time for real), for
+  // the native backend, which needs a type for every value. Only kept when
+  // asked for (RecordTypes): it made building a 75,000-line file about 15%
+  // slower, which nothing else needs to pay.
+  private readonly Dictionary<Expression, TypeSymbol> _expressionTypes = new(ReferenceEqualityComparer.Instance);
+
+  internal bool RecordTypes { get; init; }
+
+  internal IReadOnlyDictionary<Expression, TypeSymbol> ExpressionTypes => _expressionTypes;
+
+  [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+  private TypeSymbol Recorded(Expression expression, TypeSymbol type)
+  {
+    if (RecordTypes)
+    {
+      _expressionTypes[expression] = type;
+    }
+
+    return type;
+  }
+
+  private TypeSymbol CheckExpression(Expression expression) => Recorded(expression, CheckUnrecorded(expression));
+
+  private TypeSymbol CheckUnrecorded(Expression expression)
   {
     switch (expression)
     {
@@ -790,7 +814,7 @@ internal partial class TypeChecker(
     // The parser bounds a tree's depth; on a small stack, this stops first
     // (see Pipeline.TooDeep).
     System.Runtime.CompilerServices.RuntimeHelpers.EnsureSufficientExecutionStack();
-    return expression switch
+    return Recorded(expression, expression switch
     {
       _ when expected is null => CheckExpression(expression),
       LambdaExpression e => CheckLambda(e, expected as FunctionTypeSymbol),
@@ -806,7 +830,7 @@ internal partial class TypeChecker(
       TupleExpression e when expected is TupleTypeSymbol t && t.Elements.Count == e.Elements.Count =>
         new TupleTypeSymbol([.. e.Elements.Select((element, i) => CheckExpression(element, t.Elements[i]))]),
       _ => CheckExpression(expression),
-    };
+    });
   }
 
   // A lambda's parameter types come from where it is used (`xs >> map(fn(x)
