@@ -462,6 +462,19 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
     if (Check(TokenKind.DotDot, TokenKind.DotDotEqual))
     {
       var op = Advance();
+      // Nothing that can start a value after it: an endless range, `1..`.
+      if (Check(TokenKind.Terminator, TokenKind.EOF, TokenKind.Pipe, TokenKind.QuestionPipe,
+            TokenKind.QuestionQuestion, TokenKind.RightParen, TokenKind.RightBracket, TokenKind.RightBrace,
+            TokenKind.Comma, TokenKind.Arrow, TokenKind.FatArrow, TokenKind.Colon))
+      {
+        if (op.Kind == TokenKind.DotDotEqual)
+        {
+          ReportError("an endless range has no end to include: write '1..'", op.Span);
+        }
+
+        return new EndlessRangeExpression(left, Span.Join(left.Span, op.Span));
+      }
+
       var right = ParseAdditive();
       return new RangeExpression(left, right, op.Kind == TokenKind.DotDotEqual, Span.Join(left.Span, right.Span));
     }

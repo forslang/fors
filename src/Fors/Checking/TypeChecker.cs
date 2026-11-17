@@ -658,6 +658,9 @@ internal partial class TypeChecker(
         Expect(TypeSymbol.Int, CheckExpression(e.Start), e.Start.Span);
         Expect(TypeSymbol.Int, CheckExpression(e.End), e.End.Span);
         return TypeSymbol.Range;
+      case EndlessRangeExpression e:
+        Expect(TypeSymbol.Int, CheckExpression(e.Start), e.Start.Span);
+        return SeqDefinition is { } seq ? new StructTypeSymbol(seq, [TypeSymbol.Int]) : TypeSymbol.Unknown;
       case ListLiteralExpression e:
         return CheckList(e);
       case MapLiteralExpression e:
@@ -709,6 +712,11 @@ internal partial class TypeChecker(
       {
         var iterableType = CheckExpression(e.Iterable);
         var itemType = ItemType(iterableType, e.Iterable.Span);
+        if (iterableType is StructTypeSymbol { Definition: var definition } && definition == SeqDefinition)
+        {
+          _seqLoops.Add(e);
+        }
+
         var breaks = new List<(TypeSymbol Type, Span Span)>();
         _loopBreaks.Push(breaks);
         var bodyType = CheckLoopBody(e.Body, e.Body.Span.End,
@@ -1308,10 +1316,24 @@ internal partial class TypeChecker(
     return item;
   }
 
+  // std.seqs's Seq, when the program loaded std.seqs (`1..` loads it).
+  private StructDefinition? SeqDefinition =>
+    _imports.TryGetValue(SeqsModule, out var seqs) && seqs.Structs.TryGetValue("Seq", out var seq) ? seq : null;
+
+  internal const string SeqsModule = "std.seqs";
+
+  // The fors over a lazy sequence, which the compiler reads one pull at a
+  // time.
+  private readonly HashSet<ForExpression> _seqLoops = new(ReferenceEqualityComparer.Instance);
+
+  internal IReadOnlySet<ForExpression> SeqLoops => _seqLoops;
+
   private TypeSymbol ItemType(TypeSymbol iterable, Span span)
   {
     switch (iterable)
     {
+      case StructTypeSymbol seq when seq.Definition == SeqDefinition:
+        return seq.TypeArguments[0];
       case ListTypeSymbol list:
         return list.Element;
       case SetTypeSymbol set:
@@ -1321,7 +1343,7 @@ internal partial class TypeChecker(
       case PrimitiveTypeSymbol t when t == TypeSymbol.Unknown || t == TypeSymbol.Never:
         return TypeSymbol.Unknown;
       default:
-        _diagnostics.Report($"expected list, range or set, found {iterable}", span);
+        _diagnostics.Report($"expected list, range, set or sequence, found {iterable}", span);
         return TypeSymbol.Unknown;
     }
   }

@@ -576,12 +576,12 @@ public class TypeCheckerTests
 
   // Only lists and ranges can be looped over, as at runtime.
   [Theory]
-  [InlineData("\"abc\" >> for c { c }", "expected list, range or set, found string", "\"abc\"")]
-  [InlineData("5 >> for n { n }", "expected list, range or set, found int", "5")]
-  [InlineData("true >> for b { b }", "expected list, range or set, found bool", "true")]
-  [InlineData("none >> for x { x }", "expected list, range or set, found none", "none")]
-  [InlineData("fn f(m: [string: int]): none { m >> for e { e } }", "expected list, range or set, found [string: int]", "m")]
-  [InlineData("fn g(): none { }\ng >> for x { x }", "expected list, range or set, found fn(): none", "g")]
+  [InlineData("\"abc\" >> for c { c }", "expected list, range, set or sequence, found string", "\"abc\"")]
+  [InlineData("5 >> for n { n }", "expected list, range, set or sequence, found int", "5")]
+  [InlineData("true >> for b { b }", "expected list, range, set or sequence, found bool", "true")]
+  [InlineData("none >> for x { x }", "expected list, range, set or sequence, found none", "none")]
+  [InlineData("fn f(m: [string: int]): none { m >> for e { e } }", "expected list, range, set or sequence, found [string: int]", "m")]
+  [InlineData("fn g(): none { }\ng >> for x { x }", "expected list, range, set or sequence, found fn(): none", "g")]
   public void ForOverSomethingElse_IsAnError(string source, string message, string covered)
   {
     AssertError(source, message, covered);
@@ -749,7 +749,7 @@ public class TypeCheckerTests
   [InlineData("[:] + 1", "expected int, found [unknown: unknown]")]
   [InlineData("[[1]: [\"k\": true]] + 1", "expected int, found [[int]: [string: bool]]")]
   [InlineData("[\"a\": 1] == [1: \"a\"]", "expected [string: int], found [int: string]")]
-  [InlineData("[\"a\": 1] >> for e { e }", "expected list, range or set, found [string: int]")]
+  [InlineData("[\"a\": 1] >> for e { e }", "expected list, range, set or sequence, found [string: int]")]
   public void AMapLiteral_HasItsKeyAndValueTypes(string source, string message)
   {
     Assert.Equal(message, Assert.Single(Check(source)).Message);

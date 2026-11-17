@@ -1322,7 +1322,7 @@ public class LanguageServerTests
   private const int ModuleKind = 9;
   private const int KeywordKind = 14;
 
-  private static readonly string[] StdModules = ["env", "floats", "io", "lists", "maps", "math", "paths", "project", "sets", "strings", "time"];
+  private static readonly string[] StdModules = ["env", "floats", "io", "lists", "maps", "math", "paths", "project", "seqs", "sets", "strings", "time"];
 
   [Fact]
   public void Initialize_AdvertisesCompletionAfterADotAndASpace()
@@ -2405,6 +2405,7 @@ public class LanguageServerTests
       + "- `std.math`: Arithmetic on numbers: ints, and floats where it says so.\n"
       + "- `std.paths`: Taking paths apart and putting them together, as text.\n"
       + "- `std.project`: Projects: their file, and paths inside them.\n"
+      + "- `std.seqs`: Lazy sequences: items worked out one at a time, only when they are asked for.\n"
       + "- `std.sets`: Making sets and combining them.\n"
       + "- `std.strings`: Taking text apart.\n"
       + "- `std.time`\n",

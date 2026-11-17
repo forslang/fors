@@ -466,6 +466,11 @@ internal sealed class Formatter(string source, IReadOnlyList<Token> tokens, IRea
       case (TokenKind.Dot, _):
       case (_, TokenKind.Dot):
         return false;
+      // `1.. >> f`, `0.. -> s`: an endless range keeps the spaces of the
+      // operator after it
+      case (TokenKind.DotDot, TokenKind.Pipe or TokenKind.QuestionPipe or TokenKind.QuestionQuestion
+        or TokenKind.Arrow or TokenKind.FatArrow):
+        return true;
       case (TokenKind.DotDot or TokenKind.DotDotEqual, _):
       case (_, TokenKind.DotDot or TokenKind.DotDotEqual):
         return false;

@@ -22,6 +22,7 @@ public static class Printer
       NameExpression ex => ex.Name,
       UnaryExpression ex => Node(ex.Operator.Symbol(), Print(ex.Operand)),
       BinaryExpression ex => Node(ex.Operator.Symbol(), Print(ex.Left), Print(ex.Right)),
+      EndlessRangeExpression ex => Node("..", Print(ex.Start)),
       RangeExpression ex => ex.Inclusive
         ? Node("..=", Print(ex.Start), Print(ex.End))
         : Node("..", Print(ex.Start), Print(ex.End)),

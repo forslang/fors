@@ -34,6 +34,10 @@ public sealed record BinaryExpression(BinaryOperator Operator, Expression Left, 
 
 public sealed record RangeExpression(Expression Start, Expression End, bool Inclusive, Span Span) : Expression(Span);
 
+// `1..`: the ints from the start on, for ever, as a lazy sequence
+// (std.seqs.count_from), since a range must have an end.
+public sealed record EndlessRangeExpression(Expression Start, Span Span) : Expression(Span);
+
 public sealed record ListLiteralExpression(IReadOnlyList<Expression> Elements, Span Span) : Expression(Span);
 
 public sealed record MapEntry(Expression Key, Expression Value, Span Span);

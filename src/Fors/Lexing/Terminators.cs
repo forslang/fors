@@ -75,6 +75,9 @@ static internal class Terminators
       TokenKind.RightParen => true,
       TokenKind.RightBracket => true,
       TokenKind.RightBrace => true,
+      // `1..`, an endless range, can end a line (so a range's end goes on the
+      // line of its `..`)
+      TokenKind.DotDot => true,
       TokenKind.Error => true,
       _ => false,
     };

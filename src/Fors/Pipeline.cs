@@ -880,6 +880,7 @@ public static partial class Pipeline
     var traitTargets = new Dictionary<string, IReadOnlyDictionary<Expression, TraitTarget>>();
     var traitDictionaries = new Dictionary<string, IReadOnlyDictionary<CallExpression, IReadOnlyList<DictionarySource>>>();
     var defaultImplFunctions = new Dictionary<string, IReadOnlyList<FunctionDeclaration>>();
+    var seqLoops = new Dictionary<string, IReadOnlySet<ForExpression>>();
     foreach (var module in loaded.Modules)
     {
       // A standard module is checked as the standard library, and its
@@ -892,6 +893,7 @@ public static partial class Pipeline
       traitTargets[module.Path] = moduleChecker.TraitTargets;
       traitDictionaries[module.Path] = moduleChecker.TraitDictionaries;
       defaultImplFunctions[module.Path] = moduleChecker.DefaultImplFunctions;
+      seqLoops[module.Path] = moduleChecker.SeqLoops;
       types[module.Path] = moduleChecker.Exports();
       if (!standard)
       {
@@ -925,6 +927,7 @@ public static partial class Pipeline
         TraitTargets = traitTargets[module.Path],
         TraitDictionaries = traitDictionaries[module.Path],
         DefaultImplFunctions = defaultImplFunctions[module.Path],
+        SeqLoops = seqLoops[module.Path],
       };
       moduleCompiler.Compile();
       modules[module.Path] = moduleCompiler.Exports();
@@ -944,6 +947,7 @@ public static partial class Pipeline
       TraitTargets = checker.TraitTargets,
       TraitDictionaries = checker.TraitDictionaries,
       DefaultImplFunctions = checker.DefaultImplFunctions,
+      SeqLoops = checker.SeqLoops,
     };
     var compiled = compiler.Compile();
     if (bag.Any())

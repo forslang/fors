@@ -177,21 +177,21 @@
       "patterns": [
         {
           "name": "support.function.builtin.fors",
-          "match": "\\b(print|write|length|chars|get|get_or|last|lines|split|trim|words|push|has|set|remove|keys|values|entries|sort|sum|min|max|abs|clamp|dbg|todo|exit|expect|assert|assert_eq|parse_int|reverse|slice|starts_with|ends_with|contains|map|filter|all|any|first|enumerate|zip|unzip|windows|chunks|take|drop|take_while|drop_while|flatten|flat_map|find|index_of|count|fold|product|sort_by|max_by|min_by|group_by|partition|unique|frequencies|transpose|repeat|insert|join|replace|upper|lower|trim_start|trim_end|ints|is_digit|is_letter|is_space|code|from_code|split_once|pad_left|pad_right|from_entries|update|merge|map_values|pow|gcd|lcm|sign|mod|parse_float|sqrt|exp|ln|log10|log2|sin|cos|tan|asin|acos|atan|atan2|pi|e|floor|ceil|round|is_nan|is_finite|format|close|path|read_line|arguments|from_list|to_list|union|intersection|difference|is_subset|read|read_lines|append|exists|is_file|is_directory|list|create_directory|rename|copy|describe|read_all|eprint|parent|name|extension|without_extension)\\b"
+          "match": "\\b(print|write|length|chars|get|get_or|last|lines|split|trim|words|push|has|set|remove|keys|values|entries|sort|sum|min|max|abs|clamp|dbg|todo|exit|expect|assert|assert_eq|parse_int|reverse|slice|starts_with|ends_with|contains|map|filter|all|any|first|enumerate|zip|unzip|windows|chunks|take|drop|take_while|drop_while|flatten|flat_map|find|index_of|count|fold|product|sort_by|max_by|min_by|group_by|partition|unique|frequencies|transpose|repeat|insert|join|replace|upper|lower|trim_start|trim_end|ints|is_digit|is_letter|is_space|code|from_code|split_once|pad_left|pad_right|from_entries|update|merge|map_values|pow|gcd|lcm|sign|mod|parse_float|sqrt|exp|ln|log10|log2|sin|cos|tan|asin|acos|atan|atan2|pi|e|floor|ceil|round|is_nan|is_finite|format|close|path|read_line|arguments|from_list|to_list|union|intersection|difference|is_subset|read|read_lines|append|exists|is_file|is_directory|list|create_directory|rename|copy|describe|read_all|eprint|parent|name|extension|without_extension|pull|empty|from|count_from|iterate|unfold|concat|scan)\\b"
         }
       ]
     },
     "modules": {
       "patterns": [
         {
-          "match": "(?<=\\b(?:strings|maps|io|files|console|paths|lists|math|floats|sets|project|env|system|time|timestamps|durations|dates|times|date_times)\\.)([A-Za-z_][A-Za-z0-9_]*)",
+          "match": "(?<=\\b(?:strings|maps|io|files|console|paths|seqs|lists|math|floats|sets|project|env|system|time|timestamps|durations|dates|times|date_times)\\.)([A-Za-z_][A-Za-z0-9_]*)",
           "captures": {
             "1": { "patterns": [{ "include": "#builtins" }] }
           }
         },
         {
           "name": "entity.name.namespace.fors",
-          "match": "(?<=\\.)\\b(?:strings|maps|io|files|console|paths|lists|math|floats|sets|project|env|system|time|timestamps|durations|dates|times|date_times)\\b|\\b(?:strings|maps|io|files|console|paths|lists|math|floats|sets|project|env|system|time|timestamps|durations|dates|times|date_times)\\b(?=\\s*\\.)"
+          "match": "(?<=\\.)\\b(?:strings|maps|io|files|console|paths|seqs|lists|math|floats|sets|project|env|system|time|timestamps|durations|dates|times|date_times)\\b|\\b(?:strings|maps|io|files|console|paths|seqs|lists|math|floats|sets|project|env|system|time|timestamps|durations|dates|times|date_times)\\b(?=\\s*\\.)"
         },
         {
           "name": "variable.language.std.fors",

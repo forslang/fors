@@ -259,6 +259,20 @@ public static partial class Pipeline
         yield return (found, Span.Join(tokens[i].Span, foundEnd));
       }
     }
+
+    // An endless range, `1..`, is std.seqs.count_from.
+    for (var i = 0; i + 1 < tokens.Count; i++)
+    {
+      if (tokens[i].Kind == Lexing.TokenKind.DotDot && modules.ContainsKey(Checking.TypeChecker.SeqsModule)
+          && tokens[i + 1].Kind is Lexing.TokenKind.Terminator or Lexing.TokenKind.EOF or Lexing.TokenKind.Pipe
+            or Lexing.TokenKind.QuestionPipe or Lexing.TokenKind.QuestionQuestion or Lexing.TokenKind.RightParen
+            or Lexing.TokenKind.RightBracket or Lexing.TokenKind.RightBrace or Lexing.TokenKind.Comma
+            or Lexing.TokenKind.Arrow or Lexing.TokenKind.FatArrow or Lexing.TokenKind.Colon)
+      {
+        yield return (Checking.TypeChecker.SeqsModule, tokens[i].Span);
+        yield break;
+      }
+    }
   }
 
   private static bool IsOwnModule(UseDeclaration use) =>

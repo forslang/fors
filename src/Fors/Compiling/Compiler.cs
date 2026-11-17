@@ -891,6 +891,13 @@ internal partial class Compiler
         Emit(OpCode.MakeRange, e.Span, e.Inclusive ? 1 : 0);
         break;
       }
+      // `1..` is std.seqs.count_from(1), which the loader loads for it.
+      case EndlessRangeExpression e:
+      {
+        var seqs = new FieldExpression(new NameExpression(Modules.Root, e.Span), "seqs", e.Span);
+        CompileExpression(new CallExpression(new FieldExpression(seqs, "count_from", e.Span), [e.Start], e.Span));
+        break;
+      }
       case MapLiteralExpression e:
       {
         ReportIfTooLong(e.Entries.Count * 2, "a map literal holds", "entries", e.Span, perItem: 2);
@@ -1170,7 +1177,7 @@ internal partial class Compiler
       TraceSource = TraceSource, _cases = _cases, _caseFunctions = _caseFunctions, ResultOperators = ResultOperators,
       TraitTargets = TraitTargets, TraitDictionaries = TraitDictionaries, _implSlots = _implSlots,
       _traitFunctionNames = _traitFunctionNames, _standardImplFunctions = _standardImplFunctions,
-      _typeAliasNames = _typeAliasNames,
+      _typeAliasNames = _typeAliasNames, SeqLoops = SeqLoops,
     };
 
   // A generic function with traits takes their dictionaries after its own
@@ -1374,7 +1381,7 @@ internal partial class Compiler
       TraceSource = TraceSource, _cases = _cases, _caseFunctions = _caseFunctions, ResultOperators = ResultOperators,
       TraitTargets = TraitTargets, TraitDictionaries = TraitDictionaries, _implSlots = _implSlots,
       _traitFunctionNames = _traitFunctionNames, _standardImplFunctions = _standardImplFunctions,
-      _typeAliasNames = _typeAliasNames,
+      _typeAliasNames = _typeAliasNames, SeqLoops = SeqLoops,
     };
 
   // The compiled function as a value: a constant, or, when it copies values
@@ -1434,8 +1441,17 @@ internal partial class Compiler
            ?? _enclosing?.FindLocal(name);
   }
 
+  // The fors over a lazy sequence, as the checker found them.
+  internal IReadOnlySet<ForExpression> SeqLoops { get; init; } = new HashSet<ForExpression>();
+
   private void CompileFor(ForExpression e)
   {
+    if (SeqLoops.Contains(e))
+    {
+      CompileSeqFor(e);
+      return;
+    }
+
     var traced = IsTraced(e);
     CompileExpression(e.Iterable);
     if (traced)
@@ -1482,6 +1498,88 @@ internal partial class Compiler
 
     Emit(OpCode.Jump, e.Span, start);
     _chunk.Patch(start, _chunk.Count);
+    foreach (var b in breaks)
+    {
+      _chunk.Patch(b, _chunk.Count);
+    }
+
+    foreach (var c in continues)
+    {
+      _chunk.Patch(c, start);
+    }
+
+    _loops.Pop();
+    Emit(OpCode.FinishList, e.Span);
+    Emit(OpCode.PopUnder, e.Span, 2);
+    if (traced)
+    {
+      TraceStage(">>", e);
+    }
+  }
+
+  // A for over a lazy sequence (std.seqs's Seq): each round calls its pull,
+  // which gives the next item and the rest, or none at the end. The hidden
+  // slots are as for a list's (the sequence left to read, an unused one and
+  // the buffer), so break, continue and the end work the same.
+  private void CompileSeqFor(ForExpression e)
+  {
+    var traced = IsTraced(e);
+    CompileExpression(e.Iterable);
+    if (traced)
+    {
+      TraceHead(e.Iterable);
+    }
+
+    var seqSlot = _stackHeight - 1;
+    EmitConstant(Value.None, e.Span);
+    Emit(OpCode.NewBuffer, e.Span);
+    var bufferSlot = _stackHeight - 1;
+
+    var breaks = new List<int>();
+    var continues = new List<int>();
+    var level = _stackHeight;
+    _loops.Push(new Loop(level, breaks, continues, bufferSlot));
+
+    // the next step: (item, rest), or none
+    var start = Emit(OpCode.GetLocal, e.Iterable.Span, seqSlot);
+    Emit(OpCode.GetField, e.Iterable.Span, _chunk.AddConstant(Value.String("pull")));
+    Emit(OpCode.Call, e.Iterable.Span, 0);
+    var exit = Emit(OpCode.JumpIfNone, e.Iterable.Span);
+    // the rest becomes the sequence left, and the item takes the step's place
+    Emit(OpCode.GetLocal, e.Iterable.Span, level);
+    Emit(OpCode.GetTupleItem, e.Iterable.Span, 1);
+    Emit(OpCode.SetLocal, e.Iterable.Span, seqSlot);
+    Emit(OpCode.GetTupleItem, e.Iterable.Span, 0);
+
+    var localIndex = _locals.Count;
+    var itemLocals = 1;
+    if (e.Pattern is { } pattern)
+    {
+      itemLocals = DestructureIntoLocals(pattern, _stackHeight - 1, "bound by 'for'");
+    }
+    else
+    {
+      ReportIfModule(e.Variable, e.Span);
+      _locals.Add(new Local(e.Variable, _stackHeight - 1, false, _blockDepth, e.VariableSpan, "bound by 'for'"));
+    }
+
+    if (CompileBlock(e.Body, valueNeeded: false))
+    {
+      Emit(OpCode.Append, e.Body.Span, bufferSlot);
+    }
+
+    for (var i = 0; i < itemLocals; i++)
+    {
+      Emit(OpCode.Pop, e.Span);
+    }
+
+    _locals.RemoveRange(localIndex, _locals.Count - localIndex);
+    Emit(OpCode.Jump, e.Span, start);
+
+    // the end of the sequence: its none is dropped
+    _chunk.Patch(exit, _chunk.Count);
+    _stackHeight++;
+    Emit(OpCode.Pop, e.Span);
     foreach (var b in breaks)
     {
       _chunk.Patch(b, _chunk.Count);

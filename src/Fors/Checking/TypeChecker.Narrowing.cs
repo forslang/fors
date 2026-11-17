@@ -396,6 +396,8 @@ internal partial class TypeChecker
         return [e.Target];
       case RangeExpression e:
         return [e.Start, e.End];
+      case EndlessRangeExpression e:
+        return [e.Start];
       case ListLiteralExpression e:
         return e.Elements;
       case MapLiteralExpression e:
