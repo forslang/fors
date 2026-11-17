@@ -148,6 +148,30 @@ public sealed class TypeAliasTests : IDisposable
     Assert.Equal(covered, Text(source, error.Span));
   }
 
+  // An alias names a type, so it can't stand where a value goes.
+  [Theory]
+  [InlineData("type Grid = [int]\nGrid >> print", "Grid")]
+  [InlineData("type Grid = [int]\nfn f(): int { Grid([1]) >> length }\nf() >> print", "Grid")]
+  public void AnAliasUsedAsAValue_IsATypeNotAValue(string source, string covered)
+  {
+    var error = Fails(source);
+
+    Assert.Equal("'Grid' is a type, not a value", error.Message);
+    Assert.Equal(covered, Text(source, error.Span));
+  }
+
+  [Fact]
+  public void AnAliasFromAModule_UsedAsAValue_IsATypeNotAValue()
+  {
+    Write("common.fors", Common);
+    Write("main.fors", "use common\nuse common.Grid\ncommon.Grid >> print\nGrid >> print");
+
+    var (_, errors) = RunFile("main.fors");
+
+    Assert.Equal(["'common.Grid' is a type, not a value", "'Grid' is a type, not a value"],
+      errors.Select(e => e.Message));
+  }
+
   [Fact]
   public void AnAliasNamingItself_IsOneError()
   {

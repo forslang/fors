@@ -256,6 +256,7 @@ internal partial class Compiler
     }
 
     _globalCount = Math.Max(Builtins.Functions.Count, _firstSlot);
+    _typeAliasNames.UnionWith(_program.TypeAliases.Where(a => a.Name != "").Select(a => a.Name));
     RegisterEnums(_program.Enums);
     RegisterEnums(PreludeEnums);
 
@@ -1014,6 +1015,11 @@ internal partial class Compiler
             _diagnostics.Report($"'{e.Name}' is a struct, not a value", e.Span,
               hint: $"create one with {e.Name}(field: value)");
           }
+          else if (_typeAliasNames.Contains(e.Name))
+          {
+            _diagnostics.Report($"'{e.Name}' is a type, not a value", e.Span,
+              hint: "a type alias names a type, for annotations");
+          }
           else if (_traitFunctionNames.Contains(e.Name))
           {
             // a trait's function the type checker couldn't resolve, and said so
@@ -1164,6 +1170,7 @@ internal partial class Compiler
       TraceSource = TraceSource, _cases = _cases, _caseFunctions = _caseFunctions, ResultOperators = ResultOperators,
       TraitTargets = TraitTargets, TraitDictionaries = TraitDictionaries, _implSlots = _implSlots,
       _traitFunctionNames = _traitFunctionNames, _standardImplFunctions = _standardImplFunctions,
+      _typeAliasNames = _typeAliasNames,
     };
 
   // A generic function with traits takes their dictionaries after its own
@@ -1350,6 +1357,10 @@ internal partial class Compiler
     }
   }
 
+  // The type aliases the file can name bare, its own and those a `use`
+  // brought in, only for telling one used as a value apart from a typo.
+  private HashSet<string> _typeAliasNames = [];
+
   // The function its own name means inside a local function's body, and
   // how messages call the function being compiled inside another.
   private string? _selfName;
@@ -1363,6 +1374,7 @@ internal partial class Compiler
       TraceSource = TraceSource, _cases = _cases, _caseFunctions = _caseFunctions, ResultOperators = ResultOperators,
       TraitTargets = TraitTargets, TraitDictionaries = TraitDictionaries, _implSlots = _implSlots,
       _traitFunctionNames = _traitFunctionNames, _standardImplFunctions = _standardImplFunctions,
+      _typeAliasNames = _typeAliasNames,
     };
 
   // The compiled function as a value: a constant, or, when it copies values
@@ -1574,6 +1586,11 @@ internal partial class Compiler
           {
             _diagnostics.Report($"'{targetPath}.{e.Name}' is a struct, not a value", e.Span,
               hint: $"create one with {targetPath}.{e.Name}(field: value)");
+          }
+          else if (used.Module is not null && used.Module.TypeAliases.Contains(e.Name))
+          {
+            _diagnostics.Report($"'{targetPath}.{e.Name}' is a type, not a value", e.Span,
+              hint: "a type alias names a type, for annotations");
           }
           else if (used.Module is not null && used.Module.Private.TryGetValue(e.Name, out var declared))
           {
@@ -2046,9 +2063,10 @@ internal partial class Compiler
       return;
     }
 
-    // A type alias is only the checker's.
+    // A type alias is only the checker's; its name is kept for messages.
     if (module.TypeAliases.Contains(member.Text))
     {
+      _typeAliasNames.Add(used.Text);
       return;
     }
 
