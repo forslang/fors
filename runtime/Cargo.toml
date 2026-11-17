@@ -1,0 +1,20 @@
+[package]
+name = "fors-runtime"
+version = "0.1.0"
+edition = "2024"
+description = "The runtime library linked into Fors programs compiled through LLVM."
+
+[lib]
+# A static library (libfors_runtime.a) that clang links with the compiled
+# program's .ll file.
+crate-type = ["staticlib"]
+
+[dependencies]
+
+# A panic must never unwind into the compiled Fors code, which knows nothing
+# about Rust's unwinding: it stops the process instead.
+[profile.dev]
+panic = "abort"
+
+[profile.release]
+panic = "abort"

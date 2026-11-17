@@ -495,3 +495,6 @@ examples/scratch.fors
 
 # Benchmark inputs and built files
 /bench/generated/
+
+# The Rust runtime's build output
+/runtime/target/
