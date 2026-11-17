@@ -12,29 +12,30 @@ internal sealed class MapKeyComparer : IComparer<Value>
 
   public int Compare(Value x, Value y)
   {
-    // the keys most maps and sets hold, before the general order
-    if (x.Kind == y.Kind)
+    // the keys most maps and sets hold, before the general order; each
+    // check is one comparison of references, while working out a kind
+    // checks the reference's type, so each value's kind is worked out once
+    if (x.IsInt)
     {
-      if (x.IsInt)
+      if (y.IsInt)
       {
         return x.UncheckedInt.CompareTo(y.UncheckedInt);
       }
+    }
+    else if (x.IsString && y.IsString)
+    {
+      return TextOrder.Compare(x.AsString, y.AsString);
+    }
 
-      if (x.IsString)
-      {
-        return TextOrder.Compare(x.AsString, y.AsString);
-      }
+    var kind = x.Kind;
+    var yKind = y.Kind;
+    if (kind != yKind)
+    {
+      return Rank(kind).CompareTo(Rank(yKind));
     }
 
     x.EnsureStackFor();
-    var xRank = Rank(x);
-    var yRank = Rank(y);
-    if (xRank != yRank)
-    {
-      return xRank.CompareTo(yRank);
-    }
-
-    switch (x.Kind)
+    switch (kind)
     {
       case ValueKind.Int:
         return x.AsInt.CompareTo(y.AsInt);
@@ -178,13 +179,13 @@ internal sealed class MapKeyComparer : IComparer<Value>
         return xVariant.Values.Count.CompareTo(yVariant.Values.Count);
       }
       default:
-        throw new UnreachableException($"unhandled value kind {x.Kind}");
+        throw new UnreachableException($"unhandled value kind {kind}");
     }
   }
 
-  private static int Rank(Value value)
+  private static int Rank(ValueKind kind)
   {
-    return value.Kind switch
+    return kind switch
     {
       ValueKind.Int => 0,
       ValueKind.String => 1,
@@ -198,7 +199,7 @@ internal sealed class MapKeyComparer : IComparer<Value>
       ValueKind.Tuple => 9,
       ValueKind.Float => 10,
       ValueKind.Set => 11,
-      _ => throw new UnreachableException($"unhandled value kind {value.Kind}")
+      _ => throw new UnreachableException($"unhandled value kind {kind}")
     };
   }
 

@@ -94,6 +94,18 @@ internal static class Lists
   // be ordered (Array.Sort would wrap an exception thrown while sorting).
   internal static int Compare(Value a, Value b)
   {
+    // two ints or two texts, what most sorts compare, before working out
+    // the kinds (a check of each value's type)
+    if (a.IsInt && b.IsInt)
+    {
+      return a.UncheckedInt.CompareTo(b.UncheckedInt);
+    }
+
+    if (a.IsString && b.IsString)
+    {
+      return TextOrder.Compare(a.AsString, b.AsString);
+    }
+
     a.EnsureStackFor();
     return (a.Kind, b.Kind) switch
     {
