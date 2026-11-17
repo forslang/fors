@@ -133,6 +133,18 @@ public sealed class LlvmTests : IDisposable
   }
 
   [Fact]
+  public void AVariablesText_IsReleasedWhenItGoes_AndALiteralNever()
+  {
+    var ir = Ir("\"a\" -> x\n{ x ++ \"b\" -> y\n  y >> print }\nx >> print");
+
+    Assert.Contains("call void @fors_text_retain(", ir);
+    Assert.Contains("call void @fors_text_release(", ir);
+    Assert.DoesNotContain("@fors_text_release(ptr @text", ir);
+    Assert.DoesNotContain("@fors_text_retain(ptr @text", ir);
+    Assert.Contains("call void @fors_check_leaks()", ir);
+  }
+
+  [Fact]
   public void AProgramsOwnErrors_ComeFirst()
   {
     Assert.Equal("'y' is not defined", Assert.Single(Pipeline.EmitLlvm("y >> print", "x.fors").Diagnostics).Message);
@@ -202,6 +214,61 @@ public sealed class LlvmTests : IDisposable
     acc >> length >> print
     """,
     "\"before\" >> print\n1 / 0 >> print",
+    // every way a text's reference is taken and given up: loops left by
+    // break and continue, returns from inside loops, borrowed parameters,
+    // texts thrown away, blocks, an if without an else, reassignments
+    """
+    fn first_long(n: int): string {
+      0 -> mut i
+      while i < n {
+        "word {i}" -> w
+        if w >> length > 6 { return w }
+        i + 1 => i
+      }
+      "none"
+    }
+    fn label(n: int): string {
+      "n" -> prefix
+      if n > 2 { return prefix ++ " big" }
+      prefix ++ " small"
+    }
+    fn shout(s: string) { s ++ "!" >> print }
+    fn same(s: string): string { s }
+    "x" -> mut acc
+    0..20 >> for i {
+      "{i}" -> s
+      if i % 3 == 0 { continue }
+      if i > 10 { break }
+      acc ++ s => acc
+    }
+    acc >> print
+    first_long(20) >> print
+    first_long(2) >> print
+    label(1) >> print
+    label(5) >> print
+    shout("hey")
+    "kept" -> kept
+    kept >> same >> same >> print
+    kept ++ "!"
+    {
+      "inner" -> t
+      t ++ t
+    } >> print
+    if kept >> length > 0 { kept ++ "?" }
+    0 -> mut k
+    while k < 3 {
+      "{k}" -> piece
+      piece ++ piece
+      k + 1 => k
+    }
+    ("a" ++ "b" == "ab") >> print
+    "z" -> mut g
+    "y" => g
+    g ++ g => g
+    g ++ g => g
+    g >> print
+    "{g}{g}" >> length >> print
+    """,
   };
 
   [Theory]
@@ -328,6 +395,33 @@ public sealed class LlvmTests : IDisposable
     Assert.False(Directory.Exists(InFolder("build")));
   }
 
+  // The runtime counts the texts it makes and frees, and with
+  // FORS_CHECK_LEAKS set, ends a program that leaves any alive with an
+  // error (the programs above all run with it set, so each frees all).
+  [Fact]
+  public void TheLeakCheck_FindsATextNeverFreed()
+  {
+    if (!ToolsAreThere("fors_text_from_int", "fors_check_leaks"))
+    {
+      return;
+    }
+
+    var ir = Path.Combine(_folder, "leak.ll");
+    File.WriteAllText(ir, """
+      declare ptr @fors_text_from_int(i64)
+      declare void @fors_check_leaks()
+      define i32 @main() {
+        %t = call ptr @fors_text_from_int(i64 1)
+        call void @fors_check_leaks()
+        ret i32 0
+      }
+      """);
+    var executable = NativeBuild.ExecutableName(Path.Combine(_folder, "leak"));
+    Assert.True(NativeBuild.TryLink(ir, executable, out var error), error);
+
+    Assert.Equal((1, "", "fors: 1 object was never freed\n"), Execute(executable));
+  }
+
   // The runtime's functions the IR calls.
   private static string[] RuntimeFunctionsCalled(string ir) =>
   [
@@ -378,6 +472,7 @@ public sealed class LlvmTests : IDisposable
       RedirectStandardError = true,
       StandardOutputEncoding = System.Text.Encoding.UTF8,
       StandardErrorEncoding = System.Text.Encoding.UTF8,
+      Environment = { ["FORS_CHECK_LEAKS"] = "1" },
     };
     foreach (var argument in arguments)
     {

@@ -21,8 +21,21 @@ namespace Fors.Llvm;
 // Text is a pointer to one block: a header of two i64s, its reference count
 // and its length in bytes, then its UTF-8 bytes. A literal is a constant of
 // that shape whose count is -1, never changed or freed; the runtime makes
-// any other text, and its functions borrow their arguments. Nothing is
-// freed yet: reference counting is the experiment's next step.
+// any other text, and its functions borrow their arguments.
+//
+// Texts are reference counted. An expression of text gives a reference of
+// its own: a new text from the runtime has the count 1, reading a variable
+// retains, and a literal needs nothing, since retaining and releasing it do
+// nothing. Whatever takes the value gives that reference up: a bind hands it
+// to the variable, `=>` releases the variable's old text, `++`, `==`,
+// `length`, `print` and calls release their arguments after using them (a
+// function only borrows its parameters), and a text thrown away is
+// released. A variable's text is released when its block ends, or when a
+// `break`, `continue` or `return` leaves the block, and a top-level
+// variable's when the program ends, after which the runtime checks (when
+// FORS_CHECK_LEAKS is set) that nothing is left. Not covered: a jump out of
+// the middle of an expression (`a ++ { break }`) leaks what was already
+// worked out of it.
 internal sealed class LlvmEmitter(string file, DiagnosticBag diagnostics)
 {
   private enum Kind
@@ -37,7 +50,9 @@ internal sealed class LlvmEmitter(string file, DiagnosticBag diagnostics)
     Never,
   }
 
-  private sealed record Variable(string Pointer, Kind Kind);
+  // Owned: the variable holds a reference of its own to its text, which is
+  // released when it goes; a parameter only borrows its caller's.
+  private sealed record Variable(string Pointer, Kind Kind, bool Owned = true);
 
   private sealed record Function(string Symbol, IReadOnlyList<Kind> Parameters, Kind Return);
 
@@ -46,6 +61,9 @@ internal sealed class LlvmEmitter(string file, DiagnosticBag diagnostics)
   // The latest binding of each top-level name; functions see the last one,
   // as the VM's do.
   private readonly Dictionary<string, Variable> _globals = [];
+
+  // Every top-level variable holding text, released when the program ends.
+  private readonly List<Variable> _ownedGlobals = [];
 
   private readonly StringBuilder _globalDefinitions = new();
 
@@ -60,7 +78,14 @@ internal sealed class LlvmEmitter(string file, DiagnosticBag diagnostics)
   private StringBuilder _allocas = new();
   private StringBuilder _body = new();
   private readonly List<Dictionary<string, Variable>> _scopes = [];
-  private readonly Stack<(string Continue, string Break)> _loops = new();
+
+  // Beside each scope, the variables declared in it whose text to release
+  // when it ends (a name bound twice in a scope is two variables).
+  private readonly List<List<Variable>> _owned = [];
+
+  // Each loop's targets, and how many scopes were open around it, so a
+  // jump knows which to release.
+  private readonly Stack<(string Continue, string Break, int Scopes)> _loops = new();
   private bool _inMain;
   private int _blockDepth;
   private Kind _returns;
@@ -111,6 +136,9 @@ internal sealed class LlvmEmitter(string file, DiagnosticBag diagnostics)
     declare ptr @fors_text_from_bool(i1 zeroext)
     declare zeroext i1 @fors_text_equal(ptr, ptr)
     declare i64 @fors_text_length(ptr)
+    declare void @fors_text_retain(ptr)
+    declare void @fors_text_release(ptr)
+    declare void @fors_check_leaks()
     declare { i64, i1 } @llvm.sadd.with.overflow.i64(i64, i64)
     declare { i64, i1 } @llvm.ssub.with.overflow.i64(i64, i64)
     declare { i64, i1 } @llvm.smul.with.overflow.i64(i64, i64)
@@ -184,6 +212,12 @@ internal sealed class LlvmEmitter(string file, DiagnosticBag diagnostics)
       EmitStatement(statement);
     }
 
+    foreach (var global in _ownedGlobals)
+    {
+      ReleaseVariable(global);
+    }
+
+    Emit("call void @fors_check_leaks()");
     Terminate("ret i32 0");
     return $"define i32 @main() {{\nentry:\n{_allocas}{_body}}}\n";
   }
@@ -199,7 +233,7 @@ internal sealed class LlvmEmitter(string file, DiagnosticBag diagnostics)
       var kind = function.Parameters[i];
       var incoming = $"%p.{parameter.Name}";
       parameters.Add($"{Type(kind)} {incoming}");
-      var slot = Local(parameter.Name, kind);
+      var slot = Local(parameter.Name, kind, owned: false);
       Emit($"store {Type(kind)} {incoming}, ptr {slot.Pointer}");
     }
 
@@ -208,6 +242,7 @@ internal sealed class LlvmEmitter(string file, DiagnosticBag diagnostics)
     {
       if (function.Return == Kind.None)
       {
+        Discard(value, bodyKind);
         Terminate("ret void");
       }
       else if (bodyKind == function.Return)
@@ -230,7 +265,8 @@ internal sealed class LlvmEmitter(string file, DiagnosticBag diagnostics)
     _allocas = new StringBuilder();
     _body = new StringBuilder();
     _scopes.Clear();
-    _scopes.Add([]);
+    _owned.Clear();
+    PushScope();
     _loops.Clear();
     _inMain = inMain;
     _blockDepth = 0;
@@ -249,8 +285,11 @@ internal sealed class LlvmEmitter(string file, DiagnosticBag diagnostics)
         EmitFor(loop);
         break;
       case ExpressionStatement s:
-        EmitExpression(s.Expression);
+      {
+        var (value, kind) = EmitExpression(s.Expression);
+        Discard(value, kind);
         break;
+      }
       case BindStatement s:
       {
         var (value, kind) = EmitExpression(s.Value);
@@ -285,7 +324,20 @@ internal sealed class LlvmEmitter(string file, DiagnosticBag diagnostics)
           break;
         }
 
+        // the old text goes once the new one is in
+        var old = "";
+        if (kind is Kind.Text)
+        {
+          old = Temp();
+          Emit($"{old} = load ptr, ptr {variable.Pointer}");
+        }
+
         Emit($"store {Type(kind)} {value}, ptr {variable.Pointer}");
+        if (kind is Kind.Text)
+        {
+          Release(old);
+        }
+
         break;
       }
       case WhileStatement s:
@@ -294,6 +346,7 @@ internal sealed class LlvmEmitter(string file, DiagnosticBag diagnostics)
       case BreakStatement { Value: null }:
         if (_loops.TryPeek(out var breakLoop))
         {
+          ReleaseScopesFrom(breakLoop.Scopes);
           Terminate($"br label %{breakLoop.Break}");
         }
 
@@ -301,6 +354,7 @@ internal sealed class LlvmEmitter(string file, DiagnosticBag diagnostics)
       case ContinueStatement:
         if (_loops.TryPeek(out var continueLoop))
         {
+          ReleaseScopesFrom(continueLoop.Scopes);
           Terminate($"br label %{continueLoop.Continue}");
         }
 
@@ -314,6 +368,12 @@ internal sealed class LlvmEmitter(string file, DiagnosticBag diagnostics)
         }
 
         // A function returning none drops the value, as the VM's does.
+        if (_returns == Kind.None)
+        {
+          Discard(value, kind);
+        }
+
+        ReleaseScopesFrom(0);
         Terminate(_returns == Kind.None ? "ret void" : $"ret {Type(_returns)} {value}");
         break;
       }
@@ -337,8 +397,9 @@ internal sealed class LlvmEmitter(string file, DiagnosticBag diagnostics)
 
     Terminate($"br i1 {test}, label %{body}, label %{end}");
     StartBlock(body);
-    _loops.Push((condition, end));
-    EmitBlock(loop.Body);
+    _loops.Push((condition, end, _scopes.Count));
+    var (value, valueKind) = EmitBlock(loop.Body);
+    Discard(value, valueKind);
     _loops.Pop();
     StartBlock(end, jumpTo: condition);
   }
@@ -380,15 +441,16 @@ internal sealed class LlvmEmitter(string file, DiagnosticBag diagnostics)
     Terminate($"br i1 {more}, label %{body}, label %{done}");
 
     StartBlock(body);
-    _scopes.Add([]);
+    _loops.Push((next, done, _scopes.Count));
+    PushScope();
     _blockDepth++;
     var variable = Local(loop.Variable, Kind.Int);
     Emit($"store i64 {index}, ptr {variable.Pointer}");
-    _loops.Push((next, done));
-    EmitBlock(loop.Body);
-    _loops.Pop();
+    var (value, valueKind) = EmitBlock(loop.Body);
+    Discard(value, valueKind);
     _blockDepth--;
-    _scopes.RemoveAt(_scopes.Count - 1);
+    PopScope();
+    _loops.Pop();
 
     StartBlock(next);
     var current = Temp();
@@ -419,6 +481,11 @@ internal sealed class LlvmEmitter(string file, DiagnosticBag diagnostics)
       {
         var value = Temp();
         Emit($"{value} = load {Type(variable.Kind)}, ptr {variable.Pointer}");
+        if (variable.Kind is Kind.Text)
+        {
+          Retain(value);
+        }
+
         return (value, variable.Kind);
       }
       case UnaryExpression e:
@@ -440,7 +507,7 @@ internal sealed class LlvmEmitter(string file, DiagnosticBag diagnostics)
 
   private (string Value, Kind Kind) EmitBlock(BlockExpression block)
   {
-    _scopes.Add([]);
+    PushScope();
     _blockDepth++;
     var result = ("", Kind.None);
     for (var i = 0; i < block.Statements.Count; i++)
@@ -457,8 +524,9 @@ internal sealed class LlvmEmitter(string file, DiagnosticBag diagnostics)
       }
     }
 
+    // the block's value is worked out before its variables go
     _blockDepth--;
-    _scopes.RemoveAt(_scopes.Count - 1);
+    PopScope();
     return _terminated ? ("", Kind.Never) : result;
   }
 
@@ -540,11 +608,18 @@ internal sealed class LlvmEmitter(string file, DiagnosticBag diagnostics)
     switch (e.Operator)
     {
       case BinaryOperator.Concat:
-        return (Concat(left, right), Kind.Text);
+      {
+        var joined = Concat(left, right);
+        Release(left);
+        Release(right);
+        return (joined, Kind.Text);
+      }
       case BinaryOperator.Equal or BinaryOperator.NotEqual:
       {
         var equal = Temp();
         Emit($"{equal} = call zeroext i1 @fors_text_equal(ptr {left}, ptr {right})");
+        Release(left);
+        Release(right);
         if (e.Operator == BinaryOperator.Equal)
         {
           return (equal, Kind.Bool);
@@ -576,7 +651,16 @@ internal sealed class LlvmEmitter(string file, DiagnosticBag diagnostics)
         return Unsupported("this value in text", part.Span);
       }
 
-      joined = joined is null ? text : Concat(joined, text);
+      if (joined is null)
+      {
+        joined = text;
+        continue;
+      }
+
+      var longer = Concat(joined, text);
+      Release(joined);
+      Release(text);
+      joined = longer;
     }
 
     return (joined ?? Text(""), Kind.Text);
@@ -661,6 +745,12 @@ internal sealed class LlvmEmitter(string file, DiagnosticBag diagnostics)
 
     StartBlock(then);
     var (thenValue, thenKind) = EmitBlock(e.Then);
+    if (e.Else is null)
+    {
+      // an if without an else gives no value here, so its text goes
+      Discard(thenValue, thenKind);
+    }
+
     var thenEnd = _label;
     var thenLive = !_terminated;
     StartBlock(otherwise, jumpTo: end);
@@ -721,14 +811,23 @@ internal sealed class LlvmEmitter(string file, DiagnosticBag diagnostics)
       }
 
       var list = string.Join(", ", arguments.Select(a => $"{Type(a.Kind)} {a.Value}"));
+      var value = "";
       if (function.Return == Kind.None)
       {
         Emit($"call void {function.Symbol}({list})");
-        return ("", Kind.None);
+      }
+      else
+      {
+        value = Temp();
+        Emit($"{value} = call {Type(function.Return)} {function.Symbol}({list})");
       }
 
-      var value = Temp();
-      Emit($"{value} = call {Type(function.Return)} {function.Symbol}({list})");
+      // the function borrowed them
+      foreach (var argument in arguments)
+      {
+        Discard(argument.Value, argument.Kind);
+      }
+
       return (value, function.Return);
     }
 
@@ -745,6 +844,7 @@ internal sealed class LlvmEmitter(string file, DiagnosticBag diagnostics)
             return ("", Kind.None);
           case Kind.Text:
             Emit($"call void @fors_print_text(ptr {printed.Value})");
+            Release(printed.Value);
             return ("", Kind.None);
         }
 
@@ -755,6 +855,7 @@ internal sealed class LlvmEmitter(string file, DiagnosticBag diagnostics)
       {
         var value = Temp();
         Emit($"{value} = call i64 @fors_text_length(ptr {measured.Value})");
+        Release(measured.Value);
         return (value, Kind.Int);
       }
     }
@@ -806,6 +907,80 @@ internal sealed class LlvmEmitter(string file, DiagnosticBag diagnostics)
     StartBlock(ok);
   }
 
+  // Reference counting
+
+  private void Retain(string text)
+  {
+    if (!IsLiteral(text))
+    {
+      Emit($"call void @fors_text_retain(ptr {text})");
+    }
+  }
+
+  private void Release(string text)
+  {
+    if (!IsLiteral(text))
+    {
+      Emit($"call void @fors_text_release(ptr {text})");
+    }
+  }
+
+  // A literal's count is -1, so retaining or releasing it does nothing.
+  private static bool IsLiteral(string text) => text.StartsWith("@text.", StringComparison.Ordinal);
+
+  // A value nothing takes: its text, if it is one, goes.
+  private void Discard(string value, Kind kind)
+  {
+    if (kind is Kind.Text)
+    {
+      Release(value);
+    }
+  }
+
+  private void ReleaseVariable(Variable variable)
+  {
+    var text = Temp();
+    Emit($"{text} = load ptr, ptr {variable.Pointer}");
+    Release(text);
+  }
+
+  private void PushScope()
+  {
+    _scopes.Add([]);
+    _owned.Add([]);
+  }
+
+  // Ends the innermost scope, releasing its variables' texts (unless the
+  // code here never runs, after a jump that released them).
+  private void PopScope()
+  {
+    if (!_terminated)
+    {
+      ReleaseScope(_owned[^1]);
+    }
+
+    _scopes.RemoveAt(_scopes.Count - 1);
+    _owned.RemoveAt(_owned.Count - 1);
+  }
+
+  // Before a jump out of scopes: releases the texts of every scope from
+  // `first` on, innermost first, leaving the scopes open for the code after.
+  private void ReleaseScopesFrom(int first)
+  {
+    for (var i = _owned.Count - 1; i >= first; i--)
+    {
+      ReleaseScope(_owned[i]);
+    }
+  }
+
+  private void ReleaseScope(List<Variable> variables)
+  {
+    for (var i = variables.Count - 1; i >= 0; i--)
+    {
+      ReleaseVariable(variables[i]);
+    }
+  }
+
   // Names
 
   private Variable? Lookup(string name)
@@ -834,13 +1009,23 @@ internal sealed class LlvmEmitter(string file, DiagnosticBag diagnostics)
     _globalDefinitions.Append($"{pointer} = internal global {Type(kind)} {zero}\n");
     var variable = new Variable(pointer, kind);
     _globals[name] = variable;
+    if (kind is Kind.Text)
+    {
+      _ownedGlobals.Add(variable);
+    }
+
     return variable;
   }
 
-  private Variable Local(string name, Kind kind)
+  private Variable Local(string name, Kind kind, bool owned = true)
   {
-    var variable = new Variable(Alloca(kind, name), kind);
+    var variable = new Variable(Alloca(kind, name), kind, owned);
     _scopes[^1][name] = variable;
+    if (kind is Kind.Text && owned)
+    {
+      _owned[^1].Add(variable);
+    }
+
     return variable;
   }
 
