@@ -19,11 +19,19 @@ public class BuildCommand : Command
 
   private readonly Option<string> _errorFormat = ErrorFormatOption.Create();
 
+  // The LLVM experiment: an executable through LLVM and the Rust runtime.
+  private readonly Option<bool> _llvm = new("--llvm")
+  {
+    Description = "builds an executable through LLVM (an experiment: ints, bools and functions only)",
+    Hidden = true,
+  };
+
   public BuildCommand() : base("build", $"builds a {FileExtensions.Source} file")
   {
     Add(_file);
     Add(_output);
     Add(_errorFormat);
+    Add(_llvm);
     SetAction(Run);
 
     Validators.Add(FileValidator);
@@ -58,6 +66,11 @@ public class BuildCommand : Command
     if (!ProjectCheck.TryRead(path, format, out var project))
     {
       return ExitCode.Failure;
+    }
+
+    if (result.GetValue(_llvm))
+    {
+      return NativeBuild.Build(path, source, result.GetValue(_output), format, timer);
     }
 
     var output = result.GetValue(_output);

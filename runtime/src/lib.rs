@@ -9,12 +9,18 @@
 //! - `fors_print_int(value: i64)`: writes the number and `\n` to stdout, as
 //!   `print` does.
 //! - `fors_print_bool(value: bool)`: writes `true` or `false` and `\n`.
-//! - `fors_fail(…) -> !`: writes a runtime error to stderr in the VM's
-//!   format, `file:line:col: error: message`, and ends the program with
-//!   exit code 1. The message comes as a pointer to UTF-8 bytes and a
-//!   length, the line and column as `i64`s; how the file's name gets here
-//!   is still to decide.
+//! - `fors_set_file(file: *const u8, length: usize)`: the source file's
+//!   name, as UTF-8 bytes; `main` calls it first, and the runtime keeps it
+//!   for the errors.
+//! - `fors_fail(message: *const u8, length: usize, line: i64, column: i64) -> !`:
+//!   writes a runtime error to stderr in the VM's format,
+//!   `file:line:col: error: message`, and ends the program with exit code 1.
 //!
 //! Build with `cargo build --release`; the library is
 //! `target/release/libfors_runtime.a`. What clang must link besides it:
 //! `cargo rustc --release -- --print native-static-libs`.
+
+#[unsafe(no_mangle)]
+fn fors_print_int(value: i64) {
+    println!("{}", value)
+}
