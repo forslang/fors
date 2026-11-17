@@ -87,4 +87,9 @@ internal enum OpCode
   // that call each other get the ones made after them (it is only used right
   // after they are made, before any of them runs).
   SetCapture,
+
+  // Pops a type's name and a function: the function is that struct's or
+  // enum's order written by hand (`impl Ordered for Card`), which `<`,
+  // sort and map and set keys then use. Run once, as the program starts.
+  RegisterOrder,
 }

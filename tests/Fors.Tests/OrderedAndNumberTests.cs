@@ -59,7 +59,7 @@ public class OrderedAndNumberTests
   [InlineData("trait Show { fn show(v: Self): string }\nstruct P: Show {}",
     "'Show' can't be derived (write an impl Show for the type instead)", "Show")]
   [InlineData("struct P { x: int }\nimpl Ordered for P {}",
-    "Ordered isn't written by hand (derive it, struct P: Ordered, or sort by something else with sort_by)",
+    "impl Ordered for P is missing 'compare' (fn compare(a: P, b: P): int)",
     "Ordered")]
   [InlineData("struct V { x: int }\nimpl Number for V { fn zero(): V { V(x: 0) } }",
     "Number is only for int and float", "Number")]
@@ -70,7 +70,7 @@ public class OrderedAndNumberTests
   }
 
   [Theory]
-  [InlineData("struct P { x: int }\n(P(x: 1) < P(x: 2)) >> print", "P isn't ordered (derive it: struct P: Ordered)",
+  [InlineData("struct P { x: int }\n(P(x: 1) < P(x: 2)) >> print", "P isn't ordered (derive it: struct P: Ordered, or write impl Ordered for P)",
     "P(x: 1)")]
   [InlineData("([1: 2] < [1: 2]) >> print",
     "[int: int] isn't ordered (ints, floats, text, bools, and tuples and lists of them are ordered)", "[1: 2]")]

@@ -78,6 +78,18 @@ internal partial class Compiler
         _implFunctions.Add((fnObj, function));
       }
     }
+
+    // An order written by hand, registered under its type's name.
+    foreach (var impl in _program.Impls.Where(i => i.Trait.Name == "Ordered"))
+    {
+      if (impl.Type is NamedType type && impl.Functions.FirstOrDefault(f => f.Name == "compare") is { } compare
+          && _implSlots.TryGetValue(compare, out var global))
+      {
+        Emit(OpCode.GetGlobal, impl.Span, global.Slot);
+        EmitConstant(Value.String(type.Name.Split('.')[^1]), impl.Span);
+        Emit(OpCode.RegisterOrder, impl.Span);
+      }
+    }
   }
 
   private void CompileImplBodies(Dictionary<int, HashSet<int>> bodyUses)

@@ -145,12 +145,22 @@ native fn todo(message: string): never
 # else that it failed. It fits wherever a value is expected, as `todo` does.
 native fn exit(code: int): never
 
+# How `left` and `right` are ordered, the order `<` uses: -1 when `left`
+# comes first, 0 when they are as large, 1 when `right` does. For writing an
+# order by hand: `compare(a.rank, b.rank)`.
+native fn compare[T: Ordered](left: T, right: T): int
+
 # Values that have an order, for `<`, `<=`, `>` and `>=`, `sort`, `min`,
 # `max` and the keys of `sort_by`: ints, floats, text (by character codes),
 # bools (`false` first), and tuples and lists of ordered values, item by
 # item. A struct or enum gets it by deriving, `struct Pos: Ordered { … }`,
 # and is then ordered field by field, or by its cases' order and then their
-# values. It can't be written by hand; sort by anything else with `sort_by`.
+# values; or by an order written by hand, `impl Ordered for Card { fn
+# compare(a: Card, b: Card): int { … } }`, giving a negative int when `a`
+# comes first, 0 when they are as large and a positive one when `b` does.
+# `<`, `sort`, `min`, `max` and map and set keys then use it (keys the
+# order finds as large are told apart field by field, so they stay
+# different keys).
 trait Ordered {}
 
 # Ints and floats, for arithmetic in generic code: a `fn f[T: Number]` may

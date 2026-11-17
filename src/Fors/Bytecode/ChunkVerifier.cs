@@ -58,6 +58,9 @@ internal static class ChunkVerifier
           ThrowIfNegative(instruction.Operand);
           break;
 
+        case OpCode.RegisterOrder:
+          break;
+
         // these ignore their operand
         case OpCode.Add or OpCode.Subtract or OpCode.Multiply or OpCode.Divide or OpCode.Remainder or OpCode.Concat:
           break;

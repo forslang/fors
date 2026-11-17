@@ -2695,7 +2695,7 @@ internal partial class Compiler
     OpCode.MakeMap => 1 - 2 * operand,
     OpCode.GetCapture => 1,
     OpCode.MakeClosure => -operand,
-    OpCode.SetCapture => -2,
+    OpCode.SetCapture or OpCode.RegisterOrder => -2,
     OpCode.Interpolate => 1 - operand,
     OpCode.MakeStruct => -operand,
     OpCode.GetField => 0,

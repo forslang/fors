@@ -401,5 +401,8 @@ internal static class Prelude
     new("exit", 1, (_, arguments) => throw new ProgramExit(arguments[0].AsInt is >= int.MinValue and <= int.MaxValue and var code
       ? (int)code
       : throw new RuntimeError($"an exit code must fit in 32 bits, found {arguments[0].AsInt}"))),
+
+    // The order `<` uses, as -1, 0 or 1, for writing orders by hand.
+    new("compare", 2, (_, arguments) => Value.Int(Math.Sign(Lists.Compare(arguments[0], arguments[1])))),
   ];
 }

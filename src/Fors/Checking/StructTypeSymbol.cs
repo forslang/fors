@@ -16,6 +16,9 @@ internal sealed class StructDefinition(string name, StructDeclaration declaratio
 
   public List<StructField> Fields { get; } = [];
 
+  // Whether `impl Ordered for` it gives it an order written by hand.
+  public bool HandOrdered { get; set; }
+
   // The struct with its own type parameters as arguments, `LogLine[T]`.
   public StructTypeSymbol Generic => new(this, [.. TypeParameters.Select(p => (TypeSymbol)new TypeParameterSymbol(p))]);
 }

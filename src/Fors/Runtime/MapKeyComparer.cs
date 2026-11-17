@@ -99,7 +99,16 @@ internal sealed class MapKeyComparer : IComparer<Value>
         var xStruct = x.AsStruct;
         var yStruct = y.AsStruct;
         var nameCompare = string.CompareOrdinal(xStruct.Shape.Name, yStruct.Shape.Name);
-        return nameCompare != 0 ? nameCompare : CompareItems([.. xStruct.Fields], [.. yStruct.Fields], ref pending);
+        if (nameCompare != 0)
+        {
+          return nameCompare;
+        }
+
+        // An order written by hand first, the fields then telling apart
+        // values it finds as large, so they stay different keys.
+        return HandOrders.Compare(x, y) is { } hand and not 0
+          ? hand
+          : CompareItems([.. xStruct.Fields], [.. yStruct.Fields], ref pending);
       }
       case ValueKind.Variant:
       {
@@ -107,6 +116,11 @@ internal sealed class MapKeyComparer : IComparer<Value>
         var xVariant = x.AsVariant;
         var yVariant = y.AsVariant;
         var shapeCompare = string.CompareOrdinal(xVariant.Shape.EnumName, yVariant.Shape.EnumName);
+        if (shapeCompare == 0 && HandOrders.Compare(x, y) is { } hand and not 0)
+        {
+          return hand;
+        }
+
         if (shapeCompare == 0)
         {
           shapeCompare = xVariant.Shape.Index.CompareTo(yVariant.Shape.Index);

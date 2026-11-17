@@ -252,6 +252,9 @@ internal partial class TypeChecker
         return IsOrdered(set.Element, visiting);
       case TypeParameterSymbol parameter:
         return HasConstraint(parameter.Name, _ordered) || HasConstraint(parameter.Name, _number);
+      case StructTypeSymbol { Definition.HandOrdered: true }:
+      case EnumTypeSymbol { Definition.HandOrdered: true }:
+        return true;
       case StructTypeSymbol s when Derives(s.Definition.Declaration.Derives):
         return !visiting.Add(s) || visiting.Count > 64 || s.Fields.All(f => IsOrdered(f.Type, visiting));
       case EnumTypeSymbol e when Derives(e.Definition.Declaration.Derives):
@@ -290,7 +293,7 @@ internal partial class TypeChecker
       hint: derives switch
       {
         true => "it derives Ordered, but what it holds isn't ordered",
-        false => $"derive it: {(type is StructTypeSymbol ? "struct" : "enum")} {type}: Ordered",
+        false => $"derive it: {(type is StructTypeSymbol ? "struct" : "enum")} {type}: Ordered, or write impl Ordered for {type}",
         null => "ints, floats, text, bools, and tuples and lists of them are ordered",
       });
   }
@@ -410,6 +413,25 @@ internal partial class TypeChecker
   // a use for it exists; deriving comes with the standard library's traits.
   private void CheckTypeTraits()
   {
+    // A hand-written order, marked before anything asks whether a type is
+    // ordered (a derive below may hold the type); RegisterImpls checks it.
+    foreach (var impl in _program.Impls)
+    {
+      if (impl.Trait.Name == "Ordered" && impl.Type is NamedType { Arguments: null or [] } named)
+      {
+        if (_program.Structs.FirstOrDefault(s => s.Name == named.Name) is { } structDeclaration
+            && _structs.GetValueOrDefault(structDeclaration.Name) is { } structDefinition)
+        {
+          structDefinition.HandOrdered = true;
+        }
+        else if (_program.Enums.FirstOrDefault(e => e.Name == named.Name) is { } enumDeclaration
+                 && _enumTable.GetValueOrDefault(enumDeclaration.Name) is { } enumDefinition)
+        {
+          enumDefinition.HandOrdered = true;
+        }
+      }
+    }
+
     var typeParameters = _program.Structs.SelectMany(d => d.TypeParameters)
       .Concat(_program.Enums.SelectMany(d => d.TypeParameters));
     foreach (var parameter in typeParameters.Where(p => p.Constraints.Count > 0))
@@ -610,8 +632,7 @@ internal partial class TypeChecker
 
       if (SameTrait(trait, _ordered))
       {
-        _diagnostics.Report("Ordered isn't written by hand", impl.Trait.Span,
-          hint: $"derive it, struct {type}: Ordered, or sort by something else with sort_by");
+        CheckHandOrder(impl, type, signatures);
         continue;
       }
 
@@ -716,6 +737,82 @@ internal partial class TypeChecker
   }
 
   private readonly List<ImplInfo> _fileImpls = [];
+
+  // `impl Ordered for Card { fn compare(a: Card, b: Card): int { … } }`: an
+  // order written by hand for a struct or enum of this file without type
+  // parameters (the VM finds it by the type's name), used by `<`, sort,
+  // min, max and map and set keys.
+  private void CheckHandOrder(ImplDeclaration impl, TypeSymbol type, List<FunctionTypeSymbol> signatures)
+  {
+    var (declaration, derives, typeParameters) = type switch
+    {
+      StructTypeSymbol s when _program.Structs.Contains(s.Definition.Declaration) =>
+        ((object?)s.Definition.Declaration, s.Definition.Declaration.Derives, s.Definition.TypeParameters.Count),
+      EnumTypeSymbol e when _program.Enums.Contains(e.Definition.Declaration) =>
+        (e.Definition.Declaration, e.Definition.Declaration.Derives, e.Definition.TypeParameters.Count),
+      _ => (null, [], 0),
+    };
+    if (declaration is null)
+    {
+      _diagnostics.Report($"an order is written for a struct or enum of this file, not {type}", impl.Type.Span,
+        hint: "sort anything else by a key with sort_by");
+      return;
+    }
+
+    if (typeParameters > 0)
+    {
+      _diagnostics.Report($"an order can't be written for {type}, which takes type arguments (yet)", impl.Type.Span,
+        hint: "derive it, or sort by a key with sort_by");
+      return;
+    }
+
+    if (derives.FirstOrDefault(d => d.Name == "Ordered") is { } derived)
+    {
+      _diagnostics.Report($"{type} already implements Ordered", impl.Trait.Span,
+        related: [new DiagnosticLabel(derived.Span, "derived here")]);
+      return;
+    }
+
+    if (!_handOrders.Add(declaration))
+    {
+      _diagnostics.Report($"{type} already implements Ordered", impl.Trait.Span);
+      return;
+    }
+
+    var expected = new FunctionTypeSymbol([type, type], TypeSymbol.Int);
+    var found = false;
+    for (var i = 0; i < impl.Functions.Count; i++)
+    {
+      var function = impl.Functions[i];
+      if (function.Name != "compare")
+      {
+        _diagnostics.Report($"'{function.Name}' is not a function of Ordered", function.NameSpan,
+          hint: "Ordered has one function: compare");
+      }
+      else if (found)
+      {
+        _diagnostics.Report("'compare' is already defined", function.NameSpan);
+      }
+      else
+      {
+        found = true;
+        if (signatures[i] != expected)
+        {
+          _diagnostics.Report($"'compare' must be {expected} here", function.NameSpan,
+            hint: "it gives a negative int when the first comes first, 0 when they are as large, and a positive "
+                  + "int when the second does");
+        }
+      }
+    }
+
+    if (!found)
+    {
+      _diagnostics.Report($"impl Ordered for {type} is missing 'compare'", impl.Trait.Span,
+        hint: $"fn compare(a: {type}, b: {type}): int");
+    }
+  }
+
+  private readonly HashSet<object> _handOrders = new(ReferenceEqualityComparer.Instance);
 
   // The file's own impls, registered.
   internal IReadOnlyList<ImplInfo> FileImpls => _fileImpls;

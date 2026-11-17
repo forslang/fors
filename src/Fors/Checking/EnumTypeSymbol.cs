@@ -16,6 +16,9 @@ internal sealed class EnumDefinition(string name, EnumDeclaration declaration, I
 
   public List<EnumCaseInfo> Cases { get; } = [];
 
+  // Whether `impl Ordered for` it gives it an order written by hand.
+  public bool HandOrdered { get; set; }
+
   // The enum with its own type parameters as arguments, `Result[T, E]`.
   public EnumTypeSymbol Generic => new(this, [.. TypeParameters.Select(p => (TypeSymbol)new TypeParameterSymbol(p))]);
 

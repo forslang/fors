@@ -168,19 +168,45 @@ internal class VirtualMachine
   }
 
   // Under the invariant culture, so numbers in messages are written the
-  // same everywhere (a Swedish one writes a minus as U+2212).
+  // same everywhere (a Swedish one writes a minus as U+2212), and with this
+  // VM's hand-written orders where the order of values is worked out.
   public Diagnostic? Run()
   {
     var culture = System.Globalization.CultureInfo.CurrentCulture;
     System.Globalization.CultureInfo.CurrentCulture = System.Globalization.CultureInfo.InvariantCulture;
+    var orders = HandOrders.Use(HandOrder);
     try
     {
       return RunInvariant();
     }
     finally
     {
+      HandOrders.Use(orders);
       System.Globalization.CultureInfo.CurrentCulture = culture;
     }
+  }
+
+  // The orders written by hand, by the struct's or enum's name.
+  private readonly Dictionary<string, Value> _orders = [];
+
+  // A hand-written order's answer for two values of one struct or enum, -1,
+  // 0 or 1; null when it has none.
+  private int? HandOrder(Value a, Value b)
+  {
+    if (_orders.Count == 0)
+    {
+      return null;
+    }
+
+    var name = a.Kind switch
+    {
+      ValueKind.Struct => a.AsStruct.Shape.Name,
+      ValueKind.Variant => a.AsVariant.Shape.EnumName,
+      _ => null,
+    };
+    return name is not null && _orders.TryGetValue(name, out var compare)
+      ? Math.Sign(CallFunction(compare, [a, b]).AsInt)
+      : null;
   }
 
   private Diagnostic? RunInvariant()
@@ -1196,6 +1222,12 @@ internal class VirtualMachine
       {
         var value = Pop();
         Pop().AsFunction.SetCapture(instruction.Operand, value);
+        break;
+      }
+      case OpCode.RegisterOrder:
+      {
+        var name = Pop().AsString;
+        _orders[name] = Pop();
         break;
       }
       case OpCode.MakeClosure:

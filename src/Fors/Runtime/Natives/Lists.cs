@@ -149,13 +149,14 @@ internal static class Lists
       (ValueKind.Tuple, ValueKind.Tuple) => CompareItems(a.AsTuple.AsSpan(), b.AsTuple.AsSpan(), ref pending),
       (ValueKind.List, ValueKind.List) => CompareItems(a.AsList, b.AsList, ref pending),
       (ValueKind.Set, ValueKind.Set) => CompareItems([.. a.AsSet], [.. b.AsSet], ref pending),
+      // an order written by hand, else field by field
       (ValueKind.Struct, ValueKind.Struct) when a.AsStruct.Shape.Name == b.AsStruct.Shape.Name =>
-        CompareItems(a.AsStruct.CopyFields(), b.AsStruct.CopyFields(), ref pending),
-      // by the cases' order, then a case's values
+        HandOrders.Compare(a, b) ?? CompareItems(a.AsStruct.CopyFields(), b.AsStruct.CopyFields(), ref pending),
+      // an order written by hand, else by the cases' order, then a case's values
       (ValueKind.Variant, ValueKind.Variant) when a.AsVariant.Shape.EnumName == b.AsVariant.Shape.EnumName =>
-        a.AsVariant.Shape.Index != b.AsVariant.Shape.Index
+        HandOrders.Compare(a, b) ?? (a.AsVariant.Shape.Index != b.AsVariant.Shape.Index
           ? a.AsVariant.Shape.Index.CompareTo(b.AsVariant.Shape.Index)
-          : CompareItems([.. a.AsVariant.Values], [.. b.AsVariant.Values], ref pending),
+          : CompareItems([.. a.AsVariant.Values], [.. b.AsVariant.Values], ref pending)),
       (ValueKind.Struct, ValueKind.Struct) =>
         throw new RuntimeError($"can't compare {a.AsStruct.Shape.Name} with {b.AsStruct.Shape.Name}"),
       (ValueKind.Variant, ValueKind.Variant) =>
