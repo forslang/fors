@@ -20,7 +20,7 @@ public class BuildCommand : Command
   private readonly Option<string> _errorFormat = ErrorFormatOption.Create();
 
   // The LLVM experiment: an executable through LLVM and the Rust runtime.
-  private readonly Option<bool> _llvm = new("--llvm")
+  private readonly Option<bool> _llvm = new("--experimental-llvm")
   {
     Description = "builds an executable through LLVM (an experiment: ints, bools and functions only)",
     Hidden = true,
@@ -41,6 +41,8 @@ public class BuildCommand : Command
   // as `build/<project name>.istapp`, any other at its path inside the
   // project, so two files of one name can't clash. Outside a project, next
   // to the source. `-o` writes exactly where it says and creates no folder.
+  // An executable through LLVM goes to the same places, without the
+  // .istapp (build/<project name>, .exe on Windows, and its .ll beside it).
   private int Run(ParseResult result)
   {
     var timer = Stopwatch.StartNew();
@@ -68,28 +70,31 @@ public class BuildCommand : Command
       return ExitCode.Failure;
     }
 
-    if (result.GetValue(_llvm))
-    {
-      return NativeBuild.Build(path, source, result.GetValue(_output), format, timer);
-    }
-
+    // An executable through LLVM has no extension (NativeBuild adds .exe on
+    // Windows); otherwise a .istapp.
+    var llvm = result.GetValue(_llvm);
+    var extension = llvm ? "" : FileExtensions.Compiled;
     var output = result.GetValue(_output);
     var createFolder = false;
     if (output is null && project is { } found)
     {
-      output = InBuildFolder(path, found.Root, found.File);
+      output = InBuildFolder(path, found.Root, found.File, extension);
       createFolder = true;
 
       // Another file named like the project would be built over the main
-      // file's build/<name>.istapp.
+      // file's build/<name>.istapp (or build/<name>, its executable).
       if (found.File is { Main: { } main, Name: { } name }
           && !SamePath(path, Path.Combine(found.Root, main))
-          && SamePath(output, Path.Combine(found.Root, BuildFolder, name + FileExtensions.Compiled)))
+          && SamePath(output, Path.Combine(found.Root, BuildFolder, name + extension)))
       {
         return ConsoleWriter.Fail(
-          $"'{path}' would be built over the main file's {BuildFolder}/{name}{FileExtensions.Compiled}; "
-          + "name the output with -o");
+          $"'{path}' would be built over the main file's {BuildFolder}/{name}{extension}; name the output with -o");
       }
+    }
+
+    if (llvm)
+    {
+      return NativeBuild.Build(path, source, output, createFolder, format, timer);
     }
 
     output ??= Path.ChangeExtension(path, FileExtensions.Compiled);
@@ -151,15 +156,16 @@ public class BuildCommand : Command
       OperatingSystem.IsLinux() ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase);
 
   // Where a project's file is built to, as a path from the current folder.
-  private static string InBuildFolder(string path, string root, ProjectFile project)
+  private static string InBuildFolder(string path, string root, ProjectFile project, string extension)
   {
     var full = Path.GetFullPath(path);
     var buildFolder = Path.Combine(root, BuildFolder);
     var isMain = project.Main is { } main && project.Name is not null
                  && SamePath(full, Path.Combine(root, main));
     var built = isMain
-      ? Path.Combine(buildFolder, project.Name + FileExtensions.Compiled)
-      : Path.Combine(buildFolder, Path.ChangeExtension(Path.GetRelativePath(root, full), FileExtensions.Compiled));
+      ? Path.Combine(buildFolder, project.Name + extension)
+      : Path.Combine(buildFolder,
+        Path.ChangeExtension(Path.GetRelativePath(root, full), extension.Length > 0 ? extension : null));
     return Path.GetRelativePath(Directory.GetCurrentDirectory(), built);
   }
 

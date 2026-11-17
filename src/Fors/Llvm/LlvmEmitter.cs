@@ -89,7 +89,7 @@ internal sealed class LlvmEmitter(string file, DiagnosticBag diagnostics)
   }
 
   private const string Header = """
-    ; Written by fors build --llvm.
+    ; Written by fors build --experimental-llvm.
 
     declare void @fors_set_file(ptr, i64)
     declare void @fors_print_int(i64)
@@ -806,7 +806,7 @@ internal sealed class LlvmEmitter(string file, DiagnosticBag diagnostics)
 
   private (string Value, Kind Kind) Unsupported(string what, Span span)
   {
-    diagnostics.Report($"--llvm doesn't support {what} yet", span);
+    diagnostics.Report($"--experimental-llvm doesn't support {what} yet", span);
     return ("", Kind.Never);
   }
 

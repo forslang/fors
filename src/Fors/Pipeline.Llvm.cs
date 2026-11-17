@@ -3,7 +3,7 @@ using Fors.Llvm;
 namespace Fors;
 
 // The program as textual LLVM IR (the LLVM experiment), or the diagnostics
-// of compiling it: the usual errors first, then what --llvm doesn't support.
+// of compiling it: the usual errors first, then what --experimental-llvm doesn't support.
 public sealed record LlvmResult(string Text, IReadOnlyList<Diagnostic> Diagnostics, IReadOnlyList<Diagnostic> Warnings);
 
 public static partial class Pipeline

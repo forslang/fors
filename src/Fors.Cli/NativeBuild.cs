@@ -5,18 +5,40 @@ namespace Fors.Cli;
 
 // The LLVM experiment's build: the program as LLVM IR (a .ll file next to
 // the executable), the Rust runtime built with cargo, and both linked by
-// clang into an executable. Linux only for now.
+// clang into an executable. Linux and Windows (with the MSVC toolchain).
 public static class NativeBuild
 {
   // What clang links besides the runtime's static library: what
-  // `cargo rustc --release -- --print native-static-libs` lists on Linux.
-  private static readonly string[] SystemLibraries = ["-lgcc_s", "-lutil", "-lrt", "-lpthread", "-lm", "-ldl", "-lc"];
+  // `cargo rustc --release -- --print native-static-libs` lists. On Windows
+  // it also names msvcrt, the C runtime as a DLL, which
+  // -fms-runtime-lib=dll links instead of clang's default, the static one.
+  private static readonly string[] LinuxLibraries = ["-lgcc_s", "-lutil", "-lrt", "-lpthread", "-lm", "-ldl", "-lc"];
 
-  public static int Build(string path, string source, string? output, ErrorFormat format, Stopwatch timer)
+  private static readonly string[] WindowsLibraries =
+    ["-fms-runtime-lib=dll", "-lkernel32", "-lntdll", "-luserenv", "-lws2_32", "-ldbghelp"];
+
+  public static bool IsSupported => OperatingSystem.IsLinux() || OperatingSystem.IsWindows();
+
+  // The runtime's static library in the crate's folder, named as cargo
+  // names it on this system.
+  public static string RuntimeLibrary(string runtime) => Path.Combine(runtime, "target", "release",
+    OperatingSystem.IsWindows() ? "fors_runtime.lib" : "libfors_runtime.a");
+
+  // The executable's name: on Windows it must end in .exe to run, and clang
+  // writes exactly the name it is given.
+  public static string ExecutableName(string output) =>
+    OperatingSystem.IsWindows() && !output.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)
+      ? output + ".exe"
+      : output;
+
+  // Builds to output (next to the source when null), creating its folder
+  // when asked (a project's build folder).
+  public static int Build(string path, string source, string? output, bool createFolder, ErrorFormat format,
+    Stopwatch timer)
   {
-    if (!OperatingSystem.IsLinux())
+    if (!IsSupported)
     {
-      return ConsoleWriter.Fail("--llvm only works on Linux so far");
+      return ConsoleWriter.Fail("--experimental-llvm only works on Linux and Windows so far");
     }
 
     var emitted = Pipeline.EmitLlvm(source, path);
@@ -31,15 +53,26 @@ public static class NativeBuild
       return ExitCode.Failure;
     }
 
-    output ??= Path.ChangeExtension(path, null);
+    output = ExecutableName(output ?? Path.ChangeExtension(path, null));
     if (output.EndsWith(FileExtensions.Source, StringComparison.OrdinalIgnoreCase))
     {
       return ConsoleWriter.Fail($"won't write the executable over '{output}', a source file");
     }
 
-    var ir = output + ".ll";
+    if (Directory.Exists(output))
+    {
+      return ConsoleWriter.Fail($"'{output}' is a directory, not a file");
+    }
+
+    // next to the executable, without its .exe: program.ll for program.exe
+    var ir = (output.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ? output[..^4] : output) + ".ll";
     try
     {
+      if (createFolder)
+      {
+        Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(ir))!);
+      }
+
       File.WriteAllText(ir, emitted.Text);
     }
     catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -72,8 +105,9 @@ public static class NativeBuild
       return false;
     }
 
-    var library = Path.Combine(runtime, "target", "release", "libfors_runtime.a");
-    return TryRun("clang", ["-O2", "-Wno-override-module", ir, library, .. SystemLibraries, "-o", output], out error);
+    var systemLibraries = OperatingSystem.IsWindows() ? WindowsLibraries : LinuxLibraries;
+    return TryRun("clang", ["-O2", "-Wno-override-module", ir, RuntimeLibrary(runtime), .. systemLibraries, "-o", output],
+      out error);
   }
 
   // The runtime crate's folder: FORS_RUNTIME, or a runtime/ next to a folder

@@ -3,7 +3,7 @@ using Fors.Cli;
 
 namespace Fors.Tests;
 
-// The LLVM experiment: `fors build --llvm` writes a program as LLVM IR and
+// The LLVM experiment: `fors build --experimental-llvm` writes a program as LLVM IR and
 // links it with the Rust runtime (runtime/). The IR is checked here as text;
 // the programs are also built and run, and must print what the VM prints,
 // when clang, cargo and the runtime's functions are all there (the tests
@@ -42,15 +42,15 @@ public sealed class LlvmTests : IDisposable
   }
 
   [Theory]
-  [InlineData("\"hi\" >> print", "--llvm doesn't support text yet", "\"hi\"")]
-  [InlineData("[1, 2] -> xs", "--llvm doesn't support lists yet", "[1, 2]")]
-  [InlineData("fn f(s: string): int { 1 }\n1 >> print", "--llvm doesn't support types other than int, bool and none yet",
+  [InlineData("\"hi\" >> print", "--experimental-llvm doesn't support text yet", "\"hi\"")]
+  [InlineData("[1, 2] -> xs", "--experimental-llvm doesn't support lists yet", "[1, 2]")]
+  [InlineData("fn f(s: string): int { 1 }\n1 >> print", "--experimental-llvm doesn't support types other than int, bool and none yet",
     "string")]
-  [InlineData("struct P { x: int }\n1 >> print", "--llvm doesn't support structs yet", "struct P { x: int }")]
-  [InlineData("fn id[T](x: T): T { x }\n1 >> print", "--llvm doesn't support generic functions yet", "id")]
-  [InlineData("[1] >> for x { x } -> ys", "--llvm doesn't support a for whose list is used yet",
+  [InlineData("struct P { x: int }\n1 >> print", "--experimental-llvm doesn't support structs yet", "struct P { x: int }")]
+  [InlineData("fn id[T](x: T): T { x }\n1 >> print", "--experimental-llvm doesn't support generic functions yet", "id")]
+  [InlineData("[1] >> for x { x } -> ys", "--experimental-llvm doesn't support a for whose list is used yet",
     "[1] >> for x { x }")]
-  [InlineData("fn(x: int): int { x } -> f", "--llvm doesn't support lambdas yet", "fn(x: int): int { x }")]
+  [InlineData("fn(x: int): int { x } -> f", "--experimental-llvm doesn't support lambdas yet", "fn(x: int): int { x }")]
   public void WhatIsntSupported_IsAnErrorWhereItIs(string source, string message, string covered)
   {
     var error = Pipeline.EmitLlvm(source, "x.fors").Diagnostics.First();
@@ -120,9 +120,10 @@ public sealed class LlvmTests : IDisposable
       return;
     }
 
-    var executable = Path.Combine(_folder, "program");
-    File.WriteAllText(executable + ".ll", emitted.Text);
-    Assert.True(NativeBuild.TryLink(executable + ".ll", executable, out var error), error);
+    var ir = Path.Combine(_folder, "program.ll");
+    var executable = NativeBuild.ExecutableName(Path.Combine(_folder, "program"));
+    File.WriteAllText(ir, emitted.Text);
+    Assert.True(NativeBuild.TryLink(ir, executable, out var error), error);
 
     var vmOutput = new StringWriter { NewLine = "\n" };
     var vmErrors = Pipeline.Run(source, vmOutput, path: path);
@@ -134,10 +135,106 @@ public sealed class LlvmTests : IDisposable
     Assert.Equal(vmErrors.Count == 0 ? 0 : 1, exitCode);
   }
 
+  // Where `fors build --experimental-llvm` writes: as a .istapp would go,
+  // without the extension (.exe on Windows), with the .ll beside it.
+
+  private string InFolder(params string[] parts) => Path.Combine([_folder, .. parts]);
+
+  private static int Invoke(params string[] args)
+  {
+    var result = new Fors.Cli.Commands.ForsCommand().Parse(args);
+    Assert.Empty(result.Errors);
+    return result.Invoke();
+  }
+
+  private void WriteProject()
+  {
+    File.WriteAllText(InFolder("fors.project"), "Project(name: \"demo\")");
+    File.WriteAllText(InFolder("main.fors"), "6 * 7 >> print");
+  }
+
+  [Fact]
+  public void InAProject_TheMainFile_IsBuiltAsTheProjectsName()
+  {
+    if (!ToolsAreThere())
+    {
+      return;
+    }
+
+    WriteProject();
+
+    Assert.Equal(ExitCode.Success, Invoke("build", "--experimental-llvm", InFolder("main.fors")));
+    var executable = NativeBuild.ExecutableName(InFolder("build", "demo"));
+    Assert.True(File.Exists(InFolder("build", "demo.ll")));
+    Assert.Equal((0, "42\n", ""), Execute(executable));
+    Assert.False(File.Exists(InFolder("main.ll")));
+    Assert.False(File.Exists(NativeBuild.ExecutableName(InFolder("main"))));
+  }
+
+  [Fact]
+  public void InAProject_AnotherFile_IsBuiltAtItsPathInsideTheBuildFolder()
+  {
+    if (!ToolsAreThere())
+    {
+      return;
+    }
+
+    WriteProject();
+    Directory.CreateDirectory(InFolder("tools"));
+    File.WriteAllText(InFolder("tools", "gen.fors"), "1 >> print");
+
+    Assert.Equal(ExitCode.Success, Invoke("build", "--experimental-llvm", InFolder("tools", "gen.fors")));
+    Assert.True(File.Exists(InFolder("build", "tools", "gen.ll")));
+    Assert.Equal((0, "1\n", ""), Execute(NativeBuild.ExecutableName(InFolder("build", "tools", "gen"))));
+  }
+
+  [Fact]
+  public void InAProject_AFileNamedLikeTheProject_IsRefused()
+  {
+    WriteProject();
+    File.WriteAllText(InFolder("demo.fors"), "1 >> print");
+
+    Assert.Equal(ExitCode.Failure, Invoke("build", "--experimental-llvm", InFolder("demo.fors")));
+    Assert.False(Directory.Exists(InFolder("build")));
+  }
+
+  [Fact]
+  public void OutsideAProject_TheExecutable_IsNextToTheSource()
+  {
+    if (!ToolsAreThere())
+    {
+      return;
+    }
+
+    File.WriteAllText(InFolder("alone.fors"), "2 >> print");
+
+    Assert.Equal(ExitCode.Success, Invoke("build", "--experimental-llvm", InFolder("alone.fors")));
+    Assert.True(File.Exists(InFolder("alone.ll")));
+    Assert.Equal((0, "2\n", ""), Execute(NativeBuild.ExecutableName(InFolder("alone"))));
+    Assert.False(Directory.Exists(InFolder("build")));
+  }
+
+  [Fact]
+  public void WithAnOutput_TheExecutable_IsWhereItSays()
+  {
+    if (!ToolsAreThere())
+    {
+      return;
+    }
+
+    WriteProject();
+
+    Assert.Equal(ExitCode.Success,
+      Invoke("build", "--experimental-llvm", InFolder("main.fors"), "-o", InFolder("answer")));
+    Assert.True(File.Exists(InFolder("answer.ll")));
+    Assert.Equal((0, "42\n", ""), Execute(NativeBuild.ExecutableName(InFolder("answer"))));
+    Assert.False(Directory.Exists(InFolder("build")));
+  }
+
   // clang, cargo and a runtime that defines what the compiled code calls.
   private static bool ToolsAreThere()
   {
-    if (!OperatingSystem.IsLinux() || NativeBuild.FindRuntime() is not { } runtime)
+    if (!NativeBuild.IsSupported || NativeBuild.FindRuntime() is not { } runtime)
     {
       return false;
     }
@@ -156,7 +253,7 @@ public sealed class LlvmTests : IDisposable
       return false;
     }
 
-    var library = File.ReadAllText(Path.Combine(runtime, "target", "release", "libfors_runtime.a"));
+    var library = File.ReadAllText(NativeBuild.RuntimeLibrary(runtime));
     return new[] { "fors_set_file", "fors_print_int", "fors_print_bool", "fors_fail" }.All(library.Contains);
   }
 
