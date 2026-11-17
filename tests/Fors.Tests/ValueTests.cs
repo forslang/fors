@@ -41,6 +41,62 @@ public class ValueTests
     Assert.Equal(ValueKind.Range, Value.Range(1, 3).Kind);
   }
 
+  // A value is a number and a reference, its kind worked out from the
+  // reference, so arrays of values stay small.
+  [Fact]
+  public void AValue_Is16Bytes()
+  {
+    Assert.Equal(16, System.Runtime.CompilerServices.Unsafe.SizeOf<Value>());
+  }
+
+  // Every kind, from its factory, and the check for it agrees.
+  [Fact]
+  public void EveryKind_IsToldFromItsReference()
+  {
+    var shape = new StructShape("P", ["x"]);
+    var caseShape = new EnumCaseShape("Shape", "Circle", 0, 1);
+    var cases = new (Value Value, ValueKind Kind, bool Checked)[]
+    {
+      (Value.None, ValueKind.None, Value.None.IsNone),
+      (default, ValueKind.None, default(Value).IsNone),
+      (Value.Int(-3), ValueKind.Int, Value.Int(-3).IsInt),
+      (Value.Float(0.5), ValueKind.Float, Value.Float(0.5).IsFloat),
+      (Value.Bool(true), ValueKind.Bool, Value.Bool(true).IsBool),
+      (Value.String("a"), ValueKind.String, Value.String("a").IsString),
+      (Value.List([Value.Int(1)]), ValueKind.List, Value.List([]).IsList),
+      (Value.Tuple([Value.Int(1), Value.None]), ValueKind.Tuple, Value.Tuple([Value.Int(1), Value.None]).IsTuple),
+      (Value.Range(1, 3), ValueKind.Range, Value.Range(1, 3).IsRange),
+      (Value.EmptyMap, ValueKind.Map, Value.EmptyMap.IsMap),
+      (Value.EmptySet, ValueKind.Set, Value.EmptySet.IsSet),
+      (Value.Buffer(), ValueKind.Buffer, Value.Buffer().IsBuffer),
+      (Value.Struct(shape, [Value.Int(1)]), ValueKind.Struct, Value.Struct(shape, [Value.Int(1)]).IsStruct),
+      (Value.Variant(caseShape, [Value.Int(2)]), ValueKind.Variant, Value.Variant(caseShape, [Value.Int(2)]).IsVariant),
+      (Value.EnumCase(caseShape), ValueKind.EnumCase, true),
+      (Value.StructCreation(new StructCreation(shape, [0])), ValueKind.StructCreation, true),
+    };
+
+    foreach (var (value, kind, isChecked) in cases)
+    {
+      Assert.Equal(kind, value.Kind);
+      Assert.True(isChecked, kind.ToString());
+    }
+  }
+
+  // Ints, floats and bools keep their payload in the same number, so values
+  // of different kinds with the same bits must still differ.
+  [Fact]
+  public void SameBits_OfDifferentKinds_AreDifferentValues()
+  {
+    Assert.NotEqual(Value.Int(1), Value.Bool(true));
+    Assert.NotEqual(Value.Int(0), Value.Bool(false));
+    Assert.NotEqual(Value.Int(0), Value.Float(0.0));
+    Assert.NotEqual(Value.Int(0), Value.None);
+    Assert.False(Value.Int(1).BothIntsOrBools(Value.Bool(true)));
+    Assert.True(Value.Int(1).BothIntsOrBools(Value.Int(2)));
+    Assert.True(Value.Bool(true).BothIntsOrBools(Value.Bool(false)));
+    Assert.False(Value.Float(1.0).BothIntsOrBools(Value.Float(1.0)));
+  }
+
   // A zeroed Value (an empty stack slot) is none, not the integer 0.
   [Fact]
   public void DefaultValue_IsNone()

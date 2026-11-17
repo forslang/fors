@@ -340,7 +340,7 @@ internal class VirtualMachine
             break;
           case OpCode.Equal:
           case OpCode.NotEqual:
-            if (top >= 2 && stack[top - 2].Kind == stack[top - 1].Kind && (stack[top - 1].IsInt || stack[top - 1].IsBool))
+            if (top >= 2 && stack[top - 2].BothIntsOrBools(stack[top - 1]))
             {
               top--;
               stack[top - 1] = Value.Bool((stack[top - 1].UncheckedInt == stack[top].UncheckedInt) == (instruction.Op == OpCode.Equal));
@@ -420,11 +420,11 @@ internal class VirtualMachine
           case OpCode.Call:
           {
             var calleeSlot = top - instruction.Operand - 1;
-            if (calleeSlot >= 0 && stack[calleeSlot].IsFunction
-                && stack[calleeSlot].UncheckedFunction.Arity == instruction.Operand)
+            if (calleeSlot >= 0 && stack[calleeSlot].FunctionOrNull is { } function
+                && function.Arity == instruction.Operand)
             {
               _frames[_frameCount++] = new CallFrame(_chunk, ip, bp);
-              Enter(stack[calleeSlot].UncheckedFunction.Chunk);
+              Enter(function.Chunk);
               code = _code;
               constants = _constants;
               bp = calleeSlot;
@@ -901,9 +901,8 @@ internal class VirtualMachine
         var argCount = instruction.Operand;
         var calleeSlot = _top - argCount - 1;
         var callee = _stack[calleeSlot];
-        if (callee.IsFunction)
+        if (callee.FunctionOrNull is { } function)
         {
-          var function = callee.UncheckedFunction;
           if (function.Arity != argCount)
           {
             AssertArity(function.Name, function.Arity, argCount);

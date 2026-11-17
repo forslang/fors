@@ -8,107 +8,157 @@ using System.Runtime.InteropServices;
 
 namespace Fors.Runtime;
 
+// A value is 16 bytes: a 64-bit number and a reference. The kind isn't
+// stored; it comes from the reference. An int, a float or a bool refers to
+// a marker object for its kind (so checking for one is one comparison of
+// references) and keeps its payload in the number; none refers to nothing,
+// so a zeroed value, such as an empty stack slot, is none; anything else
+// refers to its object, whose type is its kind. A list also keeps where it
+// starts in its storage and its length in the number.
 internal readonly struct Value : IEquatable<Value>
 {
-  private readonly ValueKind _kind;
-
   private readonly long _number;
 
   private readonly object? _ref;
 
-  private Value(ValueKind kind, long number, object? reference)
+  private Value(long number, object? reference)
   {
-    _kind = kind;
     _number = number;
     _ref = reference;
   }
 
-  public static readonly Value None = new(ValueKind.None, 0, null);
+  // The markers of the kinds whose payload is the number, in a class of
+  // their own that nothing else is set up in, so the native build can make
+  // them when it compiles and a check for an int needs no check that they
+  // exist yet.
+  private sealed class KindTag(ValueKind kind)
+  {
+    public ValueKind Kind { get; } = kind;
+  }
 
-  public ValueKind Kind => _kind;
+  private static class Tags
+  {
+    public static readonly KindTag Int = new(ValueKind.Int);
 
-  public bool IsInt => _kind is ValueKind.Int;
+    public static readonly KindTag Float = new(ValueKind.Float);
 
-  public bool IsFloat => _kind is ValueKind.Float;
+    public static readonly KindTag Bool = new(ValueKind.Bool);
+  }
 
-  public bool IsString => _kind is ValueKind.String;
+  private static KindTag IntTag => Tags.Int;
 
-  public bool IsBool => _kind is ValueKind.Bool;
+  private static KindTag FloatTag => Tags.Float;
 
-  public bool IsNone => _kind is ValueKind.None;
+  private static KindTag BoolTag => Tags.Bool;
 
-  public bool IsList => _kind is ValueKind.List;
+  public static readonly Value None = new(0, null);
 
-  public bool IsRange => _kind is ValueKind.Range;
+  public ValueKind Kind => _ref switch
+  {
+    null => ValueKind.None,
+    KindTag tag => tag.Kind,
+    string => ValueKind.String,
+    ListStorage => ValueKind.List,
+    Value[] _ => ValueKind.Tuple,
+    StructObject => ValueKind.Struct,
+    VariantObject => ValueKind.Variant,
+    ValueMap => ValueKind.Map,
+    ValueSet => ValueKind.Set,
+    RangeBounds => ValueKind.Range,
+    FunctionObject => ValueKind.Function,
+    NativeFunctionObject => ValueKind.NativeFunction,
+    ValueBuffer => ValueKind.Buffer,
+    Fors.Runtime.StructCreation => ValueKind.StructCreation,
+    EnumCaseShape => ValueKind.EnumCase,
+    _ => throw new UnreachableException($"a value refers to a {_ref.GetType().Name}"),
+  };
 
-  public bool IsMap => _kind is ValueKind.Map;
+  public bool IsInt => ReferenceEquals(_ref, IntTag);
 
-  public bool IsSet => _kind is ValueKind.Set;
+  public bool IsFloat => ReferenceEquals(_ref, FloatTag);
 
-  public bool IsFunction => _kind is ValueKind.Function;
+  public bool IsString => _ref is string;
 
-  public bool IsNativeFunction => _kind is ValueKind.NativeFunction;
+  public bool IsBool => ReferenceEquals(_ref, BoolTag);
 
-  public bool IsBuffer => _kind is ValueKind.Buffer;
+  public bool IsNone => _ref is null;
 
-  public bool IsStruct => _kind is ValueKind.Struct;
+  public bool IsList => _ref is ListStorage;
+
+  public bool IsRange => _ref is RangeBounds;
+
+  public bool IsMap => _ref is ValueMap;
+
+  public bool IsSet => _ref is ValueSet;
+
+  public bool IsFunction => _ref is FunctionObject;
+
+  public bool IsNativeFunction => _ref is NativeFunctionObject;
+
+  public bool IsBuffer => _ref is ValueBuffer;
+
+  // Both ints or both bools, which compare by their numbers alone.
+  public bool BothIntsOrBools(Value other) =>
+    ReferenceEquals(_ref, other._ref) && (ReferenceEquals(_ref, IntTag) || ReferenceEquals(_ref, BoolTag));
+
+  public bool IsStruct => _ref is StructObject;
 
   public StructObject AsStruct =>
-    IsStruct ? (StructObject)_ref! : throw new RuntimeError($"expected struct, found {_kind.Name()}");
+    IsStruct ? (StructObject)_ref! : throw new RuntimeError($"expected struct, found {Kind.Name()}");
 
-  public bool IsVariant => _kind is ValueKind.Variant;
+  public bool IsVariant => _ref is VariantObject;
 
   public VariantObject AsVariant =>
-    IsVariant ? (VariantObject)_ref! : throw new RuntimeError($"expected enum, found {_kind.Name()}");
+    IsVariant ? (VariantObject)_ref! : throw new RuntimeError($"expected enum, found {Kind.Name()}");
 
-  public EnumCaseShape AsEnumCase => _kind is ValueKind.EnumCase
+  public EnumCaseShape AsEnumCase => _ref is EnumCaseShape
     ? (EnumCaseShape)_ref!
-    : throw new UnreachableException($"expected enum case, found {_kind.Name()}");
+    : throw new UnreachableException($"expected enum case, found {Kind.Name()}");
 
-  public StructCreation AsStructCreation => _kind is ValueKind.StructCreation
+  public StructCreation AsStructCreation => _ref is Fors.Runtime.StructCreation
     ? (StructCreation)_ref!
-    : throw new UnreachableException($"expected struct creation, found {_kind.Name()}");
+    : throw new UnreachableException($"expected struct creation, found {Kind.Name()}");
 
-  public long AsInt => IsInt ? _number : throw new RuntimeError($"expected int, found {_kind.Name()}");
+  public long AsInt => IsInt ? _number : throw new RuntimeError($"expected int, found {Kind.Name()}");
 
   // An int's number without the check, for the VM's fast paths, which have
   // checked IsInt already.
   public long UncheckedInt => _number;
 
   public double AsFloat =>
-    IsFloat ? BitConverter.Int64BitsToDouble(_number) : throw new RuntimeError($"expected float, found {_kind.Name()}");
+    IsFloat ? BitConverter.Int64BitsToDouble(_number) : throw new RuntimeError($"expected float, found {Kind.Name()}");
 
-  public string AsString => IsString ? (string)_ref! : throw new RuntimeError($"expected string, found {_kind.Name()}");
+  public string AsString => IsString ? (string)_ref! : throw new RuntimeError($"expected string, found {Kind.Name()}");
 
-  public bool AsBool => IsBool ? _number != 0 : throw new RuntimeError($"expected bool, found {_kind.Name()}");
+  public bool AsBool => IsBool ? _number != 0 : throw new RuntimeError($"expected bool, found {Kind.Name()}");
 
   public RangeBounds AsRange =>
-    IsRange ? (RangeBounds)_ref! : throw new RuntimeError($"expected range, found {_kind.Name()}");
+    IsRange ? (RangeBounds)_ref! : throw new RuntimeError($"expected range, found {Kind.Name()}");
 
   public ValueMap AsMap =>
-    IsMap ? (ValueMap)_ref! : throw new RuntimeError($"expected map, found {_kind.Name()}");
+    IsMap ? (ValueMap)_ref! : throw new RuntimeError($"expected map, found {Kind.Name()}");
 
   public ValueSet AsSet =>
-    IsSet ? (ValueSet)_ref! : throw new RuntimeError($"expected set, found {_kind.Name()}");
+    IsSet ? (ValueSet)_ref! : throw new RuntimeError($"expected set, found {Kind.Name()}");
 
   public FunctionObject AsFunction =>
-    IsFunction ? (FunctionObject)_ref! : throw new RuntimeError($"expected function, found {_kind.Name()}");
+    IsFunction ? (FunctionObject)_ref! : throw new RuntimeError($"expected function, found {Kind.Name()}");
 
-  // A function without the check, for the VM's calls, which have checked
-  // IsFunction already.
-  public FunctionObject UncheckedFunction => System.Runtime.CompilerServices.Unsafe.As<FunctionObject>(_ref!);
+  // The function, or null for any other value: one check, for the VM's
+  // calls.
+  public FunctionObject? FunctionOrNull => _ref as FunctionObject;
 
   public List<Value> AsBuffer =>
-    IsBuffer ? (List<Value>)_ref! : throw new UnreachableException($"expected buffer, found {_kind.Name()}");
+    IsBuffer ? (List<Value>)_ref! : throw new UnreachableException($"expected buffer, found {Kind.Name()}");
 
   public NativeFunctionObject AsNativeFunction => IsNativeFunction
     ? (NativeFunctionObject)_ref!
-    : throw new UnreachableException($"expected function, found {_kind.Name()}");
+    : throw new UnreachableException($"expected function, found {Kind.Name()}");
 
   // The list's items: its length's worth of its storage, from its start.
   public ReadOnlySpan<Value> AsList => IsList
     ? ((ListStorage)_ref!).Items.AsSpan(ListStart, ListLength)
-    : throw new RuntimeError($"expected list, found {_kind.Name()}");
+    : throw new RuntimeError($"expected list, found {Kind.Name()}");
 
   // A list keeps where it starts in its storage and its length in the
   // number, the start in the high 32 bits, so a slice shares its storage
@@ -118,21 +168,21 @@ internal readonly struct Value : IEquatable<Value>
   private int ListLength => (int)_number;
 
   private static Value ListView(ListStorage storage, int start, int length) =>
-    new(ValueKind.List, ((long)start << 32) | (uint)length, storage);
+    new(((long)start << 32) | (uint)length, storage);
 
-  public bool IsTuple => _kind is ValueKind.Tuple;
+  public bool IsTuple => _ref is Value[];
 
   public ImmutableArray<Value> AsTuple => IsTuple
     ? ImmutableCollectionsMarshal.AsImmutableArray((Value[])_ref!)
-    : throw new RuntimeError($"expected tuple, found {_kind.Name()}");
+    : throw new RuntimeError($"expected tuple, found {Kind.Name()}");
 
-  public static Value Int(long number) => new(ValueKind.Int, number, null);
+  public static Value Int(long number) => new(number, IntTag);
 
-  public static Value Float(double number) => new(ValueKind.Float, BitConverter.DoubleToInt64Bits(number), null);
+  public static Value Float(double number) => new(BitConverter.DoubleToInt64Bits(number), FloatTag);
 
-  public static Value String(string text) => new(ValueKind.String, 0, text);
+  public static Value String(string text) => new(0, text);
 
-  public static Value Bool(bool value) => new(ValueKind.Bool, value ? 1 : 0, null);
+  public static Value Bool(bool value) => new(value ? 1 : 0, BoolTag);
 
   // Takes the array over: nothing may change it afterwards.
   public static Value List(Value[] values) => ListView(new ListStorage(values, values.Length), 0, values.Length);
@@ -147,7 +197,7 @@ internal readonly struct Value : IEquatable<Value>
   {
     var storage = list.IsList
       ? (ListStorage)list._ref!
-      : throw new RuntimeError($"expected list, found {list._kind.Name()}");
+      : throw new RuntimeError($"expected list, found {list.Kind.Name()}");
     var start = list.ListStart;
     var length = list.ListLength;
     var end = start + length;
@@ -181,34 +231,34 @@ internal readonly struct Value : IEquatable<Value>
   }
 
   // Takes the array over: nothing may change it afterwards.
-  public static Value Tuple(Value[] items) => new(ValueKind.Tuple, 0, items);
+  public static Value Tuple(Value[] items) => new(0, items);
 
-  public static Value Range(long start, long end) => new(ValueKind.Range, 0, new RangeBounds(start, end));
+  public static Value Range(long start, long end) => new(0, new RangeBounds(start, end));
 
-  public static Value Map(ValueMap entries) => new(ValueKind.Map, 0, entries);
+  public static Value Map(ValueMap entries) => new(0, entries);
 
   public static readonly Value EmptyMap = Map(ValueMap.Empty);
 
   // A set's items are kept by the map keys' order, so a set prints and
   // loops the same every run and only holds what can be a map key.
-  public static Value Set(ValueSet items) => new(ValueKind.Set, 0, items);
+  public static Value Set(ValueSet items) => new(0, items);
 
   public static readonly Value EmptySet = Set(ValueSet.Empty);
 
-  public static Value Function(FunctionObject func) => new(ValueKind.Function, 0, func);
+  public static Value Function(FunctionObject func) => new(0, func);
 
-  public static Value NativeFunction(NativeFunctionObject native) => new(ValueKind.NativeFunction, 0, native);
+  public static Value NativeFunction(NativeFunctionObject native) => new(0, native);
 
-  public static Value Buffer() => new(ValueKind.Buffer, 0, new List<Value>());
+  public static Value Buffer() => new(0, new ValueBuffer());
 
-  public static Value Struct(StructShape shape, Value[] fields) => new(ValueKind.Struct, 0, new StructObject(shape, fields));
+  public static Value Struct(StructShape shape, Value[] fields) => new(0, new StructObject(shape, fields));
 
-  public static Value StructCreation(StructCreation creation) => new(ValueKind.StructCreation, 0, creation);
+  public static Value StructCreation(StructCreation creation) => new(0, creation);
 
   public static Value Variant(EnumCaseShape shape, Value[] values) =>
-    new(ValueKind.Variant, 0, new VariantObject(shape, values));
+    new(0, new VariantObject(shape, values));
 
-  public static Value EnumCase(EnumCaseShape shape) => new(ValueKind.EnumCase, 0, shape);
+  public static Value EnumCase(EnumCaseShape shape) => new(0, shape);
 
   // Lists, tuples, structs and enum values may hold one another to any
   // depth (a linked list as an enum), and equality, hashing, printing and
@@ -218,7 +268,7 @@ internal readonly struct Value : IEquatable<Value>
   // ends the process.
   internal void EnsureStackFor()
   {
-    if (_ref is not (null or string))
+    if (_ref is not (null or string or KindTag))
     {
       RuntimeHelpers.EnsureSufficientExecutionStack();
     }
@@ -226,14 +276,26 @@ internal readonly struct Value : IEquatable<Value>
 
   public bool Equals(Value other)
   {
-    if (_kind != other._kind)
+    if (_ref is KindTag tag)
+    {
+      return ReferenceEquals(tag, other._ref)
+             && (tag != FloatTag ? _number == other._number : Floats.Compare(AsFloat, other.AsFloat) == 0);
+    }
+
+    if (_ref is string text)
+    {
+      return other._ref is string otherText && string.Equals(text, otherText);
+    }
+
+    var kind = Kind;
+    if (kind != other.Kind)
     {
       return false;
     }
 
     EnsureStackFor();
 
-    return _kind switch
+    return kind switch
     {
       ValueKind.Int or ValueKind.Bool => _number == other._number,
       ValueKind.Float => Floats.Compare(AsFloat, other.AsFloat) == 0,
@@ -251,7 +313,7 @@ internal readonly struct Value : IEquatable<Value>
                            && AsVariant.Values.SequenceEqual(other.AsVariant.Values),
       ValueKind.EnumCase => ReferenceEquals(_ref, other._ref),
       ValueKind.None => true,
-      _ => throw new UnreachableException($"unhandled value kind: '{_kind.Name()}'")
+      _ => throw new UnreachableException($"unhandled value kind: '{Kind.Name()}'")
     };
   }
 
@@ -299,7 +361,7 @@ internal readonly struct Value : IEquatable<Value>
   public override int GetHashCode()
   {
     EnsureStackFor();
-    switch (_kind)
+    switch (Kind)
     {
       case ValueKind.List:
       {
@@ -372,15 +434,15 @@ internal readonly struct Value : IEquatable<Value>
         return hash.ToHashCode();
       }
       default:
-        return HashCode.Combine(_kind, _number, _ref);
+        return HashCode.Combine(Kind, _number, _ref);
     }
   }
 
   public override string ToString()
   {
-    if (_kind is ValueKind.String)
+    if (_ref is string plain)
     {
-      return (string)_ref!;
+      return plain;
     }
 
     var text = new StringBuilder();
@@ -393,7 +455,7 @@ internal readonly struct Value : IEquatable<Value>
   private void Write(StringBuilder text)
   {
     EnsureStackFor();
-    switch (_kind)
+    switch (Kind)
     {
       case ValueKind.Int:
         text.Append(_number.ToString(CultureInfo.InvariantCulture));
@@ -504,7 +566,7 @@ internal readonly struct Value : IEquatable<Value>
         text.Append("none");
         break;
       default:
-        throw new UnreachableException($"unhandled value kind: '{_kind.Name()}'");
+        throw new UnreachableException($"unhandled value kind: '{Kind.Name()}'");
     }
   }
 
@@ -550,3 +612,6 @@ internal readonly struct Value : IEquatable<Value>
     return value.ToString();
   }
 }
+
+// A for loop's list being collected; sealed so checking for one is cheap.
+internal sealed class ValueBuffer : List<Value>;
