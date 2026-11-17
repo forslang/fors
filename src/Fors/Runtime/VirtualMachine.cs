@@ -9,12 +9,9 @@ internal class VirtualMachine
 
   private record struct CallFrame(Chunk Chunk, int Ip, int Base);
 
+  // The current function's chunk; RunInvariant keeps its instructions and
+  // constants in locals (see Chunk.Code).
   private Chunk _chunk;
-
-  // The current chunk's instructions and constants (see Chunk.Code).
-  private Instruction[] _code;
-
-  private Value[] _constants;
 
   private int _base;
 
@@ -56,8 +53,6 @@ internal class VirtualMachine
     _input = input;
     _arguments = arguments ?? [];
     _chunk = chunk;
-    _code = chunk.Code;
-    _constants = chunk.ConstantArray;
     _program = chunk;
     _projectFolder = chunk.ProjectFolder;
     _writer = writer;
@@ -191,8 +186,8 @@ internal class VirtualMachine
       // before every instruction, since errors are reported from it.
       var stack = _stack;
       var globals = _globals;
-      var code = _code;
-      var constants = _constants;
+      var code = _chunk.Code;
+      var constants = _chunk.ConstantArray;
       var ip = 0;
       var top = _top;
       var bp = _base;
@@ -424,9 +419,10 @@ internal class VirtualMachine
                 && function.Arity == instruction.Operand)
             {
               _frames[_frameCount++] = new CallFrame(_chunk, ip, bp);
-              Enter(function.Chunk);
-              code = _code;
-              constants = _constants;
+              var callee = function.Chunk;
+              _chunk = callee;
+              code = callee.Code;
+              constants = callee.ConstantArray;
               bp = calleeSlot;
               ip = 0;
               continue;
@@ -441,9 +437,9 @@ internal class VirtualMachine
               top = bp;
               stack[top++] = result;
               var frame = _frames[--_frameCount];
-              Enter(frame.Chunk);
-              code = _code;
-              constants = _constants;
+              _chunk = frame.Chunk;
+              code = frame.Chunk.Code;
+              constants = frame.Chunk.ConstantArray;
               bp = frame.Base;
               ip = frame.Ip;
               continue;
@@ -461,8 +457,8 @@ internal class VirtualMachine
         ip = next;
         top = _top;
         bp = _base;
-        code = _code;
-        constants = _constants;
+        code = _chunk.Code;
+        constants = _chunk.ConstantArray;
       }
 
       return null;
@@ -550,7 +546,7 @@ internal class VirtualMachine
     switch (instruction.Op)
     {
       case OpCode.Constant:
-        Push(_constants[instruction.Operand]);
+        Push(_chunk.ConstantArray[instruction.Operand]);
         break;
       case OpCode.Add:
         if (BothInts())
@@ -1014,7 +1010,7 @@ internal class VirtualMachine
         }
 
         var value = _stack[_top - 1];
-        var shape = _constants[instruction.Operand].AsEnumCase;
+        var shape = _chunk.ConstantArray[instruction.Operand].AsEnumCase;
         _stack[_top - 1] = Value.Bool(value.IsVariant && value.AsVariant.Shape.IsSameCase(shape));
         break;
       }
@@ -1038,7 +1034,7 @@ internal class VirtualMachine
           ThrowStackUnderflow();
         }
 
-        var table = _chunk.MatchTables[_ip] ??= MatchTable.Read(_code, _constants, _ip, instruction.Operand);
+        var table = _chunk.MatchTables[_ip] ??= MatchTable.Read(_chunk.Code, _chunk.ConstantArray, _ip, instruction.Operand);
         var target = table.Find(_stack[_top - 1]);
         next = target >= 0 ? target : _ip + 1 + 2 * instruction.Operand;
         break;
@@ -1069,7 +1065,7 @@ internal class VirtualMachine
       case OpCode.Trace:
       {
         _traceLayout ??= TraceLayout.Measure(_program);
-        _debug.Write(_traceLayout.Line(_chunk.Spans[_ip].Start, _constants[instruction.Operand].AsString,
+        _debug.Write(_traceLayout.Line(_chunk.Spans[_ip].Start, _chunk.ConstantArray[instruction.Operand].AsString,
           _stack[_top - 1]));
         break;
       }
@@ -1084,7 +1080,7 @@ internal class VirtualMachine
         ref var cached = ref _chunk.FieldCache[_ip];
         if (!ReferenceEquals(cached.Shape, target.Shape))
         {
-          var name = _constants[instruction.Operand].AsString;
+          var name = _chunk.ConstantArray[instruction.Operand].AsString;
           var index = target.Shape.IndexOf(name);
           cached = index < 0 ? throw new RuntimeError($"{target.Shape.Name} has no field '{name}'") : (target.Shape, index);
         }
@@ -1096,7 +1092,7 @@ internal class VirtualMachine
       {
         var value = Pop();
         var target = Pop().AsStruct;
-        var name = _constants[instruction.Operand].AsString;
+        var name = _chunk.ConstantArray[instruction.Operand].AsString;
         var index = target.Shape.IndexOf(name);
         if (index < 0)
         {
@@ -1156,8 +1152,6 @@ internal class VirtualMachine
   private void Enter(Chunk chunk)
   {
     _chunk = chunk;
-    _code = chunk.Code;
-    _constants = chunk.ConstantArray;
   }
 
   private void Push(Value value)
