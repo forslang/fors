@@ -1442,6 +1442,27 @@ public class CompilerTests
     Assert.Equal(["GetLocal 1", "Return"], FunctionCode(source, "f"));
   }
 
+  // A branch that ends the body returns there, rather than jumping to the
+  // Return at the end.
+  [Fact]
+  public void AnIfEndingTheBody_ReturnsFromEachBranch()
+  {
+    Assert.Equal(
+      ["GetLocal 1", "Constant 2", "Less", "JumpIfFalse 6", "GetLocal 1", "Return",
+        "GetLocal 1", "Constant 1", "Add", "Return"],
+      FunctionCode("fn f(n: int): int { if n < 2 { n } else { n + 1 } }", "f"));
+  }
+
+  // Only a jump to Return becomes one: a loop's jump back stays.
+  [Fact]
+  public void AJumpElsewhere_StaysAJump()
+  {
+    var code = FunctionCode("fn f(n: int): int {\n  0 -> mut i\n  while i < n { i + 1 => i }\n  i\n}", "f");
+
+    Assert.Contains(code, line => line.StartsWith("Jump "));
+    Assert.Single(code, line => line == "Return");
+  }
+
   // The body's locals sit above the parameters and are dropped from under
   // the result before Return.
   [Fact]

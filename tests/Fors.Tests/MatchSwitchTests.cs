@@ -37,6 +37,36 @@ public class MatchSwitchTests
     return output.ToString();
   }
 
+  // A match ending a function's body returns from each arm, but the jumps in
+  // its table are data and stay jumps.
+  [Fact]
+  public void AMatchEndingAFunction_KeepsItsTableOfJumps()
+  {
+    const string source = """
+      fn size(word: string): int {
+        word >> match {
+          "one" { 1 }
+          "two" { 2 }
+          "three" { 3 }
+          _ { 0 }
+        }
+      }
+      ["two", "three", "one", "four"] >> for w { w >> size } >> print
+      """;
+
+    var lines = Disassembly(source).Split('\n');
+    var table = Array.FindIndex(lines, l => l.Contains("MatchSwitch     arms 3"));
+
+    Assert.True(table >= 0);
+    for (var i = 1; i <= 6; i++)
+    {
+      Assert.Contains(i % 2 == 1 ? "Constant" : "Jump", lines[table + i]);
+    }
+
+    Assert.Equal("[2, 3, 1, 0]\n", Run(source));
+    Assert.Equal("[2, 3, 1, 0]\n", RunBuilt(source));
+  }
+
   private const string Words = """
     fn kind(word: string): string {
       word >> match {

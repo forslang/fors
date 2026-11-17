@@ -92,6 +92,31 @@ internal class Chunk
     _code = null;
     _matchTables = null;
   }
+
+  // A function's jumps that only lead to its Return return there and then,
+  // which saves an instruction wherever an if or a match ends a function's
+  // body. The jumps in a MatchSwitch's table are data and stay.
+  public void ReturnInsteadOfJumpingToReturn()
+  {
+    for (var i = 0; i < _instructions.Count; i++)
+    {
+      var instruction = _instructions[i];
+      if (instruction.Op == OpCode.MatchSwitch)
+      {
+        i += 2 * instruction.Operand;
+        continue;
+      }
+
+      if (instruction.Op == OpCode.Jump && instruction.Operand < _instructions.Count
+          && _instructions[instruction.Operand].Op == OpCode.Return)
+      {
+        _instructions[i] = new Instruction(OpCode.Return);
+      }
+    }
+
+    _code = null;
+    _matchTables = null;
+  }
 }
 
 internal sealed record CompiledTest(string Name, FunctionObject Function, Span Span);

@@ -1249,6 +1249,7 @@ internal partial class Compiler
     }
 
     Emit(OpCode.Return, body.Span);
+    _chunk.ReturnInsteadOfJumpingToReturn();
   }
 
   // A lambda's body is compiled into a function of its own, as a declared
