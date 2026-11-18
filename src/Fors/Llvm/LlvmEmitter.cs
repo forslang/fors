@@ -120,7 +120,9 @@ internal sealed partial class LlvmEmitter(string file, NativeInputs inputs, Diag
   private TypeSymbol _returns = TypeSymbol.None;
   private int _next;
 
-  public string? Emit(ProgramNode program)
+  // The program as LLVM IR whose main runs its top-level code; with tests,
+  // one whose main runs the test it is given the number of instead.
+  public string? Emit(ProgramNode program, bool tests = false)
   {
     RejectDeclarations(program);
     foreach (var function in program.Functions)
@@ -128,8 +130,16 @@ internal sealed partial class LlvmEmitter(string file, NativeInputs inputs, Diag
       RegisterFunction(function);
     }
 
-    var main = EmitMain(program.Statements);
+    var main = tests ? EmitTestMain(program) : EmitMain(program.Statements);
     var functions = new StringBuilder();
+    if (tests)
+    {
+      for (var i = 0; i < program.Tests.Count; i++)
+      {
+        functions.Append(EmitTest(program.Tests[i], i));
+      }
+    }
+
     foreach (var function in program.Functions)
     {
       if (_functions.TryGetValue(function.Name, out var registered))
@@ -202,6 +212,9 @@ internal sealed partial class LlvmEmitter(string file, NativeInputs inputs, Diag
     declare void @fors_object_retain(ptr)
     declare zeroext i1 @fors_object_release(ptr)
     declare void @fors_check_leaks()
+    declare i64 @fors_test_index(i32, ptr)
+    declare void @fors_test_passed()
+    declare void @fors_test_assertion(ptr, ptr)
     declare { i64, i1 } @llvm.sadd.with.overflow.i64(i64, i64)
     declare { i64, i1 } @llvm.ssub.with.overflow.i64(i64, i64)
     declare { i64, i1 } @llvm.smul.with.overflow.i64(i64, i64)
@@ -248,8 +261,80 @@ internal sealed partial class LlvmEmitter(string file, NativeInputs inputs, Diag
     var (name, length) = String(file);
     Emit($"call void @fors_set_file(ptr {name}, i64 {length})");
     Emit("call void @fors_set_arguments(i32 %argc, ptr %argv)");
+    EmitModuleValues();
+    foreach (var statement in statements)
+    {
+      EmitStatement(statement);
+    }
 
-    // each module's values first, in the order the modules load
+    foreach (var global in _ownedGlobals)
+    {
+      ReleaseVariable(global);
+    }
+
+    Emit("call void @fors_check_leaks()");
+    Terminate("ret i32 0");
+    return $"define i32 @main(i32 %argc, ptr %argv) {{\nentry:\n{_f.Allocas}{_f.Code}}}\n";
+  }
+
+  // For `fors test`: a main that sets up the modules' values, as the VM
+  // does before a test, and runs the test whose number it is given (with
+  // no arguments for the program), never the file's top-level code, then
+  // reports that it passed. The top-level code is still written, into a
+  // function nothing calls, so the globals the file's functions read exist.
+  private string EmitTestMain(ProgramNode program)
+  {
+    StartFunction(inMain: true, TypeSymbol.None);
+    var (name, length) = String(file);
+    Emit($"call void @fors_set_file(ptr {name}, i64 {length})");
+    Emit("call void @fors_set_arguments(i32 1, ptr %argv)");
+    EmitModuleValues();
+
+    var main = SaveState();
+    StartFunction(inMain: true, TypeSymbol.None);
+    foreach (var statement in program.Statements)
+    {
+      EmitStatement(statement);
+    }
+
+    Terminate("ret void");
+    _lambdas.Append($"define internal void @fors.top() {{\nentry:\n{_f.Allocas}{_f.Code}}}\n\n");
+    RestoreState(main);
+
+    var which = Temp();
+    Emit($"{which} = call i64 @fors_test_index(i32 %argc, ptr %argv)");
+    var labels = program.Tests.Select((_, i) => NewLabel($"test.{i}")).ToList();
+    var unknown = NewLabel("unknown");
+    var done = NewLabel("done");
+    Terminate($"switch i64 {which}, label %{unknown} [{string.Concat(labels.Select((l, i) => $" i64 {i}, label %{l}"))} ]");
+    for (var i = 0; i < labels.Count; i++)
+    {
+      StartBlock(labels[i]);
+      Emit($"call void @fors.test.{i}()");
+      Terminate($"br label %{done}");
+    }
+
+    StartBlock(unknown);
+    Terminate("ret i32 2");
+    StartBlock(done);
+    Emit("call void @fors_test_passed()");
+    Terminate("ret i32 0");
+    return $"define i32 @main(i32 %argc, ptr %argv) {{\nentry:\n{_f.Allocas}{_f.Code}}}\n";
+  }
+
+  // A test's body, as a function taking nothing and giving none.
+  private string EmitTest(TestDeclaration test, int index)
+  {
+    StartFunction(inMain: false, TypeSymbol.None);
+    var value = EmitBlock(test.Body, used: false);
+    FinishBody(value, TypeSymbol.None, test.Body.Span);
+    return $"define internal void @fors.test.{index}() {{\nentry:\n{_f.Allocas}{_f.Code}}}\n\n";
+  }
+
+  // Each module's values, in the order the modules load, into globals its
+  // functions see.
+  private void EmitModuleValues()
+  {
     var programGlobals = _globals;
     foreach (var module in inputs.ModulePrograms)
     {
@@ -267,19 +352,6 @@ internal sealed partial class LlvmEmitter(string file, NativeInputs inputs, Diag
     }
 
     _globals = programGlobals;
-    foreach (var statement in statements)
-    {
-      EmitStatement(statement);
-    }
-
-    foreach (var global in _ownedGlobals)
-    {
-      ReleaseVariable(global);
-    }
-
-    Emit("call void @fors_check_leaks()");
-    Terminate("ret i32 0");
-    return $"define i32 @main(i32 %argc, ptr %argv) {{\nentry:\n{_f.Allocas}{_f.Code}}}\n";
   }
 
   private string EmitFunction(FunctionDeclaration declaration, Function function)

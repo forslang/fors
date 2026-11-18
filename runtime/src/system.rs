@@ -420,7 +420,7 @@ pub unsafe extern "C" fn fors_sys_write_error(content: *const Text) {
     use std::io::Write;
     let _ = std::io::stdout().flush();
     // SAFETY: the caller guarantees a live text
-    let _ = std::io::stderr().write_all(unsafe { text::bytes(content) });
+    let _ = crate::test::error_output().write_all(unsafe { text::bytes(content) });
 }
 
 /// `clock_nanoseconds` (which 0): nanoseconds since 1970, UTC; and

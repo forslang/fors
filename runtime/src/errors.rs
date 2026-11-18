@@ -54,7 +54,11 @@ pub unsafe extern "C" fn fors_fail(message: *const u8, length: usize, line: i64,
     // SAFETY: the caller guarantees what # Safety above asks
     let message = unsafe { utf8(message, length) };
     let file = FILE.get().map_or("<missing>", String::as_str);
-    eprintln!("{file}:{line}:{column}: error: {message}");
+    if crate::test::running() {
+        crate::test::report_failure(message, line, column);
+    } else {
+        eprintln!("{file}:{line}:{column}: error: {message}");
+    }
     std::process::exit(1)
 }
 

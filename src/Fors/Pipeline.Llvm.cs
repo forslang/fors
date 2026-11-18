@@ -12,7 +12,9 @@ public sealed record LlvmResult(string Text, IReadOnlyList<Diagnostic> Diagnosti
 public static partial class Pipeline
 {
   // sourceName is the source's path, as given, which runtime errors name.
-  public static LlvmResult EmitLlvm(string source, string sourceName)
+  // With tests, an executable that runs the file's test whose number it is
+  // given rather than its top-level code (see the runtime's test module).
+  public static LlvmResult EmitLlvm(string source, string sourceName, bool tests = false)
   {
     var (program, checker, modules, warnings, diagnostics) = CheckProgramWithChecker(source, sourceName);
     if (program is null || checker is null)
@@ -21,7 +23,7 @@ public static partial class Pipeline
     }
 
     var bag = new DiagnosticBag();
-    var text = new LlvmEmitter(sourceName, NativeInputsFor(checker, modules, Path.GetFullPath(ModuleRoot(sourceName))), bag).Emit(program);
+    var text = new LlvmEmitter(sourceName, NativeInputsFor(checker, modules, Path.GetFullPath(ModuleRoot(sourceName))), bag).Emit(program, tests);
     return text is null
       ? new LlvmResult("", [.. bag.OrderBy(d => d.Span.Start.Index)], warnings)
       : new LlvmResult(text, [], warnings);

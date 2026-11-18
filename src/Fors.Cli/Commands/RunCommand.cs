@@ -183,7 +183,7 @@ public class RunCommand : Command
       }
     }
 
-    output ??= Path.Combine(CacheFolder(path), Path.GetFileNameWithoutExtension(path));
+    output ??= Path.Combine(NativeBuild.CacheFolder(path), Path.GetFileNameWithoutExtension(path));
     if (NativeBuild.TryBuild(path, source, output, createFolder, _format) is not { } executable)
     {
       return ExitCode.Failure;
@@ -205,16 +205,6 @@ public class RunCommand : Command
     {
       return ConsoleWriter.Fail($"can't run '{executable}': {ex.Message}");
     }
-  }
-
-  // Where a file outside a project is built to by `run`: a folder of its
-  // own under the system's temporary folder, named by a hash of its path.
-  private static string CacheFolder(string path)
-  {
-    var full = Path.GetFullPath(path);
-    var key = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
-      System.Text.Encoding.UTF8.GetBytes(OperatingSystem.IsLinux() ? full : full.ToUpperInvariant())))[..16];
-    return Path.Combine(Path.GetTempPath(), "fors", "run", key);
   }
 
   // A program that ran without errors exits with the code it gave `exit`.

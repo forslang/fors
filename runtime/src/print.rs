@@ -64,7 +64,7 @@ pub unsafe extern "C" fn fors_write_out(text: *const Text) {
 pub unsafe extern "C" fn fors_print_error(text: *const Text) {
     // SAFETY: the caller guarantees a valid text
     let content = unsafe { bytes(text) };
-    let mut out = std::io::stderr().lock();
+    let mut out = crate::test::error_output();
     let _ = out.write_all(content).and_then(|()| out.write_all(b"\n"));
 }
 
@@ -73,5 +73,6 @@ pub unsafe extern "C" fn fors_print_error(text: *const Text) {
 #[unsafe(no_mangle)]
 pub extern "C" fn fors_exit(code: i64) -> ! {
     let _ = std::io::stdout().flush();
+    crate::test::report_exit(code);
     std::process::exit(code as i32)
 }

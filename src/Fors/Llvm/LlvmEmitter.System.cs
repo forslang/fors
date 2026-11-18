@@ -149,16 +149,41 @@ internal sealed partial class LlvmEmitter
       }
       case ("assert_eq", [var actual, var expected]):
       {
+        // on failure, both values as the VM shows them, for `fors test`
         var other = Coerce(expected, actual.Type, span);
         var equal = Equal(actual, other);
+        var fail = NewLabel("fail");
+        var ok = NewLabel("ok");
+        Terminate($"br i1 {equal}, label %{ok}, label %{fail}");
+        StartBlock(fail);
+        var shownExpected = Shown(other);
+        var shownActual = Shown(actual);
+        Emit($"call void @fors_test_assertion(ptr {shownExpected}, ptr {shownActual})");
+        var builder = Temp();
+        Emit($"{builder} = call ptr @fors_builder_new()");
+        WriteBytes(builder, "assert_eq failed");
+        var message = Temp();
+        Emit($"{message} = call ptr @fors_builder_finish(ptr {builder})");
+        FailWith(message, span);
+        StartBlock(ok);
         Release(actual);
         Release(other);
-        FailWithIf(Not(equal), b => WriteBytes(b, "assert_eq failed"), span);
         return V.None;
       }
     }
 
     return null;
+  }
+
+  // A value as text, as it shows inside a list (text quoted).
+  private string Shown(V value)
+  {
+    var builder = Temp();
+    Emit($"{builder} = call ptr @fors_builder_new()");
+    Write(builder, value);
+    var text = Temp();
+    Emit($"{text} = call ptr @fors_builder_finish(ptr {builder})");
+    return text;
   }
 
   // create_directory, remove_path, move_path or copy_file.

@@ -39,12 +39,21 @@ public class TestCommand : Command
 
   private readonly Option<string> _errorFormat = ErrorFormatOption.Create();
 
+  // The LLVM experiment: the tests built into a native executable, then run
+  // (see NativeTests).
+  private readonly Option<bool> _llvm = new("--experimental-llvm")
+  {
+    Description = "builds the tests through LLVM and runs them natively (an experiment)",
+    Hidden = true,
+  };
+
   public TestCommand() : base("test", "runs the tests in Fors files")
   {
     Add(_paths);
     Add(_filter);
     Add(_exact);
     Add(_errorFormat);
+    Add(_llvm);
     SetAction(Run);
   }
 
@@ -54,6 +63,7 @@ public class TestCommand : Command
     var format = ErrorFormatOption.Parse(result.GetValue(_errorFormat));
     var filter = result.GetValue(_filter);
     var exact = result.GetValue(_exact);
+    var llvm = result.GetValue(_llvm);
     Func<string, bool> only = filter is null ? _ => true
       : exact ? name => name == filter
       : name => name.Contains(filter, StringComparison.OrdinalIgnoreCase);
@@ -102,7 +112,14 @@ public class TestCommand : Command
         endsBlank = false;
         var shown = ConsoleWriter.FormatPath(file);
         Console.Out.WriteLine(Paint(shown, Bold, color));
-        var tested = Pipeline.Test(source, file, only);
+        var tested = llvm ? NativeTests.Run(source, file, only, format) : Pipeline.Test(source, file, only);
+        if (tested is null)
+        {
+          broken++;
+          failed = true;
+          continue;
+        }
+
         if (tested.Diagnostics.Count > 0)
         {
           Console.Out.WriteLine($"  {Paint("✗", Red, color)} the file has errors, so no test ran");

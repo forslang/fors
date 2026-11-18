@@ -70,7 +70,15 @@ public static class NativeBuild
       return null;
     }
 
-    output = ExecutableName(output ?? Path.ChangeExtension(path, null));
+    return TryLinkProgram(emitted.Text, output ?? Path.ChangeExtension(path, null), createFolder);
+  }
+
+  // Links a program's IR into the executable at output (with .exe added on
+  // Windows), unless the one there is up to date, and gives its path; null
+  // when it can't (the reason printed).
+  public static string? TryLinkProgram(string programIr, string output, bool createFolder)
+  {
+    output = ExecutableName(output);
     if (output.EndsWith(FileExtensions.Source, StringComparison.OrdinalIgnoreCase))
     {
       ConsoleWriter.Fail($"won't write the executable over '{output}', a source file");
@@ -94,7 +102,7 @@ public static class NativeBuild
     var stem = output.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ? output[..^4] : output;
     var ir = stem + ".ll";
     var stamp = stem + ".stamp";
-    var hash = Stamp(emitted.Text, RuntimeLibrary(runtime));
+    var hash = Stamp(programIr, RuntimeLibrary(runtime));
     if (File.Exists(output) && ReadStamp(stamp) == hash)
     {
       return output;
@@ -108,7 +116,7 @@ public static class NativeBuild
       }
 
       File.Delete(stamp);
-      File.WriteAllText(ir, emitted.Text);
+      File.WriteAllText(ir, programIr);
     }
     catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
     {
@@ -132,6 +140,17 @@ public static class NativeBuild
     }
 
     return output;
+  }
+
+  // Where a file outside a project is built to by `run` and `test`: a
+  // folder of its own under the system's temporary folder, named by a hash
+  // of its path, rather than next to the source.
+  public static string CacheFolder(string path)
+  {
+    var full = Path.GetFullPath(path);
+    var key = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
+      System.Text.Encoding.UTF8.GetBytes(OperatingSystem.IsLinux() ? full : full.ToUpperInvariant())))[..16];
+    return Path.Combine(Path.GetTempPath(), "fors", "run", key);
   }
 
   // What decides whether an executable is still up to date: the program

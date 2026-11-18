@@ -24,6 +24,8 @@
 //!   writes once per type.
 //! - [`list`]: what a list is at the boundary, its reference counting, and
 //!   making, joining, growing, comparing and writing lists.
+//! - [`test`]: running one of a file's tests (`fors_test_index`,
+//!   `fors_test_passed`, `fors_test_assertion`) and reporting how it went.
 //! - [`memory`]: blocks for structs and enum values (`fors_alloc`,
 //!   `fors_free` and their reference counts), and `fors_check_leaks`, which
 //!   `main` calls last, to check (when `FORS_CHECK_LEAKS` is set) that
@@ -42,4 +44,5 @@ pub mod memory;
 pub mod print;
 pub mod strings;
 pub mod system;
+pub mod test;
 pub mod text;

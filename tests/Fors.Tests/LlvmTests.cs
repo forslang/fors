@@ -1244,6 +1244,78 @@ public sealed class LlvmTests : IDisposable
     Assert.Equal(["alone.fors", "broken.fors"], Directory.GetFileSystemEntries(_folder).Select(Path.GetFileName).Order());
   }
 
+  // `fors test --experimental-llvm`: each test run natively gives what the
+  // VM's does: passed or not, the failure's message and place, a failed
+  // assert_eq's values, and the output in its order (dbg and eprint
+  // included); the top-level code never runs, and module values do exist.
+  [Fact]
+  public void NativeTests_GiveWhatTheVmsGive()
+  {
+    if (!ToolsAreThere("fors_test_index", "fors_test_passed", "fors_test_assertion"))
+    {
+      return;
+    }
+
+    File.WriteAllText(InFolder("fors.project"), "Project(name: \"demo\")");
+    File.WriteAllText(InFolder("common.fors"), "pub fn triple(n: int): int { n * 3 }\n4 -> pub base\n");
+    const string source = """
+      use common.{triple, base}
+      fn double(n: int): int { n * 2 }
+      5 -> limit
+      "top level ran" >> print
+      fn uses_limit(): int { limit }
+
+      test "doubles" { double(4) >> assert_eq(8) }
+      test "uses a module" { triple(base) >> assert_eq(12) }
+      test "prints" {
+        "hello" >> print
+        7 >> dbg -> _
+        "after" >> print
+      }
+      test "wrong list" { [1, 2, 3] >> assert_eq([1, 5, 3]) }
+      test "wrong text" { "abc" >> assert_eq("abd") }
+      test "divides by zero" {
+        0 -> zero
+        10 / zero >> print
+      }
+      test "exits" { exit(3) }
+      test "returns early" {
+        if double(1) == 2 { return }
+        assert(false)
+      }
+      test "asserts" { assert(1 > 2) }
+      test "prints then fails" {
+        "one" >> print
+        2 >> dbg -> _
+        "three" >> std.io.console.eprint
+        assert_eq(1, 2)
+      }
+      """;
+    var path = InFolder("main.fors");
+    File.WriteAllText(path, source);
+
+    var vm = Pipeline.Test(source, path);
+    var native = NativeTests.Run(source, path, _ => true, ErrorFormat.Short);
+
+    Assert.NotNull(native);
+    Assert.Empty(native.Diagnostics);
+    Assert.Equal(vm.Tests.Count, native.Tests.Count);
+    foreach (var (expected, actual) in vm.Tests.Zip(native.Tests))
+    {
+      Assert.Equal(expected.Name, actual.Name);
+      Assert.Equal(expected.Passed, actual.Passed);
+      Assert.Equal(expected.Failure?.Message, actual.Failure?.Message);
+      Assert.Equal(expected.Failure?.Span.Start.Line, actual.Failure?.Span.Start.Line);
+      Assert.Equal(expected.Failure?.Span.Start.Column, actual.Failure?.Span.Start.Column);
+      Assert.Equal(expected.Expected, actual.Expected);
+      Assert.Equal(expected.Actual, actual.Actual);
+      Assert.Equal(expected.Output, actual.Output);
+    }
+
+    Assert.Equal(6, native.Tests.Count(t => !t.Passed));
+    Assert.True(File.Exists(NativeBuild.ExecutableName(InFolder("build", "demo.tests"))));
+  }
+
   [Theory]
   [InlineData("--trace")]
   [InlineData("--bytecode")]
