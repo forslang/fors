@@ -334,3 +334,69 @@ pub unsafe extern "C" fn fors_list_write(builder: *mut Builder, list: *const Lis
         builder::fors_write_bytes(builder, b"]".as_ptr(), 1);
     }
 }
+
+/// `xs >> slice(start..end)`: a new list of the items from `start` up to
+/// `end` (not included), each retained; positions past the end are taken as
+/// the end, and an end before the start gives an empty list.
+///
+/// # Safety
+///
+/// `list` must point to a live list whose items `desc` describes, and
+/// `start` must not be negative.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn fors_list_slice(
+    list: *const List,
+    start: i64,
+    end: i64,
+    desc: *const Desc,
+) -> *mut List {
+    // SAFETY: the caller guarantees a live list
+    unsafe {
+        let total = length(list);
+        let start = (start.max(0) as usize).min(total);
+        let end = (end.max(0) as usize).clamp(start, total);
+        let sliced = make(desc, end - start);
+        if end > start {
+            copy_nonoverlapping(
+                slot(list, start),
+                slot(sliced, 0),
+                (end - start) * (*desc).size(),
+            );
+        }
+
+        for index in 0..end - start {
+            ((*desc).retain)(slot(sliced, index));
+        }
+
+        sliced
+    }
+}
+
+/// `xs >> push(x) => xs`: the list (taken over) with the item at `item`
+/// added, which is retained. When nothing else refers to the list, it grows
+/// in place; otherwise it is copied, and the reference taken over given up.
+///
+/// # Safety
+///
+/// `list` must point to a live list whose items `desc` describes, whose
+/// reference the caller gives up, and `item` to a value of that type.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn fors_list_push_owned(
+    list: *mut List,
+    item: *const u8,
+    desc: *const Desc,
+) -> *mut List {
+    // SAFETY: the caller hands over the list's reference and guarantees the
+    // item
+    unsafe {
+        if (*list).count != 1 || (*list).desc != desc {
+            let pushed = fors_list_push(list, item, desc);
+            fors_list_release(list);
+            return pushed;
+        }
+
+        let grown = fors_list_append(list, item);
+        ((*desc).retain)(slot(grown, length(grown) - 1));
+        grown
+    }
+}

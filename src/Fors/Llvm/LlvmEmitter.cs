@@ -43,13 +43,12 @@ namespace Fors.Llvm;
 // FORS_CHECK_LEAKS is set) that nothing is left. Not covered: a jump out of
 // the middle of an expression (`a ++ { break }`) leaks what was already
 // worked out of it.
-internal sealed partial class LlvmEmitter(
-  string file,
-  IReadOnlyDictionary<Expression, TypeSymbol> types,
-  IReadOnlyDictionary<Span, TypeSymbol> declared,
-  IReadOnlyDictionary<FunctionDeclaration, FunctionTypeSymbol> signatures,
-  DiagnosticBag diagnostics)
+internal sealed partial class LlvmEmitter(string file, NativeInputs inputs, DiagnosticBag diagnostics)
 {
+  private readonly IReadOnlyDictionary<Expression, TypeSymbol> types = inputs.Types;
+  private readonly IReadOnlyDictionary<Span, TypeSymbol> declared = inputs.Declared;
+  private readonly IReadOnlyDictionary<FunctionDeclaration, FunctionTypeSymbol> signatures = inputs.Signatures;
+
   // A value: an LLVM operand (a register or a constant) and its type.
   private readonly record struct V(string Ir, TypeSymbol Type)
   {
@@ -177,6 +176,9 @@ internal sealed partial class LlvmEmitter(
     declare void @fors_list_release(ptr)
     declare ptr @fors_list_concat(ptr, ptr, ptr)
     declare ptr @fors_list_push(ptr, ptr, ptr)
+    declare ptr @fors_list_push_owned(ptr, ptr, ptr)
+    declare ptr @fors_list_slice(ptr, i64, i64, ptr)
+    declare void @fors_fail_text(ptr, i64, i64) noreturn
     declare ptr @fors_list_append(ptr, ptr)
     declare zeroext i1 @fors_list_equal(ptr, ptr)
     declare i64 @fors_list_compare(ptr, ptr)
@@ -195,7 +197,9 @@ internal sealed partial class LlvmEmitter(
 
   private void RejectDeclarations(ProgramNode program)
   {
-    foreach (var use in program.Uses)
+    // the standard library's modules are known through the checker; the
+    // program's own aren't compiled in yet
+    foreach (var use in program.Uses.Where(u => u.Path is not [{ Text: "std" }, ..]))
     {
       Unsupported("modules", use.Span);
     }
@@ -425,15 +429,41 @@ internal sealed partial class LlvmEmitter(
 
   private void EmitAssign(AssignStatement s)
   {
-    var value = EmitExpression(s.Value);
-    if (IsDead(value))
-    {
-      return;
-    }
-
     if (Lookup(s.Name) is not { } variable)
     {
       Unsupported("this assignment", s.Span);
+      return;
+    }
+
+    // `xs >> push(x) => xs`: the list taken out of its variable (which
+    // holds an empty list for the moment) grows in place when nothing else
+    // holds it
+    if (s.Fields is null && IsPushOnto(s, variable))
+    {
+      var call = (CallExpression)Unparenthesized(s.Value);
+      var item = EmitExpression(call.Arguments[1]);
+      if (IsDead(item))
+      {
+        return;
+      }
+
+      var listType = (ListTypeSymbol)variable.Type;
+      var converted = Coerce(item, listType.Element, s.Span);
+      var list = Load(variable, retain: false);
+      var empty = Temp();
+      Emit($"{empty} = call ptr @fors_list_new(ptr {Desc(listType.Element)}, i64 0)");
+      Emit($"store ptr {empty}, ptr {variable.Pointer}");
+      var slot = Spill(converted);
+      var grown = Temp();
+      Emit($"{grown} = call ptr @fors_list_push_owned(ptr {list.Ir}, ptr {slot}, ptr {Desc(listType.Element)})");
+      Release(converted);
+      AssignVariable(variable, new V(grown, listType), s.Span);
+      return;
+    }
+
+    var value = EmitExpression(s.Value);
+    if (IsDead(value))
+    {
       return;
     }
 
@@ -450,6 +480,13 @@ internal sealed partial class LlvmEmitter(
 
     AssignVariable(variable, value, s.Span);
   }
+
+  private bool IsPushOnto(AssignStatement s, Variable variable) =>
+    variable.Type is ListTypeSymbol && Unparenthesized(s.Value) is CallExpression
+    {
+      Callee: NameExpression { Name: "push" }, Arguments: [NameExpression { Name: var name }, _],
+    } call && name == s.Name && inputs.Natives.TryGetValue(call, out var target) && inputs.Modules.ContainsKey(target)
+    && inputs.Modules[target] is null && !inputs.Bodies.ContainsKey(target);
 
   // The new value goes in, then the old one goes.
   private void AssignVariable(Variable variable, V value, Span span)
@@ -564,6 +601,12 @@ internal sealed partial class LlvmEmitter(
     else
     {
       var value = EmitExpression(loop.Iterable);
+      if (value.Type is SetTypeSymbol set)
+      {
+        // a set's items, in order
+        value = value with { Type = new ListTypeSymbol(set.Element) };
+      }
+
       if (!IsDead(value))
       {
         switch (value.Type)

@@ -143,3 +143,178 @@ native fn seq_scan[S, A, F, R](items: S, start: A, combine: F): R
 
 # All the items of a sequence, as a list.
 native fn seq_to_list[S, T](items: S): [T]
+
+# Maps, sets and lists as the native backend holds them, which compiles the
+# functions below into a program that uses them: a map is its entries kept
+# in key order, a set its items kept in order, each once.
+
+# Where `key` is among a map's entries: its index, or when it isn't there,
+# minus one minus the index it would go at.
+fn map_find[K, V](entries: [(K, V)], key: K): int {
+  0 -> mut low
+  (entries >> length) - 1 -> mut high
+  while low <= high {
+    (low + high) / 2 -> middle
+    std.system.compare((entries >> std.system.item(middle)).0, key) -> order
+    if order == 0 { return middle }
+    if order < 0 { middle + 1 => low } else { middle - 1 => high }
+  }
+  -low - 1
+}
+
+# A map's entries with `key` given `value`, added in its place or replacing
+# what it had.
+fn map_set[K, V](entries: [(K, V)], key: K, value: V): [(K, V)] {
+  map_find(entries, key) -> at
+  if at >= 0 {
+    return (entries >> slice(0..at)) ++ [(key, value)] ++ (entries >> slice(at + 1..(entries >> length)))
+  }
+  -at - 1 -> place
+  (entries >> slice(0..place)) ++ [(key, value)] ++ (entries >> slice(place..(entries >> length)))
+}
+
+# A map's entries without `key`, or as they are when it isn't there.
+fn map_remove[K, V](entries: [(K, V)], key: K): [(K, V)] {
+  map_find(entries, key) -> at
+  if at < 0 { return entries }
+  (entries >> slice(0..at)) ++ (entries >> slice(at + 1..(entries >> length)))
+}
+
+# The value a map has for `key`, or `none`.
+fn map_get[K, V](entries: [(K, V)], key: K): V? {
+  map_find(entries, key) -> at
+  if at < 0 { return none }
+  (entries >> std.system.item(at)).1
+}
+
+# Where `item` is among a set's items: its index, or when it isn't there,
+# minus one minus the index it would go at.
+fn set_find[T](items: [T], item: T): int {
+  0 -> mut low
+  (items >> length) - 1 -> mut high
+  while low <= high {
+    (low + high) / 2 -> middle
+    std.system.compare(items >> std.system.item(middle), item) -> order
+    if order == 0 { return middle }
+    if order < 0 { middle + 1 => low } else { middle - 1 => high }
+  }
+  -low - 1
+}
+
+# A set's items with `item` added in its place, or as they are when it is
+# there already.
+fn set_add[T](items: [T], item: T): [T] {
+  set_find(items, item) -> at
+  if at >= 0 { return items }
+  -at - 1 -> place
+  (items >> slice(0..place)) ++ [item] ++ (items >> slice(place..(items >> length)))
+}
+
+# A set's items without `item`.
+fn set_remove[T](items: [T], item: T): [T] {
+  set_find(items, item) -> at
+  if at < 0 { return items }
+  (items >> slice(0..at)) ++ (items >> slice(at + 1..(items >> length)))
+}
+
+# A list's items as a set's: in order, each once.
+fn set_from_list[T](items: [T]): [T] {
+  [] -> mut set: [T]
+  items >> for item { set_add(set, item) => set }
+  set
+}
+
+# The items of both sets.
+fn set_union[T](items: [T], other: [T]): [T] {
+  items -> mut joined
+  other >> for item { set_add(joined, item) => joined }
+  joined
+}
+
+# The items in both sets.
+fn set_intersection[T](items: [T], other: [T]): [T] {
+  [] -> mut kept: [T]
+  items >> for item {
+    if set_find(other, item) >= 0 { kept >> push(item) => kept }
+  }
+  kept
+}
+
+# The items of the first set that the second doesn't have.
+fn set_difference[T](items: [T], other: [T]): [T] {
+  [] -> mut kept: [T]
+  items >> for item {
+    if set_find(other, item) < 0 { kept >> push(item) => kept }
+  }
+  kept
+}
+
+# Whether the second set has every item of the first.
+fn set_is_subset[T](items: [T], other: [T]): bool {
+  items >> for item {
+    if set_find(other, item) < 0 { return false }
+  }
+  true
+}
+
+# Whether the list has `item`.
+fn list_has[T](items: [T], item: T): bool {
+  items >> for candidate {
+    if candidate == item { return true }
+  }
+  false
+}
+
+# The list with item `index` replaced by `item`; an index outside it is an
+# error, as `set` says.
+fn list_set[T](items: [T], index: int, item: T): [T] {
+  items >> length -> count
+  if index < 0 || index >= count {
+    std.system.fail("index {index} is out of range for a list of {count} item{if count == 1 { "" } else { "s" }}")
+  }
+  (items >> slice(0..index)) ++ [item] ++ (items >> slice(index + 1..count))
+}
+
+# The list in `sort`'s order, equal items keeping their places: a merge
+# sort.
+fn list_sort[T](items: [T]): [T] {
+  items >> length -> count
+  if count < 2 { return items }
+  items >> slice(0..count / 2) >> list_sort -> left
+  items >> slice(count / 2..count) >> list_sort -> right
+  [] -> mut merged: [T]
+  0 -> mut i
+  0 -> mut j
+  while i < (left >> length) && j < (right >> length) {
+    left >> std.system.item(i) -> a
+    right >> std.system.item(j) -> b
+    if std.system.compare(b, a) < 0 {
+      merged >> push(b) => merged
+      j + 1 => j
+    } else {
+      merged >> push(a) => merged
+      i + 1 => i
+    }
+  }
+  merged ++ (left >> slice(i..(left >> length))) ++ (right >> slice(j..(right >> length)))
+}
+
+# The first of the smallest items, or `none` for an empty list.
+fn list_min[T](items: [T]): T? {
+  if items >> length == 0 { return none }
+  items >> std.system.item(0) -> mut best
+  items >> for item {
+    if std.system.compare(item, best) < 0 { item => best }
+  }
+  best
+}
+
+# The first of the largest items, or `none` for an empty list.
+fn list_max[T](items: [T]): T? {
+  if items >> length == 0 { return none }
+  items >> std.system.item(0) -> mut best
+  items >> for item {
+    if std.system.compare(item, best) > 0 { item => best }
+  }
+  best
+}

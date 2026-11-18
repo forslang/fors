@@ -612,6 +612,13 @@ internal partial class TypeChecker(
 
   internal IReadOnlyDictionary<FunctionDeclaration, FunctionTypeSymbol> FunctionSignatures => _functionSignatures;
 
+  // The native (or the standard library's Fors function) each call goes
+  // to, as the shape of its declaration it used, for the native backend.
+  private readonly Dictionary<CallExpression, NativeFunctionDeclaration> _nativeTargets =
+    new(ReferenceEqualityComparer.Instance);
+
+  internal IReadOnlyDictionary<CallExpression, NativeFunctionDeclaration> NativeTargets => _nativeTargets;
+
   // The type of each name where it is declared (a bind, a parameter, a
   // loop's variable, a pattern's name, a function), by the span of the name
   // there, for the native backend.
@@ -1201,6 +1208,11 @@ internal partial class TypeChecker(
     if (native.Declarations is { } declarations && CalleeNameSpan(e.Callee) is { } span)
     {
       _nativeCalls.Add(new CheckedNativeCall(span, declarations[index], shape, bindings));
+    }
+
+    if (native.Declarations is { } targets)
+    {
+      _nativeTargets[e] = targets[index];
     }
 
     if (native.Declarations is { } shapeDeclarations)

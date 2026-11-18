@@ -42,7 +42,8 @@ public sealed class LlvmTests : IDisposable
   }
 
   [Theory]
-  [InlineData("[1: 2] -> m", "--experimental-llvm doesn't support maps yet", "[1: 2]")]
+  [InlineData("fn f(): int {\n  fn g(): int { 1 }\n  g()\n}\nf() >> print",
+    "--experimental-llvm doesn't support local functions yet", "fn g(): int { 1 }")]
   [InlineData("trait Show { fn show(value: Self): string }\n1 >> print", "--experimental-llvm doesn't support traits yet",
     "trait Show { fn show(value: Self): string }")]
   public void WhatIsntSupported_IsAnErrorWhereItIs(string source, string message, string covered)
@@ -619,6 +620,96 @@ public sealed class LlvmTests : IDisposable
     first_even([4, 1]) >> print
     first_even([3]) >> print
     first_even([]) >> print
+    """,
+    // maps: literals in key order, get, get_or, has, set, remove, length,
+    // their entries, keys and values, equality and printing
+    """
+    ["pear": 3, "apple": 1, "fig": 2] -> stock
+    stock >> print
+    stock >> get("fig") >> print
+    stock >> get("kiwi") >> print
+    stock >> get_or("kiwi", 0) >> print
+    stock >> has("apple") >> print
+    stock >> has("kiwi") >> print
+    stock >> set("kiwi", 7) -> more
+    more >> print
+    more >> set("pear", 30) >> print
+    more >> remove("apple") >> print
+    more >> remove("melon") >> length >> print
+    stock >> print
+    [:] -> mut counts: [string: int]
+    ["a", "b", "a", "c", "b", "a"] >> for word {
+      counts >> set(word, (counts >> get_or(word, 0)) + 1) => counts
+    }
+    counts >> print
+    counts >> std.maps.keys >> print
+    counts >> std.maps.values >> print
+    counts >> std.maps.entries >> for (k, v) { "{k}={v}" } >> print
+    ([(1, 2): "a", (0, 5): "b"]) >> print
+    ([1: [2]] == [1: [2]]) >> print
+    ([1: 2] == [1: 3]) >> print
+    [:] -> nothing: [int: int]
+    nothing >> print
+    """,
+    // sets: made from lists, kept in order and once each, grown, shrunk,
+    // asked about, combined and looped over
+    """
+    Set([3, 1, 3, 2]) -> s
+    s >> print
+    s >> length >> print
+    s >> has(2) >> print
+    s >> has(5) >> print
+    s >> push(0) >> print
+    s >> push(3) >> print
+    s >> remove(1) >> print
+    s >> for x { x * 10 } >> print
+    s >> std.sets.to_list >> print
+    std.sets.union(s, Set([9, 1])) >> print
+    std.sets.intersection(s, Set([2, 3, 4])) >> print
+    std.sets.difference(s, Set([2])) >> print
+    std.sets.is_subset(Set([1, 2]), s) >> print
+    std.sets.min(s) >> print
+    std.sets.max(s) >> print
+    Set(["b", "a"]) >> print
+    Set([(1, "x"), (0, "y")]) >> print
+    (Set([1, 2]) == Set([2, 1])) >> print
+    """,
+    // the standard library's functions written in Fors, compiled in
+    """
+    use std.lists
+    [1, 2, 3, 4] -> xs
+    xs >> lists.map(fn(n: int): int { n * n }) >> print
+    xs >> lists.filter(fn(n: int): bool { n % 2 == 0 }) >> print
+    xs >> lists.reverse >> print
+    xs >> lists.all(fn(n: int): bool { n > 0 }) >> print
+    xs >> lists.any(fn(n: int): bool { n > 3 }) >> print
+    xs >> lists.first >> print
+    ["a", "b"] >> lists.enumerate >> print
+    lists.zip(xs, ["a", "b"]) >> print
+    xs >> lists.take(2) >> print
+    xs >> lists.drop(3) >> print
+    xs >> lists.windows(2) >> print
+    xs >> lists.chunks(3) >> print
+    [[1], [], [2, 3]] >> lists.flatten >> print
+    xs >> lists.find(fn(n: int): bool { n > 2 }) >> print
+    xs >> lists.index_of(3) >> print
+    xs >> lists.count(fn(n: int): bool { n > 1 }) >> print
+    xs >> lists.fold(100, fn(total: int, n: int): int { total - n }) >> print
+    xs >> lists.product >> print
+    [3, 1, 3, 2] >> lists.unique >> print
+    ["a", "b", "a"] >> lists.frequencies >> print
+    [[1, 2], [3, 4]] >> lists.transpose >> print
+    lists.repeat("ab", 3) >> print
+    xs >> lists.insert(1, 9) >> print
+    xs >> slice(1..3) >> print
+    xs >> has(3) >> print
+    xs >> set(0, 7) >> print
+    [5, 3, 9, 1, 3] >> lists.sort >> print
+    ["pear", "Apple", "fig"] >> lists.sort >> print
+    [(2, "b"), (1, "z"), (2, "a")] >> lists.sort >> print
+    [4, 8, 2] >> lists.min >> print
+    [4, 8, 2] >> lists.max >> print
+    ["b", "a"] >> lists.sort_by(fn(s: string): string { s }) >> print
     """,
   };
 

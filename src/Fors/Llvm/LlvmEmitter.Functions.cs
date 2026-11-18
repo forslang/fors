@@ -21,11 +21,16 @@ internal sealed partial class LlvmEmitter
 
   private readonly Dictionary<string, (FunctionDeclaration Declaration, FunctionTypeSymbol Signature)> _generics = [];
 
-  // Each copy of a generic function, by its name and types, and the copies
-  // still to write.
+  // Each copy of a generic (or standard) function, by its declaration and
+  // types, and the copies still to write.
   private readonly Dictionary<string, Function> _instances = [];
+  private readonly Dictionary<FunctionDeclaration, int> _declarationIds = new(ReferenceEqualityComparer.Instance);
   private readonly Queue<(FunctionDeclaration Declaration, Function Function, Dictionary<string, TypeSymbol> Bindings)>
     _pending = new();
+
+  // While a standard function's copy is written: the other functions of its
+  // module, which it calls by their bare names.
+  private IReadOnlyDictionary<string, FunctionDeclaration>? _siblings;
 
   private readonly System.Text.StringBuilder _lambdas = new();
 
@@ -43,16 +48,21 @@ internal sealed partial class LlvmEmitter
 
   // The copy of a generic function for a call's types: the type parameters
   // unified with the arguments' types and what the call gives.
-  private Function? Instance(string name, CallExpression call, IReadOnlyList<V> arguments)
+  private Function Instance(FunctionDeclaration declaration, CallExpression call, IReadOnlyList<V> arguments) =>
+    Instance(declaration, [.. arguments.Select(a => a.Type)], TypeOf(call));
+
+  private Function Instance(FunctionDeclaration declaration, IReadOnlyList<TypeSymbol> argumentTypes,
+    TypeSymbol? result)
   {
-    var (declaration, signature) = _generics[name];
+    var name = declaration.Name;
+    var signature = signatures[declaration];
     var bindings = new Dictionary<string, TypeSymbol>();
-    for (var i = 0; i < Math.Min(arguments.Count, signature.Parameters.Count); i++)
+    for (var i = 0; i < Math.Min(argumentTypes.Count, signature.Parameters.Count); i++)
     {
-      TypeChecker.Unify(signature.Parameters[i], arguments[i].Type, bindings);
+      TypeChecker.Unify(signature.Parameters[i], argumentTypes[i], bindings);
     }
 
-    if (TypeOf(call) is { } result)
+    if (result is not null)
     {
       TypeChecker.Unify(signature.ReturnType, result, bindings);
     }
@@ -62,7 +72,13 @@ internal sealed partial class LlvmEmitter
       bindings.TryAdd(parameter.Name, TypeSymbol.Unknown);
     }
 
-    var key = $"{name}[{string.Join(", ", declaration.TypeParameters.Select(p => bindings[p.Name]))}]";
+    if (!_declarationIds.TryGetValue(declaration, out var id))
+    {
+      id = _declarationIds.Count;
+      _declarationIds[declaration] = id;
+    }
+
+    var key = $"{id}[{string.Join(", ", declaration.TypeParameters.Select(p => bindings[p.Name]))}]";
     if (!_instances.TryGetValue(key, out var function))
     {
       var type = (FunctionTypeSymbol)TypeSymbol.Substitute(signature, bindings);
@@ -80,8 +96,10 @@ internal sealed partial class LlvmEmitter
     while (_pending.TryDequeue(out var instance))
     {
       _bindings = instance.Bindings;
+      _siblings = inputs.Siblings.GetValueOrDefault(instance.Declaration);
       output.Append(EmitFunction(instance.Declaration, instance.Function));
       _bindings = new Dictionary<string, TypeSymbol>();
+      _siblings = null;
     }
   }
 

@@ -57,3 +57,22 @@ pub unsafe extern "C" fn fors_fail(message: *const u8, length: usize, line: i64,
     eprintln!("{file}:{line}:{column}: error: {message}");
     std::process::exit(1)
 }
+
+/// As [`fors_fail`], with a message the program made: a text (a
+/// `std.system.fail` call's).
+///
+/// # Safety
+///
+/// `message` must point to a live text.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn fors_fail_text(
+    message: *const crate::text::Text,
+    line: i64,
+    column: i64,
+) -> ! {
+    // SAFETY: the caller guarantees a live text, whose bytes are UTF-8
+    unsafe {
+        let bytes = crate::text::bytes(message);
+        fors_fail(bytes.as_ptr(), bytes.len(), line, column)
+    }
+}

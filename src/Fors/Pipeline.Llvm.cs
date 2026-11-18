@@ -21,7 +21,7 @@ public static partial class Pipeline
     }
 
     var bag = new DiagnosticBag();
-    var text = new LlvmEmitter(sourceName, checker.ExpressionTypes, checker.DeclaredTypes, checker.FunctionSignatures, bag).Emit(program);
+    var text = new LlvmEmitter(sourceName, NativeInputsFor(checker), bag).Emit(program);
     return text is null
       ? new LlvmResult("", [.. bag.OrderBy(d => d.Span.Start.Index)], warnings)
       : new LlvmResult(text, [], warnings);
@@ -36,6 +36,92 @@ public static partial class Pipeline
   {
     var (program, checker, warnings, diagnostics) = CheckProgramWithChecker(source, path);
     return (program, checker?.ExpressionTypes, warnings, diagnostics);
+  }
+
+  // What the native backend needs to know of the program, and of the
+  // standard library's Fors-written functions it may compile in.
+  private static NativeInputs NativeInputsFor(TypeChecker checker)
+  {
+    var standard = LazyNativeStandard.Value;
+    var types = new Dictionary<Expression, TypeSymbol>(ReferenceEqualityComparer.Instance);
+    var declared = new Dictionary<Span, TypeSymbol>();
+    var signatures = new Dictionary<FunctionDeclaration, FunctionTypeSymbol>(ReferenceEqualityComparer.Instance);
+    var natives = new Dictionary<CallExpression, NativeFunctionDeclaration>(ReferenceEqualityComparer.Instance);
+    foreach (var source in standard.Checkers.Append(checker))
+    {
+      foreach (var (expression, type) in source.ExpressionTypes)
+      {
+        types[expression] = type;
+      }
+
+      foreach (var (span, type) in source.DeclaredTypes)
+      {
+        declared[span] = type;
+      }
+
+      foreach (var (function, signature) in source.FunctionSignatures)
+      {
+        signatures[function] = signature;
+      }
+
+      foreach (var (call, target) in source.NativeTargets)
+      {
+        natives[call] = target;
+      }
+    }
+
+    return new NativeInputs(types, declared, signatures, natives, standard.Bodies, standard.Modules, standard.Siblings,
+      standard.Standard);
+  }
+
+  private sealed record NativeStandard(
+    IReadOnlyList<TypeChecker> Checkers,
+    IReadOnlyDictionary<NativeFunctionDeclaration, FunctionDeclaration> Bodies,
+    IReadOnlyDictionary<NativeFunctionDeclaration, string?> Modules,
+    IReadOnlyDictionary<FunctionDeclaration, IReadOnlyDictionary<string, FunctionDeclaration>> Siblings,
+    IReadOnlyDictionary<(string? Module, string Name), FunctionDeclaration> Standard);
+
+  private static readonly Lazy<NativeStandard> LazyNativeStandard = new(CheckStandardForNative);
+
+  // The standard library's files of Fors-written functions, each checked
+  // once with its expressions' types recorded, which the native backend
+  // compiles them with.
+  private static NativeStandard CheckStandardForNative()
+  {
+    var checkers = new List<TypeChecker>();
+    foreach (var file in StandardLibrary.FunctionFiles)
+    {
+      var checker = new TypeChecker(file.Program, NativeDeclarations, new DiagnosticBag(), library: true,
+        preludeEnums: PreludeEnums, prelude: PreludeProgram) { RecordTypes = true };
+      checker.Check();
+      checkers.Add(checker);
+    }
+
+    var bodies = new Dictionary<NativeFunctionDeclaration, FunctionDeclaration>(ReferenceEqualityComparer.Instance);
+    var siblings = new Dictionary<FunctionDeclaration, IReadOnlyDictionary<string, FunctionDeclaration>>(
+      ReferenceEqualityComparer.Instance);
+    foreach (var group in StandardLibrary.Functions.GroupBy(f => f.Module))
+    {
+      var byName = group.GroupBy(f => f.Declaration.Name).ToDictionary(g => g.Key, g => g.First().Declaration);
+      foreach (var function in group)
+      {
+        bodies[function.View] = function.Declaration;
+        siblings[function.Declaration] = byName;
+      }
+    }
+
+    var modules = new Dictionary<NativeFunctionDeclaration, string?>(ReferenceEqualityComparer.Instance);
+    foreach (var ((module, _), declarations) in StandardLibrary.NativeDeclarations)
+    {
+      foreach (var declaration in declarations)
+      {
+        modules[declaration] = module;
+      }
+    }
+
+    var standard = StandardLibrary.Functions.GroupBy(f => (f.Module, f.Declaration.Name))
+      .ToDictionary(g => g.Key, g => g.First().Declaration);
+    return new NativeStandard(checkers, bodies, modules, siblings, standard);
   }
 
   // As CheckProgram, with the checker that checked it, for what else it

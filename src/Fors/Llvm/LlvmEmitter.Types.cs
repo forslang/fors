@@ -37,7 +37,18 @@ internal sealed partial class LlvmEmitter
 
   // Held by a pointer to a block of their own.
   private static bool IsPointer(TypeSymbol type) =>
-    type == TypeSymbol.String || type is ListTypeSymbol or StructTypeSymbol or EnumTypeSymbol or FunctionTypeSymbol;
+    type == TypeSymbol.String
+    || type is ListTypeSymbol or StructTypeSymbol or EnumTypeSymbol or FunctionTypeSymbol or MapTypeSymbol
+      or SetTypeSymbol;
+
+  // A map is held as its entries in key order, a set as its items in order:
+  // lists underneath.
+  private static TypeSymbol Underlying(TypeSymbol type) => type switch
+  {
+    MapTypeSymbol map => new ListTypeSymbol(new TupleTypeSymbol([map.Key, map.Value])),
+    SetTypeSymbol set => new ListTypeSymbol(set.Element),
+    _ => type,
+  };
 
   // Holding something reference counted.
   private static bool IsCounted(TypeSymbol type) => type switch
@@ -193,13 +204,15 @@ internal sealed partial class LlvmEmitter
     return (a, b) switch
     {
       (ListTypeSymbol x, ListTypeSymbol y) => Compatible(x.Element, y.Element),
+      (SetTypeSymbol x, SetTypeSymbol y) => Compatible(x.Element, y.Element),
+      (MapTypeSymbol x, MapTypeSymbol y) => Compatible(x.Key, y.Key) && Compatible(x.Value, y.Value),
       (OptionalTypeSymbol x, OptionalTypeSymbol y) => Compatible(x.Inner, y.Inner),
       (TupleTypeSymbol x, TupleTypeSymbol y) =>
         x.Elements.Count == y.Elements.Count && x.Elements.Zip(y.Elements).All(p => Compatible(p.First, p.Second)),
-      (StructTypeSymbol x, StructTypeSymbol y) => ReferenceEquals(x.Definition, y.Definition)
+      (StructTypeSymbol x, StructTypeSymbol y) => ReferenceEquals(x.Definition.Declaration, y.Definition.Declaration)
                                                   && x.TypeArguments.Zip(y.TypeArguments)
                                                     .All(p => CompatibleArgument(p.First, p.Second)),
-      (EnumTypeSymbol x, EnumTypeSymbol y) => ReferenceEquals(x.Definition, y.Definition)
+      (EnumTypeSymbol x, EnumTypeSymbol y) => ReferenceEquals(x.Definition.Declaration, y.Definition.Declaration)
                                               && x.TypeArguments.Zip(y.TypeArguments)
                                                 .All(p => CompatibleArgument(p.First, p.Second)),
       _ => false,
@@ -308,7 +321,7 @@ internal sealed partial class LlvmEmitter
       return;
     }
 
-    switch (Stripped(type))
+    switch (Underlying(Stripped(type)))
     {
       case var t when t == TypeSymbol.String:
         Emit($"call void @fors_text_retain(ptr {value.Ir})");
@@ -338,7 +351,7 @@ internal sealed partial class LlvmEmitter
       return;
     }
 
-    switch (Stripped(type))
+    switch (Underlying(Stripped(type)))
     {
       case var t when t == TypeSymbol.String:
         Emit($"call void @fors_text_release(ptr {value.Ir})");
@@ -451,7 +464,7 @@ internal sealed partial class LlvmEmitter
   // a == b, for two values of one type; neither is released.
   private string Equal(V a, V b)
   {
-    var type = a.Type;
+    var type = Underlying(a.Type);
     var result = Temp();
     switch (type)
     {
@@ -499,7 +512,7 @@ internal sealed partial class LlvmEmitter
   // by case and then their values, and an optional's none after any value.
   private string Compare(V a, V b)
   {
-    var type = a.Type;
+    var type = Underlying(a.Type);
     var result = Temp();
     switch (type)
     {
@@ -722,6 +735,11 @@ internal sealed partial class LlvmEmitter
       case FunctionTypeSymbol:
         WriteFunction(builder, value);
         return;
+      case SetTypeSymbol:
+        WriteBytes(builder, "Set(");
+        Emit($"call void @fors_list_write(ptr {builder}, ptr {value.Ir})");
+        WriteBytes(builder, ")");
+        return;
     }
 
     var name = Helper("write", type, "void", $"ptr %builder, {Ir(type)} %v", () =>
@@ -759,6 +777,58 @@ internal sealed partial class LlvmEmitter
           Write("%builder", Unwrap(v));
           StartBlock(none, jumpTo: end);
           WriteBytes("%builder", "none");
+          StartBlock(end);
+          break;
+        }
+        case MapTypeSymbol map:
+        {
+          // `["a": 1, "b": 2]`, or `[:]` when empty
+          var entry = new TupleTypeSymbol([map.Key, map.Value]);
+          var length = LengthOf("%v");
+          var empty = Temp();
+          Emit($"{empty} = icmp eq i64 {length}, 0");
+          var none = NewLabel("empty");
+          var some = NewLabel("entries");
+          var end = NewLabel("end");
+          Terminate($"br i1 {empty}, label %{none}, label %{some}");
+          StartBlock(none);
+          WriteBytes("%builder", "[:]");
+          Terminate($"br label %{end}");
+          StartBlock(some);
+          WriteBytes("%builder", "[");
+          var counter = Alloca("i64", "i");
+          Emit($"store i64 0, ptr {counter}");
+          var loop = NewLabel("loop");
+          var body = NewLabel("body");
+          var done = NewLabel("done");
+          StartBlock(loop);
+          var index = Temp();
+          Emit($"{index} = load i64, ptr {counter}");
+          var more = Temp();
+          Emit($"{more} = icmp slt i64 {index}, {length}");
+          Terminate($"br i1 {more}, label %{body}, label %{done}");
+          StartBlock(body);
+          var first = Temp();
+          Emit($"{first} = icmp eq i64 {index}, 0");
+          var comma = NewLabel("comma");
+          var item = NewLabel("item");
+          Terminate($"br i1 {first}, label %{item}, label %{comma}");
+          StartBlock(comma);
+          WriteBytes("%builder", ", ");
+          StartBlock(item);
+          var address = ItemAddress("%v", index, entry);
+          var pair = Temp();
+          Emit($"{pair} = load {Ir(entry)}, ptr {address}");
+          var pairValue = new V(pair, entry);
+          Write("%builder", ExtractItem(pairValue, 0));
+          WriteBytes("%builder", ": ");
+          Write("%builder", ExtractItem(pairValue, 1));
+          var next = Temp();
+          Emit($"{next} = add i64 {index}, 1");
+          Emit($"store i64 {next}, ptr {counter}");
+          Terminate($"br label %{loop}");
+          StartBlock(done);
+          WriteBytes("%builder", "]");
           StartBlock(end);
           break;
         }

@@ -88,6 +88,8 @@ internal sealed partial class LlvmEmitter
         return EmitWith(e);
       case MatchExpression e:
         return EmitMatch(e);
+      case MapLiteralExpression e:
+        return EmitMap(e);
       case OptionalPipeExpression e:
         return EmitOptionalPipe(e);
       case PlaceholderPipeExpression e:
@@ -641,6 +643,23 @@ internal sealed partial class LlvmEmitter
       }
     }
 
+    // a native, or a function of the standard library written in Fors
+    if (inputs.Natives.TryGetValue(e, out var target))
+    {
+      if (EmitArguments(e) is not { } values)
+      {
+        return V.Never;
+      }
+
+      if (inputs.Bodies.TryGetValue(target, out var body))
+      {
+        return CallFunction(Instance(body, e, values), values, e);
+      }
+
+      var module = inputs.Modules.GetValueOrDefault(target);
+      return EmitBuiltin(module is null ? target.Name : $"{module}.{target.Name}", values, e, resultType);
+    }
+
     // a function value: a variable holding one, or any expression giving one
     if (e.Callee is not NameExpression { Name: var name } || Lookup(name) is not null)
     {
@@ -683,19 +702,55 @@ internal sealed partial class LlvmEmitter
       arguments.Add(emitted);
     }
 
-    var function = _functions.GetValueOrDefault(name)
-                   ?? (_generics.ContainsKey(name) ? Instance(name, e, arguments) : null);
+    // in a standard function, the other functions of its module come first
+    var function = _siblings is not null && _siblings.TryGetValue(name, out var sibling)
+      ? Instance(sibling, e, arguments)
+      : _functions.GetValueOrDefault(name) ?? (_generics.TryGetValue(name, out var generic)
+        ? Instance(generic.Declaration, e, arguments)
+        : null);
     if (function is not null)
+    {
+      return CallFunction(function, arguments, e);
+    }
+
+    return EmitBuiltin(name, arguments, e, resultType);
+  }
+
+  // Each argument's value, or null when one never finishes.
+  private List<V>? EmitArguments(CallExpression e)
+  {
+    var values = new List<V>();
+    foreach (var argument in e.Arguments)
+    {
+      var emitted = EmitExpression(argument);
+      if (IsDead(emitted))
+      {
+        return null;
+      }
+
+      values.Add(emitted);
+    }
+
+    return values;
+  }
+
+  // A direct call of one of the program's (or the standard library's)
+  // functions, which borrows the arguments; they are released after.
+  private V CallFunction(Function function, IReadOnlyList<V> arguments, CallExpression e) =>
+    CallFunction(function, arguments, e.Span);
+
+  private V CallFunction(Function function, IReadOnlyList<V> arguments, Span span)
+  {
     {
       if (arguments.Count != function.Type.Parameters.Count)
       {
-        return Unsupported("this call", e.Span);
+        return Unsupported("this call", span);
       }
 
       var passed = new List<V>();
       for (var i = 0; i < arguments.Count; i++)
       {
-        var converted = Coerce(arguments[i], function.Type.Parameters[i], e.Arguments[i].Span);
+        var converted = Coerce(arguments[i], function.Type.Parameters[i], span);
         if (IsDead(converted))
         {
           return V.Never;
@@ -732,12 +787,15 @@ internal sealed partial class LlvmEmitter
 
       return result;
     }
-
-    return EmitBuiltin(name, arguments, e, resultType);
   }
 
   private V EmitBuiltin(string name, List<V> arguments, CallExpression e, TypeSymbol? resultType)
   {
+    if (EmitCollectionBuiltin(name, arguments, e, resultType) is { } handled)
+    {
+      return handled;
+    }
+
     switch (name, arguments)
     {
       case ("print", [var printed]):
