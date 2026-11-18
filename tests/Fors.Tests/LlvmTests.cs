@@ -381,6 +381,26 @@ public sealed class LlvmTests : IDisposable
     (g >> get(2) ?? []) >> print
     (g >> get(9) ?? [7]) >> print
     """,
+    // lists whose items the checker infers, with no type written: from what
+    // is pushed, from the other side of a join, from a return type
+    """
+    fn words(n: int): [string] {
+      [] -> mut out
+      0..n >> for i { out >> push("w{i}") => out }
+      out
+    }
+    fn nothing_yet(): [int] { [] }
+    [[1], []] -> nested
+    nested >> print
+    (if nested >> length > 1 { [] } else { [5] }) -> picked
+    picked >> push(3) >> print
+    words(2) >> print
+    nothing_yet() >> length >> print
+    [] -> mut grid
+    grid >> push(["a"]) => grid
+    grid >> push([]) => grid
+    grid >> print
+    """,
   };
 
   [Theory]

@@ -1284,7 +1284,7 @@ internal partial class TypeChecker(
   // neither way is reported at the item.
   private TypeSymbol JoinOrReport(TypeSymbol sofar, TypeSymbol next, Span span)
   {
-    if (TypeSymbol.Join(sofar, next) is { } joined)
+    if (JoinInferring(sofar, next) is { } joined)
     {
       return joined;
     }
@@ -1432,7 +1432,7 @@ internal partial class TypeChecker(
 
     // One type, a branch that never finishes giving the other's, or none in
     // one branch making it optional.
-    if (TypeSymbol.Join(thenType, elseType) is { } joined)
+    if (JoinInferring(thenType, elseType) is { } joined)
     {
       return joined;
     }
@@ -1483,7 +1483,7 @@ internal partial class TypeChecker(
     {
       _resultOperators[e] = false;
       var value = result.TypeArguments[0];
-      if (TypeSymbol.Join(value, right) is { } joinedValue)
+      if (JoinInferring(value, right) is { } joinedValue)
       {
         return joinedValue;
       }
@@ -1515,7 +1515,7 @@ internal partial class TypeChecker(
       return left;
     }
 
-    if (TypeSymbol.Join(optional.Inner, right) is { } joined)
+    if (JoinInferring(optional.Inner, right) is { } joined)
     {
       return joined;
     }
@@ -1568,7 +1568,14 @@ internal partial class TypeChecker(
       // Either side may be the optional one: `x == none` and `none == x`.
       case BinaryOperator.Equal:
       case BinaryOperator.NotEqual:
-        if (!TypeSymbol.IsAssignable(right, left))
+        // `xs == []`: the empty list is a list of what xs holds (but `x == none`
+        // says nothing of what x holds when it isn't none)
+        if (left != TypeSymbol.None && right != TypeSymbol.None)
+        {
+          Infer(left, right);
+        }
+
+        if (!TypeSymbol.IsAssignable(Resolve(right), Resolve(left)))
         {
           Expect(left, right, e.Right.Span);
         }
@@ -1800,7 +1807,10 @@ internal partial class TypeChecker(
   private void CheckBodyValue(TypeSymbol returnType, TypeSymbol bodyType, BlockExpression body,
     TypeNode? returnTypeNode, string name)
   {
-    if (TypeSymbol.IsAssignable(returnType, bodyType))
+    // an empty list or map the body ends with takes the return type's items
+    Infer(returnType, bodyType);
+    bodyType = Resolve(bodyType);
+    if (TypeSymbol.IsAssignable(Resolve(returnType), bodyType))
     {
       return;
     }
@@ -1848,7 +1858,7 @@ internal partial class TypeChecker(
     var result = known.Type;
     foreach (var (type, span) in candidates)
     {
-      if (TypeSymbol.Join(result, type) is { } joined)
+      if (JoinInferring(result, type) is { } joined)
       {
         result = joined;
       }

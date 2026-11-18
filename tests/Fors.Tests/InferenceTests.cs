@@ -96,6 +96,52 @@ public class InferenceTests
     Assert.Equal("[string]", TypeOf(source, "names"));
   }
 
+  // Where two values are joined into one type, an empty list on one side
+  // takes the other side's items.
+  [Theory]
+  [InlineData("[[1], []] -> xs", "[[int]]")]
+  [InlineData("[[], [\"a\"]] -> xs", "[[string]]")]
+  [InlineData("(if true { [] } else { [1] }) -> xs", "[int]")]
+  [InlineData("(if true { [true] } else { [] }) -> xs", "[bool]")]
+  [InlineData("[[:], [\"a\": 1]] -> xs", "[[string: int]]")]
+  public void AJoin_FillsTheEmptySide(string source, string expected)
+  {
+    Assert.Empty(Errors(source + "\nxs >> print"));
+    Assert.Equal(expected, TypeOf(source + "\nxs >> print", "xs"));
+  }
+
+  [Fact]
+  public void AnEmptyListInAJoin_IsRecordedWithTheOtherSidesItems()
+  {
+    const string source = "[[1], []] >> print";
+    var (program, types, _, _) = Pipeline.CheckProgram(source, null);
+    var list = (ListLiteralExpression)((CallExpression)((ExpressionStatement)program!.Statements[0]).Expression)
+      .Arguments[0];
+
+    Assert.Equal("[int]", types![list.Elements[1]].ToString());
+  }
+
+  [Fact]
+  public void AnEmptyListReturned_TakesTheReturnType()
+  {
+    const string source = "fn none_yet(): [string] { [] }\nnone_yet() >> print";
+    var (program, types, _, _) = Pipeline.CheckProgram(source, null);
+    var body = program!.Functions[0].Body;
+
+    Assert.Equal("[string]", types![((ExpressionStatement)body.Statements[0]).Expression].ToString());
+  }
+
+  [Fact]
+  public void AnEmptyListCompared_TakesTheOtherSidesItems()
+  {
+    const string source = "[1] -> xs\n(xs == []) >> print";
+    var (program, types, _, _) = Pipeline.CheckProgram(source, null);
+    var call = (CallExpression)((ExpressionStatement)program!.Statements[1]).Expression;
+    var comparison = (BinaryExpression)((ParenthesizedExpression)call.Arguments[0]).Inner;
+
+    Assert.Equal("[int]", types![comparison.Right].ToString());
+  }
+
   // Nothing ever says what the list holds: it stays as free as before.
   [Theory]
   [InlineData("[] -> xs\nxs >> length >> print")]

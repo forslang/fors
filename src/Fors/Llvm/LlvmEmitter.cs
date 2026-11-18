@@ -46,8 +46,11 @@ namespace Fors.Llvm;
 // worked out of it.
 //
 // It is becoming a real backend (see "The native backend" in CLAUDE.md):
-// the checker's type for every expression is given (types), and the kinds
-// the emitter still works out itself move over to them step by step.
+// the checker's type for every expression is given (types), and decides an
+// expression's kind wherever the emitter handles that type (EmitExpression);
+// the emitter's own reckoning (Joined, Fits, Kind.Unknown) is left for what
+// the checker can't tell either, such as a list nothing ever says the items
+// of.
 internal sealed class LlvmEmitter(
   string file,
   IReadOnlyDictionary<Expression, TypeSymbol> types,
@@ -446,14 +449,7 @@ internal sealed class LlvmEmitter(
       return;
     }
 
-    // an empty list's items: what the checker inferred from how it is used
     var variableKind = declared ?? kind;
-    if (HasUnknown(variableKind) && types.TryGetValue(s.Value, out var inferred) && KindOf(inferred) is { } known
-        && !HasUnknown(known))
-    {
-      variableKind = known;
-    }
-
     if (!Fits(variableKind, kind))
     {
       Unsupported("this value for its type", s.Value.Span);
@@ -600,7 +596,24 @@ internal sealed class LlvmEmitter(
 
   // Expressions
 
+  // An expression's value and kind. The kind is the checker's type for it
+  // wherever the emitter makes the same sort of value of it (both say a
+  // list, and the checker knows its items, which the emitter can't tell for
+  // an empty list), and what the emitter worked out where the checker's
+  // type is one it doesn't handle yet, or still holds an unknown.
   private (string Value, Kind Kind) EmitExpression(Expression expression)
+  {
+    var (value, kind) = EmitUntyped(expression);
+    if (kind != Kind.Never && types.TryGetValue(expression, out var type) && KindOf(type) is { } fromChecker
+        && fromChecker.Shape == kind.Shape && !HasUnknown(fromChecker))
+    {
+      kind = fromChecker;
+    }
+
+    return (value, kind);
+  }
+
+  private (string Value, Kind Kind) EmitUntyped(Expression expression)
   {
     switch (expression)
     {

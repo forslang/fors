@@ -141,6 +141,21 @@ internal partial class TypeChecker
     }
   }
 
+  // The type two values both fit (TypeSymbol.Join), with each side's holes
+  // filled from it: in `[[1], []]` or `if c { [] } else { [1] }`, the empty
+  // list is a list of ints too.
+  private TypeSymbol? JoinInferring(TypeSymbol a, TypeSymbol b)
+  {
+    if (TypeSymbol.Join(a, b) is not { } joined)
+    {
+      return null;
+    }
+
+    Infer(joined, a);
+    Infer(joined, b);
+    return Resolve(joined);
+  }
+
   private void InferArguments(IReadOnlyList<TypeSymbol> expected, IReadOnlyList<TypeSymbol> actual)
   {
     for (var i = 0; i < Math.Min(expected.Count, actual.Count); i++)

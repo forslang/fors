@@ -527,7 +527,7 @@ internal partial class TypeChecker
     {
       _resultOperators[e] = false;
       var stageError = stageResult.TypeArguments[1];
-      if (TypeSymbol.Join(error, stageError) is not { } joined)
+      if (JoinInferring(error, stageError) is not { } joined)
       {
         _diagnostics.Report($"expected a Result whose error is {error}, found {stageType}",
           e.Stage is CallExpression call ? call.Callee.Span : e.Stage.Span);
@@ -581,7 +581,7 @@ internal partial class TypeChecker
       var armType = CheckExpression(arm.Body, expected);
       PopScope();
 
-      if (TypeSymbol.Join(type, armType) is { } joined)
+      if (JoinInferring(type, armType) is { } joined)
       {
         type = joined;
         if (first is null && armType != TypeSymbol.Never)
