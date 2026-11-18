@@ -111,6 +111,94 @@ pub unsafe extern "C" fn fors_sys_read_text(
     }
 }
 
+/// How much `read_lines_at` reads at a time, as the VM does.
+const BLOCK_SIZE: usize = 64 * 1024;
+
+/// `read_lines_at`: the lines of a block of the file from a byte position,
+/// about 64 KB cut after its last `\n` (a line longer than that is read on
+/// to its break or the end), split as `lines` splits text; a byte order
+/// mark at the file's start is left out. Writes where the next block
+/// starts to `next`, -1 at the end.
+///
+/// # Safety
+///
+/// `path` must point to a live text, `desc` describe texts, and `next`,
+/// `kind` and `detail` be writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn fors_sys_read_lines_at(
+    path: *const Text,
+    offset: i64,
+    desc: *const Desc,
+    next: *mut i64,
+    kind: *mut *mut Text,
+    detail: *mut *mut Text,
+) -> *mut List {
+    use std::io::{Read, Seek, SeekFrom};
+    // SAFETY: the caller guarantees all of them
+    unsafe {
+        let path = string(path);
+        *next = -1;
+        if std::path::Path::new(path).is_dir() {
+            fail(kind, detail, "is_a_directory", path);
+            return std::ptr::null_mut();
+        }
+
+        let read = (|| -> std::io::Result<(Vec<u8>, usize, i64)> {
+            let mut file = std::fs::File::open(path)?;
+            let length = file.metadata()?.len() as i64;
+            if offset < 0 || offset >= length {
+                return Ok((Vec::new(), 0, -1));
+            }
+
+            file.seek(SeekFrom::Start(offset as u64))?;
+            let mut bytes = Vec::new();
+            let mut chunk = vec![0u8; BLOCK_SIZE];
+            let mut cut = None;
+            let mut at_end = false;
+            while cut.is_none() {
+                let read = file.read(&mut chunk)?;
+                if read == 0 {
+                    at_end = true;
+                    break;
+                }
+
+                if let Some(last) = chunk[..read].iter().rposition(|&byte| byte == b'\n') {
+                    cut = Some(bytes.len() + last + 1);
+                }
+
+                bytes.extend_from_slice(&chunk[..read]);
+            }
+
+            let used = cut.filter(|_| !at_end).unwrap_or(bytes.len());
+            let after = offset + used as i64;
+            Ok((
+                bytes,
+                used,
+                if at_end || after >= length { -1 } else { after },
+            ))
+        })();
+        match read {
+            Ok((bytes, used, after)) => {
+                let block = &bytes[..used];
+                let content = if offset == 0 {
+                    block.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(block)
+                } else {
+                    block
+                };
+                let content = text::make(String::from_utf8_lossy(content).as_bytes());
+                let lines = crate::strings::fors_text_lines(content, desc);
+                text::fors_text_release(content);
+                *next = after;
+                lines
+            }
+            Err(error) => {
+                io_failure(kind, detail, &error, path);
+                std::ptr::null_mut()
+            }
+        }
+    }
+}
+
 /// `write_text`: writes (or with `append`, adds) the text to the file.
 ///
 /// # Safety
@@ -349,6 +437,58 @@ pub extern "C" fn fors_sys_clock(which: i64) -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |since| since.as_nanos() as i64)
+}
+
+/// The C library's broken-down time: nine ints, then on glibc the offset
+/// and the zone's name, which the extra room holds.
+#[repr(C)]
+struct Tm {
+    fields: [i32; 9],
+    rest: [u64; 4],
+}
+
+unsafe extern "C" {
+    #[cfg(not(windows))]
+    fn localtime_r(time: *const i64, result: *mut Tm) -> *mut Tm;
+    #[cfg(not(windows))]
+    fn timegm(tm: *mut Tm) -> i64;
+    #[cfg(windows)]
+    fn _localtime64_s(result: *mut Tm, time: *const i64) -> i32;
+    #[cfg(windows)]
+    fn _mkgmtime64(tm: *mut Tm) -> i64;
+}
+
+/// `utc_offset_seconds`: how far the machine's local time is ahead of UTC
+/// now, in seconds (negative west of Greenwich): the local time read back
+/// as if it were UTC, minus now. 0 when the C library can't tell.
+#[unsafe(no_mangle)]
+pub extern "C" fn fors_sys_utc_offset() -> i64 {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| since.as_secs() as i64);
+    let mut tm = Tm {
+        fields: [0; 9],
+        rest: [0; 4],
+    };
+    // SAFETY: both point to live values of the layout the C library uses
+    #[cfg(not(windows))]
+    let local = unsafe {
+        if localtime_r(&now, &mut tm).is_null() {
+            return 0;
+        }
+
+        timegm(&mut tm)
+    };
+    // SAFETY: as above
+    #[cfg(windows)]
+    let local = unsafe {
+        if _localtime64_s(&mut tm, &now) != 0 {
+            return 0;
+        }
+
+        _mkgmtime64(&mut tm)
+    };
+    if local == -1 { 0 } else { local - now }
 }
 
 /// `sleep_nanoseconds`: waits, at least a millisecond for any time above

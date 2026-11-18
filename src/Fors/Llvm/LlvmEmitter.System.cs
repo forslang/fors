@@ -13,6 +13,7 @@ internal sealed partial class LlvmEmitter
   private const string SystemHeader = """
     declare void @fors_set_arguments(i32, ptr)
     declare ptr @fors_sys_read_text(ptr, ptr, ptr)
+    declare ptr @fors_sys_read_lines_at(ptr, i64, ptr, ptr, ptr, ptr)
     declare void @fors_sys_write_text(ptr, ptr, i1 zeroext, ptr, ptr)
     declare ptr @fors_sys_path_kind(ptr)
     declare ptr @fors_sys_list_directory(ptr, ptr, ptr, ptr)
@@ -23,6 +24,7 @@ internal sealed partial class LlvmEmitter
     declare ptr @fors_sys_read_all()
     declare void @fors_sys_write_error(ptr)
     declare i64 @fors_sys_clock(i64)
+    declare i64 @fors_sys_utc_offset()
     declare void @fors_sys_sleep(i64)
     declare ptr @fors_project_path(ptr, ptr)
 
@@ -40,6 +42,22 @@ internal sealed partial class LlvmEmitter
           var text = Temp();
           Emit($"{text} = call ptr @fors_sys_read_text(ptr {path.Ir}, ptr {kind}, ptr {detail})");
           return new V(text, TypeSymbol.String);
+        });
+      case ("std.system.read_lines_at", [var path, var offset]):
+        return Fallible(resultType, span, [path], (kind, detail) =>
+        {
+          var next = Alloca("i64", "next");
+          var lines = Temp();
+          Emit($"{lines} = call ptr @fors_sys_read_lines_at(ptr {path.Ir}, i64 {offset.Ir}, " +
+               $"ptr {Desc(TypeSymbol.String)}, ptr {next}, ptr {kind}, ptr {detail})");
+          var after = Temp();
+          Emit($"{after} = load i64, ptr {next}");
+          var type = new TupleTypeSymbol([texts, TypeSymbol.Int]);
+          var first = Temp();
+          Emit($"{first} = insertvalue {Ir(type)} zeroinitializer, ptr {lines}, 0");
+          var both = Temp();
+          Emit($"{both} = insertvalue {Ir(type)} {first}, i64 {after}, 1");
+          return new V(both, type);
         });
       case ("std.system.write_text", [var path, var text, var append]):
         return Fallible(resultType, span, [path, text], (kind, detail) =>
@@ -101,6 +119,12 @@ internal sealed partial class LlvmEmitter
         var now = Temp();
         Emit($"{now} = call i64 @fors_sys_clock(i64 {(name == "std.system.clock_nanoseconds" ? 0 : 1)})");
         return new V(now, TypeSymbol.Int);
+      }
+      case ("std.system.utc_offset_seconds", []):
+      {
+        var offset = Temp();
+        Emit($"{offset} = call i64 @fors_sys_utc_offset()");
+        return new V(offset, TypeSymbol.Int);
       }
       case ("std.system.sleep_nanoseconds", [var nanoseconds]):
       {

@@ -814,6 +814,17 @@ public sealed class LlvmTests : IDisposable
     f(4) >> print
     [5, 6] >> std.lists.map(shout) >> print
     """,
+    // local time, through the machine's offset from UTC
+    """
+    use std.time.{timestamps, date_times}
+    timestamps.parse("2026-11-12T14:30:00Z") >> match {
+      Ok(t) {
+        t >> timestamps.format_local >> print
+        t >> timestamps.to_local >> date_times.format >> print
+      }
+      Err(e) { e >> print }
+    }
+    """,
     // write, dbg and exit
     """
     "a" >> write
@@ -898,6 +909,34 @@ public sealed class LlvmTests : IDisposable
     ((std.time.timestamps.now() >> std.time.timestamps.to_utc).date.year > 2000) >> print
     assert_eq(1 + 1, 2)
     assert(true)
+    """,
+    // a file's lines read a block at a time: many blocks with \r\n, a
+    // missing file and a folder
+    """
+    use std.io.files
+    use std.project
+    use std.seqs
+    "lines.txt" >> project.path -> path
+    0..30000 >> for i { "line {i}" } >> std.strings.join("\r\n") >> files.write(path) -> _
+    fn count(s: seqs.Seq[string], n: int, last: string): (int, string) {
+      s.pull() >> match {
+        none { (n, last) }
+        (line, rest) { count(rest, n + 1, line) }
+      }
+    }
+    files.lines(path) >> match {
+      Ok(s) { count(s, 0, "") >> print }
+      Err(e) { e >> files.describe >> print }
+    }
+    "missing.txt" >> project.path >> files.lines >> match {
+      Ok(_) { "?" }
+      Err(e) { e >> files.describe }
+    } >> std.strings.ends_with("not found") >> print
+    "." >> project.path >> files.lines >> match {
+      Ok(_) { "?" }
+      Err(e) { e >> files.describe }
+    } >> std.strings.ends_with("is a folder, not a file") >> print
+    path >> files.remove >> print
     """,
     "assert_eq([1], [2])",
     "\"x\" >> int >> print",
