@@ -656,6 +656,9 @@ internal sealed partial class LlvmEmitter(string file, NativeInputs inputs, Diag
             CountedLoop(loop, start, end, index => new V(index, TypeSymbol.Int), buffer);
             break;
           }
+          case StructTypeSymbol seqType when IsSeq(seqType):
+            SeqLoop(loop, value, seqType, buffer);
+            break;
           default:
             Discard(value);
             Unsupported("a for over this", loop.Iterable.Span);
@@ -677,6 +680,11 @@ internal sealed partial class LlvmEmitter(string file, NativeInputs inputs, Diag
     return _f.Terminated ? V.Never : result;
   }
 
+  // std.seqs's Seq: a struct of that name declared in the standard library.
+  private static bool IsSeq(StructTypeSymbol type) =>
+    type.Name == "Seq" && type.Definition.Declaration.Span.Start.File is { } file
+                       && Pipeline.IsStandardLibraryFile(file);
+
   // A loop counting from start up to end (not included); each round binds
   // the loop's variable (or pattern) to what item gives for the index.
   private void CountedLoop(ForExpression loop, string start, string end, Func<string, V> item, Variable? buffer)
@@ -695,10 +703,59 @@ internal sealed partial class LlvmEmitter(string file, NativeInputs inputs, Diag
     Terminate($"br i1 {more}, label %{body}, label %{done}");
 
     StartBlock(body);
+    EmitRound(loop, () => item(index), buffer, next, done);
+
+    StartBlock(next);
+    var current = Temp();
+    Emit($"{current} = load i64, ptr {counter}");
+    var following = Temp();
+    Emit($"{following} = add nsw i64 {current}, 1");
+    Emit($"store i64 {following}, ptr {counter}");
+    StartBlock(done, jumpTo: condition);
+  }
+
+  // `seq >> for x { … }`: one item read per round, by calling the
+  // sequence's pull, until it gives none; what is left to read is held in a
+  // hidden variable, so break and return release it with the loop's scope.
+  private void SeqLoop(ForExpression loop, V sequence, StructTypeSymbol seqType, Variable? buffer)
+  {
+    var held = Local("for.seq", seqType);
+    Store(held, sequence);
+    var condition = NewLabel("for.condition");
+    var body = NewLabel("for.body");
+    var done = NewLabel("for.end");
+    StartBlock(condition);
+    var current = Load(held, retain: false);
+    var pull = LoadField(current, 0, retain: false);
+    var pullType = (FunctionTypeSymbol)pull.Type;
+    var address = Temp();
+    Emit($"{address} = getelementptr inbounds {ClosureIr}, ptr {pull.Ir}, i32 0, i32 1");
+    var code = Temp();
+    Emit($"{code} = load ptr, ptr {address}");
+    var pulled = new V(Temp(), pullType.ReturnType);
+    Emit($"{pulled.Ir} = call {Ir(pullType.ReturnType)} {code}(ptr {pull.Ir})");
+    Terminate($"br i1 {IsPresent(pulled)}, label %{body}, label %{done}");
+
+    // the item and the rest, both taken over from the pair pulled; the
+    // rest replaces what was held
+    StartBlock(body);
+    var pair = Unwrap(pulled);
+    var item = ExtractItem(pair, 0);
+    var rest = ExtractItem(pair, 1);
+    Release(current);
+    Store(held, rest);
+    EmitRound(loop, () => item, buffer, condition, done);
+    StartBlock(done, jumpTo: condition);
+  }
+
+  // A round of a `for`: the loop's variable (or pattern) bound to the item,
+  // the body, and its value added to the list being built.
+  private void EmitRound(ForExpression loop, Func<V> item, Variable? buffer, string next, string done)
+  {
     _loops.Push(new Loop(next, done, _scopes.Count, buffer));
     PushScope();
     _blockDepth++;
-    var value = item(index);
+    var value = item();
     if (loop.Pattern is { } pattern)
     {
       BindPattern(value, pattern, mutable: false, top: false);
@@ -722,14 +779,6 @@ internal sealed partial class LlvmEmitter(string file, NativeInputs inputs, Diag
     _blockDepth--;
     PopScope();
     _loops.Pop();
-
-    StartBlock(next);
-    var current = Temp();
-    Emit($"{current} = load i64, ptr {counter}");
-    var following = Temp();
-    Emit($"{following} = add nsw i64 {current}, 1");
-    Emit($"store i64 {following}, ptr {counter}");
-    StartBlock(done, jumpTo: condition);
   }
 
   // Adds a round's value to the list a `for` builds: nothing for none, an

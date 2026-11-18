@@ -164,3 +164,252 @@ pub fn any[T](items: Seq[T], check: fn(T): bool): bool { items >> find(check) !=
 pub fn all[T](items: Seq[T], check: fn(T): bool): bool {
   items >> filter(fn(item: T): bool { !check(item) }) >> pull == none
 }
+
+# The stages in Fors
+
+# What `std.system.seq_…` does, written in Fors: the VM runs those natives
+# in C#, while a program compiled to native code gets these instead, each
+# taking the place of the native of its name. They behave as the natives
+# do (`windows` reads on from where its first window ended, `flat_map`
+# loops over empty sequences), so both print the same.
+
+fn seq_empty[T](): Seq[T] {
+  Seq(pull: fn(): (T, Seq[T])? { none })
+}
+
+fn seq_from[T](items: [T]): Seq[T] {
+  Seq(pull: fn(): (T, Seq[T])? {
+    if items >> length == 0 { none } else { (std.system.item(items, 0), seq_from(items >> std.lists.drop(1))) }
+  })
+}
+
+fn seq_count_from(start: int): Seq[int] {
+  Seq(pull: fn(): (int, Seq[int])? { (start, seq_count_from(start + 1)) })
+}
+
+fn seq_repeat[T](value: T): Seq[T] {
+  Seq(pull: fn(): (T, Seq[T])? { (value, seq_repeat(value)) })
+}
+
+fn seq_iterate[T](start: T, next: fn(T): T): Seq[T] {
+  Seq(pull: fn(): (T, Seq[T])? { (start, seq_iterate_after(start, next)) })
+}
+
+fn seq_iterate_after[T](current: T, next: fn(T): T): Seq[T] {
+  Seq(pull: fn(): (T, Seq[T])? {
+    next(current) -> value
+    (value, seq_iterate_after(value, next))
+  })
+}
+
+fn seq_unfold[S, T](state: S, step: fn(S): (T, S)?): Seq[T] {
+  Seq(pull: fn(): (T, Seq[T])? {
+    step(state) >> match {
+      none { none }
+      (item, next) { (item, seq_unfold(next, step)) }
+    }
+  })
+}
+
+fn seq_concat[T](first: Seq[T], second: Seq[T]): Seq[T] {
+  Seq(pull: fn(): (T, Seq[T])? {
+    first.pull() >> match {
+      none { second.pull() }
+      (item, rest) { (item, seq_concat(rest, second)) }
+    }
+  })
+}
+
+fn seq_map[T, U](items: Seq[T], run: fn(T): U): Seq[U] {
+  Seq(pull: fn(): (U, Seq[U])? {
+    items.pull() >> match {
+      none { none }
+      (item, rest) { (run(item), seq_map(rest, run)) }
+    }
+  })
+}
+
+fn seq_filter[T](items: Seq[T], keep: fn(T): bool): Seq[T] {
+  Seq(pull: fn(): (T, Seq[T])? {
+    items -> mut rest
+    while true {
+      rest.pull() >> match {
+        none { return none }
+        (item, next) {
+          if keep(item) { return (item, seq_filter(next, keep)) }
+          next => rest
+        }
+      }
+    }
+    none
+  })
+}
+
+fn seq_take[T](items: Seq[T], amount: int): Seq[T] {
+  Seq(pull: fn(): (T, Seq[T])? {
+    if amount == 0 {
+      none
+    } else {
+      items.pull() >> match {
+        none { none }
+        (item, rest) { (item, seq_take(rest, amount - 1)) }
+      }
+    }
+  })
+}
+
+fn seq_take_while[T](items: Seq[T], keep: fn(T): bool): Seq[T] {
+  Seq(pull: fn(): (T, Seq[T])? {
+    items.pull() >> match {
+      none { none }
+      (item, rest) { if keep(item) { (item, seq_take_while(rest, keep)) } else { none } }
+    }
+  })
+}
+
+fn seq_drop[T](items: Seq[T], amount: int): Seq[T] {
+  Seq(pull: fn(): (T, Seq[T])? {
+    items -> mut rest
+    0 -> mut dropped
+    while dropped < amount {
+      rest.pull() >> match {
+        none { return none }
+        (_, next) { next => rest }
+      }
+      dropped + 1 => dropped
+    }
+    rest.pull()
+  })
+}
+
+fn seq_drop_while[T](items: Seq[T], skip: fn(T): bool): Seq[T] {
+  Seq(pull: fn(): (T, Seq[T])? {
+    items -> mut rest
+    while true {
+      rest.pull() >> match {
+        none { return none }
+        (item, next) {
+          if !skip(item) { return (item, next) }
+          next => rest
+        }
+      }
+    }
+    none
+  })
+}
+
+fn seq_enumerate[T](items: Seq[T]): Seq[(int, T)] { seq_enumerate_from(items, 0) }
+
+fn seq_enumerate_from[T](items: Seq[T], index: int): Seq[(int, T)] {
+  Seq(pull: fn(): ((int, T), Seq[(int, T)])? {
+    items.pull() >> match {
+      none { none }
+      (item, rest) { ((index, item), seq_enumerate_from(rest, index + 1)) }
+    }
+  })
+}
+
+fn seq_zip[A, B](left: Seq[A], right: Seq[B]): Seq[(A, B)] {
+  Seq(pull: fn(): ((A, B), Seq[(A, B)])? {
+    left.pull() >> match {
+      none { none }
+      (a, left_rest) {
+        right.pull() >> match {
+          none { none }
+          (b, right_rest) { ((a, b), seq_zip(left_rest, right_rest)) }
+        }
+      }
+    }
+  })
+}
+
+fn seq_flat_map[T, U](items: Seq[T], run: fn(T): Seq[U]): Seq[U] {
+  Seq(pull: fn(): (U, Seq[U])? {
+    items -> mut rest
+    while true {
+      rest.pull() >> match {
+        none { return none }
+        (item, next) {
+          run(item).pull() >> match {
+            none { next => rest }
+            (inner, inner_rest) { return (inner, seq_concat(inner_rest, seq_flat_map(next, run))) }
+          }
+        }
+      }
+    }
+    none
+  })
+}
+
+fn seq_chunks[T](items: Seq[T], size: int): Seq[[T]] {
+  Seq(pull: fn(): ([T], Seq[[T]])? {
+    [] -> mut chunk: [T]
+    items -> mut rest
+    while chunk >> length < size {
+      rest.pull() >> match {
+        none { break }
+        (item, next) {
+          chunk >> push(item) => chunk
+          next => rest
+        }
+      }
+    }
+    if chunk >> length == 0 { none } else { (chunk, seq_chunks(rest, size)) }
+  })
+}
+
+fn seq_windows[T](items: Seq[T], size: int): Seq[[T]] {
+  Seq(pull: fn(): ([T], Seq[[T]])? {
+    [] -> mut window: [T]
+    items -> mut rest
+    while window >> length < size {
+      rest.pull() >> match {
+        none { return none }
+        (item, next) {
+          window >> push(item) => window
+          next => rest
+        }
+      }
+    }
+    (window, seq_windows_after(window, rest))
+  })
+}
+
+fn seq_windows_after[T](window: [T], items: Seq[T]): Seq[[T]] {
+  Seq(pull: fn(): ([T], Seq[[T]])? {
+    items.pull() >> match {
+      none { none }
+      (item, rest) {
+        window >> std.lists.drop(1) >> push(item) -> next
+        (next, seq_windows_after(next, rest))
+      }
+    }
+  })
+}
+
+fn seq_scan[T, A](items: Seq[T], start: A, combine: fn(A, T): A): Seq[A] {
+  Seq(pull: fn(): (A, Seq[A])? {
+    items.pull() >> match {
+      none { none }
+      (item, rest) {
+        combine(start, item) -> value
+        (value, seq_scan(rest, value, combine))
+      }
+    }
+  })
+}
+
+fn seq_to_list[T](items: Seq[T]): [T] {
+  [] -> mut result: [T]
+  items -> mut rest
+  while true {
+    rest.pull() >> match {
+      none { return result }
+      (item, next) {
+        result >> push(item) => result
+        next => rest
+      }
+    }
+  }
+  result
+}

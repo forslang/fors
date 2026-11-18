@@ -62,6 +62,8 @@ internal sealed partial class LlvmEmitter
         return FunctionValue(e.Name, function);
       case LambdaExpression e:
         return EmitLambda(e);
+      case EndlessRangeExpression e:
+        return EmitEndlessRange(e);
       case TryExpression e:
         return EmitTry(e);
       case PipedValueExpression when _piped.TryPeek(out var piped):
@@ -767,6 +769,27 @@ internal sealed partial class LlvmEmitter
     return EmitBuiltin(name, arguments, e, resultType);
   }
 
+  // `1..`: the sequence of ints from the start, as std.seqs.count_from
+  // gives it.
+  private V EmitEndlessRange(EndlessRangeExpression e)
+  {
+    if (SeqStage("seq_count_from") is not { } countFrom)
+    {
+      return Unsupported("this endless range", e.Span);
+    }
+
+    var start = EmitExpression(e.Start);
+    return IsDead(start)
+      ? V.Never
+      : CallFunction(Instance(countFrom, [TypeSymbol.Int], TypeOf(e)), [start], e.Span);
+  }
+
+  // The Fors twin of a `std.system.seq_…` native: std.seqs's own function
+  // of that name.
+  private FunctionDeclaration? SeqStage(string name) =>
+    inputs.ModulePrograms.SelectMany(p => p.Functions)
+      .FirstOrDefault(f => f.Name == name && f.Span.Start.File is { } file && Pipeline.IsStandardLibraryFile(file));
+
   // A module's value read from another file (`limit` brought in by `use`,
   // or `common.limit`): the global its bind made.
   private Variable? ValueDeclaredElsewhere(Expression expression)
@@ -865,6 +888,13 @@ internal sealed partial class LlvmEmitter
 
   private V EmitBuiltin(string name, List<V> arguments, CallExpression e, TypeSymbol? resultType)
   {
+    // a sequence stage: its twin written in Fors in std.seqs
+    if (name.StartsWith("std.system.seq_", StringComparison.Ordinal) && SeqStage(name["std.system.".Length..]) is { }
+          stage)
+    {
+      return CallFunction(Instance(stage, e, arguments), arguments, e);
+    }
+
     if ((EmitCollectionBuiltin(name, arguments, e, resultType) ?? EmitTextBuiltin(name, arguments, e, resultType)
          ?? EmitSystemBuiltin(name, arguments, e, resultType)) is { } handled)
     {

@@ -42,7 +42,8 @@ public sealed class LlvmTests : IDisposable
   }
 
   [Theory]
-  [InlineData("1.. -> numbers\n1 >> print", "--experimental-llvm doesn't support endless ranges yet", "1..")]
+  [InlineData("fn f() {\n  fn id[T](x: T): T { x }\n  id(1) >> print\n}\nf()",
+    "--experimental-llvm doesn't support this local function yet", "id")]
   public void WhatIsntSupported_IsAnErrorWhereItIs(string source, string message, string covered)
   {
     var error = Pipeline.EmitLlvm(source, "x.fors").Diagnostics.First();
@@ -813,6 +814,48 @@ public sealed class LlvmTests : IDisposable
     show -> f: fn(int): string
     f(4) >> print
     [5, 6] >> std.lists.map(shout) >> print
+    """,
+    // sequences: every stage of std.seqs (compiled from its Fors twins of
+    // the std.system.seq_… natives) and the readers written in Fors
+    """
+    use std.seqs
+    seqs.count_from(1) >> seqs.map(fn(n) { n * n }) >> seqs.filter(fn(n) { n % 2 == 1 }) >> seqs.take(5)
+      >> seqs.to_list >> print
+    seqs.from([1, 2, 3, 4, 5]) >> seqs.windows(2) >> seqs.to_list >> print
+    seqs.from([1, 2, 3, 4, 5]) >> seqs.chunks(2) >> seqs.to_list >> print
+    seqs.from(["a", "b"]) >> seqs.enumerate >> seqs.to_list >> print
+    seqs.zip(seqs.repeat("x"), seqs.from([1, 2])) >> seqs.to_list >> print
+    seqs.from([1, 0, 2]) >> seqs.flat_map(fn(n) { seqs.repeat(n) >> seqs.take(n) }) >> seqs.to_list >> print
+    seqs.iterate(1, fn(n) { n * 2 }) >> seqs.take_while(fn(n) { n < 100 }) >> seqs.to_list >> print
+    seqs.unfold(10, fn(n: int): (int, int)? { if n <= 0 { none } else { (n, n - 3) } }) >> seqs.drop(1)
+      >> seqs.to_list >> print
+    seqs.from([1, 2, 3]) >> seqs.scan(0, fn(a, n) { a + n }) >> seqs.to_list >> print
+    seqs.concat(seqs.from([1]), seqs.empty()) >> seqs.drop_while(fn(n) { n < 0 }) >> seqs.to_list >> print
+    seqs.from([3, 4]) >> seqs.sum >> print
+    seqs.count_from(1) >> seqs.find(fn(n) { n * n > 50 }) >> print
+    seqs.from(["a", "bb"]) >> seqs.fold(0, fn(a, s) { a + (s >> length) }) >> print
+    """,
+    // a for over a sequence and 1..: break, break x, continue, a tuple
+    // pattern, return from inside, and sequences made in a loop
+    """
+    use std.seqs
+    1.. >> seqs.map(fn(n) { n * 3 }) -> threes
+    threes >> for t {
+      if t > 20 { break }
+      if t % 2 == 0 { continue }
+      t >> print
+    }
+    threes >> for t {
+      if t > 9 { break t }
+      t
+    } >> print
+    seqs.from([(1, "a"), (2, "b")]) >> for (n, s) { "{s}{n}" } >> print
+    fn first_big(s: seqs.Seq[int]): int {
+      s >> for n { if n > 100 { return n } }
+      0
+    }
+    first_big(5.. >> seqs.map(fn(n) { n * n })) >> print
+    seqs.from([1, 2]) >> for x { (1..) >> seqs.take(x) >> seqs.to_list } >> print
     """,
     // local time, through the machine's offset from UTC
     """
