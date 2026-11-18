@@ -113,9 +113,11 @@ internal sealed partial class LlvmEmitter
   // A named function as a value: a constant block whose code calls it.
   private V FunctionValue(string name, Function function)
   {
-    var block = $"@closure.{Mangle(name)}";
-    if (_made.Add(block))
+    // one block per compiled function: two impls' `show`s are two blocks
+    if (!_functionBlocks.TryGetValue(function.Symbol, out var block))
     {
+      block = $"@closure.{_functionBlocks.Count}";
+      _functionBlocks[function.Symbol] = block;
       var parameters = function.Type.Parameters.Select((p, i) => $"{Ir(p)} %a{i}").ToList();
       var returns = ReturnIr(function.Type.ReturnType);
       var passed = string.Join(", ", parameters);
@@ -130,6 +132,16 @@ internal sealed partial class LlvmEmitter
 
     return new V(block, function.Type);
   }
+
+  private readonly Dictionary<string, string> _functionBlocks = [];
+
+  // A trait's function used as a value (`xs >> map(show)`): the impl's
+  // function for the types it is used with, as a value.
+  private V? TraitFunctionValue(Expression e) =>
+    inputs.TraitTargets.TryGetValue(e, out var target) && ImplFunction(target) is { } impl
+                                                      && TypeOf(e) is FunctionTypeSymbol type
+      ? FunctionValue(impl.Name, Instance(impl, type.Parameters, type.ReturnType))
+      : null;
 
   // `fn(x) { … }`: its code written as a function of its own, and a new
   // block holding the locals it uses.
@@ -156,6 +168,187 @@ internal sealed partial class LlvmEmitter
     }
   }
 
+  // Local functions written one after another are a group whose members
+  // call each other. They share one layout of block, holding everything
+  // any of them copies from around it, so a member calls a sibling's code
+  // with its own block, and no member's block holds another's: a group
+  // never makes a cycle that reference counting couldn't free.
+  private sealed record LocalGroup(
+    string BlockIr,
+    int Size,
+    string Release,
+    IReadOnlyList<(string Name, Variable Variable)> Captured,
+    IReadOnlyDictionary<string, (string Code, FunctionTypeSymbol Type)> Members);
+
+  // The group whose member's body is being written (none inside a lambda
+  // in it, which copies the siblings it uses instead).
+  private LocalGroup? _group;
+
+  // A sibling of the member being written, unless a local hides its name.
+  private (string Code, FunctionTypeSymbol Type)? SiblingAt(string name) =>
+    _group is not null && LookupLocal(name) is null && _group.Members.TryGetValue(name, out var member)
+      ? member
+      : null;
+
+  // A sibling as a value: a block of its own, copying the group's values.
+  private V SiblingValue(string name, (string Code, FunctionTypeSymbol Type) sibling)
+  {
+    var group = _group!;
+    var block = Temp();
+    Emit($"{block} = call ptr @fors_alloc(i64 {group.Size})");
+    Emit($"store i64 1, ptr {block}");
+    StoreField(group.BlockIr, block, 1, "ptr", sibling.Code);
+    StoreField(group.BlockIr, block, 2, "ptr", group.Release);
+    StoreField(group.BlockIr, block, 3, "ptr", Text(name));
+    for (var i = 0; i < group.Captured.Count; i++)
+    {
+      var type = group.Captured[i].Variable.Type;
+      var address = Temp();
+      Emit($"{address} = getelementptr inbounds {group.BlockIr}, ptr %env, i32 0, i32 {i + 4}");
+      var value = new V(Temp(), type);
+      Emit($"{value.Ir} = load {Ir(type)}, ptr {address}");
+      Retain(value);
+      StoreField(group.BlockIr, block, i + 4, Ir(type), value.Ir);
+    }
+
+    return new V(block, sibling.Type);
+  }
+
+  // The siblings a lambda inside a member's body uses, made as locals first
+  // so the lambda copies them as it copies any local.
+  private void MakeSiblingsUsed(IEnumerable<string> names)
+  {
+    foreach (var name in names)
+    {
+      if (SiblingAt(name) is { } sibling)
+      {
+        Store(Local(name, sibling.Type), SiblingValue(name, sibling));
+      }
+    }
+  }
+
+  private void EmitLocalFunctionGroup(IReadOnlyList<LocalFunctionStatement> statements)
+  {
+    var members = new List<(FunctionDeclaration Function, FunctionTypeSymbol Type)>();
+    foreach (var statement in statements)
+    {
+      var function = statement.Function;
+      if (function.TypeParameters.Count > 0 || Declared(function.NameSpan) is not FunctionTypeSymbol type)
+      {
+        Unsupported("this local function", function.NameSpan);
+        return;
+      }
+
+      members.Add((function, type));
+    }
+
+    // what any member copies from around it, once
+    var names = members.Select(m => m.Function.Name).ToHashSet();
+    var captured = new List<(string Name, Variable Variable)>();
+    foreach (var (function, _) in members)
+    {
+      var parameters = function.Parameters.Select(p => p.Name).ToHashSet();
+      foreach (var name in TypeChecker.Descendants(function.Body).OfType<NameExpression>().Select(n => n.Name))
+      {
+        if (!parameters.Contains(name) && !names.Contains(name) && captured.All(c => c.Name != name)
+            && LookupLocal(name) is { } variable)
+        {
+          captured.Add((name, variable));
+        }
+      }
+    }
+
+    var id = _next++;
+    var blockIr = $"{{ i64, ptr, ptr, ptr{string.Concat(captured.Select(c => $", {Ir(c.Variable.Type)}"))} }}";
+    var size = Layout([TypeSymbol.Int, TypeSymbol.Int, TypeSymbol.Int, TypeSymbol.Int,
+      .. captured.Select(c => c.Variable.Type)]).Size;
+    var release = $"@group.{id}.release";
+    var codes = members.Select((m, i) => (m.Function.Name, (Code: $"@group.{id}.{i}", m.Type)))
+      .ToDictionary(m => m.Name, m => m.Item2);
+    var group = new LocalGroup(blockIr, size, release, captured, codes);
+
+    // each member's code, seeing its siblings
+    foreach (var (function, type) in members)
+    {
+      var saved = SaveState();
+      StartFunction(inMain: false, type.ReturnType);
+      _group = group;
+      var incoming = new List<string> { "ptr %env" };
+      for (var i = 0; i < function.Parameters.Count; i++)
+      {
+        var name = $"%p.{i}";
+        incoming.Add($"{Ir(type.Parameters[i])} {name}");
+        Store(Local(function.Parameters[i].Name, type.Parameters[i], owned: false),
+          new V(name, type.Parameters[i]));
+      }
+
+      Store(Local(function.Name, type, owned: false), new V("%env", type));
+      var parameters = function.Parameters.Select(p => p.Name).ToHashSet();
+      for (var i = 0; i < captured.Count; i++)
+      {
+        if (parameters.Contains(captured[i].Name))
+        {
+          continue;
+        }
+
+        var address = Temp();
+        Emit($"{address} = getelementptr inbounds {blockIr}, ptr %env, i32 0, i32 {i + 4}");
+        var value = Temp();
+        Emit($"{value} = load {Ir(captured[i].Variable.Type)}, ptr {address}");
+        Store(Local(captured[i].Name, captured[i].Variable.Type, owned: false),
+          new V(value, captured[i].Variable.Type));
+      }
+
+      var body = EmitBlock(function.Body, used: !IsVoid(type.ReturnType));
+      FinishBody(body, type.ReturnType, function.Body.Span);
+      _lambdas.Append($"define internal {ReturnIr(type.ReturnType)} {codes[function.Name].Code}"
+                      + $"({string.Join(", ", incoming)}) {{\nentry:\n{_f.Allocas}{_f.Code}}}\n\n");
+      RestoreState(saved);
+    }
+
+    // releasing a member's block: what it copied, then the block
+    {
+      var saved = SaveState();
+      StartFunction(inMain: false, TypeSymbol.None);
+      for (var i = 0; i < captured.Count; i++)
+      {
+        if (!IsCounted(captured[i].Variable.Type))
+        {
+          continue;
+        }
+
+        var address = Temp();
+        Emit($"{address} = getelementptr inbounds {blockIr}, ptr %o, i32 0, i32 {i + 4}");
+        var value = Temp();
+        Emit($"{value} = load {Ir(captured[i].Variable.Type)}, ptr {address}");
+        Release(new V(value, captured[i].Variable.Type));
+      }
+
+      Emit($"call void @fors_free(ptr %o, i64 {size})");
+      Terminate("ret void");
+      _lambdas.Append($"define internal void {release}(ptr %o) {{\nentry:\n{_f.Allocas}{_f.Code}}}\n\n");
+      RestoreState(saved);
+    }
+
+    // each member's block, made where the group stands
+    foreach (var (function, type) in members)
+    {
+      var block = Temp();
+      Emit($"{block} = call ptr @fors_alloc(i64 {size})");
+      Emit($"store i64 1, ptr {block}");
+      StoreField(blockIr, block, 1, "ptr", codes[function.Name].Code);
+      StoreField(blockIr, block, 2, "ptr", release);
+      StoreField(blockIr, block, 3, "ptr", Text(function.Name));
+      for (var i = 0; i < captured.Count; i++)
+      {
+        var value = Load(captured[i].Variable);
+        StoreField(blockIr, block, i + 4, Ir(value.Type), value.Ir);
+      }
+
+      Store(Local(function.Name, type), new V(block, type));
+    }
+  }
+
   // A function value made where it stands: its code written as a function
   // of its own, and a new block holding the locals around it that it uses.
   // A local function (self) reads itself from the block it is called with.
@@ -171,8 +364,10 @@ internal sealed partial class LlvmEmitter
       parameters.Add(self);
     }
 
-    var captured = TypeChecker.Descendants(e.Body).OfType<NameExpression>().Select(n => n.Name)
-      .Where(n => !parameters.Contains(n)).Distinct()
+    var used = TypeChecker.Descendants(e.Body).OfType<NameExpression>().Select(n => n.Name)
+      .Where(n => !parameters.Contains(n)).Distinct().ToList();
+    MakeSiblingsUsed(used);
+    var captured = used
       .Select(n => (Name: n, Variable: LookupLocal(n))).Where(c => c.Variable is not null)
       .Select(c => (c.Name, Variable: c.Variable!)).ToList();
 
@@ -273,9 +468,14 @@ internal sealed partial class LlvmEmitter
   }
 
   // Calls a function value with the arguments; both are released after.
-  private V CallValue(V callee, IReadOnlyList<V> arguments, CallExpression e)
+  private V CallValue(V callee, IReadOnlyList<V> arguments, CallExpression e) =>
+    CallCode(code: null, callee, (FunctionTypeSymbol)callee.Type, arguments, e, releaseBlock: true);
+
+  // Calls a function's code with a block and the arguments: the block's
+  // own code, or (for a group's sibling) the code given.
+  private V CallCode(string? code, V block, FunctionTypeSymbol type, IReadOnlyList<V> arguments, CallExpression e,
+    bool releaseBlock)
   {
-    var type = (FunctionTypeSymbol)callee.Type;
     var passed = new List<V>();
     for (var i = 0; i < arguments.Count; i++)
     {
@@ -288,11 +488,15 @@ internal sealed partial class LlvmEmitter
       passed.Add(converted);
     }
 
-    var address = Temp();
-    Emit($"{address} = getelementptr inbounds {ClosureIr}, ptr {callee.Ir}, i32 0, i32 1");
-    var code = Temp();
-    Emit($"{code} = load ptr, ptr {address}");
-    var list = string.Join(", ", [$"ptr {callee.Ir}", .. passed.Select(a => $"{Ir(a.Type)} {a.Ir}")]);
+    if (code is null)
+    {
+      var address = Temp();
+      Emit($"{address} = getelementptr inbounds {ClosureIr}, ptr {block.Ir}, i32 0, i32 1");
+      code = Temp();
+      Emit($"{code} = load ptr, ptr {address}");
+    }
+
+    var list = string.Join(", ", [$"ptr {block.Ir}", .. passed.Select(a => $"{Ir(a.Type)} {a.Ir}")]);
     var result = V.None;
     if (IsVoid(type.ReturnType))
     {
@@ -310,7 +514,11 @@ internal sealed partial class LlvmEmitter
       Discard(argument);
     }
 
-    Release(callee);
+    if (releaseBlock)
+    {
+      Release(block);
+    }
+
     return result;
   }
 
@@ -357,11 +565,13 @@ internal sealed partial class LlvmEmitter
     Stack<Variable> Piped,
     bool InMain,
     int BlockDepth,
-    TypeSymbol Returns);
+    TypeSymbol Returns,
+    LocalGroup? Group);
 
   private FunctionState SaveState()
   {
-    var state = new FunctionState(_f, _scopes, _owned, _loops, _piped, _inMain, _blockDepth, _returns);
+    var state = new FunctionState(_f, _scopes, _owned, _loops, _piped, _inMain, _blockDepth, _returns, _group);
+    _group = null;
     _scopes = [];
     _owned = [];
     _loops = new Stack<Loop>();
@@ -371,8 +581,8 @@ internal sealed partial class LlvmEmitter
 
   private void RestoreState(FunctionState state)
   {
-    (_f, _scopes, _owned, _loops, _piped, _inMain, _blockDepth, _returns) = (state.Body, state.Scopes, state.Owned,
-      state.Loops, state.Piped, state.InMain, state.BlockDepth, state.Returns);
+    (_f, _scopes, _owned, _loops, _piped, _inMain, _blockDepth, _returns, _group) = (state.Body, state.Scopes,
+      state.Owned, state.Loops, state.Piped, state.InMain, state.BlockDepth, state.Returns, state.Group);
   }
 
   // Traits

@@ -777,6 +777,43 @@ public sealed class LlvmTests : IDisposable
     count_down(4) >> print
     scaled([1, 2], 3) >> print
     """,
+    // a group of local functions calling each other: copying text from
+    // around them, a sibling passed as a value, a sibling used in a lambda,
+    // and a parameter named like a value another member copies
+    """
+    fn parity(n: int, yes: string, no: string): string {
+      fn is_even(k: int): string { if k == 0 { yes } else { is_odd(k - 1) } }
+      fn is_odd(k: int): string { if k == 0 { no } else { is_even(k - 1) } }
+      fn yes_twice(yes: string): string { yes ++ yes }
+      is_even(n) ++ " " ++ yes_twice("!")
+    }
+    fn walk(xs: [int], label: string): [string] {
+      fn first(k: int): string { "{label}{k}" }
+      fn all(): [string] { xs >> std.lists.map(first) }
+      fn later(): fn(): [string] { fn() { all() } }
+      later()()
+    }
+    parity(7, "even", "odd") >> print
+    parity(10, "even", "odd") >> print
+    walk([1, 2], "n") >> print
+    """,
+    // a trait's function as a value: for a struct and int, inside a generic
+    // function, bound to a variable, and a default body
+    """
+    trait Show {
+      fn show(value: Self): string
+      fn shout(value: Self): string { (value >> show) ++ "!" }
+    }
+    struct P { x: int }
+    impl Show for P { fn show(p: P): string { "P{p.x}" } }
+    impl Show for int { fn show(n: int): string { "i{n}" } }
+    fn all[T: Show](xs: [T]): [string] { xs >> std.lists.map(show) }
+    [P(x: 1), P(x: 2)] >> std.lists.map(show) >> print
+    [3] >> all >> print
+    show -> f: fn(int): string
+    f(4) >> print
+    [5, 6] >> std.lists.map(shout) >> print
+    """,
     // write, dbg and exit
     """
     "a" >> write

@@ -48,6 +48,10 @@ internal sealed partial class LlvmEmitter
         return EmitTuple(e);
       case ParenthesizedExpression e:
         return EmitExpression(e.Inner);
+      case NameExpression or FieldExpression when TraitFunctionValue(expression) is { } traitFunction:
+        return traitFunction;
+      case NameExpression e when SiblingAt(e.Name) is { } sibling:
+        return SiblingValue(e.Name, sibling);
       case NameExpression e when Lookup(e.Name) is { } variable:
         return Load(variable);
       case NameExpression or FieldExpression when ValueDeclaredElsewhere(expression) is { } value:
@@ -115,6 +119,17 @@ internal sealed partial class LlvmEmitter
     for (var i = 0; i < block.Statements.Count; i++)
     {
       var statement = block.Statements[i];
+      // local functions one after another see each other
+      if (statement is LocalFunctionStatement && i + 1 < block.Statements.Count
+                                               && block.Statements[i + 1] is LocalFunctionStatement)
+      {
+        var group = block.Statements.Skip(i).TakeWhile(s => s is LocalFunctionStatement)
+          .Cast<LocalFunctionStatement>().ToList();
+        EmitLocalFunctionGroup(group);
+        i += group.Count - 1;
+        continue;
+      }
+
       if (i == block.Statements.Count - 1 && statement is ExpressionStatement last
                                           && (used || Unparenthesized(last.Expression) is not ForExpression))
       {
@@ -682,6 +697,18 @@ internal sealed partial class LlvmEmitter
 
       var module = inputs.Modules.GetValueOrDefault(target);
       return EmitBuiltin(module is null ? target.Name : $"{module}.{target.Name}", values, e, resultType);
+    }
+
+    // a function of the group whose body this is: its code, with this block
+    if (e.Callee is NameExpression { Name: var siblingName } && SiblingAt(siblingName) is { } groupSibling)
+    {
+      if (EmitArguments(e) is not { } siblingArguments)
+      {
+        return V.Never;
+      }
+
+      return CallCode(groupSibling.Code, new V("%env", groupSibling.Type), groupSibling.Type, siblingArguments, e,
+        releaseBlock: false);
     }
 
     // a function value: a variable holding one, or any expression giving one
