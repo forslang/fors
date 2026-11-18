@@ -1,0 +1,188 @@
+using Fors.Checking;
+using Fors.Syntax;
+
+namespace Fors.Llvm;
+
+// std.system's operating system primitives (runtime/src/system.rs), which
+// std.io.files, std.io.console, std.env and std.time are written in Fors on
+// top of, and std.project.path. A primitive that can fail gives its error
+// through two out pointers, the kind and the detail, made into the
+// Result's Err((kind, detail)) here.
+internal sealed partial class LlvmEmitter
+{
+  private const string SystemHeader = """
+    declare void @fors_set_arguments(i32, ptr)
+    declare ptr @fors_sys_read_text(ptr, ptr, ptr)
+    declare void @fors_sys_write_text(ptr, ptr, i1 zeroext, ptr, ptr)
+    declare ptr @fors_sys_path_kind(ptr)
+    declare ptr @fors_sys_list_directory(ptr, ptr, ptr, ptr)
+    declare void @fors_sys_change(i64, ptr, ptr, ptr, ptr)
+    declare ptr @fors_sys_environment(ptr)
+    declare ptr @fors_sys_arguments(ptr)
+    declare ptr @fors_sys_read_line()
+    declare ptr @fors_sys_read_all()
+    declare void @fors_sys_write_error(ptr)
+    declare i64 @fors_sys_clock(i64)
+    declare void @fors_sys_sleep(i64)
+    declare ptr @fors_project_path(ptr, ptr)
+
+    """;
+
+  private V? EmitSystemBuiltin(string name, List<V> arguments, CallExpression e, TypeSymbol? resultType)
+  {
+    var span = e.Span;
+    var texts = new ListTypeSymbol(TypeSymbol.String);
+    switch (name, arguments)
+    {
+      case ("std.system.read_text", [var path]):
+        return Fallible(resultType, span, [path], (kind, detail) =>
+        {
+          var text = Temp();
+          Emit($"{text} = call ptr @fors_sys_read_text(ptr {path.Ir}, ptr {kind}, ptr {detail})");
+          return new V(text, TypeSymbol.String);
+        });
+      case ("std.system.write_text", [var path, var text, var append]):
+        return Fallible(resultType, span, [path, text], (kind, detail) =>
+        {
+          Emit($"call void @fors_sys_write_text(ptr {path.Ir}, ptr {text.Ir}, i1 zeroext {append.Ir}, " +
+               $"ptr {kind}, ptr {detail})");
+          return V.None;
+        });
+      case ("std.system.path_kind", [var path]):
+      {
+        var kind = Temp();
+        Emit($"{kind} = call ptr @fors_sys_path_kind(ptr {path.Ir})");
+        Release(path);
+        return new V(kind, TypeSymbol.String);
+      }
+      case ("std.system.list_directory", [var path]):
+        return Fallible(resultType, span, [path], (kind, detail) =>
+        {
+          var names = Temp();
+          Emit($"{names} = call ptr @fors_sys_list_directory(ptr {path.Ir}, ptr {Desc(TypeSymbol.String)}, " +
+               $"ptr {kind}, ptr {detail})");
+          return new V(names, texts);
+        });
+      case ("std.system.create_directory" or "std.system.remove_path", [var path]):
+        return Change(name == "std.system.create_directory" ? 0 : 1, path, null, resultType, span);
+      case ("std.system.move_path" or "std.system.copy_file", [var from, var to]):
+        return Change(name == "std.system.move_path" ? 2 : 3, from, to, resultType, span);
+      case ("std.system.environment", [var variable]):
+      {
+        var value = Temp();
+        Emit($"{value} = call ptr @fors_sys_environment(ptr {variable.Ir})");
+        Release(variable);
+        return new V(value, TypeSymbol.Optional(TypeSymbol.String));
+      }
+      case ("std.system.arguments", []):
+      {
+        var list = Temp();
+        Emit($"{list} = call ptr @fors_sys_arguments(ptr {Desc(TypeSymbol.String)})");
+        return new V(list, texts);
+      }
+      case ("std.system.read_line", []):
+      {
+        var line = Temp();
+        Emit($"{line} = call ptr @fors_sys_read_line()");
+        return new V(line, TypeSymbol.Optional(TypeSymbol.String));
+      }
+      case ("std.system.read_all", []):
+      {
+        var all = Temp();
+        Emit($"{all} = call ptr @fors_sys_read_all()");
+        return new V(all, TypeSymbol.String);
+      }
+      case ("std.system.write_error", [var text]):
+        Emit($"call void @fors_sys_write_error(ptr {text.Ir})");
+        Release(text);
+        return V.None;
+      case ("std.system.clock_nanoseconds" or "std.system.monotonic_nanoseconds", []):
+      {
+        var now = Temp();
+        Emit($"{now} = call i64 @fors_sys_clock(i64 {(name == "std.system.clock_nanoseconds" ? 0 : 1)})");
+        return new V(now, TypeSymbol.Int);
+      }
+      case ("std.system.sleep_nanoseconds", [var nanoseconds]):
+      {
+        var negative = Temp();
+        Emit($"{negative} = icmp slt i64 {nanoseconds.Ir}, 0");
+        FailWithIf(negative, b =>
+        {
+          WriteBytes(b, "can't sleep a negative time, ");
+          Emit($"call void @fors_write_int(ptr {b}, i64 {nanoseconds.Ir})");
+          WriteBytes(b, " nanoseconds");
+        }, span);
+        Emit($"call void @fors_sys_sleep(i64 {nanoseconds.Ir})");
+        return V.None;
+      }
+      case ("std.project.path", [var relative]):
+      {
+        var folder = inputs.ProjectFolder is { } projectFolder ? Text(projectFolder) : "null";
+        var path = Temp();
+        Emit($"{path} = call ptr @fors_project_path(ptr {relative.Ir}, ptr {folder})");
+        Release(relative);
+        return new V(path, TypeSymbol.String);
+      }
+      case ("assert_eq", [var actual, var expected]):
+      {
+        var other = Coerce(expected, actual.Type, span);
+        var equal = Equal(actual, other);
+        Release(actual);
+        Release(other);
+        FailWithIf(Not(equal), b => WriteBytes(b, "assert_eq failed"), span);
+        return V.None;
+      }
+    }
+
+    return null;
+  }
+
+  // create_directory, remove_path, move_path or copy_file.
+  private V Change(int which, V path, V? to, TypeSymbol? resultType, Span span) =>
+    Fallible(resultType, span, to is { } target ? [path, target] : [path], (kind, detail) =>
+    {
+      Emit($"call void @fors_sys_change(i64 {which}, ptr {path.Ir}, ptr {to?.Ir ?? "null"}, " +
+           $"ptr {kind}, ptr {detail})");
+      return V.None;
+    });
+
+  // A primitive that may fail: `call` runs it with the two out pointers and
+  // gives its value; the arguments are released after; the Result is an Ok
+  // of the value, or an Err of the kind and the detail.
+  private V Fallible(TypeSymbol? resultType, Span span, IReadOnlyList<V> borrowed, Func<string, string, V> call)
+  {
+    if (resultType is not EnumTypeSymbol result || !IsResult(result))
+    {
+      return Unsupported("this system call", span);
+    }
+
+    var kind = Alloca("ptr", "kind");
+    var detail = Alloca("ptr", "detail");
+    Emit($"store ptr null, ptr {kind}");
+    Emit($"store ptr null, ptr {detail}");
+    var value = call(kind, detail);
+    foreach (var argument in borrowed)
+    {
+      Release(argument);
+    }
+
+    var failedKind = Temp();
+    Emit($"{failedKind} = load ptr, ptr {kind}");
+    var failed = Temp();
+    Emit($"{failed} = icmp ne ptr {failedKind}, null");
+    var ok = result.Definition.Cases[0];
+    var err = result.Definition.Cases[1];
+    return Branch(failed, result, () =>
+    {
+      var failedDetail = Temp();
+      Emit($"{failedDetail} = load ptr, ptr {detail}");
+      var errorType = result.ValueTypes(err)[0];
+      var pair = Temp();
+      Emit($"{pair} = insertvalue {{ ptr, ptr }} zeroinitializer, ptr {failedKind}, 0");
+      var both = Temp();
+      Emit($"{both} = insertvalue {{ ptr, ptr }} {pair}, ptr {failedDetail}, 1");
+      var error = new V(both, new TupleTypeSymbol([TypeSymbol.String, TypeSymbol.String]));
+      return MakeCase(result, err, [Coerce(error, errorType, span)]);
+    }, () => MakeCase(result, ok, [Coerce(value, result.ValueTypes(ok)[0], span)]), span);
+  }
+}

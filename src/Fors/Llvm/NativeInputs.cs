@@ -23,4 +23,5 @@ internal sealed record NativeInputs(
   IReadOnlyDictionary<string, TraitDefinition> Traits,
   IReadOnlyDictionary<CallExpression, FunctionDeclaration> FunctionTargets,
   IReadOnlyDictionary<Span, Span> UseDefinitions,
-  IReadOnlyList<ProgramNode> ModulePrograms);
+  IReadOnlyList<ProgramNode> ModulePrograms,
+  string? ProjectFolder);

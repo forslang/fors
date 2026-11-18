@@ -148,6 +148,7 @@ internal sealed partial class LlvmEmitter(string file, NativeInputs inputs, Diag
     var output = new StringBuilder();
     output.Append(Header);
     output.Append(TextHeader);
+    output.Append(SystemHeader);
     output.Append(_typeDefinitions);
     output.Append(_stringDefinitions);
     output.Append(_globalDefinitions);
@@ -246,6 +247,7 @@ internal sealed partial class LlvmEmitter(string file, NativeInputs inputs, Diag
     StartFunction(inMain: true, TypeSymbol.None);
     var (name, length) = String(file);
     Emit($"call void @fors_set_file(ptr {name}, i64 {length})");
+    Emit("call void @fors_set_arguments(i32 %argc, ptr %argv)");
 
     // each module's values first, in the order the modules load
     var programGlobals = _globals;
@@ -277,7 +279,7 @@ internal sealed partial class LlvmEmitter(string file, NativeInputs inputs, Diag
 
     Emit("call void @fors_check_leaks()");
     Terminate("ret i32 0");
-    return $"define i32 @main() {{\nentry:\n{_f.Allocas}{_f.Code}}}\n";
+    return $"define i32 @main(i32 %argc, ptr %argv) {{\nentry:\n{_f.Allocas}{_f.Code}}}\n";
   }
 
   private string EmitFunction(FunctionDeclaration declaration, Function function)

@@ -34,7 +34,7 @@ public sealed class LlvmTests : IDisposable
 
     Assert.Empty(result.Diagnostics);
     Assert.Contains("define internal i64 @fors.fib(i64 %p.n)", result.Text);
-    Assert.Contains("define i32 @main()", result.Text);
+    Assert.Contains("define i32 @main(i32 %argc, ptr %argv)", result.Text);
     Assert.Contains("call void @fors_set_file(", result.Text);
     Assert.Contains("@llvm.ssub.with.overflow.i64", result.Text);
     Assert.Contains("call void @fors_print_int(", result.Text);
@@ -830,6 +830,39 @@ public sealed class LlvmTests : IDisposable
     [Pos(y: 2, x: 1), Pos(y: 1, x: 9), Pos(y: 1, x: 3)] >> std.lists.sort >> print
     [Card(rank: 5, name: "e"), Card(rank: 9, name: "n")] >> std.lists.max >> print
     """,
+    // files, the environment, the clock and assert_eq, through the standard
+    // library's Fors functions over std.system
+    """
+    use std.io.files
+    use std.project
+    "notes.txt" >> project.path -> path
+    "one\ntwo\n" >> files.write(path) >> print
+    "three\n" >> files.append(path) >> print
+    path >> files.read_lines >> print
+    path >> files.exists >> print
+    path >> files.is_file >> print
+    path >> files.is_directory >> print
+    "missing.txt" >> project.path >> files.read >> match {
+      Ok(_) { "found" }
+      Err(files.NotFound) { "not found" }
+      Err(_) { "other" }
+    } >> print
+    "sub" >> project.path -> folder
+    folder >> files.create_directory >> print
+    "sub/inner.txt" >> project.path -> inner
+    "x" >> files.write(inner) >> print
+    folder >> files.list >> print
+    folder >> files.remove >> match { Ok(_) { "removed" } Err(_) { "not empty" } } >> print
+    inner >> files.remove >> print
+    folder >> files.remove >> print
+    path >> files.remove >> print
+    path >> files.exists >> print
+    std.env.get("FORS_NO_SUCH_VARIABLE_HERE") >> print
+    ((std.time.timestamps.now() >> std.time.timestamps.to_utc).date.year > 2000) >> print
+    assert_eq(1 + 1, 2)
+    assert(true)
+    """,
+    "assert_eq([1], [2])",
     "\"x\" >> int >> print",
     "\"a b\" >> std.strings.split(\"\") >> print",
     "(0.0 / 0.0) >> int >> print",

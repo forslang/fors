@@ -21,7 +21,7 @@ public static partial class Pipeline
     }
 
     var bag = new DiagnosticBag();
-    var text = new LlvmEmitter(sourceName, NativeInputsFor(checker, modules), bag).Emit(program);
+    var text = new LlvmEmitter(sourceName, NativeInputsFor(checker, modules, Path.GetFullPath(ModuleRoot(sourceName))), bag).Emit(program);
     return text is null
       ? new LlvmResult("", [.. bag.OrderBy(d => d.Span.Start.Index)], warnings)
       : new LlvmResult(text, [], warnings);
@@ -40,7 +40,8 @@ public static partial class Pipeline
 
   // What the native backend needs to know of the program, and of the
   // standard library's Fors-written functions it may compile in.
-  private static NativeInputs NativeInputsFor(TypeChecker checker, IReadOnlyList<TypeChecker> modules)
+  private static NativeInputs NativeInputsFor(TypeChecker checker, IReadOnlyList<TypeChecker> modules,
+    string? projectFolder)
   {
     var standard = LazyNativeStandard.Value;
     var types = new Dictionary<Expression, TypeSymbol>(ReferenceEqualityComparer.Instance);
@@ -90,7 +91,7 @@ public static partial class Pipeline
 
     return new NativeInputs(types, declared, signatures, natives, standard.Bodies, standard.Modules, standard.Siblings,
       standard.Standard, traitTargets, checker.Traits, functionTargets, useDefinitions,
-      [.. modules.Select(m => m.Program)]);
+      [.. modules.Select(m => m.Program)], projectFolder);
   }
 
   private sealed record NativeStandard(

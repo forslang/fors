@@ -18,6 +18,8 @@
 //!   `fors_text_equal`, `fors_text_compare` and `fors_text_length`.
 //! - [`strings`]: the natives of `std.strings` (`chars`, `split`, `trim`,
 //!   `join`, …) and parsing numbers out of text.
+//! - [`system`]: `std.system`'s files, console, environment, arguments
+//!   and clock, and `std.project.path`.
 //! - [`desc`]: what a container knows about its items, which the compiler
 //!   writes once per type.
 //! - [`list`]: what a list is at the boundary, its reference counting, and
@@ -39,4 +41,5 @@ pub mod list;
 pub mod memory;
 pub mod print;
 pub mod strings;
+pub mod system;
 pub mod text;
