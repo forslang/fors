@@ -135,6 +135,7 @@ internal sealed partial class LlvmEmitter(string file, NativeInputs inputs, Diag
 
     var output = new StringBuilder();
     output.Append(Header);
+    output.Append(TextHeader);
     output.Append(_typeDefinitions);
     output.Append(_stringDefinitions);
     output.Append(_globalDefinitions);
@@ -356,6 +357,9 @@ internal sealed partial class LlvmEmitter(string file, NativeInputs inputs, Diag
       }
       case WhileStatement s:
         EmitWhile(s);
+        break;
+      case LocalFunctionStatement s:
+        EmitLocalFunction(s);
         break;
       case BreakStatement s:
         EmitBreak(s);

@@ -34,3 +34,44 @@ pub unsafe extern "C" fn fors_print_text(text: *const Text) {
         .and_then(|()| out.write_all(b"\n"))
         .expect("stdout can be written to");
 }
+
+/// `write`: the text's bytes as they are, without a line break, written out
+/// at once, since a program may end with no line break after them.
+///
+/// # Safety
+///
+/// `text` must point to a valid text (see [`crate::text`]).
+///
+/// # Panics
+///
+/// If stdout can't be written to; with `panic = "abort"` the process stops.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn fors_write_out(text: *const Text) {
+    // SAFETY: the caller guarantees a valid text
+    let content = unsafe { bytes(text) };
+    let mut out = std::io::stdout().lock();
+    out.write_all(content)
+        .and_then(|()| out.flush())
+        .expect("stdout can be written to");
+}
+
+/// `dbg`'s line: the text and a line break, to stderr.
+///
+/// # Safety
+///
+/// `text` must point to a valid text (see [`crate::text`]).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn fors_print_error(text: *const Text) {
+    // SAFETY: the caller guarantees a valid text
+    let content = unsafe { bytes(text) };
+    let mut out = std::io::stderr().lock();
+    let _ = out.write_all(content).and_then(|()| out.write_all(b"\n"));
+}
+
+/// `exit`: ends the program with the code, after writing out what was
+/// printed.
+#[unsafe(no_mangle)]
+pub extern "C" fn fors_exit(code: i64) -> ! {
+    let _ = std::io::stdout().flush();
+    std::process::exit(code as i32)
+}

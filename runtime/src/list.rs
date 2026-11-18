@@ -400,3 +400,38 @@ pub unsafe extern "C" fn fors_list_push_owned(
         grown
     }
 }
+
+/// A new list holding `values`, each written as it is: for items held by
+/// value (an int as an `i64`, a text as its pointer), whose references the
+/// list takes over.
+///
+/// # Safety
+///
+/// `desc` must describe items held exactly as `T`.
+pub(crate) unsafe fn from_values<T: Copy>(desc: *const Desc, values: &[T]) -> *mut List {
+    let made = make(desc, values.len());
+    // SAFETY: the list has room for the values, each of the item's size
+    unsafe {
+        for (index, &value) in values.iter().enumerate() {
+            slot(made, index).cast::<T>().write_unaligned(value);
+        }
+    }
+    made
+}
+
+/// A list's items as values of `T`.
+///
+/// # Safety
+///
+/// `list` must point to a live list whose items are held exactly as `T`.
+pub(crate) unsafe fn values<'a, T>(list: *const List) -> &'a [T] {
+    // SAFETY: the caller guarantees the items' layout; items start 8-byte
+    // aligned after the header
+    unsafe {
+        let count = length(list);
+        if count == 0 {
+            return &[];
+        }
+        std::slice::from_raw_parts(slot(list, 0).cast::<T>(), count)
+    }
+}

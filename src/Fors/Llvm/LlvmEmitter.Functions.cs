@@ -128,15 +128,44 @@ internal sealed partial class LlvmEmitter
 
   // `fn(x) { … }`: its code written as a function of its own, and a new
   // block holding the locals it uses.
-  private V EmitLambda(LambdaExpression e)
+  private V EmitLambda(LambdaExpression e) =>
+    TypeOf(e) is FunctionTypeSymbol type
+      ? EmitClosure(e.Parameters, e.Body, type, self: null)
+      : Unsupported("this lambda", e.Span);
+
+  // `fn twice(n: int): int { … }` in a block: a function value bound to a
+  // local of its name, which its own body calls through the block it gets.
+  private void EmitLocalFunction(LocalFunctionStatement s)
   {
-    if (TypeOf(e) is not FunctionTypeSymbol type)
+    var function = s.Function;
+    if (function.TypeParameters.Count > 0 || Declared(function.NameSpan) is not FunctionTypeSymbol type)
     {
-      return Unsupported("this lambda", e.Span);
+      Unsupported("this local function", function.NameSpan);
+      return;
     }
+
+    var value = EmitClosure(function.Parameters, function.Body, type, self: function.Name);
+    if (!IsDead(value))
+    {
+      Store(Local(function.Name, type), value);
+    }
+  }
+
+  // A function value made where it stands: its code written as a function
+  // of its own, and a new block holding the locals around it that it uses.
+  // A local function (self) reads itself from the block it is called with.
+  private V EmitClosure(IReadOnlyList<ParameterDeclaration> parameterDeclarations, BlockExpression functionBody,
+    FunctionTypeSymbol type, string? self)
+  {
+    var e = (Parameters: parameterDeclarations, Body: functionBody);
 
     // the locals around it that it uses, each copied in
     var parameters = e.Parameters.Select(p => p.Name).ToHashSet();
+    if (self is not null)
+    {
+      parameters.Add(self);
+    }
+
     var captured = TypeChecker.Descendants(e.Body).OfType<NameExpression>().Select(n => n.Name)
       .Where(n => !parameters.Contains(n)).Distinct()
       .Select(n => (Name: n, Variable: LookupLocal(n))).Where(c => c.Variable is not null)
@@ -160,6 +189,11 @@ internal sealed partial class LlvmEmitter
       Store(Local(e.Parameters[i].Name, parameterType, owned: false), new V(name, parameterType));
     }
 
+    if (self is not null)
+    {
+      Store(Local(self, type, owned: false), new V("%env", type));
+    }
+
     for (var i = 0; i < captured.Count; i++)
     {
       var address = Temp();
@@ -172,8 +206,9 @@ internal sealed partial class LlvmEmitter
 
     var body = EmitBlock(e.Body, used: !IsVoid(type.ReturnType));
     FinishBody(body, type.ReturnType, e.Body.Span);
+    var functionText = _f;
     _lambdas.Append($"define internal {ReturnIr(type.ReturnType)} {code}({string.Join(", ", incoming)}) {{\n"
-                    + $"entry:\n{_f.Allocas}{_f.Code}}}\n\n");
+                    + $"entry:\n{functionText.Allocas}{functionText.Code}}}\n\n");
 
     // releasing the block: what it captured, then the block
     StartFunction(inMain: false, TypeSymbol.None);
@@ -202,7 +237,7 @@ internal sealed partial class LlvmEmitter
     Emit($"store i64 1, ptr {block}");
     StoreField(blockIr, block, 1, "ptr", code);
     StoreField(blockIr, block, 2, "ptr", $"{code}.release");
-    StoreField(blockIr, block, 3, "ptr", Text("lambda"));
+    StoreField(blockIr, block, 3, "ptr", Text(self ?? "lambda"));
     for (var i = 0; i < captured.Count; i++)
     {
       var value = Load(captured[i].Variable);

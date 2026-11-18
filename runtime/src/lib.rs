@@ -16,6 +16,8 @@
 //! - [`text`]: what text is at the boundary, `fors_text_retain` and
 //!   `fors_text_release` (reference counting), and `fors_text_concat`,
 //!   `fors_text_equal`, `fors_text_compare` and `fors_text_length`.
+//! - [`strings`]: the natives of `std.strings` (`chars`, `split`, `trim`,
+//!   `join`, …) and parsing numbers out of text.
 //! - [`desc`]: what a container knows about its items, which the compiler
 //!   writes once per type.
 //! - [`list`]: what a list is at the boundary, its reference counting, and
@@ -36,4 +38,5 @@ pub mod errors;
 pub mod list;
 pub mod memory;
 pub mod print;
+pub mod strings;
 pub mod text;

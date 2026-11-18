@@ -42,8 +42,6 @@ public sealed class LlvmTests : IDisposable
   }
 
   [Theory]
-  [InlineData("fn f(): int {\n  fn g(): int { 1 }\n  g()\n}\nf() >> print",
-    "--experimental-llvm doesn't support local functions yet", "fn g(): int { 1 }")]
   [InlineData("trait Show { fn show(value: Self): string }\n1 >> print", "--experimental-llvm doesn't support traits yet",
     "trait Show { fn show(value: Self): string }")]
   public void WhatIsntSupported_IsAnErrorWhereItIs(string source, string message, string covered)
@@ -710,7 +708,90 @@ public sealed class LlvmTests : IDisposable
     [4, 8, 2] >> lists.min >> print
     [4, 8, 2] >> lists.max >> print
     ["b", "a"] >> lists.sort_by(fn(s: string): string { s }) >> print
+    [1, 2, 3] >> lists.sum >> print
+    [1.5, 2.25] >> lists.sum >> print
     """,
+    // text: std.strings' natives and the functions written over them
+    """
+    use std.strings
+    "héllo, wörld 👋" -> text
+    text >> strings.chars >> print
+    "a\nb\r\nc\n" >> strings.lines >> print
+    "a,,b" >> strings.split(",") >> print
+    "  padded  " >> strings.trim >> print
+    "  padded  " >> strings.trim_start >> print
+    "  padded  " >> strings.trim_end >> print
+    text >> strings.starts_with("hé") >> print
+    text >> strings.ends_with("👋") >> print
+    text >> strings.contains("wör") >> print
+    ["a", "b", "c"] >> strings.join("-") >> print
+    "a-b-a" >> strings.replace("a", "x") >> print
+    text >> strings.upper >> print
+    "ÅSA ß" >> strings.lower >> print
+    text >> strings.index_of("w") >> print
+    text >> strings.index_of("q") >> print
+    "banana" >> strings.count("an") >> print
+    "x1 y-23 z456" >> strings.ints >> print
+    ["7", "x", "", " "] >> for s { (s >> strings.is_digit, s >> strings.is_letter, s >> strings.is_space) } >> print
+    "A" >> strings.code >> print
+    128075 >> strings.from_code >> print
+    text >> slice(1..5) >> print
+    text >> slice(10..99) >> print
+    "  the quick   brown fox " >> strings.words >> print
+    "ab" >> strings.repeat(3) >> print
+    "abc" >> strings.reverse >> print
+    "key=value" >> strings.split_once("=") >> print
+    "7" >> strings.pad_left(3, "0") >> print
+    """,
+    // numbers from text, between ints and floats, and std.floats
+    """
+    "42" >> int >> print
+    "-7" >> int >> print
+    "+3" >> int >> print
+    parse_int("12") >> print
+    parse_int("1.5") >> print
+    "2.5" >> float >> print
+    "1e3" >> float >> print
+    parse_float("x") >> print
+    2.9 >> int >> print
+    -2.9 >> int >> print
+    std.floats.sqrt(2.0) >> print
+    std.floats.floor(2.7) >> print
+    std.floats.ceil(2.1) >> print
+    std.floats.round(2.5) >> print
+    std.floats.round(-2.5) >> print
+    std.floats.pow(2.0, 10.0) >> print
+    std.floats.is_nan(0.0 / 0.0) >> print
+    std.floats.is_finite(1.0 / 0.0) >> print
+    (std.floats.pi() > 3.14) >> print
+    """,
+    // local functions, calling themselves, copying what they use
+    """
+    fn count_down(n: int): [int] {
+      fn go(k: int): [int] { if k == 0 { [] } else { [k] ++ go(k - 1) } }
+      go(n)
+    }
+    fn scaled(xs: [int], factor: int): [int] {
+      fn times(x: int): int { x * factor }
+      xs >> for x { times(x) }
+    }
+    count_down(4) >> print
+    scaled([1, 2], 3) >> print
+    """,
+    // write, dbg and exit
+    """
+    "a" >> write
+    "b" >> write
+    "" >> print
+    5 >> dbg >> print
+    (1, "x") >> dbg -> pair
+    pair >> print
+    "bye" >> print
+    3 >> exit
+    """,
+    "\"x\" >> int >> print",
+    "\"a b\" >> std.strings.split(\"\") >> print",
+    "(0.0 / 0.0) >> int >> print",
   };
 
   [Theory]
@@ -732,13 +813,15 @@ public sealed class LlvmTests : IDisposable
     Assert.True(NativeBuild.TryLink(ir, executable, out var error), error);
 
     var vmOutput = new StringWriter { NewLine = "\n" };
-    var vmErrors = Pipeline.Run(source, vmOutput, path: path);
+    var vmDebug = new StringWriter { NewLine = "\n" };
+    int? vmExit = null;
+    var vmErrors = Pipeline.Run(source, vmOutput, vmDebug, path: path, exited: code => vmExit = code);
     var (exitCode, output, errors) = Execute(executable);
 
     Assert.Equal(vmOutput.ToString(), output);
     var vmError = vmErrors.Select(e => $"{path}:{e.Span.Start.Line}:{e.Span.Start.Column}: error: {e.Message}\n");
-    Assert.Equal(string.Concat(vmError), errors);
-    Assert.Equal(vmErrors.Count == 0 ? 0 : 1, exitCode);
+    Assert.Equal(vmDebug + string.Concat(vmError), errors);
+    Assert.Equal(vmExit ?? (vmErrors.Count == 0 ? 0 : 1), exitCode);
   }
 
   // The examples the native backend compiles print their .out natively too.

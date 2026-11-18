@@ -791,7 +791,8 @@ internal sealed partial class LlvmEmitter
 
   private V EmitBuiltin(string name, List<V> arguments, CallExpression e, TypeSymbol? resultType)
   {
-    if (EmitCollectionBuiltin(name, arguments, e, resultType) is { } handled)
+    if ((EmitCollectionBuiltin(name, arguments, e, resultType) ?? EmitTextBuiltin(name, arguments, e, resultType))
+        is { } handled)
     {
       return handled;
     }
