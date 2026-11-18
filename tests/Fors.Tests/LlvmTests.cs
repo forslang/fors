@@ -1084,6 +1084,11 @@ public sealed class LlvmTests : IDisposable
     path >> files.remove >> print
     """,
     "assert_eq([1], [2])",
+    // an error in the standard library's code, at the program's call into
+    // it, also a call in tail position and one through a callback
+    "\"x\" >> print\n5 >> std.math.clamp(10, 0) >> print",
+    "fn f(xs: [int]): [[int]] {\n  xs >> std.lists.chunks(0)\n}\nf([1]) >> print",
+    "[1, 2] >> std.lists.map(fn(x) { [x] >> std.lists.take(-x) }) >> print",
     "\"x\" >> int >> print",
     "\"a b\" >> std.strings.split(\"\") >> print",
     "(0.0 / 0.0) >> int >> print",

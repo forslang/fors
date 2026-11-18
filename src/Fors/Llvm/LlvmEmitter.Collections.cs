@@ -224,7 +224,8 @@ internal sealed partial class LlvmEmitter
   // A runtime error with a message the program made.
   private void FailWith(string text, Span span)
   {
-    Emit($"call void @fors_fail_text(ptr {text}, i64 {span.Start.Line}, i64 {span.Start.Column})");
+    var (line, column) = ErrorPosition(span);
+    Emit($"call void @fors_fail_text(ptr {text}, i64 {line}, i64 {column})");
     Terminate("unreachable");
   }
 }

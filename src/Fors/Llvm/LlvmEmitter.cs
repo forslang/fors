@@ -61,7 +61,8 @@ internal sealed partial class LlvmEmitter(string file, NativeInputs inputs, Diag
   // released when it goes; a parameter only borrows its caller's.
   private sealed record Variable(string Pointer, TypeSymbol Type, bool Owned = true);
 
-  private sealed record Function(string Symbol, FunctionTypeSymbol Type);
+  // Library: the standard library's code (see ErrorPosition).
+  private sealed record Function(string Symbol, FunctionTypeSymbol Type, bool Library = false);
 
   // A function being written: its entry block's allocas, its other
   // instructions, the block being written and whether it has ended.
@@ -77,6 +78,10 @@ internal sealed partial class LlvmEmitter(string file, NativeInputs inputs, Diag
     // call; null in main and in tests, which have no tail calls.
     public readonly HashSet<CallExpression> TailCalls = new(ReferenceEqualityComparer.Instance);
     public string? Signature;
+
+    // Whether it is the standard library's code, whose runtime errors are
+    // reported at the program's call into it, as on the VM.
+    public bool Library;
   }
 
   // A loop's targets, how many scopes were open around it (so a jump knows
@@ -181,6 +186,9 @@ internal sealed partial class LlvmEmitter(string file, NativeInputs inputs, Diag
 
     %list = type { i64, i64, i64, ptr }
     %desc = type { i64, ptr, ptr, ptr, ptr, ptr }
+
+    @fors.at.line = internal global i64 0
+    @fors.at.column = internal global i64 0
 
     declare void @fors_set_file(ptr, i64)
     declare void @fors_fail(ptr, i64, i64, i64) noreturn
@@ -379,7 +387,7 @@ internal sealed partial class LlvmEmitter(string file, NativeInputs inputs, Diag
       Emit($"store {Ir(type)} {incoming}, ptr {slot.Pointer}");
     }
 
-    StartTailCalls(function.Type.Parameters.Select(Ir), declaration.Body);
+    StartBody(function.Type.Parameters.Select(Ir), declaration.Body);
     var value = EmitBlock(declaration.Body, used: !IsVoid(returns));
     FinishBody(value, returns, declaration.Body.Span);
     return $"define internal {ReturnIr(returns)} {function.Symbol}({string.Join(", ", parameters)}) {{\n"
@@ -422,10 +430,61 @@ internal sealed partial class LlvmEmitter(string file, NativeInputs inputs, Diag
   // stack as on the VM. A call to a function with the same parameter types
   // is a musttail call, which LLVM always makes one; any other is a tail
   // call, which an optimized build usually does.
-  private void StartTailCalls(IEnumerable<string> parameterTypes, Expression body)
+  private void StartBody(IEnumerable<string> parameterTypes, Expression body)
   {
     _f.Signature = string.Join(", ", parameterTypes);
+    _f.Library = IsLibrary(body.Span);
     MarkTailCalls(body);
+  }
+
+  // Runtime errors in the standard library's code: the VM reports them at
+  // the program's call into it (its spans are hidden), so the program's
+  // code keeps where it calls the library in @fors.at.line and .column
+  // around each such call (put back after, since the library may call the
+  // program back), and the library's code reports that.
+  private static bool IsLibrary(Span span) =>
+    span.Start.File is { } file && Pipeline.IsStandardLibraryFile(file);
+
+  private (string Line, string Column) ErrorPosition(Span span)
+  {
+    if (!_f.Library)
+    {
+      return (span.Start.Line.ToString(CultureInfo.InvariantCulture),
+        span.Start.Column.ToString(CultureInfo.InvariantCulture));
+    }
+
+    var line = Temp();
+    Emit($"{line} = load i64, ptr @fors.at.line");
+    var column = Temp();
+    Emit($"{column} = load i64, ptr @fors.at.column");
+    return (line, column);
+  }
+
+  // Around a call from the program's code into the library's: where it is
+  // called, then what was there before.
+  private (string Line, string Column)? EnterLibrary(bool library, Span span)
+  {
+    if (!library || _f.Library)
+    {
+      return null;
+    }
+
+    var line = Temp();
+    Emit($"{line} = load i64, ptr @fors.at.line");
+    var column = Temp();
+    Emit($"{column} = load i64, ptr @fors.at.column");
+    Emit($"store i64 {span.Start.Line}, ptr @fors.at.line");
+    Emit($"store i64 {span.Start.Column}, ptr @fors.at.column");
+    return (line, column);
+  }
+
+  private void LeaveLibrary((string Line, string Column)? saved)
+  {
+    if (saved is var (line, column) && !_f.Terminated)
+    {
+      Emit($"store i64 {line}, ptr @fors.at.line");
+      Emit($"store i64 {column}, ptr @fors.at.column");
+    }
   }
 
   private void MarkTailCalls(Expression expression)

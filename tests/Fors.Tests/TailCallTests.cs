@@ -113,6 +113,20 @@ public class TailCallTests
     Assert.Equal(("division by zero", "10 / n"), (error.Message, code[error.Span.Start.Index..error.Span.End.Index]));
   }
 
+  // The standard library's code hides its spans, so an error there is
+  // reported at the nearest call from the program; a tail call into it
+  // keeps the program's frame, so that is the call in tail position, not
+  // the call of the function holding it.
+  [Fact]
+  public void AnErrorInTheLibraryCalledInTailPosition_PointsAtThatCall()
+  {
+    const string code = "fn f(xs: [int]): [[int]] {\n  xs >> std.lists.chunks(0)\n}\nf([1]) >> print";
+    var (_, diagnostics) = RunWithDiagnostics(code);
+
+    var error = Assert.Single(diagnostics);
+    Assert.Equal((2, 3), (error.Span.Start.Line, error.Span.Start.Column));
+  }
+
   [Fact]
   public void TailCalls_SurviveABuiltFile()
   {

@@ -82,7 +82,7 @@ internal sealed partial class LlvmEmitter
     if (!_instances.TryGetValue(key, out var function))
     {
       var type = (FunctionTypeSymbol)TypeSymbol.Substitute(signature, bindings);
-      function = new Function($"@fors.{Mangle(name)}.{_instances.Count}", type);
+      function = new Function($"@fors.{Mangle(name)}.{_instances.Count}", type, IsLibrary(declaration.Span));
       _instances[key] = function;
       _pending.Enqueue((declaration, function, bindings));
     }
@@ -299,7 +299,7 @@ internal sealed partial class LlvmEmitter
           new V(value, captured[i].Variable.Type));
       }
 
-      StartTailCalls(["ptr", .. type.Parameters.Select(Ir)], function.Body);
+      StartBody(["ptr", .. type.Parameters.Select(Ir)], function.Body);
       var body = EmitBlock(function.Body, used: !IsVoid(type.ReturnType));
       FinishBody(body, type.ReturnType, function.Body.Span);
       _lambdas.Append($"define internal {ReturnIr(type.ReturnType)} {codes[function.Name].Code}"
@@ -406,7 +406,7 @@ internal sealed partial class LlvmEmitter
         new V(value, captured[i].Variable.Type));
     }
 
-    StartTailCalls(["ptr", .. type.Parameters.Select(Ir)], e.Body);
+    StartBody(["ptr", .. type.Parameters.Select(Ir)], e.Body);
     var body = EmitBlock(e.Body, used: !IsVoid(type.ReturnType));
     FinishBody(body, type.ReturnType, e.Body.Span);
     var functionText = _f;
@@ -507,6 +507,8 @@ internal sealed partial class LlvmEmitter
       return TailCall(code, ["ptr", .. type.Parameters.Select(Ir)], list, type.ReturnType);
     }
 
+    // a function value may be one the library made (a sequence's pull)
+    var saved = EnterLibrary(releaseBlock, e.Span);
     var result = V.None;
     if (IsVoid(type.ReturnType))
     {
@@ -518,6 +520,8 @@ internal sealed partial class LlvmEmitter
       Emit($"{value} = call {Ir(type.ReturnType)} {code}({list})");
       result = new V(value, type.ReturnType);
     }
+
+    LeaveLibrary(saved);
 
     // the function owns the arguments now; the block is only lent to it
     if (releaseBlock)

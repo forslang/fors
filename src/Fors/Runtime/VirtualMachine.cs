@@ -1053,6 +1053,18 @@ internal class VirtualMachine
         var fn = callee.AsFunction;
         AssertArity(fn.Name, fn.Arity, argCount);
 
+        // The program's tail call into the standard library's code keeps
+        // its frame, so an error there is reported at this call (the
+        // nearest one from the program), as natively; the Return after
+        // this instruction gives the value back.
+        if (fn.Chunk.Spans is [{ IsHidden: true }, ..] && !_frames[_frameCount].Chunk.Spans[_ip].IsHidden)
+        {
+          EnterCall(fn.Chunk);
+          _base = calleeSlot;
+          next = 0;
+          break;
+        }
+
         // The callee and its arguments move down to the frame's start,
         // so the caller's frame, locals and all, is gone.
         Array.Copy(_stack, calleeSlot, _stack, _base, argCount + 1);

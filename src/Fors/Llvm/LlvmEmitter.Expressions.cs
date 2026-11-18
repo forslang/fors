@@ -869,11 +869,13 @@ internal sealed partial class LlvmEmitter
 
       var list = string.Join(", ", passed.Select(a => $"{Ir(a.Type)} {a.Ir}"));
       var returns = function.Type.ReturnType;
-      if (call is not null && IsTailCall(call, returns))
+      var entering = function.Library && !_f.Library;
+      if (call is not null && !entering && IsTailCall(call, returns))
       {
         return TailCall(function.Symbol, [.. function.Type.Parameters.Select(Ir)], list, returns);
       }
 
+      var saved = EnterLibrary(entering, span);
       var result = new V("false", returns);
       if (IsVoid(returns))
       {
@@ -885,6 +887,8 @@ internal sealed partial class LlvmEmitter
         Emit($"{value} = call {Ir(returns)} {function.Symbol}({list})");
         result = new V(value, returns);
       }
+
+      LeaveLibrary(saved);
 
       // the function owns them now, and releases them when it ends
 
