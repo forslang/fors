@@ -1183,6 +1183,78 @@ public sealed class LlvmTests : IDisposable
     Assert.False(Directory.Exists(InFolder("build")));
   }
 
+  // Like dotnet and cargo, only what changed is built again: an executable
+  // whose program and runtime are as they were isn't linked again.
+  [Fact]
+  public void AnUnchangedProgram_IsntLinkedAgain_AndAChangedOneIs()
+  {
+    if (!ToolsAreThere())
+    {
+      return;
+    }
+
+    WriteProject();
+    var executable = NativeBuild.ExecutableName(InFolder("build", "demo"));
+
+    Assert.Equal(ExitCode.Success, Invoke("build", "--experimental-llvm", InFolder("main.fors")));
+    var linked = File.GetLastWriteTimeUtc(executable);
+    Assert.True(File.Exists(InFolder("build", "demo.stamp")));
+    Thread.Sleep(20);
+    Assert.Equal(ExitCode.Success, Invoke("build", "--experimental-llvm", InFolder("main.fors")));
+    Assert.Equal(linked, File.GetLastWriteTimeUtc(executable));
+
+    File.WriteAllText(InFolder("main.fors"), "6 * 8 >> print");
+    Assert.Equal(ExitCode.Success, Invoke("build", "--experimental-llvm", InFolder("main.fors")));
+    Assert.Equal((0, "48\n", ""), Execute(executable));
+  }
+
+  // `fors run --experimental-llvm` builds first, then runs the executable:
+  // in a project where `build` puts it, and gives back its exit code.
+  [Fact]
+  public void RunningNatively_BuildsInTheProject_AndGivesTheExitCode()
+  {
+    if (!ToolsAreThere())
+    {
+      return;
+    }
+
+    WriteProject();
+    File.WriteAllText(InFolder("main.fors"), "std.env.arguments() >> length >> exit");
+
+    Assert.Equal(2, Invoke("run", "--experimental-llvm", InFolder("main.fors"), "a", "b"));
+    Assert.True(File.Exists(NativeBuild.ExecutableName(InFolder("build", "demo"))));
+    Assert.Equal(0, Invoke("run", "--experimental-llvm", InFolder("main.fors")));
+  }
+
+  // Outside a project, `run` builds into a cache folder, not next to the
+  // source; a program with errors runs nothing.
+  [Fact]
+  public void RunningNatively_OutsideAProject_LeavesNothingNextToTheSource()
+  {
+    if (!ToolsAreThere())
+    {
+      return;
+    }
+
+    File.WriteAllText(InFolder("alone.fors"), "exit(5)");
+    File.WriteAllText(InFolder("broken.fors"), "undefined_name >> print");
+
+    Assert.Equal(5, Invoke("run", "--experimental-llvm", InFolder("alone.fors")));
+    Assert.Equal(ExitCode.Failure, Invoke("run", "--experimental-llvm", InFolder("broken.fors")));
+    Assert.Equal(["alone.fors", "broken.fors"], Directory.GetFileSystemEntries(_folder).Select(Path.GetFileName).Order());
+  }
+
+  [Theory]
+  [InlineData("--trace")]
+  [InlineData("--bytecode")]
+  [InlineData("--ast")]
+  public void RunningNatively_WithADumpOrATrace_IsAUsageError(string flag)
+  {
+    var result = new Fors.Cli.Commands.ForsCommand().Parse(["run", "--experimental-llvm", flag, "x.fors"]);
+
+    Assert.Contains(result.Errors, e => e.Message.Contains("--experimental-llvm can't be used with"));
+  }
+
   [Fact]
   public void WithAnOutput_TheExecutable_IsWhereItSays()
   {

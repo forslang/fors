@@ -44,6 +44,14 @@ public class RunCommand : Command
 
   private readonly Option<string> _errorFormat = ErrorFormatOption.Create();
 
+  // The LLVM experiment: built into an executable first (only when the
+  // program changed), which is then run, as `dotnet run` and `cargo run` do.
+  private readonly Option<bool> _llvm = new("--experimental-llvm")
+  {
+    Description = "builds an executable through LLVM and runs it (an experiment)",
+    Hidden = true,
+  };
+
   private bool _tracing;
 
   private string[] _programArguments = [];
@@ -61,6 +69,7 @@ public class RunCommand : Command
     Add(_bytecode);
     Add(_trace);
     Add(_errorFormat);
+    Add(_llvm);
     SetAction(Run);
 
     _dumps = [(_tokens, DumpKind.Tokens), (_ast, DumpKind.Ast), (_bytecode, DumpKind.Bytecode)];
@@ -112,6 +121,7 @@ public class RunCommand : Command
 
     return dumpKind switch
     {
+      DumpKind.None when result.GetValue(_llvm) => RunNative(source, path),
       DumpKind.None => RunSource(source, path),
       DumpKind.Bytecode => DumpBytecode(source, path),
       DumpKind.Tokens => DumpTokens(Pipeline.Parse(source), path, source),
@@ -149,6 +159,62 @@ public class RunCommand : Command
       }
     }, path, _tracing, code => exitCode = code, Console.In, _programArguments);
     return Exited(Finish(errors, path, source), exitCode);
+  }
+
+  // Builds the executable (inside a project where `build` puts it, so the
+  // two share it; otherwise in a cache folder of its own, rather than next
+  // to the source) and runs it with the program's arguments and the
+  // console, giving back its exit code.
+  private int RunNative(string source, string path)
+  {
+    if (!ProjectCheck.TryRead(path, _format, out var project))
+    {
+      return ExitCode.Failure;
+    }
+
+    string? output = null;
+    var createFolder = true;
+    if (project is { } found)
+    {
+      output = BuildCommand.OutputFor(path, found, "", out var clash);
+      if (clash is not null)
+      {
+        output = null;
+      }
+    }
+
+    output ??= Path.Combine(CacheFolder(path), Path.GetFileNameWithoutExtension(path));
+    if (NativeBuild.TryBuild(path, source, output, createFolder, _format) is not { } executable)
+    {
+      return ExitCode.Failure;
+    }
+
+    var start = new ProcessStartInfo(Path.GetFullPath(executable));
+    foreach (var argument in _programArguments)
+    {
+      start.ArgumentList.Add(argument);
+    }
+
+    try
+    {
+      using var process = Process.Start(start)!;
+      process.WaitForExit();
+      return process.ExitCode;
+    }
+    catch (System.ComponentModel.Win32Exception ex)
+    {
+      return ConsoleWriter.Fail($"can't run '{executable}': {ex.Message}");
+    }
+  }
+
+  // Where a file outside a project is built to by `run`: a folder of its
+  // own under the system's temporary folder, named by a hash of its path.
+  private static string CacheFolder(string path)
+  {
+    var full = Path.GetFullPath(path);
+    var key = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
+      System.Text.Encoding.UTF8.GetBytes(OperatingSystem.IsLinux() ? full : full.ToUpperInvariant())))[..16];
+    return Path.Combine(Path.GetTempPath(), "fors", "run", key);
   }
 
   // A program that ran without errors exits with the code it gave `exit`.
@@ -227,6 +293,12 @@ public class RunCommand : Command
       return;
     }
 
+    if (result.GetValue(_llvm) && (_dumps.Any(dump => result.GetValue(dump.Option)) || result.GetValue(_trace)))
+    {
+      result.AddError("--experimental-llvm can't be used with --tokens, --ast, --bytecode or --trace");
+      return;
+    }
+
     var path = result.GetValue(_file);
     if (path is null)
     {
@@ -244,6 +316,12 @@ public class RunCommand : Command
     if (result.GetValue(_trace) && isCompiled)
     {
       result.AddError($"--trace is not supported for {FileExtensions.Compiled} files");
+      return;
+    }
+
+    if (result.GetValue(_llvm) && isCompiled)
+    {
+      result.AddError($"--experimental-llvm runs a {FileExtensions.Source} file, not a {FileExtensions.Compiled} one");
     }
   }
 }

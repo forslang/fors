@@ -32,13 +32,30 @@ public static class NativeBuild
       : output;
 
   // Builds to output (next to the source when null), creating its folder
-  // when asked (a project's build folder).
+  // when asked (a project's build folder), and prints that it did.
   public static int Build(string path, string source, string? output, bool createFolder, ErrorFormat format,
     Stopwatch timer)
   {
+    if (TryBuild(path, source, output, createFolder, format) is not { } executable)
+    {
+      return ExitCode.Failure;
+    }
+
+    timer.Stop();
+    ConsoleWriter.WriteBuildSuccess(path, executable, timer.Elapsed);
+    return ExitCode.Success;
+  }
+
+  // Builds the executable and gives its path, or null when it can't (the
+  // reasons printed). Like dotnet and cargo, it builds only what changed: a
+  // stamp next to the executable holds a hash of the program's IR and the
+  // runtime library, and when they are the same, clang isn't run again.
+  public static string? TryBuild(string path, string source, string? output, bool createFolder, ErrorFormat format)
+  {
     if (!IsSupported)
     {
-      return ConsoleWriter.Fail("--experimental-llvm only works on Linux and Windows so far");
+      ConsoleWriter.Fail("--experimental-llvm only works on Linux and Windows so far");
+      return null;
     }
 
     var emitted = Pipeline.EmitLlvm(source, path);
@@ -50,22 +67,39 @@ public static class NativeBuild
 
     if (emitted.Diagnostics.Any())
     {
-      return ExitCode.Failure;
+      return null;
     }
 
     output = ExecutableName(output ?? Path.ChangeExtension(path, null));
     if (output.EndsWith(FileExtensions.Source, StringComparison.OrdinalIgnoreCase))
     {
-      return ConsoleWriter.Fail($"won't write the executable over '{output}', a source file");
+      ConsoleWriter.Fail($"won't write the executable over '{output}', a source file");
+      return null;
     }
 
     if (Directory.Exists(output))
     {
-      return ConsoleWriter.Fail($"'{output}' is a directory, not a file");
+      ConsoleWriter.Fail($"'{output}' is a directory, not a file");
+      return null;
     }
 
-    // next to the executable, without its .exe: program.ll for program.exe
-    var ir = (output.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ? output[..^4] : output) + ".ll";
+    if (!TryBuildRuntime(out var runtime, out var error))
+    {
+      ConsoleWriter.Fail(error);
+      return null;
+    }
+
+    // next to the executable, without its .exe: program.ll and
+    // program.stamp for program.exe
+    var stem = output.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ? output[..^4] : output;
+    var ir = stem + ".ll";
+    var stamp = stem + ".stamp";
+    var hash = Stamp(emitted.Text, RuntimeLibrary(runtime));
+    if (File.Exists(output) && ReadStamp(stamp) == hash)
+    {
+      return output;
+    }
+
     try
     {
       if (createFolder)
@@ -73,42 +107,83 @@ public static class NativeBuild
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(ir))!);
       }
 
+      File.Delete(stamp);
       File.WriteAllText(ir, emitted.Text);
     }
     catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
     {
-      return ConsoleWriter.Fail($"can't write to '{ir}': {ex.Message}");
+      ConsoleWriter.Fail($"can't write to '{ir}': {ex.Message}");
+      return null;
     }
 
-    if (!TryLink(ir, output, out var error))
+    if (!TryRun("clang", LinkArguments(ir, runtime, output), out error))
     {
-      return ConsoleWriter.Fail(error);
+      ConsoleWriter.Fail(error);
+      return null;
     }
 
-    timer.Stop();
-    ConsoleWriter.WriteBuildSuccess(path, output, timer.Elapsed);
-    return ExitCode.Success;
+    try
+    {
+      File.WriteAllText(stamp, hash);
+    }
+    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+    {
+      // without a stamp it is only built again next time
+    }
+
+    return output;
   }
 
-  // Builds the runtime and links the IR with it into the executable.
-  public static bool TryLink(string ir, string output, out string error)
+  // What decides whether an executable is still up to date: the program
+  // (its IR names every file it came from), the runtime library it was
+  // linked with, and how it is linked.
+  private static string Stamp(string ir, string library)
   {
-    if (FindRuntime() is not { } runtime)
+    var file = new FileInfo(library);
+    var linked = $"{string.Join(' ', LinkOptions)}\n{file.FullName}\n{file.Length}\n{file.LastWriteTimeUtc.Ticks}\n";
+    var bytes = System.Text.Encoding.UTF8.GetBytes(linked + ir);
+    return Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes));
+  }
+
+  private static string? ReadStamp(string stamp)
+  {
+    try
     {
+      return File.Exists(stamp) ? File.ReadAllText(stamp) : null;
+    }
+    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+    {
+      return null;
+    }
+  }
+
+  private static readonly string[] LinkOptions = ["-O2", "-Wno-override-module"];
+
+  private static List<string> LinkArguments(string ir, string runtime, string output) =>
+  [
+    .. LinkOptions, ir, RuntimeLibrary(runtime),
+    .. OperatingSystem.IsWindows() ? WindowsLibraries : LinuxLibraries, "-o", output,
+  ];
+
+  // The runtime, built with cargo (which does nothing, in about 10 ms, when
+  // it hasn't changed).
+  private static bool TryBuildRuntime(out string runtime, out string error)
+  {
+    if (FindRuntime() is not { } found)
+    {
+      runtime = "";
       error = "can't find the Rust runtime (a runtime/Cargo.toml above Fors, or the FORS_RUNTIME folder)";
       return false;
     }
 
-    if (!TryRun("cargo", ["build", "--release", "--quiet", "--manifest-path", Path.Combine(runtime, "Cargo.toml")],
-          out error))
-    {
-      return false;
-    }
-
-    var systemLibraries = OperatingSystem.IsWindows() ? WindowsLibraries : LinuxLibraries;
-    return TryRun("clang", ["-O2", "-Wno-override-module", ir, RuntimeLibrary(runtime), .. systemLibraries, "-o", output],
+    runtime = found;
+    return TryRun("cargo", ["build", "--release", "--quiet", "--manifest-path", Path.Combine(runtime, "Cargo.toml")],
       out error);
   }
+
+  // Builds the runtime and links the IR with it into the executable.
+  public static bool TryLink(string ir, string output, out string error) =>
+    TryBuildRuntime(out var runtime, out error) && TryRun("clang", LinkArguments(ir, runtime, output), out error);
 
   // The runtime crate's folder: FORS_RUNTIME, or a runtime/ next to a folder
   // above the CLI's own (the repository it was built in), found through a

@@ -78,17 +78,11 @@ public class BuildCommand : Command
     var createFolder = false;
     if (output is null && project is { } found)
     {
-      output = InBuildFolder(path, found.Root, found.File, extension);
+      output = OutputFor(path, found, extension, out var clash);
       createFolder = true;
-
-      // Another file named like the project would be built over the main
-      // file's build/<name>.istapp (or build/<name>, its executable).
-      if (found.File is { Main: { } main, Name: { } name }
-          && !SamePath(path, Path.Combine(found.Root, main))
-          && SamePath(output, Path.Combine(found.Root, BuildFolder, name + extension)))
+      if (clash is not null)
       {
-        return ConsoleWriter.Fail(
-          $"'{path}' would be built over the main file's {BuildFolder}/{name}{extension}; name the output with -o");
+        return ConsoleWriter.Fail(clash);
       }
     }
 
@@ -154,6 +148,21 @@ public class BuildCommand : Command
   private static bool SamePath(string a, string b) =>
     string.Equals(Path.GetFullPath(a), Path.GetFullPath(b),
       OperatingSystem.IsLinux() ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase);
+
+  // Where a project's file is built to; with a reason in clash when another
+  // file named like the project would be built over the main file's
+  // build/<name>.istapp (or build/<name>, its executable).
+  internal static string OutputFor(string path, (string Root, ProjectFile File) project, string extension,
+    out string? clash)
+  {
+    var output = InBuildFolder(path, project.Root, project.File, extension);
+    clash = project.File is { Main: { } main, Name: { } name }
+            && !SamePath(path, Path.Combine(project.Root, main))
+            && SamePath(output, Path.Combine(project.Root, BuildFolder, name + extension))
+      ? $"'{path}' would be built over the main file's {BuildFolder}/{name}{extension}; name the output with -o"
+      : null;
+    return output;
+  }
 
   // Where a project's file is built to, as a path from the current folder.
   private static string InBuildFolder(string path, string root, ProjectFile project, string extension)
