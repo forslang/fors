@@ -2,13 +2,24 @@ using Fors.Bytecode;
 
 namespace Fors.Runtime;
 
-internal sealed class FunctionObject(string name, int arity, Chunk chunk)
+internal sealed class FunctionObject
 {
-  public string Name { get; } = name;
+  public FunctionObject(string name, int arity, Chunk chunk)
+  {
+    Name = name;
+    Arity = arity;
+    Chunk = chunk;
+    if (chunk.Debug is { Name: "" } debug)
+    {
+      debug.Name = name;
+    }
+  }
 
-  public int Arity { get; } = arity;
+  public string Name { get; }
 
-  public Chunk Chunk { get; } = chunk;
+  public int Arity { get; }
+
+  public Chunk Chunk { get; }
 
   // The values a lambda copied from around it when it was created, read with
   // GetCapture. Empty for a function in a chunk's constants: captures only

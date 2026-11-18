@@ -92,4 +92,9 @@ internal enum OpCode
   // enum's order written by hand (`impl Ordered for Card`), which `<`,
   // sort and map and set keys then use. Run once, as the program starts.
   RegisterOrder,
+
+  // A statement starts here: only in a program compiled for the debugger,
+  // which may pause before it. The operand is the statement's entry in its
+  // chunk's debug info (the locals visible there, ChunkDebug.Scopes).
+  Statement,
 }

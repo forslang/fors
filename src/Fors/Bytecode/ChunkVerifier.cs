@@ -61,6 +61,11 @@ internal static class ChunkVerifier
         case OpCode.RegisterOrder:
           break;
 
+        // only in a program compiled for the debugger, never written to a file;
+        // without a debugger it does nothing
+        case OpCode.Statement:
+          break;
+
         // these ignore their operand
         case OpCode.Add or OpCode.Subtract or OpCode.Multiply or OpCode.Divide or OpCode.Remainder or OpCode.Concat:
           break;

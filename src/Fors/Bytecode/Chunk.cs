@@ -3,6 +3,19 @@ using Fors.Runtime;
 
 namespace Fors.Bytecode;
 
+// What the debugger knows of a chunk compiled for it: the function's name,
+// the locals visible at each statement's start (by name, with their slots,
+// a name shadowed by a later one left out), and in the top-level chunk the
+// program's globals by name.
+internal sealed class ChunkDebug
+{
+  public string Name { get; set; } = "";
+
+  public List<IReadOnlyList<(string Name, int Slot)>> Scopes { get; } = [];
+
+  public List<(string Name, int Slot)> Globals { get; } = [];
+}
+
 internal class Chunk
 {
   private readonly List<Instruction> _instructions = [];
@@ -54,6 +67,13 @@ internal class Chunk
   public IReadOnlyList<CompiledTest> Tests { get; set; } = [];
 
   public int StatementsStart { get; set; }
+
+  // A program compiled for the debugger: what it needs to know of this
+  // chunk (see ChunkDebug). Every chunk made while compiling for it has one,
+  // which is how the compiler knows to write Statement instructions.
+  [ThreadStatic] internal static bool CompilingForDebugger;
+
+  public ChunkDebug? Debug { get; } = CompilingForDebugger ? new ChunkDebug() : null;
 
   public int Add(OpCode op, Span span, int operand = 0)
   {

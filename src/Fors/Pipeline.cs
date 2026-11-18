@@ -897,6 +897,24 @@ public static partial class Pipeline
     }
   }
 
+  // A program compiled for the debugger: with a Statement instruction at
+  // each statement's start and what the debugger needs to know of its
+  // chunks (see Chunk.Debug).
+  internal static bool TryCompileForDebugger(string source, string path, Func<string, string?>? readFile,
+    [NotNullWhen(true)] out Chunk? chunk, [NotNullWhen(false)] out IReadOnlyList<Diagnostic>? diagnostics,
+    out IReadOnlyList<Diagnostic> warnings)
+  {
+    Chunk.CompilingForDebugger = true;
+    try
+    {
+      return TryCompile(source, SourceKind.Program, path, readFile, out chunk, out diagnostics, out warnings);
+    }
+    finally
+    {
+      Chunk.CompilingForDebugger = false;
+    }
+  }
+
   // The parser keeps a tree within Parser.MaxDepth, which the CLI's and the
   // server's stacks hold; a host running the pipeline on a smaller stack
   // (1 MB is usual) may run short before that, and gets this instead of a

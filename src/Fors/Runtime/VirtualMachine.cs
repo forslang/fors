@@ -73,6 +73,41 @@ internal class VirtualMachine
     }
   }
 
+  // For the debugger: called at each statement of a program compiled for it
+  // (see OpCode.Statement), on the thread running the program, which waits
+  // while the hook does.
+  public IStatementHook? StatementHook { get; set; }
+
+  // How deep in calls the program is: 0 at the top level.
+  public int Depth => _frameCount;
+
+  // Where the instruction running is.
+  public Span CurrentSpan => CurrentChunk.Spans[_ip];
+
+  // The instruction running, as its chunk and index.
+  public (Chunk Chunk, int Ip) CurrentPlace => (CurrentChunk, _ip);
+
+  public Chunk Program => _program;
+
+  // The functions running, the top level first: each one's chunk, the
+  // instruction it is at (a caller's is its call) and its frame's base.
+  public IReadOnlyList<(Chunk Chunk, int Ip, int Base)> DebugFrames()
+  {
+    var frames = new List<(Chunk, int, int)>();
+    for (var i = 0; i <= _frameCount; i++)
+    {
+      var frame = _frames[i];
+      frames.Add(i == _frameCount ? (frame.Chunk, _ip, _base) : (frame.Chunk, frame.Ip - 1, frame.Base));
+    }
+
+    return frames;
+  }
+
+  // A value on the stack, or none outside what is there.
+  public Value StackValue(int index) => (uint)index < (uint)_top ? _stack[index] : Value.None;
+
+  public Value Global(int slot) => (uint)slot < (uint)_globals.Length ? _globals[slot] : Value.None;
+
   // The failed assert that stopped the program, if one did.
   public AssertionFailure? Assertion { get; private set; }
 
@@ -1177,6 +1212,9 @@ internal class VirtualMachine
           : throw new RuntimeError($"a tuple of {items.Length} items has no item {instruction.Operand}"));
         break;
       }
+      case OpCode.Statement:
+        StatementHook?.AtStatement(instruction.Operand);
+        break;
       case OpCode.Trace:
       {
         _traceLayout ??= TraceLayout.Measure(_program);

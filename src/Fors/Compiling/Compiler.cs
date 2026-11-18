@@ -401,6 +401,15 @@ internal partial class Compiler
       }
     }
 
+    // for the debugger: this file's top-level variables by name (not its
+    // functions, nor the standard library's)
+    if (_chunk.Debug is { } debug && _kind != SourceKind.StandardLibrary)
+    {
+      debug.Globals.AddRange(_globals.Where(g => g.Value is { IsFunction: false, IsBuiltin: false }
+                                                 && g.Value.Slot >= _firstSlot)
+        .Select(g => (g.Key, g.Value.Slot)));
+    }
+
     _chunk.GlobalCount = _globalCount;
     return _chunk;
 
@@ -627,6 +636,7 @@ internal partial class Compiler
 
   private void CompileStatement(Statement statement)
   {
+    StatementStart(statement.Span);
     switch (statement)
     {
       case ExpressionStatement s:
@@ -1958,6 +1968,7 @@ internal partial class Compiler
     var pushed = true;
     if (lastStatement is ExpressionStatement e)
     {
+      StatementStart(e.Span);
       CompileExpression(e.Expression);
     }
     else if (lastStatement is not null)
@@ -2663,8 +2674,34 @@ internal partial class Compiler
     return index;
   }
 
+  // For the debugger (see Chunk.Debug): a Statement instruction where a
+  // statement starts, with the locals visible there. Not in the standard
+  // library's code, whose spans are hidden, so stepping goes over it.
+  private void StatementStart(Span span)
+  {
+    if (_chunk.Debug is not { } debug || _hideSpans)
+    {
+      return;
+    }
+
+    var visible = new List<(string Name, int Slot)>();
+    for (var i = _locals.Count - 1; i >= 0; i--)
+    {
+      var local = _locals[i];
+      if (local.Name != "" && visible.All(v => v.Name != local.Name))
+      {
+        visible.Add((local.Name, local.Slot));
+      }
+    }
+
+    visible.Reverse();
+    debug.Scopes.Add(visible);
+    Emit(OpCode.Statement, span, debug.Scopes.Count - 1);
+  }
+
   private static int StackEffect(OpCode opCode, int operand) => opCode switch
   {
+    OpCode.Statement => 0,
     OpCode.Constant => +1,
     OpCode.Add or OpCode.Subtract or OpCode.Multiply => -1,
     OpCode.Divide or OpCode.Remainder => -1,
