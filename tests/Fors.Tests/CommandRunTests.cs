@@ -52,7 +52,7 @@ public sealed class CommandRunTests : IDisposable
   {
     var main = WriteProject("demo");
 
-    Assert.Equal(ExitCode.Success, Invoke("build", main));
+    Assert.Equal(ExitCode.Success, Invoke("build", "--vm", main));
     Assert.True(File.Exists(InFolder(Path.Combine("build", "demo.istapp"))));
     Assert.False(File.Exists(InFolder("main.istapp")));
   }
@@ -65,8 +65,8 @@ public sealed class CommandRunTests : IDisposable
     var tool = WriteSource(Path.Combine("tools", "gen.fors"), "2 -> y");
     var day = WriteSource("day1.fors", "3 -> z");
 
-    Assert.Equal(ExitCode.Success, Invoke("build", tool));
-    Assert.Equal(ExitCode.Success, Invoke("build", day));
+    Assert.Equal(ExitCode.Success, Invoke("build", "--vm", tool));
+    Assert.Equal(ExitCode.Success, Invoke("build", "--vm", day));
     Assert.True(File.Exists(InFolder(Path.Combine("build", "tools", "gen.istapp"))));
     Assert.True(File.Exists(InFolder(Path.Combine("build", "day1.istapp"))));
   }
@@ -76,7 +76,7 @@ public sealed class CommandRunTests : IDisposable
   {
     var main = WriteProject("demo");
 
-    Invoke("build", main);
+    Invoke("build", "--vm", main);
 
     Assert.Equal(Pipeline.Build(File.ReadAllText(main), main).Bytes,
       File.ReadAllBytes(InFolder(Path.Combine("build", "demo.istapp"))));
@@ -87,7 +87,7 @@ public sealed class CommandRunTests : IDisposable
   {
     var main = WriteProject("demo");
 
-    Assert.Equal(ExitCode.Success, Invoke("build", main, "-o", InFolder("elsewhere.istapp")));
+    Assert.Equal(ExitCode.Success, Invoke("build", "--vm", main, "-o", InFolder("elsewhere.istapp")));
     Assert.True(File.Exists(InFolder("elsewhere.istapp")));
     Assert.False(Directory.Exists(InFolder("build")));
   }
@@ -98,7 +98,7 @@ public sealed class CommandRunTests : IDisposable
     WriteProject("demo");
     var broken = WriteSource("broken.fors", "1 +");
 
-    Assert.Equal(ExitCode.Failure, Invoke("build", broken));
+    Assert.Equal(ExitCode.Failure, Invoke("build", "--vm", broken));
     Assert.False(Directory.Exists(InFolder("build")));
   }
 
@@ -108,7 +108,7 @@ public sealed class CommandRunTests : IDisposable
     var main = WriteProject("demo");
     File.WriteAllText(main, "fn f(): int { 3 }\nf() >> exit");
 
-    Invoke("build", main);
+    Invoke("build", "--vm", main);
 
     Assert.Equal(3, Invoke("run", InFolder(Path.Combine("build", "demo.istapp"))));
   }
@@ -205,7 +205,7 @@ public sealed class CommandRunTests : IDisposable
     var source = WriteSource("prog.fors", "5 >> exit");
 
     Assert.Equal(5, Invoke("run", source));
-    Assert.Equal(ExitCode.Success, Invoke("build", source));
+    Assert.Equal(ExitCode.Success, Invoke("build", "--vm", source));
     Assert.Equal(5, Invoke("run", InFolder("prog.istapp")));
   }
 
@@ -214,7 +214,7 @@ public sealed class CommandRunTests : IDisposable
   {
     var source = WriteSource("prog.fors", "1 + 2 -> x");
 
-    Assert.Equal(ExitCode.Success, Invoke("build", source));
+    Assert.Equal(ExitCode.Success, Invoke("build", "--vm", source));
     Assert.True(File.Exists(InFolder("prog.istapp")));
   }
 
@@ -223,7 +223,7 @@ public sealed class CommandRunTests : IDisposable
   {
     var source = WriteSource("prog.fors", "fn f(n: int): int { n * 2 }\nf(21) -> x");
 
-    Invoke("build", source);
+    Invoke("build", "--vm", source);
 
     Assert.Equal(
       Pipeline.Build(File.ReadAllText(source), source).Bytes,
@@ -238,7 +238,7 @@ public sealed class CommandRunTests : IDisposable
     var source = WriteSource("prog.fors", "1 -> x");
     var output = InFolder("other.istapp");
 
-    Assert.Equal(ExitCode.Success, Invoke("build", source, option, output));
+    Assert.Equal(ExitCode.Success, Invoke("build", "--vm", source, option, output));
     Assert.True(File.Exists(output));
     Assert.False(File.Exists(InFolder("prog.istapp")));
   }
@@ -249,7 +249,7 @@ public sealed class CommandRunTests : IDisposable
     var source = WriteSource("prog.fors", "1 -> x");
     File.WriteAllText(InFolder("prog.istapp"), "old");
 
-    Assert.Equal(ExitCode.Success, Invoke("build", source));
+    Assert.Equal(ExitCode.Success, Invoke("build", "--vm", source));
     Assert.NotEqual("old", File.ReadAllText(InFolder("prog.istapp")));
   }
 
@@ -260,7 +260,7 @@ public sealed class CommandRunTests : IDisposable
   {
     var source = WriteSource("broken.fors", program);
 
-    Assert.Equal(ExitCode.Failure, Invoke("build", source));
+    Assert.Equal(ExitCode.Failure, Invoke("build", "--vm", source));
     Assert.False(File.Exists(InFolder("broken.istapp")));
   }
 
@@ -270,14 +270,14 @@ public sealed class CommandRunTests : IDisposable
     var source = WriteSource("prog.fors", "1 +");
     File.WriteAllText(InFolder("prog.istapp"), "old");
 
-    Assert.Equal(ExitCode.Failure, Invoke("build", source));
+    Assert.Equal(ExitCode.Failure, Invoke("build", "--vm", source));
     Assert.Equal("old", File.ReadAllText(InFolder("prog.istapp")));
   }
 
   [Fact]
   public void Build_OfAMissingFile_Fails()
   {
-    Assert.Equal(ExitCode.Failure, Invoke("build", InFolder("missing.fors")));
+    Assert.Equal(ExitCode.Failure, Invoke("build", "--vm", InFolder("missing.fors")));
   }
 
   [Fact]
@@ -285,7 +285,7 @@ public sealed class CommandRunTests : IDisposable
   {
     var source = WriteSource("prog.fors", "1 -> x");
 
-    Assert.Equal(ExitCode.Failure, Invoke("build", source, "-o", _folder));
+    Assert.Equal(ExitCode.Failure, Invoke("build", "--vm", source, "-o", _folder));
   }
 
   [Fact]
@@ -293,7 +293,7 @@ public sealed class CommandRunTests : IDisposable
   {
     var source = WriteSource("prog.fors", "1 -> x");
 
-    Assert.Equal(ExitCode.Failure, Invoke("build", source, "-o", InFolder(Path.Combine("nope", "x.istapp"))));
+    Assert.Equal(ExitCode.Failure, Invoke("build", "--vm", source, "-o", InFolder(Path.Combine("nope", "x.istapp"))));
     Assert.False(Directory.Exists(InFolder("nope")));
   }
 
@@ -301,7 +301,7 @@ public sealed class CommandRunTests : IDisposable
   public void Run_ABuiltFile_Succeeds()
   {
     var source = WriteSource("prog.fors", "fn f(n: int): int { n * 2 }\nf(21) -> x");
-    Invoke("build", source);
+    Invoke("build", "--vm", source);
 
     Assert.Equal(ExitCode.Success, Invoke("run", InFolder("prog.istapp")));
   }
@@ -310,7 +310,7 @@ public sealed class CommandRunTests : IDisposable
   public void Run_ABuiltFileWithARuntimeError_Fails()
   {
     var source = WriteSource("prog.fors", "1 / 0 -> x");
-    Invoke("build", source);
+    Invoke("build", "--vm", source);
 
     Assert.Equal(ExitCode.Failure, Invoke("run", InFolder("prog.istapp")));
   }

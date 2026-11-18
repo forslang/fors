@@ -39,13 +39,10 @@ public class TestCommand : Command
 
   private readonly Option<string> _errorFormat = ErrorFormatOption.Create();
 
-  // The LLVM experiment: the tests built into a native executable, then run
-  // (see NativeTests).
-  private readonly Option<bool> _llvm = new("--experimental-llvm")
-  {
-    Description = "builds the tests through LLVM and runs them natively (an experiment)",
-    Hidden = true,
-  };
+  // The tests are built into a native executable, then run (see
+  // NativeTests); with --vm, or when a file can't be built natively here,
+  // they run on the VM.
+  private readonly Option<bool> _vm = ConfigurationOption.CreateVm("run the tests on the VM");
 
   private readonly Option<string> _configuration = ConfigurationOption.Create(NativeConfiguration.Debug);
 
@@ -55,12 +52,12 @@ public class TestCommand : Command
     Add(_filter);
     Add(_exact);
     Add(_errorFormat);
-    Add(_llvm);
+    Add(_vm);
     Add(_configuration);
     SetAction(Run);
     Validators.Add(result =>
     {
-      if (ConfigurationOption.Misplaced(result, _configuration, _llvm) is { } misplaced)
+      if (ConfigurationOption.Misplaced(result, _configuration, _vm) is { } misplaced)
       {
         result.AddError(misplaced);
       }
@@ -73,7 +70,7 @@ public class TestCommand : Command
     var format = ErrorFormatOption.Parse(result.GetValue(_errorFormat));
     var filter = result.GetValue(_filter);
     var exact = result.GetValue(_exact);
-    var llvm = result.GetValue(_llvm);
+    var vm = result.GetValue(_vm);
     var configuration = ConfigurationOption.Parse(result.GetValue(_configuration));
     Func<string, bool> only = filter is null ? _ => true
       : exact ? name => name == filter
@@ -123,9 +120,15 @@ public class TestCommand : Command
         endsBlank = false;
         var shown = ConsoleWriter.FormatPath(file);
         Console.Out.WriteLine(Paint(shown, Bold, color));
-        var tested = llvm
-          ? NativeTests.Run(source, file, only, format, configuration)
-          : Pipeline.Test(source, file, only);
+        string? fallback = null;
+        var tested = vm
+          ? Pipeline.Test(source, file, only)
+          : NativeTests.Run(source, file, only, format, out fallback, configuration);
+        if (fallback is not null)
+        {
+          ConsoleWriter.WriteNote($"{fallback}, so its tests run on the VM");
+          tested = Pipeline.Test(source, file, only);
+        }
         if (tested is null)
         {
           broken++;

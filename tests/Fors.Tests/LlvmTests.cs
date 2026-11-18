@@ -3,7 +3,7 @@ using Fors.Cli;
 
 namespace Fors.Tests;
 
-// The LLVM experiment: `fors build --experimental-llvm` writes a program as LLVM IR and
+// The native backend: `fors build` writes a program as LLVM IR and
 // links it with the Rust runtime (runtime/). The IR is checked here as text;
 // the programs are also built and run, and must print what the VM prints,
 // when clang, cargo and the runtime's functions are all there (the tests
@@ -43,7 +43,7 @@ public sealed class LlvmTests : IDisposable
 
   [Theory]
   [InlineData("fn f() {\n  fn id[T](x: T): T { x }\n  id(1) >> print\n}\nf()",
-    "--experimental-llvm doesn't support this local function yet", "id")]
+    "the native backend doesn't support this local function yet", "id")]
   public void WhatIsntSupported_IsAnErrorWhereItIs(string source, string message, string covered)
   {
     var error = Pipeline.EmitLlvm(source, "x.fors").Diagnostics.First();
@@ -1182,7 +1182,7 @@ public sealed class LlvmTests : IDisposable
     Assert.Matches(@"^.*deep\.fors:1:\d+: error: stack overflow\n$", errors);
   }
 
-  // `fors run --experimental-llvm` shows a program's warnings and errors as
+  // `fors run` (natively) shows a program's warnings and errors as
   // `fors run` does on the VM: the warnings first.
   [Fact]
   public void RunningNatively_ShowsWarningsAndErrorsAsTheVmsRunDoes()
@@ -1194,8 +1194,8 @@ public sealed class LlvmTests : IDisposable
 
     File.WriteAllText(InFolder("both.fors"), "1 -> unused\nundefined_name >> print\n2 -> also_unused\n");
     var cli = typeof(Fors.Cli.Commands.ForsCommand).Assembly.Location;
-    var vm = Execute("dotnet", cli, "run", "--error-format", "short", InFolder("both.fors"));
-    var native = Execute("dotnet", cli, "run", "--experimental-llvm", "--error-format", "short", InFolder("both.fors"));
+    var vm = Execute("dotnet", cli, "run", "--vm", "--error-format", "short", InFolder("both.fors"));
+    var native = Execute("dotnet", cli, "run", "--error-format", "short", InFolder("both.fors"));
 
     Assert.Contains("warning: 'unused' is never used", vm.Errors);
     Assert.Equal(vm, native);
@@ -1318,7 +1318,7 @@ public sealed class LlvmTests : IDisposable
   private static string ExamplesDirectory([System.Runtime.CompilerServices.CallerFilePath] string thisFile = "") =>
     Path.GetFullPath(Path.Combine(Path.GetDirectoryName(thisFile)!, "..", "..", "examples"));
 
-  // Where `fors build --experimental-llvm` writes: as a .istapp would go,
+  // Where `fors build` writes: as a .istapp would go,
   // without the extension (.exe on Windows), with the .ll beside it.
 
   private string InFolder(params string[] parts) => Path.Combine([_folder, .. parts]);
@@ -1346,7 +1346,7 @@ public sealed class LlvmTests : IDisposable
 
     WriteProject();
 
-    Assert.Equal(ExitCode.Success, Invoke("build", "--experimental-llvm", InFolder("main.fors")));
+    Assert.Equal(ExitCode.Success, Invoke("build", InFolder("main.fors")));
     var executable = NativeBuild.ExecutableName(InFolder("build", "debug", "demo"));
     Assert.True(File.Exists(InFolder("build", "debug", "demo.ll")));
     Assert.Equal((0, "42\n", ""), Execute(executable));
@@ -1366,7 +1366,7 @@ public sealed class LlvmTests : IDisposable
     Directory.CreateDirectory(InFolder("tools"));
     File.WriteAllText(InFolder("tools", "gen.fors"), "1 >> print");
 
-    Assert.Equal(ExitCode.Success, Invoke("build", "--experimental-llvm", InFolder("tools", "gen.fors")));
+    Assert.Equal(ExitCode.Success, Invoke("build", InFolder("tools", "gen.fors")));
     Assert.True(File.Exists(InFolder("build", "debug", "tools", "gen.ll")));
     Assert.Equal((0, "1\n", ""), Execute(NativeBuild.ExecutableName(InFolder("build", "debug", "tools", "gen"))));
   }
@@ -1377,7 +1377,7 @@ public sealed class LlvmTests : IDisposable
     WriteProject();
     File.WriteAllText(InFolder("demo.fors"), "1 >> print");
 
-    Assert.Equal(ExitCode.Failure, Invoke("build", "--experimental-llvm", InFolder("demo.fors")));
+    Assert.Equal(ExitCode.Failure, Invoke("build", InFolder("demo.fors")));
     Assert.False(Directory.Exists(InFolder("build")));
   }
 
@@ -1391,7 +1391,7 @@ public sealed class LlvmTests : IDisposable
 
     File.WriteAllText(InFolder("alone.fors"), "2 >> print");
 
-    Assert.Equal(ExitCode.Success, Invoke("build", "--experimental-llvm", InFolder("alone.fors")));
+    Assert.Equal(ExitCode.Success, Invoke("build", InFolder("alone.fors")));
     Assert.True(File.Exists(InFolder("alone.ll")));
     Assert.Equal((0, "2\n", ""), Execute(NativeBuild.ExecutableName(InFolder("alone"))));
     Assert.False(Directory.Exists(InFolder("build")));
@@ -1410,15 +1410,15 @@ public sealed class LlvmTests : IDisposable
     WriteProject();
     var executable = NativeBuild.ExecutableName(InFolder("build", "debug", "demo"));
 
-    Assert.Equal(ExitCode.Success, Invoke("build", "--experimental-llvm", InFolder("main.fors")));
+    Assert.Equal(ExitCode.Success, Invoke("build", InFolder("main.fors")));
     var linked = File.GetLastWriteTimeUtc(executable);
     Assert.True(File.Exists(InFolder("build", "debug", "demo.stamp")));
     Thread.Sleep(20);
-    Assert.Equal(ExitCode.Success, Invoke("build", "--experimental-llvm", InFolder("main.fors")));
+    Assert.Equal(ExitCode.Success, Invoke("build", InFolder("main.fors")));
     Assert.Equal(linked, File.GetLastWriteTimeUtc(executable));
 
     File.WriteAllText(InFolder("main.fors"), "6 * 8 >> print");
-    Assert.Equal(ExitCode.Success, Invoke("build", "--experimental-llvm", InFolder("main.fors")));
+    Assert.Equal(ExitCode.Success, Invoke("build", InFolder("main.fors")));
     Assert.Equal((0, "48\n", ""), Execute(executable));
   }
 
@@ -1434,9 +1434,9 @@ public sealed class LlvmTests : IDisposable
 
     WriteProject();
 
-    Assert.Equal(ExitCode.Success, Invoke("build", "--experimental-llvm", InFolder("main.fors")));
-    Assert.Equal(ExitCode.Success, Invoke("build", "--experimental-llvm", "-c", "release", InFolder("main.fors")));
-    Assert.Equal(ExitCode.Success, Invoke("run", "--experimental-llvm", "-c", "release", InFolder("main.fors")));
+    Assert.Equal(ExitCode.Success, Invoke("build", InFolder("main.fors")));
+    Assert.Equal(ExitCode.Success, Invoke("build", "-c", "release", InFolder("main.fors")));
+    Assert.Equal(ExitCode.Success, Invoke("run", "-c", "release", InFolder("main.fors")));
     Assert.Equal((0, "42\n", ""), Execute(NativeBuild.ExecutableName(InFolder("build", "debug", "demo"))));
     Assert.Equal((0, "42\n", ""), Execute(NativeBuild.ExecutableName(InFolder("build", "release", "demo"))));
     Assert.NotEqual(File.ReadAllText(InFolder("build", "debug", "demo.stamp")),
@@ -1447,14 +1447,14 @@ public sealed class LlvmTests : IDisposable
   [InlineData("build")]
   [InlineData("run")]
   [InlineData("test")]
-  public void AConfiguration_WithoutTheNativeBuild_IsAUsageError(string command)
+  public void AConfiguration_WithTheVm_IsAUsageError(string command)
   {
-    var result = new Fors.Cli.Commands.ForsCommand().Parse([command, "-c", "release", "x.fors"]);
+    var result = new Fors.Cli.Commands.ForsCommand().Parse([command, "--vm", "-c", "release", "x.fors"]);
 
-    Assert.Contains(result.Errors, e => e.Message == "--configuration only applies with --experimental-llvm");
+    Assert.Contains(result.Errors, e => e.Message == "--configuration is for native builds, not with --vm");
   }
 
-  // `fors run --experimental-llvm` builds first, then runs the executable:
+  // `fors run` builds first, then runs the executable:
   // in a project where `build` puts it, and gives back its exit code.
   [Fact]
   public void RunningNatively_BuildsInTheProject_AndGivesTheExitCode()
@@ -1467,9 +1467,9 @@ public sealed class LlvmTests : IDisposable
     WriteProject();
     File.WriteAllText(InFolder("main.fors"), "std.env.arguments() >> length >> exit");
 
-    Assert.Equal(2, Invoke("run", "--experimental-llvm", InFolder("main.fors"), "a", "b"));
+    Assert.Equal(2, Invoke("run", InFolder("main.fors"), "a", "b"));
     Assert.True(File.Exists(NativeBuild.ExecutableName(InFolder("build", "debug", "demo"))));
-    Assert.Equal(0, Invoke("run", "--experimental-llvm", InFolder("main.fors")));
+    Assert.Equal(0, Invoke("run", InFolder("main.fors")));
   }
 
   // Outside a project, `run` builds into a cache folder, not next to the
@@ -1485,12 +1485,12 @@ public sealed class LlvmTests : IDisposable
     File.WriteAllText(InFolder("alone.fors"), "exit(5)");
     File.WriteAllText(InFolder("broken.fors"), "undefined_name >> print");
 
-    Assert.Equal(5, Invoke("run", "--experimental-llvm", InFolder("alone.fors")));
-    Assert.Equal(ExitCode.Failure, Invoke("run", "--experimental-llvm", InFolder("broken.fors")));
+    Assert.Equal(5, Invoke("run", InFolder("alone.fors")));
+    Assert.Equal(ExitCode.Failure, Invoke("run", InFolder("broken.fors")));
     Assert.Equal(["alone.fors", "broken.fors"], Directory.GetFileSystemEntries(_folder).Select(Path.GetFileName).Order());
   }
 
-  // `fors test --experimental-llvm`: each test run natively gives what the
+  // `fors test`: each test run natively gives what the
   // VM's does: passed or not, the failure's message and place, a failed
   // assert_eq's values, and the output in its order (dbg and eprint
   // included); the top-level code never runs, and module values do exist.
@@ -1541,7 +1541,8 @@ public sealed class LlvmTests : IDisposable
     File.WriteAllText(path, source);
 
     var vm = Pipeline.Test(source, path);
-    var native = NativeTests.Run(source, path, _ => true, ErrorFormat.Short);
+    var native = NativeTests.Run(source, path, _ => true, ErrorFormat.Short, out var fallback);
+    Assert.Null(fallback);
 
     Assert.NotNull(native);
     Assert.Empty(native.Diagnostics);
@@ -1562,15 +1563,88 @@ public sealed class LlvmTests : IDisposable
     Assert.True(File.Exists(NativeBuild.ExecutableName(InFolder("build", "debug", "demo.tests"))));
   }
 
-  [Theory]
-  [InlineData("--trace")]
-  [InlineData("--bytecode")]
-  [InlineData("--ast")]
-  public void RunningNatively_WithADumpOrATrace_IsAUsageError(string flag)
+  // A program the native backend doesn't support yet runs on the VM, with
+  // a note saying why; so does a trace, which only the VM gives.
+  [Fact]
+  public void WhatTheNativeBackendRefuses_RunsOnTheVm()
   {
-    var result = new Fors.Cli.Commands.ForsCommand().Parse(["run", "--experimental-llvm", flag, "x.fors"]);
+    if (!ToolsAreThere())
+    {
+      return;
+    }
 
-    Assert.Contains(result.Errors, e => e.Message.Contains("--experimental-llvm can't be used with"));
+    File.WriteAllText(InFolder("fan.fors"), "[5, 6] >> (length, then ys { ys }) -> (n, xs)\n(n, xs) >> print\n");
+    var cli = typeof(Fors.Cli.Commands.ForsCommand).Assembly.Location;
+
+    var (exitCode, output, errors) = Execute("dotnet", cli, "run", InFolder("fan.fors"));
+    var traced = Execute("dotnet", cli, "run", "--trace", InFolder("fan.fors"));
+
+    Assert.Equal(0, exitCode);
+    Assert.Equal("(2, [5, 6])\n", output);
+    Assert.Matches(@"^note: the native backend doesn't support .+ yet \(.*fan\.fors:1:\d+\), so it runs on the VM\r?\n$",
+      errors);
+    Assert.Equal((0, "(2, [5, 6])\n"), (traced.ExitCode, traced.Output));
+    Assert.DoesNotContain("note:", traced.Errors);
+    Assert.Contains(">> print", traced.Errors);
+  }
+
+  // Without clang, run and test fall back to the VM, saying why, while
+  // build, whose output would be something else, fails.
+  [Fact]
+  public void WithoutClang_RunAndTestFallBackToTheVm_AndBuildFails()
+  {
+    var dotnet = Environment.ProcessPath is { } process && Path.GetFileNameWithoutExtension(process) == "dotnet"
+      ? process
+      : Path.Combine(RuntimeEnvironment(), OperatingSystem.IsWindows() ? "dotnet.exe" : "dotnet");
+    var folder = Path.GetDirectoryName(dotnet)!;
+    if (!File.Exists(dotnet) || File.Exists(Path.Combine(folder, OperatingSystem.IsWindows() ? "clang.exe" : "clang")))
+    {
+      return;
+    }
+
+    File.WriteAllText(InFolder("plain.fors"), "fn double(n: int): int { n * 2 }\n21 >> double >> print\n"
+                                              + "test \"doubles\" { 2 >> double >> assert_eq(4) }\n");
+    var cli = typeof(Fors.Cli.Commands.ForsCommand).Assembly.Location;
+
+    var run = ExecuteWithPath(folder, dotnet, cli, "run", InFolder("plain.fors"));
+    var test = ExecuteWithPath(folder, dotnet, cli, "test", InFolder("plain.fors"));
+    var build = ExecuteWithPath(folder, dotnet, cli, "build", InFolder("plain.fors"));
+
+    Assert.Equal((0, "42\n", "note: clang isn't installed, so it runs on the VM\n"),
+      (run.ExitCode, run.Output, run.Errors.Replace("\r\n", "\n")));
+    Assert.Equal(0, test.ExitCode);
+    Assert.Contains("note: clang isn't installed, so its tests run on the VM", test.Errors);
+    Assert.Equal(ExitCode.Failure, build.ExitCode);
+    Assert.Contains("can't build natively: clang isn't installed (build a .istapp with --vm)", build.Errors);
+  }
+
+  // The folder of the .NET installation running the tests.
+  private static string RuntimeEnvironment() =>
+    Path.GetFullPath(Path.Combine(System.Runtime.InteropServices.RuntimeEnvironment.GetRuntimeDirectory(), "..", "..",
+      ".."));
+
+  // A runtime error of a native run is shown in a frame around its source,
+  // as the VM's are, with a failed assert_eq's two values.
+  [Fact]
+  public void ARuntimeErrorOfANativeRun_IsShownAsTheVmShowsIt()
+  {
+    if (!ToolsAreThere("fors_fail"))
+    {
+      return;
+    }
+
+    File.WriteAllText(InFolder("fails.fors"), "\"before\" >> print\nassert_eq([1, 2], [1, 3])\n");
+    var cli = typeof(Fors.Cli.Commands.ForsCommand).Assembly.Location;
+
+    var vm = Execute("dotnet", cli, "run", "--vm", InFolder("fails.fors"));
+    var native = Execute("dotnet", cli, "run", InFolder("fails.fors"));
+
+    // the runtime knows only where the error starts, so its underline is
+    // one character
+    Assert.Contains("actual:   [1, 2]", vm.Errors);
+    Assert.Contains("┌─", vm.Errors);
+    Assert.Equal((vm.ExitCode, vm.Output), (native.ExitCode, native.Output));
+    Assert.Equal(vm.Errors.Replace("^^^^^^^^^^^^^^^^^^^^^^^^^", "^"), native.Errors);
   }
 
   [Fact]
@@ -1584,7 +1658,7 @@ public sealed class LlvmTests : IDisposable
     WriteProject();
 
     Assert.Equal(ExitCode.Success,
-      Invoke("build", "--experimental-llvm", InFolder("main.fors"), "-o", InFolder("answer")));
+      Invoke("build", InFolder("main.fors"), "-o", InFolder("answer")));
     Assert.True(File.Exists(InFolder("answer.ll")));
     Assert.Equal((0, "42\n", ""), Execute(NativeBuild.ExecutableName(InFolder("answer"))));
     Assert.False(Directory.Exists(InFolder("build")));
@@ -1657,7 +1731,12 @@ public sealed class LlvmTests : IDisposable
     return needed.All(library.Contains);
   }
 
-  private static (int ExitCode, string Output, string Errors) Execute(string program, params string[] arguments)
+  private static (int ExitCode, string Output, string Errors) Execute(string program, params string[] arguments) =>
+    ExecuteWithPath(null, program, arguments);
+
+  // With path, the PATH the program is started with.
+  private static (int ExitCode, string Output, string Errors) ExecuteWithPath(string? path, string program,
+    params string[] arguments)
   {
     // The runtime writes UTF-8; Windows would read it in the console's code
     // page otherwise.
@@ -1669,6 +1748,11 @@ public sealed class LlvmTests : IDisposable
       StandardErrorEncoding = System.Text.Encoding.UTF8,
       Environment = { ["FORS_CHECK_LEAKS"] = "1" },
     };
+    if (path is not null)
+    {
+      start.Environment["PATH"] = path;
+    }
+
     foreach (var argument in arguments)
     {
       start.ArgumentList.Add(argument);

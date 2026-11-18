@@ -6,7 +6,7 @@ FORS_RECORD_PROGRAMS names it:
 
     FORS_RECORD_PROGRAMS=/tmp/corpus dotnet test
 
-Then run each program on the VM and natively (fors run --experimental-llvm,
+Then run each program on the VM (fors run --vm) and natively (fors run,
 with the leak check on, each built into a cache of its own that is deleted
 right after, FORS_CACHE) and compare what they print to stdout and stderr and
 their exit codes:
@@ -32,7 +32,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_CLI = ROOT / "src" / "Fors.Cli" / "bin" / "Release" / "net10.0" / "linux-x64" / "publish" / "Fors.Cli"
-UNSUPPORTED = re.compile(r"--experimental-llvm doesn't support (.+?) yet")
+UNSUPPORTED = re.compile(r"the native backend doesn't support (.+?) yet")
 
 
 def run(command, timeout, environment=None):
@@ -55,12 +55,11 @@ def run(command, timeout, environment=None):
 
 
 def check(program, cli, timeout):
-    vm = run([str(cli), "run", "--error-format", "short", str(program)], timeout)
+    vm = run([str(cli), "run", "--vm", "--error-format", "short", str(program)], timeout)
     # each program's build in a cache of its own, deleted once compared
     with tempfile.TemporaryDirectory(prefix="fors-check-") as cache:
         environment = dict(os.environ, FORS_CHECK_LEAKS="1", FORS_CACHE=cache)
-        native = run([str(cli), "run", "--experimental-llvm", "--error-format", "short", str(program)], timeout,
-                     environment)
+        native = run([str(cli), "run", "--error-format", "short", str(program)], timeout, environment)
     if vm is None or native is None:
         return "timeout", program, vm, native
 

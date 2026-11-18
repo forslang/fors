@@ -3,9 +3,21 @@ using System.Diagnostics;
 
 namespace Fors.Cli;
 
-// The LLVM experiment's build: the program as LLVM IR (a .ll file next to
-// the executable), the Rust runtime built with cargo, and both linked by
-// clang into an executable. Linux and Windows (with the MSVC toolchain).
+// A native build: the program as LLVM IR (a .ll file next to the
+// executable), the Rust runtime (built with cargo from its crate when Fors
+// runs from its repository, else the library shipped next to fors), and
+// both linked by clang into an executable. Linux and Windows (with the MSVC
+// toolchain).
+
+// What a native build gave: the executable; or why the program can't be
+// built natively here, so `run` and `test` run it on the VM instead (clang
+// missing, or something the native backend doesn't support yet); or
+// neither, when it failed with its reasons printed.
+public sealed record NativeBuildResult(string? Executable, string? Fallback)
+{
+  public static readonly NativeBuildResult Failed = new(null, null);
+}
+
 // How a native executable is built: debug links faster (-O0), release
 // runs faster (-O2). Debug is where debug information will go.
 public enum NativeConfiguration
@@ -27,10 +39,46 @@ public static class NativeBuild
 
   public static bool IsSupported => OperatingSystem.IsLinux() || OperatingSystem.IsWindows();
 
-  // The runtime's static library in the crate's folder, named as cargo
-  // names it on this system.
-  public static string RuntimeLibrary(string runtime) => Path.Combine(runtime, "target", "release",
-    OperatingSystem.IsWindows() ? "fors_runtime.lib" : "libfors_runtime.a");
+  // The runtime's static library, named as cargo names it on this system.
+  private static string LibraryName => OperatingSystem.IsWindows() ? "fors_runtime.lib" : "libfors_runtime.a";
+
+  // The runtime's static library in the crate's folder.
+  public static string RuntimeLibrary(string runtime) => Path.Combine(runtime, "target", "release", LibraryName);
+
+  // The runtime's library shipped next to fors (published with it, see
+  // Fors.Cli.csproj), for a fors that doesn't run from its repository.
+  public static string PrebuiltRuntime => Path.Combine(Pipeline.InstallationFolder, "runtime", LibraryName);
+
+  // Why programs can't be built natively here, or null when they can: a
+  // look at what is installed, without running anything.
+  public static string? Unavailable()
+  {
+    if (!IsSupported)
+    {
+      return "native builds only work on Linux and Windows so far";
+    }
+
+    if (!OnPath("clang"))
+    {
+      return "clang isn't installed";
+    }
+
+    if ((FindRuntime() is not null && OnPath("cargo")) || File.Exists(PrebuiltRuntime))
+    {
+      return null;
+    }
+
+    return FindRuntime() is not null ? "cargo isn't installed (it builds the runtime)" : "the runtime isn't there";
+  }
+
+  // Whether a program of this name is on the PATH.
+  private static bool OnPath(string program)
+  {
+    var names = OperatingSystem.IsWindows() ? [program + ".exe", program + ".cmd", program] : new[] { program };
+    var path = Environment.GetEnvironmentVariable("PATH") ?? "";
+    return path.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries)
+      .Any(folder => names.Any(name => File.Exists(Path.Combine(folder.Trim('"'), name))));
+  }
 
   // The executable's name: on Windows it must end in .exe to run, and clang
   // writes exactly the name it is given.
@@ -44,7 +92,13 @@ public static class NativeBuild
   public static int Build(string path, string source, string? output, bool createFolder, ErrorFormat format,
     NativeConfiguration configuration, Stopwatch timer)
   {
-    if (TryBuild(path, source, output, createFolder, format, configuration) is not { } executable)
+    var built = TryBuild(path, source, output, createFolder, format, configuration);
+    if (built.Fallback is { } reason)
+    {
+      return ConsoleWriter.Fail($"can't build natively: {reason} (build a {FileExtensions.Compiled} with --vm)");
+    }
+
+    if (built.Executable is not { } executable)
     {
       return ExitCode.Failure;
     }
@@ -54,20 +108,25 @@ public static class NativeBuild
     return ExitCode.Success;
   }
 
-  // Builds the executable and gives its path, or null when it can't (the
-  // reasons printed). Like dotnet and cargo, it builds only what changed: a
-  // stamp next to the executable holds a hash of the program's IR and the
-  // runtime library, and when they are the same, clang isn't run again.
-  public static string? TryBuild(string path, string source, string? output, bool createFolder, ErrorFormat format,
-    NativeConfiguration configuration, bool warningsFirst = false)
+  // Builds the executable (see NativeBuildResult). Like dotnet and cargo, it
+  // builds only what changed: a stamp next to the executable holds a hash of
+  // the program's IR and the runtime library, and when they are the same,
+  // clang isn't run again. When the program can't be built natively here,
+  // nothing is printed: the caller says why.
+  public static NativeBuildResult TryBuild(string path, string source, string? output, bool createFolder,
+    ErrorFormat format, NativeConfiguration configuration, bool warningsFirst = false)
   {
-    if (!IsSupported)
+    if (Unavailable() is { } unavailable)
     {
-      ConsoleWriter.Fail("--experimental-llvm only works on Linux and Windows so far");
-      return null;
+      return new NativeBuildResult(null, unavailable);
     }
 
     var emitted = Pipeline.EmitLlvm(source, path);
+    if (emitted.Refused)
+    {
+      return new NativeBuildResult(null, Refusal(path, emitted.Diagnostics[0]));
+    }
+
     if (warningsFirst)
     {
       // as `run` on the VM shows them: the warnings before the program
@@ -94,11 +153,16 @@ public static class NativeBuild
 
     if (emitted.Diagnostics.Any())
     {
-      return null;
+      return NativeBuildResult.Failed;
     }
 
-    return TryLinkProgram(emitted.Text, output ?? Path.ChangeExtension(path, null), createFolder, configuration);
+    var linked = TryLinkProgram(emitted.Text, output ?? Path.ChangeExtension(path, null), createFolder, configuration);
+    return new NativeBuildResult(linked, null);
   }
+
+  // What the native backend refused first, with its place.
+  public static string Refusal(string path, Diagnostic refused) =>
+    $"{refused.Message} ({ConsoleWriter.FormatPath(path)}:{refused.Span.Start.Line}:{refused.Span.Start.Column})";
 
   // Links a program's IR into the executable at output (with .exe added on
   // Windows), unless the one there is up to date, and gives its path; null
@@ -119,7 +183,7 @@ public static class NativeBuild
       return null;
     }
 
-    if (!TryBuildRuntime(out var runtime, out var error))
+    if (!TryRuntimeLibrary(out var library, out var error))
     {
       ConsoleWriter.Fail(error);
       return null;
@@ -130,7 +194,7 @@ public static class NativeBuild
     var stem = output.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ? output[..^4] : output;
     var ir = stem + ".ll";
     var stamp = stem + ".stamp";
-    var hash = Stamp(programIr, RuntimeLibrary(runtime), configuration);
+    var hash = Stamp(programIr, library, configuration);
     if (File.Exists(output) && ReadStamp(stamp) == hash)
     {
       return output;
@@ -152,7 +216,7 @@ public static class NativeBuild
       return null;
     }
 
-    if (!TryRun("clang", LinkArguments(ir, runtime, output, configuration), out error))
+    if (!TryRun("clang", LinkArguments(ir, library, output, configuration), out error))
     {
       ConsoleWriter.Fail(error);
       return null;
@@ -233,33 +297,45 @@ public static class NativeBuild
   private static string[] LinkOptions(NativeConfiguration configuration) =>
     [configuration == NativeConfiguration.Release ? "-O2" : "-O0", "-Wno-override-module"];
 
-  private static List<string> LinkArguments(string ir, string runtime, string output,
+  private static List<string> LinkArguments(string ir, string library, string output,
     NativeConfiguration configuration) =>
   [
-    .. LinkOptions(configuration), ir, RuntimeLibrary(runtime),
+    .. LinkOptions(configuration), ir, library,
     .. OperatingSystem.IsWindows() ? WindowsLibraries : LinuxLibraries, "-o", output,
   ];
 
-  // The runtime, built with cargo (which does nothing, in about 10 ms, when
-  // it hasn't changed).
-  private static bool TryBuildRuntime(out string runtime, out string error)
+  // The runtime's library: from its crate, built with cargo (which does
+  // nothing, in about 10 ms, when it hasn't changed), when Fors runs from its
+  // repository (or FORS_RUNTIME names the crate) and cargo is there; else the
+  // one shipped next to fors.
+  private static bool TryRuntimeLibrary(out string library, out string error)
   {
-    if (FindRuntime() is not { } found)
+    var crate = FindRuntime();
+    if (crate is not null && OnPath("cargo"))
     {
-      runtime = "";
-      error = "can't find the Rust runtime (a runtime/Cargo.toml above Fors, or the FORS_RUNTIME folder)";
-      return false;
+      library = RuntimeLibrary(crate);
+      return TryRun("cargo", ["build", "--release", "--quiet", "--manifest-path", Path.Combine(crate, "Cargo.toml")],
+        out error);
     }
 
-    runtime = found;
-    return TryRun("cargo", ["build", "--release", "--quiet", "--manifest-path", Path.Combine(runtime, "Cargo.toml")],
-      out error);
+    library = PrebuiltRuntime;
+    if (File.Exists(library))
+    {
+      error = "";
+      return true;
+    }
+
+    error = crate is not null
+      ? "can't build the runtime: cargo isn't installed"
+      : $"can't find the runtime: no {LibraryName} next to fors (a runtime/Cargo.toml above it, or the FORS_RUNTIME "
+        + "folder, would be built)";
+    return false;
   }
 
   // Builds the runtime and links the IR with it into the executable.
   public static bool TryLink(string ir, string output, out string error) =>
-    TryBuildRuntime(out var runtime, out error)
-    && TryRun("clang", LinkArguments(ir, runtime, output, NativeConfiguration.Release), out error);
+    TryRuntimeLibrary(out var library, out error)
+    && TryRun("clang", LinkArguments(ir, library, output, NativeConfiguration.Release), out error);
 
   // The runtime crate's folder: FORS_RUNTIME, or a runtime/ next to a folder
   // above the CLI's own (the repository it was built in), found through a

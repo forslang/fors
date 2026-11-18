@@ -14,26 +14,24 @@ public class BuildCommand : Command
 
   private readonly Option<string> _output = new("--out", "-o")
   {
-    Description = $"output path for the {FileExtensions.Compiled} file",
+    Description = $"output path for the executable (or with --vm, the {FileExtensions.Compiled} file)",
   };
 
   private readonly Option<string> _errorFormat = ErrorFormatOption.Create();
 
   private readonly Option<string> _configuration = ConfigurationOption.Create(NativeConfiguration.Debug);
 
-  // The LLVM experiment: an executable through LLVM and the Rust runtime.
-  private readonly Option<bool> _llvm = new("--experimental-llvm")
-  {
-    Description = "builds an executable through LLVM (an experiment: ints, bools and functions only)",
-    Hidden = true,
-  };
+  // A native executable, through LLVM and the Rust runtime; with --vm, a
+  // .istapp for the VM.
+  private readonly Option<bool> _vm =
+    ConfigurationOption.CreateVm($"build a {FileExtensions.Compiled} file for the VM instead of an executable");
 
-  public BuildCommand() : base("build", $"builds a {FileExtensions.Source} file")
+  public BuildCommand() : base("build", $"builds a {FileExtensions.Source} file into an executable")
   {
     Add(_file);
     Add(_output);
     Add(_errorFormat);
-    Add(_llvm);
+    Add(_vm);
     Add(_configuration);
     SetAction(Run);
 
@@ -44,8 +42,9 @@ public class BuildCommand : Command
   // as `build/<project name>.istapp`, any other at its path inside the
   // project, so two files of one name can't clash. Outside a project, next
   // to the source. `-o` writes exactly where it says and creates no folder.
-  // An executable through LLVM goes to the same places, without the
-  // .istapp (build/<project name>, .exe on Windows, and its .ll beside it).
+  // An executable goes to the same places, without the .istapp, in the
+  // folder of its configuration (build/debug/<project name>, .exe on
+  // Windows, and its .ll beside it).
   private int Run(ParseResult result)
   {
     var timer = Stopwatch.StartNew();
@@ -73,16 +72,16 @@ public class BuildCommand : Command
       return ExitCode.Failure;
     }
 
-    // An executable through LLVM has no extension (NativeBuild adds .exe on
-    // Windows); otherwise a .istapp.
-    var llvm = result.GetValue(_llvm);
+    // An executable has no extension (NativeBuild adds .exe on Windows); a
+    // build for the VM is a .istapp.
+    var native = !result.GetValue(_vm);
     var configuration = ConfigurationOption.Parse(result.GetValue(_configuration));
-    var extension = llvm ? "" : FileExtensions.Compiled;
+    var extension = native ? "" : FileExtensions.Compiled;
     var output = result.GetValue(_output);
     var createFolder = false;
     if (output is null && project is { } found)
     {
-      output = OutputFor(path, found, extension, out var clash, llvm ? configuration : null);
+      output = OutputFor(path, found, extension, out var clash, native ? configuration : null);
       createFolder = true;
       if (clash is not null)
       {
@@ -90,7 +89,7 @@ public class BuildCommand : Command
       }
     }
 
-    if (llvm)
+    if (native)
     {
       return NativeBuild.Build(path, source, output, createFolder, format, configuration, timer);
     }
@@ -192,7 +191,7 @@ public class BuildCommand : Command
 
   private void FileValidator(CommandResult result)
   {
-    if (ConfigurationOption.Misplaced(result, _configuration, _llvm) is { } misplaced)
+    if (ConfigurationOption.Misplaced(result, _configuration, _vm) is { } misplaced)
     {
       result.AddError(misplaced);
       return;

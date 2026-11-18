@@ -19,4 +19,16 @@
       <PackageReference Include="System.CommandLine" Version="3.0.0-rc.3.26522.148" />
     </ItemGroup>
 
+    <!-- The Rust runtime's library, when it has been built (a release build
+         with cargo in runtime/), is published next to fors in runtime/, so a
+         fors that doesn't run from its repository builds programs without
+         cargo (see NativeBuild.PrebuiltRuntime). -->
+    <Target Name="PublishRuntimeLibrary" AfterTargets="Publish">
+        <ItemGroup>
+            <RuntimeLibrary Include="..\..\runtime\target\release\fors_runtime.lib" Condition="Exists('..\..\runtime\target\release\fors_runtime.lib')"/>
+            <RuntimeLibrary Include="..\..\runtime\target\release\libfors_runtime.a" Condition="Exists('..\..\runtime\target\release\libfors_runtime.a')"/>
+        </ItemGroup>
+        <Copy SourceFiles="@(RuntimeLibrary)" DestinationFolder="$(PublishDir)runtime" SkipUnchangedFiles="true"/>
+    </Target>
+
 </Project>

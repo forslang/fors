@@ -1,5 +1,5 @@
 //! Fors's runtime library: what a Fors program compiled through LLVM calls
-//! into. The compiler (`fors build --experimental-llvm`) writes the program
+//! into. The compiler (`fors build`) writes the program
 //! as LLVM IR, which defines `main`; clang links it with this crate's static
 //! library.
 //!

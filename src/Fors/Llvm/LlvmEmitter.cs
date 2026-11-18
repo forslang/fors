@@ -186,7 +186,7 @@ internal sealed partial class LlvmEmitter(string file, NativeInputs inputs, Diag
   }
 
   private const string Header = """
-    ; Written by fors build --experimental-llvm.
+    ; Written by fors build.
 
     %list = type { i64, i64, i64, ptr }
     %desc = type { i64, ptr, ptr, ptr, ptr, ptr }
@@ -1417,7 +1417,7 @@ internal sealed partial class LlvmEmitter(string file, NativeInputs inputs, Diag
 
   private V Unsupported(string what, Span span)
   {
-    diagnostics.Report($"--experimental-llvm doesn't support {what} yet", span);
+    diagnostics.Report($"the native backend doesn't support {what} yet", span);
     return V.Never;
   }
 

@@ -44,13 +44,11 @@ public class RunCommand : Command
 
   private readonly Option<string> _errorFormat = ErrorFormatOption.Create();
 
-  // The LLVM experiment: built into an executable first (only when the
-  // program changed), which is then run, as `dotnet run` and `cargo run` do.
-  private readonly Option<bool> _llvm = new("--experimental-llvm")
-  {
-    Description = "builds an executable through LLVM and runs it (an experiment)",
-    Hidden = true,
-  };
+  // A program is built into a native executable first (only when it
+  // changed), which is then run, as `dotnet run` and `cargo run` do; with
+  // --vm (or --trace, or when it can't be built natively here) it runs on
+  // the VM.
+  private readonly Option<bool> _vm = ConfigurationOption.CreateVm("run on the VM instead of building an executable");
 
   private readonly Option<string> _configuration = ConfigurationOption.Create(NativeConfiguration.Debug);
 
@@ -71,7 +69,7 @@ public class RunCommand : Command
     Add(_bytecode);
     Add(_trace);
     Add(_errorFormat);
-    Add(_llvm);
+    Add(_vm);
     Add(_configuration);
     SetAction(Run);
 
@@ -124,7 +122,7 @@ public class RunCommand : Command
 
     return dumpKind switch
     {
-      DumpKind.None when result.GetValue(_llvm) =>
+      DumpKind.None when !result.GetValue(_vm) && !_tracing =>
         RunNative(source, path, ConfigurationOption.Parse(result.GetValue(_configuration))),
       DumpKind.None => RunSource(source, path),
       DumpKind.Bytecode => DumpBytecode(source, path),
@@ -168,7 +166,10 @@ public class RunCommand : Command
   // Builds the executable (inside a project where `build` puts it, so the
   // two share it; otherwise in a cache folder of its own, rather than next
   // to the source) and runs it with the program's arguments and the
-  // console, giving back its exit code.
+  // console, giving back its exit code. A runtime error comes back through
+  // a report file (see the runtime's test module), shown as the VM's are.
+  // When the program can't be built natively here, it runs on the VM, with
+  // a note saying why.
   private int RunNative(string source, string path, NativeConfiguration configuration)
   {
     if (!ProjectCheck.TryRead(path, _format, out var project))
@@ -188,13 +189,24 @@ public class RunCommand : Command
     }
 
     output ??= Path.Combine(NativeBuild.CacheFolder(path, configuration), Path.GetFileNameWithoutExtension(path));
-    if (NativeBuild.TryBuild(path, source, output, createFolder, _format, configuration,
-          warningsFirst: true) is not { } executable)
+    var built = NativeBuild.TryBuild(path, source, output, createFolder, _format, configuration,
+      warningsFirst: true);
+    if (built.Fallback is { } reason)
+    {
+      ConsoleWriter.WriteNote($"{reason}, so it runs on the VM");
+      return RunSource(source, path);
+    }
+
+    if (built.Executable is not { } executable)
     {
       return ExitCode.Failure;
     }
 
-    var start = new ProcessStartInfo(Path.GetFullPath(executable));
+    var report = Path.Combine(Path.GetTempPath(), $"fors-run-{Guid.NewGuid():N}");
+    var start = new ProcessStartInfo(Path.GetFullPath(executable))
+    {
+      Environment = { ["FORS_ERROR_REPORT"] = report },
+    };
     foreach (var argument in _programArguments)
     {
       start.ArgumentList.Add(argument);
@@ -202,13 +214,31 @@ public class RunCommand : Command
 
     try
     {
-      using var process = Process.Start(start)!;
-      process.WaitForExit();
-      return process.ExitCode;
+      int exitCode;
+      using (var process = Process.Start(start)!)
+      {
+        process.WaitForExit();
+        exitCode = process.ExitCode;
+      }
+
+      if (NativeTests.ReadReport(report) is ["failed", var line, var column, { } message, var expected, var actual])
+      {
+        var notes = expected is not null && actual is not null
+          ? new[] { $"expected: {expected}", $"actual:   {actual}" }
+          : null;
+        return Finish([new Diagnostic(message, NativeTests.At(source, path, line, column), Notes: notes)], path,
+          source);
+      }
+
+      return exitCode;
     }
     catch (System.ComponentModel.Win32Exception ex)
     {
       return ConsoleWriter.Fail($"can't run '{executable}': {ex.Message}");
+    }
+    finally
+    {
+      File.Delete(report);
     }
   }
 
@@ -276,7 +306,7 @@ public class RunCommand : Command
 
   private void FlagValidator(CommandResult result)
   {
-    if (ConfigurationOption.Misplaced(result, _configuration, _llvm) is { } misplaced)
+    if (ConfigurationOption.Misplaced(result, _configuration, _vm) is { } misplaced)
     {
       result.AddError(misplaced);
       return;
@@ -291,12 +321,6 @@ public class RunCommand : Command
     if (result.GetValue(_trace) && (result.GetValue(_tokens) || result.GetValue(_ast)))
     {
       result.AddError("--trace can't be used with --tokens or --ast");
-      return;
-    }
-
-    if (result.GetValue(_llvm) && (_dumps.Any(dump => result.GetValue(dump.Option)) || result.GetValue(_trace)))
-    {
-      result.AddError("--experimental-llvm can't be used with --tokens, --ast, --bytecode or --trace");
       return;
     }
 
@@ -318,11 +342,6 @@ public class RunCommand : Command
     {
       result.AddError($"--trace is not supported for {FileExtensions.Compiled} files");
       return;
-    }
-
-    if (result.GetValue(_llvm) && isCompiled)
-    {
-      result.AddError($"--experimental-llvm runs a {FileExtensions.Source} file, not a {FileExtensions.Compiled} one");
     }
   }
 }

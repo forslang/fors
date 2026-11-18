@@ -4,7 +4,7 @@ using System.Globalization;
 
 namespace Fors.Cli;
 
-// `fors test --experimental-llvm`: a file's tests built into one native
+// `fors test`: a file's tests built into one native
 // executable (inside a project in its configuration's build folder as
 // <name>.tests, build/debug by default, else in
 // the cache folder `run` uses), run once per test with the test's number,
@@ -14,17 +14,25 @@ namespace Fors.Cli;
 public static class NativeTests
 {
   // The file's tests' results, or null when the executable couldn't be
-  // linked (the reason printed).
+  // linked (the reason printed) or the file can't be built natively here
+  // (the reason in fallback, printed by the caller, which runs the tests on
+  // the VM instead).
   public static TestRunResult? Run(string source, string path, Func<string, bool> only, ErrorFormat format,
-    NativeConfiguration configuration = NativeConfiguration.Debug)
+    out string? fallback, NativeConfiguration configuration = NativeConfiguration.Debug)
   {
-    if (!NativeBuild.IsSupported)
+    fallback = NativeBuild.Unavailable();
+    if (fallback is not null)
     {
-      ConsoleWriter.Fail("--experimental-llvm only works on Linux and Windows so far");
       return null;
     }
 
     var emitted = Pipeline.EmitLlvm(source, path, tests: true);
+    if (emitted.Refused)
+    {
+      fallback = NativeBuild.Refusal(path, emitted.Diagnostics[0]);
+      return null;
+    }
+
     if (emitted.Diagnostics.Count > 0)
     {
       return new TestRunResult(emitted.Diagnostics, emitted.Warnings, []);
@@ -101,7 +109,7 @@ public static class NativeTests
 
   // The report's fields: the first line, then each field as its length in
   // bytes on a line and its bytes (null for a length of -1).
-  private static List<string?> ReadReport(string report)
+  internal static List<string?> ReadReport(string report)
   {
     if (!File.Exists(report))
     {
@@ -145,8 +153,8 @@ public static class NativeTests
     return fields;
   }
 
-  // The place a failure names, as an empty span in the test's file.
-  private static Span At(string source, string path, string? line, string? column)
+  // The place a failure names, as an empty span in the file.
+  internal static Span At(string source, string path, string? line, string? column)
   {
     var lineNumber = int.TryParse(line, CultureInfo.InvariantCulture, out var l) ? l : 1;
     var columnNumber = int.TryParse(column, CultureInfo.InvariantCulture, out var c) ? c : 1;

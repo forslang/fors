@@ -38,7 +38,11 @@ pub type Main = extern "C" fn(i32, *const *const std::ffi::c_char) -> i32;
 ///
 /// When the thread can't be started.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn fors_run_main(body: Main, argc: i32, argv: *const *const std::ffi::c_char) -> i32 {
+pub unsafe extern "C" fn fors_run_main(
+    body: Main,
+    argc: i32,
+    argv: *const *const std::ffi::c_char,
+) -> i32 {
     // raw pointers aren't Send; the strings outlive the thread, which is
     // joined before this returns
     let arguments = argv as usize;

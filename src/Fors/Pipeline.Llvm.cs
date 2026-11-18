@@ -4,10 +4,13 @@ using Fors.Syntax;
 
 namespace Fors;
 
-// The program as textual LLVM IR (the native backend, still experimental),
-// or the diagnostics of compiling it: the usual errors first, then what
-// --experimental-llvm doesn't support.
-public sealed record LlvmResult(string Text, IReadOnlyList<Diagnostic> Diagnostics, IReadOnlyList<Diagnostic> Warnings);
+// The program as textual LLVM IR (the native backend), or the diagnostics
+// of compiling it: the usual errors, or else what the native backend
+// doesn't support yet.
+// Refused: the program compiles, but the native backend doesn't support
+// something in it yet; its Diagnostics say what.
+public sealed record LlvmResult(string Text, IReadOnlyList<Diagnostic> Diagnostics, IReadOnlyList<Diagnostic> Warnings,
+  bool Refused = false);
 
 public static partial class Pipeline
 {
@@ -25,7 +28,7 @@ public static partial class Pipeline
     var bag = new DiagnosticBag();
     var text = new LlvmEmitter(sourceName, NativeInputsFor(checker, modules, Path.GetFullPath(ModuleRoot(sourceName))), bag).Emit(program, tests);
     return text is null
-      ? new LlvmResult("", [.. bag.OrderBy(d => d.Span.Start.Index)], warnings)
+      ? new LlvmResult("", [.. bag.OrderBy(d => d.Span.Start.Index)], warnings, Refused: true)
       : new LlvmResult(text, [], warnings);
   }
 

@@ -55,6 +55,15 @@ public static class ConsoleWriter
     Console.Out.WriteLine(here ? "run it with: fors run" : $"run it with: cd {shown} && fors run");
   }
 
+  // A note to stderr, such as why a program runs on the VM.
+  public static void WriteNote(string message)
+  {
+    Console.ForegroundColor = ConsoleColor.Cyan;
+    Console.Error.Write("note: ");
+    Console.ResetColor();
+    Console.Error.WriteLine(message);
+  }
+
   private static void WriteError(string message)
   {
     Console.ForegroundColor = ConsoleColor.Red;

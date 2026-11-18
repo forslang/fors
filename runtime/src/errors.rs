@@ -41,9 +41,10 @@ pub unsafe extern "C" fn fors_set_file(file: *const u8, length: usize) {
 }
 
 /// Writes a runtime error to stderr in the VM's format,
-/// `file:line:col: error: message`, and ends the program with exit code 1.
-/// Everything printed before it is on stdout already, since `print` ends
-/// every line and stdout is line-buffered.
+/// `file:line:col: error: message` (or to the report `fors run` asked for,
+/// see the test module), and ends the program with exit code 1. Everything
+/// printed before it is on stdout already, since `print` ends every line and
+/// stdout is line-buffered.
 ///
 /// # Safety
 ///
@@ -56,7 +57,7 @@ pub unsafe extern "C" fn fors_fail(message: *const u8, length: usize, line: i64,
     let file = FILE.get().map_or("<missing>", String::as_str);
     if crate::test::running() {
         crate::test::report_failure(message, line, column);
-    } else {
+    } else if !crate::test::report_error(message, line, column) {
         eprintln!("{file}:{line}:{column}: error: {message}");
     }
     std::process::exit(1)

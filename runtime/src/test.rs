@@ -1,4 +1,4 @@
-//! Running one of a file's tests: `fors test --experimental-llvm` builds
+//! Running one of a file's tests: `fors test` builds
 //! an executable holding every test and runs it once per test, with the
 //! test's number as its argument and `FORS_TEST_REPORT` naming a file. At
 //! the end the runtime writes there what happened: the test passed, failed
@@ -12,6 +12,10 @@
 //! then for `failed` the line, column, message, expected and actual, and
 //! for `exit` the code, each as its length in bytes on a line and then its
 //! bytes and a line break (a length of -1 for a value there isn't).
+//!
+//! `fors run` asks for the same report of a runtime error, with
+//! `FORS_ERROR_REPORT` naming the file, so it can show the error in a frame
+//! around its source as the VM's errors are shown.
 
 use std::io::Write;
 use std::sync::{Mutex, OnceLock};
@@ -39,9 +43,12 @@ pub fn running() -> bool {
 static ASSERTION: Mutex<Option<(String, String)>> = Mutex::new(None);
 
 fn write_report(kind: &str, fields: &[Option<&str>]) {
-    let Some(path) = report() else {
-        return;
-    };
+    if let Some(path) = report() {
+        write_report_at(path, kind, fields);
+    }
+}
+
+fn write_report_at(path: &str, kind: &str, fields: &[Option<&str>]) {
     let _ = std::io::stdout().flush();
     let mut content = format!("{kind}\n");
     for field in fields {
@@ -57,13 +64,39 @@ fn write_report(kind: &str, fields: &[Option<&str>]) {
 /// Reports a failure (a runtime error), with the values of a failed
 /// `assert_eq` just before it.
 pub fn report_failure(message: &str, line: i64, column: i64) {
+    if let Some(path) = report() {
+        write_failure(path, message, line, column);
+    }
+}
+
+/// The error report's path, when `fors run` asked for one.
+fn error_report() -> Option<String> {
+    std::env::var("FORS_ERROR_REPORT")
+        .ok()
+        .filter(|path| !path.is_empty())
+}
+
+/// Reports a runtime error of a run to the error report, when there is
+/// one; false when there isn't, and the error is for stderr.
+pub fn report_error(message: &str, line: i64, column: i64) -> bool {
+    match error_report() {
+        Some(path) => {
+            write_failure(&path, message, line, column);
+            true
+        }
+        None => false,
+    }
+}
+
+fn write_failure(path: &str, message: &str, line: i64, column: i64) {
     let assertion = ASSERTION.lock().ok().and_then(|mut kept| kept.take());
     let (expected, actual) = match &assertion {
         Some((expected, actual)) => (Some(expected.as_str()), Some(actual.as_str())),
         None => (None, None),
     };
     let (line, column) = (line.to_string(), column.to_string());
-    write_report(
+    write_report_at(
+        path,
         "failed",
         &[Some(&line), Some(&column), Some(message), expected, actual],
     );
