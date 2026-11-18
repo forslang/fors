@@ -236,6 +236,18 @@ internal sealed partial class LlvmEmitter
       return Unsupported("this case", span);
     }
 
+    return MakeCase(type, info, [.. values.Select(v => v!.Value)]);
+  }
+
+  // A new block for a case with values.
+  private V MakeCase(EnumTypeSymbol type, EnumCaseInfo info, IReadOnlyList<V> values)
+  {
+    if (values.Any(IsDead))
+    {
+      return V.Never;
+    }
+
+    var valueTypes = type.ValueTypes(info);
     var block = Temp();
     Emit($"{block} = call ptr @fors_alloc(i64 {ObjectSize(type)})");
     Emit($"store i64 1, ptr {block}");
@@ -243,11 +255,11 @@ internal sealed partial class LlvmEmitter
     var tag = Temp();
     Emit($"{tag} = getelementptr inbounds {caseIr}, ptr {block}, i32 0, i32 1");
     Emit($"store i64 {info.Index}, ptr {tag}");
-    for (var i = 0; i < values.Length; i++)
+    for (var i = 0; i < values.Count; i++)
     {
       var address = Temp();
       Emit($"{address} = getelementptr inbounds {caseIr}, ptr {block}, i32 0, i32 {i + 2}");
-      Emit($"store {Ir(valueTypes[i])} {values[i]!.Value.Ir}, ptr {address}");
+      Emit($"store {Ir(valueTypes[i])} {values[i].Ir}, ptr {address}");
     }
 
     return new V(block, type);
@@ -378,7 +390,7 @@ internal sealed partial class LlvmEmitter
     {
       case BindingPattern binding:
       {
-        var type = declared.GetValueOrDefault(binding.Span) ?? value.Type;
+        var type = Declared(binding.Span) ?? value.Type;
         Retain(value);
         Store(Local(binding.Name, type), Coerce(value, type, binding.Span));
         return;

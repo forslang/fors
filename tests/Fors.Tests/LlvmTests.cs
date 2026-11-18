@@ -43,8 +43,6 @@ public sealed class LlvmTests : IDisposable
 
   [Theory]
   [InlineData("[1: 2] -> m", "--experimental-llvm doesn't support maps yet", "[1: 2]")]
-  [InlineData("fn id[T](x: T): T { x }\n1 >> print", "--experimental-llvm doesn't support generic functions yet", "id")]
-  [InlineData("fn(x: int): int { x } -> f", "--experimental-llvm doesn't support lambdas yet", "fn(x: int): int { x }")]
   [InlineData("trait Show { fn show(value: Self): string }\n1 >> print", "--experimental-llvm doesn't support traits yet",
     "trait Show { fn show(value: Self): string }")]
   public void WhatIsntSupported_IsAnErrorWhereItIs(string source, string message, string covered)
@@ -544,6 +542,83 @@ public sealed class LlvmTests : IDisposable
       Ok(n) { n * 2 }
       Err(_) { 0 }
     } >> print
+    """,
+    // functions as values: lambdas, closures copying the locals they use,
+    // named functions passed along, functions returning functions
+    """
+    fn twice(f: fn(int): int, x: int): int { f(f(x)) }
+    fn adder(n: int): fn(int): int { fn(x) { x + n } }
+    fn shout(s: string): string { s ++ "!" }
+    fn apply_all(fs: [fn(string): string], s: string): string {
+      s -> mut out
+      fs >> for f { f(out) => out }
+      out
+    }
+    twice(fn(x: int): int { x * 3 }, 2) >> print
+    adder(10) -> add10
+    add10(5) >> print
+    twice(add10, 1) >> print
+    "hey" -> greeting
+    fn(name: string): string { "{greeting}, {name}" } -> greet
+    greet("you") >> print
+    apply_all([shout, fn(s: string): string { s ++ "?" }, shout], "hi") >> print
+    shout -> loud
+    loud("a") >> print
+    adder(1)(2) >> print
+    (shout == shout) >> print
+    """,
+    // generic functions: one copy per set of types they are used with
+    """
+    fn first[T](xs: [T]): T? { xs >> get(0) }
+    fn pair[A, B](a: A, b: B): (A, B) { (a, b) }
+    fn map[T, U](items: [T], run: fn(T): U): [U] { items >> for item { item >> run } }
+    fn largest[T: Ordered](items: [T]): T? {
+      none -> mut best
+      items >> for item { if best == none || item > (best ?? item) { item => best } }
+      best
+    }
+    fn count_down[T](xs: [T], n: int): int { if n == 0 { xs >> length } else { count_down(xs, n - 1) } }
+    first([3, 4]) >> print
+    first(["a"]) >> print
+    [] -> none_yet: [bool]
+    first(none_yet) >> print
+    pair(1, "one") >> print
+    pair([true], (1.5, none)) >> print
+    [1, 2, 3] >> map(fn(n: int): string { "#{n}" }) >> print
+    ["a", "bb"] >> map(fn(s: string): int { s >> length }) >> print
+    largest([3, 9, 4]) >> print
+    largest(["pear", "apple"]) >> print
+    largest([(1, "b"), (1, "c")]) >> print
+    count_down([1, 2], 3) >> print
+    """,
+    // Result: ?>> on the Ok's value, ?? for a fallback, ? passing an Err on
+    """
+    fn parse(text: string): Result[int, string] {
+      if text == "one" { Ok(1) } else text == "two" { Ok(2) } else { Err("not a number: {text}") }
+    }
+    fn sum(a: string, b: string): Result[int, string] {
+      parse(a)? -> x
+      parse(b)? -> y
+      Ok(x + y)
+    }
+    fn times10(n: int): int { n * 10 }
+    fn described(n: int): Result[string, string] { Ok("got {n}") }
+    fn first_even(xs: [int]): int? {
+      xs >> get(0)? -> x
+      if x % 2 == 0 { x } else { none }
+    }
+    parse("one") >> print
+    parse("six") >> print
+    (parse("two") ?? 0) >> print
+    (parse("ten") ?? -1) >> print
+    parse("two") ?>> times10 >> print
+    parse("x") ?>> times10 >> print
+    parse("one") ?>> described >> print
+    sum("one", "two") >> print
+    sum("one", "three") >> print
+    first_even([4, 1]) >> print
+    first_even([3]) >> print
+    first_even([]) >> print
     """,
   };
 

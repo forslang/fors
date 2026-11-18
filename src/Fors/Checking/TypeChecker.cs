@@ -250,6 +250,7 @@ internal partial class TypeChecker(
       var signature = FunctionType(function.Parameters, function.ReturnType,
         TypeParameterNames(function.TypeParameters), _diagnostics, _structs, _enumTypes, _typeAliases);
       signatures.Add(signature);
+      _functionSignatures[function] = signature;
       var type = (FunctionTypeSymbol)TypeSymbol.Substitute(signature, NoBindings);
       var variable = new Variable(type, false, SymbolKind.Function, function.NameSpan, function,
         Signature: signature);
@@ -603,6 +604,13 @@ internal partial class TypeChecker(
   internal bool RecordTypes { get; init; }
 
   internal IReadOnlyDictionary<Expression, TypeSymbol> ExpressionTypes => _expressionTypes;
+
+  // Each top-level function's signature with its type parameters kept, for
+  // the native backend, which compiles a copy per set of types it is used
+  // with.
+  private readonly Dictionary<FunctionDeclaration, FunctionTypeSymbol> _functionSignatures = [];
+
+  internal IReadOnlyDictionary<FunctionDeclaration, FunctionTypeSymbol> FunctionSignatures => _functionSignatures;
 
   // The type of each name where it is declared (a bind, a parameter, a
   // loop's variable, a pattern's name, a function), by the span of the name

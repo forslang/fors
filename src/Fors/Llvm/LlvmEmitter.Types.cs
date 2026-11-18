@@ -37,7 +37,7 @@ internal sealed partial class LlvmEmitter
 
   // Held by a pointer to a block of their own.
   private static bool IsPointer(TypeSymbol type) =>
-    type == TypeSymbol.String || type is ListTypeSymbol or StructTypeSymbol or EnumTypeSymbol;
+    type == TypeSymbol.String || type is ListTypeSymbol or StructTypeSymbol or EnumTypeSymbol or FunctionTypeSymbol;
 
   // Holding something reference counted.
   private static bool IsCounted(TypeSymbol type) => type switch
@@ -198,13 +198,18 @@ internal sealed partial class LlvmEmitter
         x.Elements.Count == y.Elements.Count && x.Elements.Zip(y.Elements).All(p => Compatible(p.First, p.Second)),
       (StructTypeSymbol x, StructTypeSymbol y) => ReferenceEquals(x.Definition, y.Definition)
                                                   && x.TypeArguments.Zip(y.TypeArguments)
-                                                    .All(p => Compatible(p.First, p.Second)),
+                                                    .All(p => CompatibleArgument(p.First, p.Second)),
       (EnumTypeSymbol x, EnumTypeSymbol y) => ReferenceEquals(x.Definition, y.Definition)
                                               && x.TypeArguments.Zip(y.TypeArguments)
-                                                .All(p => Compatible(p.First, p.Second)),
+                                                .All(p => CompatibleArgument(p.First, p.Second)),
       _ => false,
     };
   }
+
+  // A type argument nothing told the checker (the T of an `Err("x")`) holds
+  // no value in the block, so the block is the same whatever it is.
+  private bool CompatibleArgument(TypeSymbol a, TypeSymbol b) =>
+    a == TypeSymbol.Unknown || b == TypeSymbol.Unknown || Compatible(a, b);
 
   private V MapOptional(V value, OptionalTypeSymbol from, OptionalTypeSymbol to, Span span)
   {
@@ -311,7 +316,7 @@ internal sealed partial class LlvmEmitter
       case ListTypeSymbol:
         Emit($"call void @fors_list_retain(ptr {value.Ir})");
         return;
-      case StructTypeSymbol or EnumTypeSymbol:
+      case StructTypeSymbol or EnumTypeSymbol or FunctionTypeSymbol:
         Emit($"call void @fors_object_retain(ptr {value.Ir})");
         return;
     }
@@ -346,6 +351,9 @@ internal sealed partial class LlvmEmitter
         return;
       case EnumTypeSymbol e:
         Emit($"call void {ReleaseObject(e)}(ptr {value.Ir})");
+        return;
+      case FunctionTypeSymbol:
+        Emit($"call void {ReleaseClosure()}(ptr {value.Ir})");
         return;
     }
 
@@ -457,6 +465,10 @@ internal sealed partial class LlvmEmitter
         return result;
       case ListTypeSymbol:
         Emit($"{result} = call zeroext i1 @fors_list_equal(ptr {a.Ir}, ptr {b.Ir})");
+        return result;
+      case FunctionTypeSymbol:
+        // the same function
+        Emit($"{result} = icmp eq ptr {a.Ir}, {b.Ir}");
         return result;
     }
 
@@ -706,6 +718,9 @@ internal sealed partial class LlvmEmitter
         return;
       case ListTypeSymbol:
         Emit($"call void @fors_list_write(ptr {builder}, ptr {value.Ir})");
+        return;
+      case FunctionTypeSymbol:
+        WriteFunction(builder, value);
         return;
     }
 

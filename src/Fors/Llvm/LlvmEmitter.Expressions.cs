@@ -18,12 +18,13 @@ internal sealed partial class LlvmEmitter
 
     // the checker's type, unless it knows less than the value says (in a
     // loop checked before what comes later told it more)
-    return types.TryGetValue(expression, out var type) && !(HasUnknown(type) && !HasUnknown(value.Type))
+    return TypeOf(expression) is { } type && !(HasUnknown(type) && !HasUnknown(value.Type))
       ? Coerce(value, type, expression.Span)
       : value;
   }
 
-  private TypeSymbol? TypeOf(Expression expression) => types.GetValueOrDefault(expression);
+  private TypeSymbol? TypeOf(Expression expression) =>
+    types.TryGetValue(expression, out var type) ? Bound(type) : null;
 
   private V EmitRaw(Expression expression)
   {
@@ -51,6 +52,12 @@ internal sealed partial class LlvmEmitter
         return Load(variable);
       case NameExpression e when TypeOf(e) is EnumTypeSymbol enumType && FindCase(enumType, e.Name) is { } info:
         return EmitCase(enumType, info, [], e.Span);
+      case NameExpression e when _functions.TryGetValue(e.Name, out var function):
+        return FunctionValue(e.Name, function);
+      case LambdaExpression e:
+        return EmitLambda(e);
+      case TryExpression e:
+        return EmitTry(e);
       case PipedValueExpression when _piped.TryPeek(out var piped):
         return Load(piped);
       case UnaryExpression e:
@@ -135,7 +142,7 @@ internal sealed partial class LlvmEmitter
     }
     else
     {
-      var type = declared.GetValueOrDefault(e.VariableSpan) ?? value.Type;
+      var type = Declared(e.VariableSpan) ?? value.Type;
       Store(Local(e.Variable, type), Coerce(value, type, e.VariableSpan));
     }
 
@@ -361,6 +368,15 @@ internal sealed partial class LlvmEmitter
     }
 
     var type = TypeOf(e) ?? left.Type;
+    if (IsResult(left.Type))
+    {
+      return Branch(IsOk(left), type, () => CaseValue(left, 0), () =>
+      {
+        Release(left);
+        return EmitExpression(e.Right);
+      }, e.Span);
+    }
+
     if (left.Type is not OptionalTypeSymbol)
     {
       if (!IsVoid(left.Type))
@@ -472,7 +488,7 @@ internal sealed partial class LlvmEmitter
         PushScope();
         _blockDepth++;
         var inner = Unwrap(value);
-        var bound = e.BindSpan is { } span ? declared.GetValueOrDefault(span) ?? inner.Type : inner.Type;
+        var bound = e.BindSpan is { } span ? Declared(span) ?? inner.Type : inner.Type;
         Store(Local(e.Bind!, bound), Coerce(inner, bound, e.Condition.Span));
         var result = DiscardIfVoid(EmitBlock(e.Then, used: !IsVoid(type)), type);
         _blockDepth--;
@@ -494,6 +510,11 @@ internal sealed partial class LlvmEmitter
     }
 
     var type = TypeOf(e) ?? TypeSymbol.None;
+    if (IsResult(value.Type))
+    {
+      return ResultPipe(value, e.Stage, type, e.Span);
+    }
+
     if (value.Type is not OptionalTypeSymbol)
     {
       return IsVoid(value.Type) ? new V(Zero(type), type) : RunStage(value, e.Stage);
@@ -620,9 +641,34 @@ internal sealed partial class LlvmEmitter
       }
     }
 
+    // a function value: a variable holding one, or any expression giving one
     if (e.Callee is not NameExpression { Name: var name } || Lookup(name) is not null)
     {
-      return Unsupported("calling this", e.Callee.Span);
+      var callee = EmitExpression(e.Callee);
+      if (IsDead(callee))
+      {
+        return V.Never;
+      }
+
+      if (callee.Type is not FunctionTypeSymbol)
+      {
+        Discard(callee);
+        return Unsupported("calling this", e.Callee.Span);
+      }
+
+      var values = new List<V>();
+      foreach (var argument in e.Arguments)
+      {
+        var emitted = EmitExpression(argument);
+        if (IsDead(emitted))
+        {
+          return V.Never;
+        }
+
+        values.Add(emitted);
+      }
+
+      return CallValue(callee, values, e);
     }
 
     var arguments = new List<V>();
@@ -637,7 +683,9 @@ internal sealed partial class LlvmEmitter
       arguments.Add(emitted);
     }
 
-    if (_functions.TryGetValue(name, out var function))
+    var function = _functions.GetValueOrDefault(name)
+                   ?? (_generics.ContainsKey(name) ? Instance(name, e, arguments) : null);
+    if (function is not null)
     {
       if (arguments.Count != function.Type.Parameters.Count)
       {

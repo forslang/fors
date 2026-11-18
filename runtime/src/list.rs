@@ -208,7 +208,11 @@ unsafe fn joined(parts: &[*const List], desc: *const Desc, extra: usize) -> *mut
 ///
 /// `a` and `b` must point to live lists whose items `desc` describes.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn fors_list_concat(a: *const List, b: *const List, desc: *const Desc) -> *mut List {
+pub unsafe extern "C" fn fors_list_concat(
+    a: *const List,
+    b: *const List,
+    desc: *const Desc,
+) -> *mut List {
     // SAFETY: the caller guarantees both lists
     unsafe { joined(&[a, b], desc, 0) }
 }
@@ -221,7 +225,11 @@ pub unsafe extern "C" fn fors_list_concat(a: *const List, b: *const List, desc: 
 /// `list` must point to a live list whose items `desc` describes, and
 /// `item` to a value of that type.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn fors_list_push(list: *const List, item: *const u8, desc: *const Desc) -> *mut List {
+pub unsafe extern "C" fn fors_list_push(
+    list: *const List,
+    item: *const u8,
+    desc: *const Desc,
+) -> *mut List {
     // SAFETY: the caller guarantees the list and the item
     unsafe {
         let pushed = joined(&[list], desc, 1);

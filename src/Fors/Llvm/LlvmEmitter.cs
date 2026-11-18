@@ -47,6 +47,7 @@ internal sealed partial class LlvmEmitter(
   string file,
   IReadOnlyDictionary<Expression, TypeSymbol> types,
   IReadOnlyDictionary<Span, TypeSymbol> declared,
+  IReadOnlyDictionary<FunctionDeclaration, FunctionTypeSymbol> signatures,
   DiagnosticBag diagnostics)
 {
   // A value: an LLVM operand (a register or a constant) and its type.
@@ -94,15 +95,15 @@ internal sealed partial class LlvmEmitter(
   private readonly Dictionary<string, string> _texts = [];
 
   private Body _f = new();
-  private readonly List<Dictionary<string, Variable>> _scopes = [];
+  private List<Dictionary<string, Variable>> _scopes = [];
 
   // Beside each scope, the variables declared in it whose value to release
   // when it ends (a name bound twice in a scope is two variables).
-  private readonly List<List<Variable>> _owned = [];
-  private readonly Stack<Loop> _loops = new();
+  private List<List<Variable>> _owned = [];
+  private Stack<Loop> _loops = new();
 
   // The value a pipe stage's `_` (or a `?>>`'s stage) stands for.
-  private readonly Stack<Variable> _piped = new();
+  private Stack<Variable> _piped = new();
   private bool _inMain;
   private int _blockDepth;
   private TypeSymbol _returns = TypeSymbol.None;
@@ -120,11 +121,13 @@ internal sealed partial class LlvmEmitter(
     var functions = new StringBuilder();
     foreach (var function in program.Functions)
     {
-      if (_functions.ContainsKey(function.Name))
+      if (_functions.TryGetValue(function.Name, out var registered))
       {
-        functions.Append(EmitFunction(function));
+        functions.Append(EmitFunction(function, registered));
       }
     }
+
+    EmitInstances(functions);
 
     if (diagnostics.Any())
     {
@@ -138,6 +141,7 @@ internal sealed partial class LlvmEmitter(
     output.Append(_globalDefinitions);
     output.Append('\n');
     output.Append(_helpers);
+    output.Append(_lambdas);
     output.Append(functions);
     output.Append(main);
     return output.ToString();
@@ -211,7 +215,15 @@ internal sealed partial class LlvmEmitter(
   {
     if (function.TypeParameters.Count > 0)
     {
-      Unsupported("generic functions", function.NameSpan);
+      if (signatures.TryGetValue(function, out var signature))
+      {
+        _generics[function.Name] = (function, signature);
+      }
+      else
+      {
+        Unsupported("this function", function.NameSpan);
+      }
+
       return;
     }
 
@@ -246,9 +258,8 @@ internal sealed partial class LlvmEmitter(
     return $"define i32 @main() {{\nentry:\n{_f.Allocas}{_f.Code}}}\n";
   }
 
-  private string EmitFunction(FunctionDeclaration declaration)
+  private string EmitFunction(FunctionDeclaration declaration, Function function)
   {
-    var function = _functions[declaration.Name];
     var returns = function.Type.ReturnType;
     StartFunction(inMain: false, returns);
     var parameters = new List<string>();
@@ -263,22 +274,29 @@ internal sealed partial class LlvmEmitter(
     }
 
     var value = EmitBlock(declaration.Body, used: !IsVoid(returns));
-    if (!_f.Terminated)
-    {
-      if (IsVoid(returns))
-      {
-        Discard(value);
-        Terminate("ret void");
-      }
-      else
-      {
-        var result = Coerce(value, returns, declaration.Body.Span);
-        Terminate(_f.Terminated ? "unreachable" : $"ret {Ir(returns)} {result.Ir}");
-      }
-    }
-
+    FinishBody(value, returns, declaration.Body.Span);
     return $"define internal {ReturnIr(returns)} {function.Symbol}({string.Join(", ", parameters)}) {{\n"
            + $"entry:\n{_f.Allocas}{_f.Code}}}\n\n";
+  }
+
+  // A function's end: its body's value returned, or dropped when it
+  // returns none.
+  private void FinishBody(V value, TypeSymbol returns, Span span)
+  {
+    if (_f.Terminated)
+    {
+      return;
+    }
+
+    if (IsVoid(returns))
+    {
+      Discard(value);
+      Terminate("ret void");
+      return;
+    }
+
+    var result = Coerce(value, returns, span);
+    Terminate(_f.Terminated ? "unreachable" : $"ret {Ir(returns)} {result.Ir}");
   }
 
   private void StartFunction(bool inMain, TypeSymbol returns)
@@ -382,7 +400,7 @@ internal sealed partial class LlvmEmitter(
       return;
     }
 
-    var type = declared.GetValueOrDefault(s.NameSpan) ?? value.Type;
+    var type = Declared(s.NameSpan) ?? value.Type;
     if (HasUnknown(type) && !HasUnknown(value.Type))
     {
       type = value.Type;
@@ -519,7 +537,7 @@ internal sealed partial class LlvmEmitter(
     Variable? buffer = null;
     if (collect)
     {
-      if (types.GetValueOrDefault(loop) is not ListTypeSymbol listType)
+      if (TypeOf(loop) is not ListTypeSymbol listType)
       {
         _blockDepth--;
         PopScope();
@@ -616,7 +634,7 @@ internal sealed partial class LlvmEmitter(
     }
     else
     {
-      var type = declared.GetValueOrDefault(loop.VariableSpan) ?? value.Type;
+      var type = Declared(loop.VariableSpan) ?? value.Type;
       Store(Local(loop.Variable, type), Coerce(value, type, loop.VariableSpan));
     }
 
@@ -701,7 +719,7 @@ internal sealed partial class LlvmEmitter(
       {
         case BindingPattern binding:
         {
-          var type = declared.GetValueOrDefault(binding.Span) ?? item.Type;
+          var type = Declared(binding.Span) ?? item.Type;
           Store(Declare(binding.Name, type, top), Coerce(item, type, binding.Span));
           break;
         }

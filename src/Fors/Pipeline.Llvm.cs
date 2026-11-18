@@ -14,14 +14,14 @@ public static partial class Pipeline
   // sourceName is the source's path, as given, which runtime errors name.
   public static LlvmResult EmitLlvm(string source, string sourceName)
   {
-    var (program, types, declared, warnings, diagnostics) = CheckProgramWithDeclarations(source, sourceName);
-    if (program is null || types is null || declared is null)
+    var (program, checker, warnings, diagnostics) = CheckProgramWithChecker(source, sourceName);
+    if (program is null || checker is null)
     {
       return new LlvmResult("", diagnostics ?? [], warnings);
     }
 
     var bag = new DiagnosticBag();
-    var text = new LlvmEmitter(sourceName, types, declared, bag).Emit(program);
+    var text = new LlvmEmitter(sourceName, checker.ExpressionTypes, checker.DeclaredTypes, checker.FunctionSignatures, bag).Emit(program);
     return text is null
       ? new LlvmResult("", [.. bag.OrderBy(d => d.Span.Start.Index)], warnings)
       : new LlvmResult(text, [], warnings);
@@ -34,25 +34,23 @@ public static partial class Pipeline
     IReadOnlyList<Diagnostic> Warnings, IReadOnlyList<Diagnostic>? Diagnostics) CheckProgram(string source,
       string? path)
   {
-    var (program, types, _, warnings, diagnostics) = CheckProgramWithDeclarations(source, path);
-    return (program, types, warnings, diagnostics);
+    var (program, checker, warnings, diagnostics) = CheckProgramWithChecker(source, path);
+    return (program, checker?.ExpressionTypes, warnings, diagnostics);
   }
 
-  // As CheckProgram, with the type of each name where it is declared too.
-  internal static (ProgramNode? Program, IReadOnlyDictionary<Expression, TypeSymbol>? Types,
-    IReadOnlyDictionary<Span, TypeSymbol>? Declared, IReadOnlyList<Diagnostic> Warnings,
-    IReadOnlyList<Diagnostic>? Diagnostics) CheckProgramWithDeclarations(string source, string? path)
+  // As CheckProgram, with the checker that checked it, for what else it
+  // found (each name's declared type, each function's signature).
+  private static (ProgramNode? Program, TypeChecker? Checker, IReadOnlyList<Diagnostic> Warnings,
+    IReadOnlyList<Diagnostic>? Diagnostics) CheckProgramWithChecker(string source, string? path)
   {
     ProgramNode? program = null;
-    IReadOnlyDictionary<Expression, TypeSymbol>? types = null;
-    IReadOnlyDictionary<Span, TypeSymbol>? declared = null;
+    TypeChecker? programChecker = null;
     if (!TryCompile(source, SourceKind.Program, path, null, out _, out var diagnostics, out var warnings,
-          onChecked: (checkedProgram, checker) =>
-            (program, types, declared) = (checkedProgram, checker.ExpressionTypes, checker.DeclaredTypes)))
+          onChecked: (checkedProgram, checker) => (program, programChecker) = (checkedProgram, checker)))
     {
-      return (null, null, null, warnings, diagnostics);
+      return (null, null, warnings, diagnostics);
     }
 
-    return (program, types, declared, warnings, null);
+    return (program, programChecker, warnings, null);
   }
 }
