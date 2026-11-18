@@ -870,12 +870,13 @@ public static partial class Pipeline
   // namespaces' uses expanded) and the checker, for the native backend.
   private static bool TryCompile(string source, SourceKind kind, string? path, Func<string, string?>? readFile,
     [NotNullWhen(true)] out Chunk? chunk, [NotNullWhen(false)] out IReadOnlyList<Diagnostic>? diagnostics,
-    out IReadOnlyList<Diagnostic> warnings, bool trace = false, Action<ProgramNode, TypeChecker>? onChecked = null)
+    out IReadOnlyList<Diagnostic> warnings, bool trace = false, Action<ProgramNode, TypeChecker>? onChecked = null,
+    Action<TypeChecker>? onModuleChecked = null)
   {
     try
     {
       return TryCompileInner(source, kind, path, readFile, out chunk, out diagnostics, out warnings, trace,
-        onChecked);
+        onChecked, onModuleChecked);
     }
     catch (InsufficientExecutionStackException)
     {
@@ -899,7 +900,8 @@ public static partial class Pipeline
 
   private static bool TryCompileInner(string source, SourceKind kind, string? path, Func<string, string?>? readFile,
     [NotNullWhen(true)] out Chunk? chunk, [NotNullWhen(false)] out IReadOnlyList<Diagnostic>? diagnostics,
-    out IReadOnlyList<Diagnostic> warnings, bool trace, Action<ProgramNode, TypeChecker>? onChecked)
+    out IReadOnlyList<Diagnostic> warnings, bool trace, Action<ProgramNode, TypeChecker>? onChecked,
+    Action<TypeChecker>? onModuleChecked)
   {
     // A standard library file may use other standard modules
     // (std.time.date_times uses std.time.dates), never a file of its own.
@@ -928,8 +930,12 @@ public static partial class Pipeline
       // warnings aren't the program's.
       var standard = IsStandardLibraryFile(module.File);
       var moduleChecker = new TypeChecker(module.Parsed.Program, NativeDeclarations, bag, library: standard,
-        imports: types, preludeEnums: PreludeEnums, prelude: PreludeProgram);
+        imports: types, preludeEnums: PreludeEnums, prelude: PreludeProgram)
+      {
+        RecordTypes = onModuleChecked is not null,
+      };
       moduleChecker.Check();
+      onModuleChecked?.Invoke(moduleChecker);
       resultOperators[module.Path] = moduleChecker.ResultOperators;
       traitTargets[module.Path] = moduleChecker.TraitTargets;
       traitDictionaries[module.Path] = moduleChecker.TraitDictionaries;

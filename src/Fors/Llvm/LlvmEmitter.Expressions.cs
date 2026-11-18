@@ -50,6 +50,8 @@ internal sealed partial class LlvmEmitter
         return EmitExpression(e.Inner);
       case NameExpression e when Lookup(e.Name) is { } variable:
         return Load(variable);
+      case NameExpression or FieldExpression when ValueDeclaredElsewhere(expression) is { } value:
+        return Load(value);
       case NameExpression e when TypeOf(e) is EnumTypeSymbol enumType && FindCase(enumType, e.Name) is { } info:
         return EmitCase(enumType, info, [], e.Span);
       case NameExpression e when _functions.TryGetValue(e.Name, out var function):
@@ -82,6 +84,9 @@ internal sealed partial class LlvmEmitter
         return EmitThen(e);
       case RangeExpression e:
         return EmitRange(e);
+      case FieldExpression e when TypeOf(e) is EnumTypeSymbol enumType && FindCase(enumType, e.Name) is { } info
+                                  && info.Types.Count == 0:
+        return EmitCase(enumType, info, [], e.Span);
       case FieldExpression e:
         return EmitField(e);
       case WithExpression e:
@@ -629,8 +634,8 @@ internal sealed partial class LlvmEmitter
   private V EmitCall(CallExpression e)
   {
     var resultType = TypeOf(e);
-    if (e.Callee is NameExpression { Name: var calleeName } && Lookup(calleeName) is null
-                                                            && !_functions.ContainsKey(calleeName))
+    if (CalleeName(e.Callee) is { } calleeName && (e.Callee is FieldExpression || Lookup(calleeName) is null
+                                                                                && !_functions.ContainsKey(calleeName)))
     {
       if (resultType is StructTypeSymbol structType && structType.Name == calleeName)
       {
@@ -647,6 +652,19 @@ internal sealed partial class LlvmEmitter
     if (inputs.TraitTargets.TryGetValue(e.Callee, out var traitTarget) && ImplFunction(traitTarget) is { } impl)
     {
       return EmitArguments(e) is { } values ? CallFunction(Instance(impl, e, values), values, e) : V.Never;
+    }
+
+    // a function the checker resolved: the program's own, or one of a
+    // module it uses
+    if (inputs.FunctionTargets.TryGetValue(e, out var declaration)
+        && (_byDeclaration.ContainsKey(declaration) || signatures.ContainsKey(declaration)))
+    {
+      if (EmitArguments(e) is not { } values)
+      {
+        return V.Never;
+      }
+
+      return CallFunction(_byDeclaration.GetValueOrDefault(declaration) ?? Instance(declaration, e, values), values, e);
     }
 
     // a native, or a function of the standard library written in Fors
@@ -721,6 +739,29 @@ internal sealed partial class LlvmEmitter
 
     return EmitBuiltin(name, arguments, e, resultType);
   }
+
+  // A module's value read from another file (`limit` brought in by `use`,
+  // or `common.limit`): the global its bind made.
+  private Variable? ValueDeclaredElsewhere(Expression expression)
+  {
+    var span = expression is FieldExpression field
+      ? new Span(field.Span.End with { Index = field.Span.End.Index - field.Name.Length,
+        Column = field.Span.End.Column - field.Name.Length }, field.Span.End)
+      : expression.Span;
+    return (inputs.UseDefinitions.TryGetValue(span, out var definition)
+            || inputs.UseDefinitions.TryGetValue(expression.Span, out definition))
+           && _valueAt.TryGetValue(definition, out var value)
+      ? value
+      : null;
+  }
+
+  // The name a callee ends in: `f`, or `Point` in `common.Point`.
+  private static string? CalleeName(Expression callee) => callee switch
+  {
+    NameExpression name => name.Name,
+    FieldExpression field => field.Name,
+    _ => null,
+  };
 
   // Each argument's value, or null when one never finishes.
   private List<V>? EmitArguments(CallExpression e)

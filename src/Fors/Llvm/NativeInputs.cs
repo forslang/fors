@@ -20,4 +20,7 @@ internal sealed record NativeInputs(
   IReadOnlyDictionary<FunctionDeclaration, IReadOnlyDictionary<string, FunctionDeclaration>> Siblings,
   IReadOnlyDictionary<(string? Module, string Name), FunctionDeclaration> Standard,
   IReadOnlyDictionary<Expression, TraitTarget> TraitTargets,
-  IReadOnlyDictionary<string, TraitDefinition> Traits);
+  IReadOnlyDictionary<string, TraitDefinition> Traits,
+  IReadOnlyDictionary<CallExpression, FunctionDeclaration> FunctionTargets,
+  IReadOnlyDictionary<Span, Span> UseDefinitions,
+  IReadOnlyList<ProgramNode> ModulePrograms);

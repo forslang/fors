@@ -865,15 +865,72 @@ public sealed class LlvmTests : IDisposable
     Assert.Equal(vmExit ?? (vmErrors.Count == 0 ? 0 : 1), exitCode);
   }
 
+  // A program using a module of its own: its functions, generic ones too,
+  // its structs and enums, through the module's name or by name.
+  [Fact]
+  public void AProgramWithAModule_PrintsWhatTheVmPrints()
+  {
+    File.WriteAllText(Path.Combine(_folder, "shapes.fors"), """
+      pub struct Point { x: int, y: int }
+      pub enum Shape { Circle(int), Square(int), Dot }
+      pub fn area(s: Shape): int {
+        s >> match {
+          Circle(r) { 3 * r * r }
+          Square(w) { scaled(w) }
+          Dot { 0 }
+        }
+      }
+      fn scaled(w: int): int { w * w }
+      pub fn first[T](items: [T]): T? { items >> get(0) }
+      pub fn shift(p: Point, by: int): Point { p with(x: p.x + by) }
+      10 -> pub limit
+      "x" -> secret
+      pub fn double_limit(): string { "{limit * 2}{secret}" }
+      """);
+    const string source = """
+      use shapes
+      use shapes.{area, Shape, double_limit}
+      [shapes.Circle(2), Square(3), shapes.Dot] -> all
+      all >> for s { s >> area } >> print
+      shapes.area(shapes.Square(4)) >> print
+      shapes.first(["a", "b"]) >> print
+      shapes.first(all) >> print
+      shapes.Point(x: 1, y: 2) >> shapes.shift(10) >> print
+      shapes.limit >> print
+      double_limit() >> print
+      """;
+    var path = Path.Combine(_folder, "main.fors");
+    File.WriteAllText(path, source);
+    var emitted = Pipeline.EmitLlvm(source, path);
+    Assert.Empty(emitted.Diagnostics);
+    if (!ToolsAreThere(RuntimeFunctionsCalled(emitted.Text)))
+    {
+      return;
+    }
+
+    var ir = Path.Combine(_folder, "main.ll");
+    var executable = NativeBuild.ExecutableName(Path.Combine(_folder, "main"));
+    File.WriteAllText(ir, emitted.Text);
+    Assert.True(NativeBuild.TryLink(ir, executable, out var error), error);
+    var vmOutput = new StringWriter { NewLine = "\n" };
+    Assert.Empty(Pipeline.Run(source, vmOutput, path: path));
+    var (exitCode, output, errors) = Execute(executable);
+
+    Assert.Equal(vmOutput.ToString(), output);
+    Assert.Equal("", errors);
+    Assert.Equal(0, exitCode);
+  }
+
   // The examples the native backend compiles print their .out natively too.
   [Theory]
   [InlineData("fizzbuzz.fors")]
   [InlineData("fizzbuzz_while.fors")]
+  [InlineData("calculator/main.fors")]
   public void AnExample_PrintsItsOutputNatively(string name)
   {
     var examples = ExamplesDirectory();
     var source = File.ReadAllText(Path.Combine(examples, name));
-    var emitted = Pipeline.EmitLlvm(source, name);
+    var emitted = Pipeline.EmitLlvm(source, Path.Combine(examples, name));
     Assert.Empty(emitted.Diagnostics);
     if (!ToolsAreThere(RuntimeFunctionsCalled(emitted.Text)))
     {

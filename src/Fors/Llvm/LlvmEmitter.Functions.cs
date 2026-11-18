@@ -93,14 +93,19 @@ internal sealed partial class LlvmEmitter
   // Writes every copy asked for, including those the copies ask for.
   private void EmitInstances(System.Text.StringBuilder output)
   {
+    var programGlobals = _globals;
     while (_pending.TryDequeue(out var instance))
     {
       _bindings = instance.Bindings;
       _siblings = inputs.Siblings.GetValueOrDefault(instance.Declaration);
+      // a module's function sees its module's values
+      _globals = _moduleOf.TryGetValue(instance.Declaration, out var module) ? _moduleGlobals[module] : programGlobals;
       output.Append(EmitFunction(instance.Declaration, instance.Function));
       _bindings = new Dictionary<string, TypeSymbol>();
       _siblings = null;
     }
+
+    _globals = programGlobals;
   }
 
   // Function values

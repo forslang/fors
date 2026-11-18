@@ -80,9 +80,21 @@ internal sealed partial class LlvmEmitter(string file, NativeInputs inputs, Diag
 
   private readonly Dictionary<string, Function> _functions = [];
 
+  // The program's own non-generic functions, by their declarations.
+  private readonly Dictionary<FunctionDeclaration, Function> _byDeclaration = new(ReferenceEqualityComparer.Instance);
+
   // The latest binding of each top-level name; functions see the last one,
   // as the VM's do.
-  private readonly Dictionary<string, Variable> _globals = [];
+  private Dictionary<string, Variable> _globals = [];
+
+  // Each module's top-level values, by its program and their names, and
+  // which module each of its functions is; and every top-level value by
+  // where its name is declared, for reads from other files.
+  private readonly Dictionary<ProgramNode, Dictionary<string, Variable>> _moduleGlobals =
+    new(ReferenceEqualityComparer.Instance);
+
+  private readonly Dictionary<FunctionDeclaration, ProgramNode> _moduleOf = new(ReferenceEqualityComparer.Instance);
+  private readonly Dictionary<Span, Variable> _valueAt = [];
 
   // Every top-level variable holding something counted, released when the
   // program ends.
@@ -198,12 +210,6 @@ internal sealed partial class LlvmEmitter(string file, NativeInputs inputs, Diag
 
   private void RejectDeclarations(ProgramNode program)
   {
-    // the standard library's modules are known through the checker; the
-    // program's own aren't compiled in yet
-    foreach (var use in program.Uses.Where(u => u.Path is not [{ Text: "std" }, ..]))
-    {
-      Unsupported("modules", use.Span);
-    }
 
   }
 
@@ -230,6 +236,7 @@ internal sealed partial class LlvmEmitter(string file, NativeInputs inputs, Diag
     }
 
     _functions[function.Name] = new Function($"@fors.{function.Name}", functionType);
+    _byDeclaration[function] = _functions[function.Name];
   }
 
   // The program's top-level code, as `main`: the file's name for errors
@@ -239,6 +246,25 @@ internal sealed partial class LlvmEmitter(string file, NativeInputs inputs, Diag
     StartFunction(inMain: true, TypeSymbol.None);
     var (name, length) = String(file);
     Emit($"call void @fors_set_file(ptr {name}, i64 {length})");
+
+    // each module's values first, in the order the modules load
+    var programGlobals = _globals;
+    foreach (var module in inputs.ModulePrograms)
+    {
+      _globals = [];
+      _moduleGlobals[module] = _globals;
+      foreach (var function in module.Functions)
+      {
+        _moduleOf[function] = module;
+      }
+
+      foreach (var statement in module.Statements)
+      {
+        EmitStatement(statement);
+      }
+    }
+
+    _globals = programGlobals;
     foreach (var statement in statements)
     {
       EmitStatement(statement);
@@ -411,7 +437,12 @@ internal sealed partial class LlvmEmitter(string file, NativeInputs inputs, Diag
       return;
     }
 
-    Store(Declare(s.Name, type, top: _inMain && _blockDepth == 0), converted);
+    var variable = Declare(s.Name, type, top: _inMain && _blockDepth == 0);
+    Store(variable, converted);
+    if (_inMain && _blockDepth == 0)
+    {
+      _valueAt[s.NameSpan] = variable;
+    }
   }
 
   // A new variable: a global for top-level code outside any block, a local

@@ -619,6 +619,21 @@ internal partial class TypeChecker(
 
   internal IReadOnlyDictionary<CallExpression, NativeFunctionDeclaration> NativeTargets => _nativeTargets;
 
+  // The function (of this file, or of a module it uses) each call of one
+  // goes to, for the native backend.
+  private readonly Dictionary<CallExpression, FunctionDeclaration> _functionTargets =
+    new(ReferenceEqualityComparer.Instance);
+
+  internal IReadOnlyDictionary<CallExpression, FunctionDeclaration> FunctionTargets => _functionTargets;
+
+  // Where each name used is declared, by the span of the use, for the
+  // native backend (a module's value read from another file).
+  internal IReadOnlyDictionary<Span, Span> UseDefinitions =>
+    _symbols.Where(s => s.Span != s.Definition).GroupBy(s => s.Span).ToDictionary(g => g.Key, g => g.Last().Definition);
+
+  // This file's program, as checked.
+  internal ProgramNode Program => _program;
+
   // The type of each name where it is declared (a bind, a parameter, a
   // loop's variable, a pattern's name, a function), by the span of the name
   // there, for the native backend.
@@ -1137,6 +1152,7 @@ internal partial class TypeChecker(
   private TypeSymbol CheckFunctionCall(CallExpression e, FunctionDeclaration function, FunctionTypeSymbol signature,
     List<TypeSymbol> argumentTypes)
   {
+    _functionTargets[e] = function;
     if (e.Arguments.Count != signature.Parameters.Count)
     {
       var argText = signature.Parameters.Count == 1 ? "argument" : "arguments";

@@ -14,14 +14,14 @@ public static partial class Pipeline
   // sourceName is the source's path, as given, which runtime errors name.
   public static LlvmResult EmitLlvm(string source, string sourceName)
   {
-    var (program, checker, warnings, diagnostics) = CheckProgramWithChecker(source, sourceName);
+    var (program, checker, modules, warnings, diagnostics) = CheckProgramWithChecker(source, sourceName);
     if (program is null || checker is null)
     {
       return new LlvmResult("", diagnostics ?? [], warnings);
     }
 
     var bag = new DiagnosticBag();
-    var text = new LlvmEmitter(sourceName, NativeInputsFor(checker), bag).Emit(program);
+    var text = new LlvmEmitter(sourceName, NativeInputsFor(checker, modules), bag).Emit(program);
     return text is null
       ? new LlvmResult("", [.. bag.OrderBy(d => d.Span.Start.Index)], warnings)
       : new LlvmResult(text, [], warnings);
@@ -34,13 +34,13 @@ public static partial class Pipeline
     IReadOnlyList<Diagnostic> Warnings, IReadOnlyList<Diagnostic>? Diagnostics) CheckProgram(string source,
       string? path)
   {
-    var (program, checker, warnings, diagnostics) = CheckProgramWithChecker(source, path);
+    var (program, checker, _, warnings, diagnostics) = CheckProgramWithChecker(source, path);
     return (program, checker?.ExpressionTypes, warnings, diagnostics);
   }
 
   // What the native backend needs to know of the program, and of the
   // standard library's Fors-written functions it may compile in.
-  private static NativeInputs NativeInputsFor(TypeChecker checker)
+  private static NativeInputs NativeInputsFor(TypeChecker checker, IReadOnlyList<TypeChecker> modules)
   {
     var standard = LazyNativeStandard.Value;
     var types = new Dictionary<Expression, TypeSymbol>(ReferenceEqualityComparer.Instance);
@@ -48,8 +48,20 @@ public static partial class Pipeline
     var signatures = new Dictionary<FunctionDeclaration, FunctionTypeSymbol>(ReferenceEqualityComparer.Instance);
     var natives = new Dictionary<CallExpression, NativeFunctionDeclaration>(ReferenceEqualityComparer.Instance);
     var traitTargets = new Dictionary<Expression, TraitTarget>(ReferenceEqualityComparer.Instance);
-    foreach (var source in standard.Checkers.Append(checker))
+    var functionTargets = new Dictionary<CallExpression, FunctionDeclaration>(ReferenceEqualityComparer.Instance);
+    var useDefinitions = new Dictionary<Span, Span>();
+    foreach (var source in standard.Checkers.Concat(modules).Append(checker))
     {
+      foreach (var (call, target) in source.FunctionTargets)
+      {
+        functionTargets[call] = target;
+      }
+
+      foreach (var (use, definition) in source.UseDefinitions)
+      {
+        useDefinitions[use] = definition;
+      }
+
       foreach (var (expression, type) in source.ExpressionTypes)
       {
         types[expression] = type;
@@ -77,7 +89,8 @@ public static partial class Pipeline
     }
 
     return new NativeInputs(types, declared, signatures, natives, standard.Bodies, standard.Modules, standard.Siblings,
-      standard.Standard, traitTargets, checker.Traits);
+      standard.Standard, traitTargets, checker.Traits, functionTargets, useDefinitions,
+      [.. modules.Select(m => m.Program)]);
   }
 
   private sealed record NativeStandard(
@@ -132,17 +145,20 @@ public static partial class Pipeline
 
   // As CheckProgram, with the checker that checked it, for what else it
   // found (each name's declared type, each function's signature).
-  private static (ProgramNode? Program, TypeChecker? Checker, IReadOnlyList<Diagnostic> Warnings,
-    IReadOnlyList<Diagnostic>? Diagnostics) CheckProgramWithChecker(string source, string? path)
+  private static (ProgramNode? Program, TypeChecker? Checker, IReadOnlyList<TypeChecker> Modules,
+    IReadOnlyList<Diagnostic> Warnings, IReadOnlyList<Diagnostic>? Diagnostics) CheckProgramWithChecker(string source,
+      string? path)
   {
     ProgramNode? program = null;
     TypeChecker? programChecker = null;
+    var modules = new List<TypeChecker>();
     if (!TryCompile(source, SourceKind.Program, path, null, out _, out var diagnostics, out var warnings,
-          onChecked: (checkedProgram, checker) => (program, programChecker) = (checkedProgram, checker)))
+          onChecked: (checkedProgram, checker) => (program, programChecker) = (checkedProgram, checker),
+          onModuleChecked: modules.Add))
     {
-      return (null, null, warnings, diagnostics);
+      return (null, null, [], warnings, diagnostics);
     }
 
-    return (program, programChecker, warnings, null);
+    return (program, programChecker, modules, warnings, null);
   }
 }
