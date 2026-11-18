@@ -253,22 +253,155 @@ pub unsafe extern "C" fn fors_list_append(list: *mut List, item: *const u8) -> *
     // SAFETY: the caller hands over the list and the item
     unsafe {
         let size = desc(list).size();
-        let mut list = list;
-        if (*list).length == (*list).capacity {
-            let old = layout((*list).capacity as usize, size);
-            let capacity = ((*list).capacity as usize * 2).max(4);
-            let new = layout(capacity, size);
-            let block = realloc(list.cast::<u8>(), old, new.size());
-            if block.is_null() {
-                handle_alloc_error(new);
-            }
-
-            list = block.cast::<List>();
-            (*list).capacity = capacity as i64;
-        }
-
+        let list = with_room(list);
         copy_nonoverlapping(item, slot(list, length(list)), size);
         (*list).length += 1;
+        list
+    }
+}
+
+/// The list with room for one more item: itself, or grown (moved) when it
+/// is full.
+///
+/// # Safety
+///
+/// `list` must point to a live list that nothing else refers to.
+unsafe fn with_room(list: *mut List) -> *mut List {
+    // SAFETY: the caller hands over the list
+    unsafe {
+        if (*list).length < (*list).capacity {
+            return list;
+        }
+
+        let size = desc(list).size();
+        let old = layout((*list).capacity as usize, size);
+        let capacity = ((*list).capacity as usize * 2).max(4);
+        let new = layout(capacity, size);
+        let block = realloc(list.cast::<u8>(), old, new.size());
+        if block.is_null() {
+            handle_alloc_error(new);
+        }
+
+        let list = block.cast::<List>();
+        (*list).capacity = capacity as i64;
+        list
+    }
+}
+
+/// The list itself when nothing else refers to it, so that it can be
+/// changed in place; otherwise a copy of it, the reference taken over
+/// given up.
+///
+/// # Safety
+///
+/// `list` must point to a live list whose items `desc` describes, whose
+/// reference the caller gives up.
+unsafe fn unique(list: *mut List, desc: *const Desc) -> *mut List {
+    // SAFETY: the caller hands over the list
+    unsafe {
+        if (*list).count == 1 && (*list).desc == desc {
+            return list;
+        }
+
+        let copy = joined(&[list], desc, 0);
+        fors_list_release(list);
+        copy
+    }
+}
+
+/// `std.system.list_insert`: the list (taken over) with the item at `item`
+/// (whose references it takes over) put in before item `index`, which may
+/// be the list's length; changed in place when nothing else refers to it.
+///
+/// # Safety
+///
+/// `list` must point to a live list whose items `desc` describes, whose
+/// reference the caller gives up, and `item` to a value of that type, which
+/// may not be released after.
+///
+/// # Panics
+///
+/// If `index` is outside 0 to the list's length.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn fors_list_insert_owned(
+    list: *mut List,
+    index: i64,
+    item: *const u8,
+    desc: *const Desc,
+) -> *mut List {
+    // SAFETY: the caller hands over the list and the item
+    unsafe {
+        assert!(
+            index >= 0 && index <= (*list).length,
+            "an insert inside the list"
+        );
+        let index = index as usize;
+        let size = (*desc).size();
+        let list = with_room(unique(list, desc));
+        let after = length(list) - index;
+        std::ptr::copy(slot(list, index), slot(list, index + 1), after * size);
+        copy_nonoverlapping(item, slot(list, index), size);
+        (*list).length += 1;
+        list
+    }
+}
+
+/// `std.system.list_replace`: the list (taken over) with item `index`
+/// replaced by the item at `item` (whose references it takes over); changed
+/// in place when nothing else refers to it.
+///
+/// # Safety
+///
+/// As [`fors_list_insert_owned`].
+///
+/// # Panics
+///
+/// If `index` is outside the list.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn fors_list_replace_owned(
+    list: *mut List,
+    index: i64,
+    item: *const u8,
+    desc: *const Desc,
+) -> *mut List {
+    // SAFETY: the caller hands over the list and the item
+    unsafe {
+        assert!(index >= 0 && index < (*list).length, "an item of the list");
+        let index = index as usize;
+        let list = unique(list, desc);
+        ((*desc).release)(slot(list, index));
+        copy_nonoverlapping(item, slot(list, index), (*desc).size());
+        list
+    }
+}
+
+/// `std.system.list_remove_at`: the list (taken over) without item
+/// `index`; changed in place when nothing else refers to it.
+///
+/// # Safety
+///
+/// `list` must point to a live list whose items `desc` describes, whose
+/// reference the caller gives up.
+///
+/// # Panics
+///
+/// If `index` is outside the list.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn fors_list_remove_owned(
+    list: *mut List,
+    index: i64,
+    desc: *const Desc,
+) -> *mut List {
+    // SAFETY: the caller hands over the list
+    unsafe {
+        assert!(index >= 0 && index < (*list).length, "an item of the list");
+        let index = index as usize;
+        let size = (*desc).size();
+        let list = unique(list, desc);
+        ((*desc).release)(slot(list, index));
+        let after = length(list) - index - 1;
+        std::ptr::copy(slot(list, index + 1), slot(list, index), after * size);
+        (*list).length -= 1;
         list
     }
 }

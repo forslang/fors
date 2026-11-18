@@ -75,6 +75,19 @@ native fn fail(message: string): never
 # a missing item from a `none` one. An index outside the list is an error.
 native fn item[T](items: [T], index: int): T
 
+# The list with `item` put in before item `index` (which may be the list's
+# length). A program compiled to native code changes a list nothing else
+# holds in place.
+native fn list_insert[T](items: [T], index: int, item: T): [T]
+
+# The list with item `index` replaced by `item`, in place natively when
+# nothing else holds it.
+native fn list_replace[T](items: [T], index: int, item: T): [T]
+
+# The list without item `index`, in place natively when nothing else holds
+# it.
+native fn list_remove_at[T](items: [T], index: int): [T]
+
 # -1, 0 or 1 as `left` comes before, together with or after `right` in
 # `sort`'s order, which is `Ordered`'s: numbers by size, text by character
 # codes, bools false first, tuples, lists, structs and enums item by item.
@@ -167,17 +180,16 @@ fn map_find[K, V](entries: [(K, V)], key: K): int {
 fn map_set[K, V](entries: [(K, V)], key: K, value: V): [(K, V)] {
   map_find(entries, key) -> at
   if at >= 0 {
-    return (entries >> slice(0..at)) ++ [(key, value)] ++ (entries >> slice(at + 1..(entries >> length)))
+    entries >> std.system.list_replace(at, (key, value))
+  } else {
+    entries >> std.system.list_insert(-at - 1, (key, value))
   }
-  -at - 1 -> place
-  (entries >> slice(0..place)) ++ [(key, value)] ++ (entries >> slice(place..(entries >> length)))
 }
 
 # A map's entries without `key`, or as they are when it isn't there.
 fn map_remove[K, V](entries: [(K, V)], key: K): [(K, V)] {
   map_find(entries, key) -> at
-  if at < 0 { return entries }
-  (entries >> slice(0..at)) ++ (entries >> slice(at + 1..(entries >> length)))
+  if at < 0 { entries } else { entries >> std.system.list_remove_at(at) }
 }
 
 # The value a map has for `key`, or `none`.
@@ -205,16 +217,13 @@ fn set_find[T](items: [T], item: T): int {
 # there already.
 fn set_add[T](items: [T], item: T): [T] {
   set_find(items, item) -> at
-  if at >= 0 { return items }
-  -at - 1 -> place
-  (items >> slice(0..place)) ++ [item] ++ (items >> slice(place..(items >> length)))
+  if at >= 0 { items } else { items >> std.system.list_insert(-at - 1, item) }
 }
 
 # A set's items without `item`.
 fn set_remove[T](items: [T], item: T): [T] {
   set_find(items, item) -> at
-  if at < 0 { return items }
-  (items >> slice(0..at)) ++ (items >> slice(at + 1..(items >> length)))
+  if at < 0 { items } else { items >> std.system.list_remove_at(at) }
 }
 
 # A list's items as a set's: in order, each once.
@@ -272,7 +281,7 @@ fn list_set[T](items: [T], index: int, item: T): [T] {
   if index < 0 || index >= count {
     std.system.fail("index {index} is out of range for a list of {count} item{if count == 1 { "" } else { "s" }}")
   }
-  (items >> slice(0..index)) ++ [item] ++ (items >> slice(index + 1..count))
+  items >> std.system.list_replace(index, item)
 }
 
 # The list in `sort`'s order, equal items keeping their places: a merge

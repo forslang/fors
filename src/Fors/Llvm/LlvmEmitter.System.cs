@@ -13,6 +13,9 @@ internal sealed partial class LlvmEmitter
   private const string SystemHeader = """
     declare void @fors_set_arguments(i32, ptr)
     declare ptr @fors_sys_read_text(ptr, ptr, ptr)
+    declare ptr @fors_list_insert_owned(ptr, i64, ptr, ptr)
+    declare ptr @fors_list_replace_owned(ptr, i64, ptr, ptr)
+    declare ptr @fors_list_remove_owned(ptr, i64, ptr)
     declare ptr @fors_sys_read_lines_at(ptr, i64, ptr, ptr, ptr, ptr)
     declare void @fors_sys_write_text(ptr, ptr, i1 zeroext, ptr, ptr)
     declare ptr @fors_sys_path_kind(ptr)
@@ -36,6 +39,25 @@ internal sealed partial class LlvmEmitter
     var texts = new ListTypeSymbol(TypeSymbol.String);
     switch (name, arguments)
     {
+      // a list changed in place when nothing else holds it: the list and the
+      // item are taken over, so neither is released here
+      case ("std.system.list_insert" or "std.system.list_replace", [{ Type: ListTypeSymbol listType } list,
+        var index, var item]):
+      {
+        var slot = Spill(Coerce(item, listType.Element, span));
+        var changed = Temp();
+        var function = name == "std.system.list_insert" ? "fors_list_insert_owned" : "fors_list_replace_owned";
+        Emit($"{changed} = call ptr @{function}(ptr {list.Ir}, i64 {index.Ir}, ptr {slot}, " +
+             $"ptr {Desc(listType.Element)})");
+        return new V(changed, listType);
+      }
+      case ("std.system.list_remove_at", [{ Type: ListTypeSymbol listType } list, var index]):
+      {
+        var changed = Temp();
+        Emit($"{changed} = call ptr @fors_list_remove_owned(ptr {list.Ir}, i64 {index.Ir}, " +
+             $"ptr {Desc(listType.Element)})");
+        return new V(changed, listType);
+      }
       case ("std.system.read_text", [var path]):
         return Fallible(resultType, span, [path], (kind, detail) =>
         {

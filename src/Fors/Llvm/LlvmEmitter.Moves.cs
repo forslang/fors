@@ -13,9 +13,10 @@ namespace Fors.Llvm;
 // (a) the last read of a local in its function, unless a loop the local
 //     lives outside of runs the read again; reads in different branches of
 //     one `if` or `match` don't follow each other;
-// (b) the one read of x in `… => x`, whose old value is replaced right
-//     after; for a top-level variable only when the value calls nothing but
-//     the standard library, which can't read the program's globals.
+// (b) the last read of x to run in `… => x`, whose old value is replaced
+//     right after; for a top-level variable only when the value calls
+//     nothing but the standard library, which can't read the program's
+//     globals.
 internal sealed partial class LlvmEmitter
 {
   // The reads of the function being written that are the last of their
@@ -154,19 +155,46 @@ internal sealed partial class LlvmEmitter
     return value;
   }
 
-  // The one read of x in `… => x` that may hand x over, or null.
+  // The read of x in `… => x` that may hand x over, or null: the last one
+  // to run, which with left-to-right evaluation is the last in the text, so
+  // in `m >> set(k, (m >> get_or(k, 0)) + 1) => m` the one get_or uses up,
+  // leaving set the only holder. None when a read lies in a lambda (which
+  // could run, or copy the variable, while it is empty), the last one runs
+  // in a loop, or the value can jump away (`?? break`, `?`).
   private NameExpression? ReplacedRead(AssignStatement s)
   {
-    var nodes = TypeChecker.Descendants(s.Value).ToList();
+    var parents = new Dictionary<object, object>(ReferenceEqualityComparer.Instance);
+    var nodes = new List<object>();
+    var stack = new Stack<object>([s.Value]);
+    while (stack.Count > 0)
+    {
+      var node = stack.Pop();
+      nodes.Add(node);
+      foreach (var child in TypeChecker.Children(node))
+      {
+        parents[child] = node;
+        stack.Push(child);
+      }
+    }
+
     var reads = nodes.OfType<NameExpression>().Where(n => n.Name == s.Name).ToList();
-    if (reads.Count != 1 || nodes.Any(n => n is JumpExpression or TryExpression))
+    if (reads.Count == 0 || nodes.Any(n => n is JumpExpression or TryExpression)
+                         || reads.Any(read => Above(read).Any(n => n is LambdaExpression or LocalFunctionStatement)))
     {
       return null;
     }
 
+    var last = reads.MaxBy(read => read.Span.Start.Index)!;
+    if (reads.Any(read => !ReferenceEquals(read, last) && read.Span.Start.Index == last.Span.Start.Index)
+        || Above(last).Any(n => n is ForExpression or WhileStatement))
+    {
+      return null;
+    }
+
+    var chosen = last;
     if (LookupLocal(s.Name) is not null)
     {
-      return reads[0];
+      return chosen;
     }
 
     // a top-level variable: nothing the value calls may read it while it is
@@ -182,6 +210,15 @@ internal sealed partial class LlvmEmitter
     return nodes.OfType<Expression>().Any(n => n is NameExpression or FieldExpression && !callees.Contains(n)
                                                && TypeOf(n) is FunctionTypeSymbol)
       ? null
-      : reads[0];
+      : chosen;
+
+    // the nodes above one, inside the value
+    IEnumerable<object> Above(object node)
+    {
+      for (var at = node; parents.TryGetValue(at, out var parent); at = parent)
+      {
+        yield return parent;
+      }
+    }
   }
 }

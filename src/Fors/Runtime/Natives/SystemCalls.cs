@@ -261,6 +261,28 @@ internal static class SystemCalls
         : throw new RuntimeError($"index {index} is out of range for a list of {list.Length} items");
     }),
 
+    // A list with an item put in, replaced or taken out at an index, which
+    // the caller knows fits. Natively, a list nothing else holds is changed
+    // in place; here, as for every list, a new one is made.
+    Native("list_insert", 3, (_, arguments) =>
+    {
+      var list = arguments[0].AsList;
+      var index = InsertIndex(list.Length, arguments[1].AsInt);
+      return Value.List([.. list[..index], arguments[2], .. list[index..]]);
+    }),
+    Native("list_replace", 3, (_, arguments) =>
+    {
+      var list = arguments[0].AsList;
+      var index = ItemIndex(list.Length, arguments[1].AsInt);
+      return Value.List([.. list[..index], arguments[2], .. list[(index + 1)..]]);
+    }),
+    Native("list_remove_at", 2, (_, arguments) =>
+    {
+      var list = arguments[0].AsList;
+      var index = ItemIndex(list.Length, arguments[1].AsInt);
+      return Value.List([.. list[..index], .. list[(index + 1)..]]);
+    }),
+
     // sort's order, for the standard library's functions that order by a key.
     Native("compare", 2, (_, arguments) => Value.Int(Math.Sign(Lists.Compare(arguments[0], arguments[1])))),
 
@@ -287,6 +309,18 @@ internal static class SystemCalls
     Native("seq_scan", 3, (_, arguments) => SeqStages.Scan(arguments[0], arguments[1], arguments[2])),
     Native("seq_to_list", 1, (context, arguments) => SeqStages.ToList(context, arguments[0])),
   ];
+
+  // An index a list's item can go in before (up to its length), or one of
+  // its items.
+  private static int InsertIndex(int length, long index) =>
+    index >= 0 && index <= length
+      ? (int)index
+      : throw new RuntimeError($"can't insert at {index} in a list of {length} items");
+
+  private static int ItemIndex(int length, long index) =>
+    index >= 0 && index < length
+      ? (int)index
+      : throw new RuntimeError($"index {index} is out of range for a list of {length} items");
 
   private static NativeFunctionObject Native(string name, int arity, NativeBody implementation) =>
     new(name, arity, implementation, Module);
