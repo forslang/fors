@@ -1127,6 +1127,21 @@ public sealed class LlvmTests : IDisposable
     "\"1e999\" >> parse_float >> print\n\"1e308\" >> float >> print\n\"-inf\" >> float >> print",
     // dbg called from the library's code: at the end of the program's call
     "[1, 2] >> std.lists.map(dbg) >> print",
+    // map keys and set items of a type with a hand-written order: kept
+    // apart when the order finds them as large, by their fields, as on the VM
+    """
+    struct Job { priority: int, name: string }
+    impl Ordered for Job {
+      fn compare(a: Job, b: Job): int { compare(a.priority, b.priority) }
+    }
+    [Job(priority: 2, name: "b"), Job(priority: 1, name: "z"), Job(priority: 2, name: "a")] -> jobs
+    jobs >> Set >> length >> print
+    jobs >> Set >> std.sets.to_list >> print
+    [Job(priority: 2, name: "b"): 1, Job(priority: 2, name: "a"): 2] >> print
+    [(Job(priority: 2, name: "b"), 1), (Job(priority: 2, name: "a"), 1)] >> Set >> length >> print
+    (Job(priority: 2, name: "b") < Job(priority: 2, name: "a")) >> print
+    jobs >> std.lists.sort >> print
+    """,
     // values thousands of levels deep, compared, used as keys and printed
     // by the compiler's recursive functions on the program's big stack
     """

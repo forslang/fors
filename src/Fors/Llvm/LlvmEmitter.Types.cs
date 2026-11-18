@@ -502,7 +502,7 @@ internal sealed partial class LlvmEmitter
     var name = Helper("equal", type, "i1", $"{Ir(type)} %a, {Ir(type)} %b", () =>
     {
       var equal = Temp();
-      Emit($"{equal} = call i64 {CompareFunction(type, equality: true)}({Ir(type)} %a, {Ir(type)} %b)");
+      Emit($"{equal} = call i64 {CompareFunction(type, Comparison.Same)}({Ir(type)} %a, {Ir(type)} %b)");
       var zero = Temp();
       Emit($"{zero} = icmp eq i64 {equal}, 0");
       Terminate($"ret i1 {zero}");
@@ -545,16 +545,50 @@ internal sealed partial class LlvmEmitter
         return result;
     }
 
-    Emit($"{result} = call i64 {CompareFunction(type, equality: false)}({Ir(type)} {a.Ir}, {Ir(type)} {b.Ir})");
+    Emit($"{result} = call i64 {CompareFunction(type, Comparison.Order)}({Ir(type)} {a.Ir}, {Ir(type)} {b.Ir})");
     return result;
   }
 
-  // The function comparing two values of a type held by value or in a
-  // block of its own (for equality, struct fields and enum values are
-  // compared by `==`, which every type has, rather than ordered).
-  private string CompareFunction(TypeSymbol type, bool equality) =>
-    Helper(equality ? "same" : "compare", type, "i64", $"{Ir(type)} %a, {Ir(type)} %b", () =>
+  // What a compare function gives: the order (`<`, sort), equality (0 when
+  // equal, 1 when not: struct fields and enum values are compared by `==`,
+  // which every type has, rather than ordered), or the order of map keys and
+  // set items, which as on the VM is the order with a hand-written order's
+  // ties broken by the fields, so keys it finds as large stay apart.
+  private enum Comparison { Order, Same, Key }
+
+  // The order of two map keys or set items (see Comparison.Key); the same
+  // as Compare unless the type holds a value with a hand-written order.
+  private string KeyCompare(V a, V b)
+  {
+    var type = Underlying(a.Type);
+    if (!HoldsHandOrder(type, []))
     {
+      return Compare(a, b);
+    }
+
+    var result = Temp();
+    Emit($"{result} = call i64 {CompareFunction(type, Comparison.Key)}({Ir(type)} {a.Ir}, {Ir(type)} {b.Ir})");
+    return result;
+  }
+
+  private bool HoldsHandOrder(TypeSymbol type, HashSet<object> seen) => type switch
+  {
+    StructTypeSymbol or EnumTypeSymbol when HandOrder(type) is not null => true,
+    TupleTypeSymbol t => t.Elements.Any(e => HoldsHandOrder(e, seen)),
+    OptionalTypeSymbol t => HoldsHandOrder(t.Inner, seen),
+    StructTypeSymbol t => seen.Add(t.Definition) && t.Fields.Any(f => HoldsHandOrder(f.Type, seen)),
+    EnumTypeSymbol t => seen.Add(t.Definition)
+                        && t.Definition.Cases.Any(c => t.ValueTypes(c).Any(v => HoldsHandOrder(v, seen))),
+    _ => false,
+  };
+
+  // The function comparing two values of a type held by value or in a
+  // block of its own, as `comparison` says.
+  private string CompareFunction(TypeSymbol type, Comparison comparison) =>
+    Helper(comparison switch { Comparison.Same => "same", Comparison.Key => "key", _ => "compare" }, type, "i64",
+      $"{Ir(type)} %a, {Ir(type)} %b", () =>
+    {
+      var equality = comparison == Comparison.Same;
       var a = new V("%a", type);
       var b = new V("%b", type);
       if (type == TypeSymbol.Float)
@@ -567,11 +601,11 @@ internal sealed partial class LlvmEmitter
       {
         case TupleTypeSymbol tuple:
           CompareParts(Enumerable.Range(0, tuple.Elements.Count)
-            .Select(i => (Func<(V, V)>)(() => (ExtractItem(a, i), ExtractItem(b, i)))), equality);
+            .Select(i => (Func<(V, V)>)(() => (ExtractItem(a, i), ExtractItem(b, i)))), comparison);
           return;
         case var _ when type == TypeSymbol.Range:
           CompareParts([() => (ExtractItem(a, 0), ExtractItem(b, 0)), () => (ExtractItem(a, 1), ExtractItem(b, 1))],
-            equality);
+            comparison);
           return;
         case OptionalTypeSymbol:
         {
@@ -584,7 +618,7 @@ internal sealed partial class LlvmEmitter
           Emit($"{both1} = and i1 {aHas}, {bHas}");
           Terminate($"br i1 {both1}, label %{both}, label %{other}");
           StartBlock(both);
-          Terminate($"ret i64 {Order(Unwrap(a), Unwrap(b), equality)}");
+          Terminate($"ret i64 {Order(Unwrap(a), Unwrap(b), comparison)}");
           StartBlock(other);
           var aBit = Temp();
           Emit($"{aBit} = zext i1 {aHas} to i64");
@@ -604,43 +638,70 @@ internal sealed partial class LlvmEmitter
           Retain(new V("%b", type));
           var order = Temp();
           Emit($"{order} = call i64 {function.Symbol}({Ir(type)} %a, {Ir(type)} %b)");
+          if (comparison == Comparison.Order)
+          {
+            Terminate($"ret i64 {Sign(order)}");
+            return;
+          }
+
+          // as a key: a tie is broken by the fields, below
+          var tie = Temp();
+          Emit($"{tie} = icmp eq i64 {order}, 0");
+          var fields = NewLabel("fields");
+          var decided = NewLabel("decided");
+          Terminate($"br i1 {tie}, label %{fields}, label %{decided}");
+          StartBlock(decided);
           Terminate($"ret i64 {Sign(order)}");
+          StartBlock(fields);
+          CompareStructurally(a, b, type, comparison);
           return;
         }
-        case StructTypeSymbol structType:
-        {
-          SameObject(a, b);
-          var count = structType.Fields.Count();
-          CompareParts(Enumerable.Range(0, count)
-            .Select(i => (Func<(V, V)>)(() => (LoadField(a, i, retain: false), LoadField(b, i, retain: false)))),
-            equality);
+        case StructTypeSymbol or EnumTypeSymbol:
+          CompareStructurally(a, b, type, comparison);
           return;
-        }
-        case EnumTypeSymbol enumType:
-        {
-          SameObject(a, b);
-          var aCase = CaseOf(a);
-          var bCase = CaseOf(b);
-          var sameCase = Temp();
-          Emit($"{sameCase} = icmp eq i64 {aCase}, {bCase}");
-          var values = NewLabel("values");
-          var cases = NewLabel("cases");
-          Terminate($"br i1 {sameCase}, label %{values}, label %{cases}");
-          StartBlock(cases);
-          Terminate($"ret i64 {Compare(new V(aCase, TypeSymbol.Int), new V(bCase, TypeSymbol.Int))}");
-          StartBlock(values);
-          ForEachCase(a, enumType, (info, valueTypes) =>
-            CompareParts(Enumerable.Range(0, valueTypes.Count).Select(i => (Func<(V, V)>)(() =>
-              (LoadCaseValue(a, enumType, info, i, retain: false), LoadCaseValue(b, enumType, info, i, retain: false)))),
-              equality, returnAtEnd: false));
-          Terminate("ret i64 0");
-          return;
-        }
         default:
           Terminate("ret i64 0");
           return;
       }
     });
+
+  // In a compare function: a struct field by field, an enum value by its
+  // case and then its values.
+  private void CompareStructurally(V a, V b, TypeSymbol type, Comparison comparison)
+  {
+    switch (type)
+    {
+      case StructTypeSymbol structType:
+      {
+        SameObject(a, b);
+        var count = structType.Fields.Count();
+        CompareParts(Enumerable.Range(0, count)
+          .Select(i => (Func<(V, V)>)(() => (LoadField(a, i, retain: false), LoadField(b, i, retain: false)))),
+          comparison);
+        return;
+      }
+      case EnumTypeSymbol enumType:
+      {
+        SameObject(a, b);
+        var aCase = CaseOf(a);
+        var bCase = CaseOf(b);
+        var sameCase = Temp();
+        Emit($"{sameCase} = icmp eq i64 {aCase}, {bCase}");
+        var values = NewLabel("values");
+        var cases = NewLabel("cases");
+        Terminate($"br i1 {sameCase}, label %{values}, label %{cases}");
+        StartBlock(cases);
+        Terminate($"ret i64 {Compare(new V(aCase, TypeSymbol.Int), new V(bCase, TypeSymbol.Int))}");
+        StartBlock(values);
+        ForEachCase(a, enumType, (info, valueTypes) =>
+          CompareParts(Enumerable.Range(0, valueTypes.Count).Select(i => (Func<(V, V)>)(() =>
+            (LoadCaseValue(a, enumType, info, i, retain: false), LoadCaseValue(b, enumType, info, i, retain: false)))),
+            comparison, returnAtEnd: false));
+        Terminate("ret i64 0");
+        return;
+      }
+    }
+  }
 
   // -1, 0 or 1 as the number is negative, zero or positive.
   private string Sign(string number)
@@ -673,12 +734,12 @@ internal sealed partial class LlvmEmitter
 
   // In a compare function: each pair in turn, returning at the first that
   // differs (and 0 at the end, unless returnAtEnd is false).
-  private void CompareParts(IEnumerable<Func<(V, V)>> pairs, bool equality, bool returnAtEnd = true)
+  private void CompareParts(IEnumerable<Func<(V, V)>> pairs, Comparison comparison, bool returnAtEnd = true)
   {
     foreach (var pair in pairs)
     {
       var (x, y) = pair();
-      var order = Order(x, y, equality);
+      var order = Order(x, y, comparison);
       var differs = Temp();
       Emit($"{differs} = icmp ne i64 {order}, 0");
       var stop = NewLabel("stop");
@@ -696,11 +757,11 @@ internal sealed partial class LlvmEmitter
   }
 
   // Two parts' order, or for equality 0 when equal and 1 when not.
-  private string Order(V x, V y, bool equality)
+  private string Order(V x, V y, Comparison comparison)
   {
-    if (!equality)
+    if (comparison != Comparison.Same)
     {
-      return Compare(x, y);
+      return comparison == Comparison.Key ? KeyCompare(x, y) : Compare(x, y);
     }
 
     var equal = Equal(x, y);

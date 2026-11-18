@@ -244,10 +244,10 @@ internal sealed partial class LlvmEmitter
         Release(list);
         return item;
       }
-      case ("compare" or "std.system.compare", [var left, var right]):
+      case ("compare" or "std.system.compare" or "std.system.key_compare", [var left, var right]):
       {
         var other = Coerce(right, left.Type, span);
-        var order = Compare(left, other);
+        var order = name == "std.system.key_compare" ? KeyCompare(left, other) : Compare(left, other);
         Release(left);
         Release(other);
         return new V(order, TypeSymbol.Int);

@@ -286,6 +286,10 @@ internal static class SystemCalls
     // sort's order, for the standard library's functions that order by a key.
     Native("compare", 2, (_, arguments) => Value.Int(Math.Sign(Lists.Compare(arguments[0], arguments[1])))),
 
+    // the order map keys and set items are kept in.
+    Native("key_compare", 2,
+      (_, arguments) => Value.Int(Math.Sign(MapKeyComparer.Instance.Compare(arguments[0], arguments[1])))),
+
     // std.seqs' stages, as loops in C# that call the sequence's pull and the
     // functions they are given.
     Native("seq_empty", 0, (_, _) => SeqStages.Empty()),

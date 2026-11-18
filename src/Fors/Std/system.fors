@@ -94,6 +94,11 @@ native fn list_remove_at[T](items: [T], index: int): [T]
 # Anything else is an error.
 native fn compare[T](left: T, right: T): int
 
+# -1, 0 or 1 as `left` comes before, together with or after `right` as map
+# keys and set items are kept: `compare`'s order, with a hand-written
+# order's ties broken by the fields, so keys it finds as large stay apart.
+native fn key_compare[T](left: T, right: T): int
+
 # std.seqs' sources and stages, written in C#: each gives a Seq (`R`) as
 # lazy as the std.seqs function that calls it, which checks its arguments.
 
@@ -168,7 +173,7 @@ fn map_find[K, V](entries: [(K, V)], key: K): int {
   (entries >> length) - 1 -> mut high
   while low <= high {
     (low + high) / 2 -> middle
-    std.system.compare((entries >> std.system.item(middle)).0, key) -> order
+    std.system.key_compare((entries >> std.system.item(middle)).0, key) -> order
     if order == 0 { return middle }
     if order < 0 { middle + 1 => low } else { middle - 1 => high }
   }
@@ -206,7 +211,7 @@ fn set_find[T](items: [T], item: T): int {
   (items >> length) - 1 -> mut high
   while low <= high {
     (low + high) / 2 -> middle
-    std.system.compare(items >> std.system.item(middle), item) -> order
+    std.system.key_compare(items >> std.system.item(middle), item) -> order
     if order == 0 { return middle }
     if order < 0 { middle + 1 => low } else { middle - 1 => high }
   }
