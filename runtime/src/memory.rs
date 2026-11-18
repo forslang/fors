@@ -6,8 +6,13 @@
 //! variables, and when the environment variable `FORS_CHECK_LEAKS` is set,
 //! anything still alive is an error: a reference the compiled code never
 //! gave up.
+//!
+//! Small blocks (structs, enum values, closures, short texts) come from a
+//! pool of free blocks per size, see [`allocate`].
 
-use std::alloc::{Layout, alloc_zeroed, dealloc, handle_alloc_error};
+use std::alloc::{Layout, alloc, alloc_zeroed, dealloc, handle_alloc_error};
+use std::cell::Cell;
+use std::ptr::null_mut;
 use std::sync::atomic::{AtomicI64, Ordering};
 
 /// Objects allocated and not freed yet. A program runs on one thread, so
@@ -44,9 +49,88 @@ pub extern "C" fn fors_check_leaks() {
     }
 }
 
-/// The block of a struct or an enum value of `size` bytes.
-fn object_layout(size: i64) -> Layout {
-    Layout::from_size_align(size as usize, 8).expect("an object fits in memory")
+/// Small blocks are kept when freed, in a list per size (in steps of
+/// [`STEP`] bytes, up to [`CLASSES`] steps), and given out again before
+/// the system allocator is asked: a program makes and drops many structs,
+/// enum values and short texts, and a free list is far cheaper than the
+/// system's allocator. A freed block's first 8 bytes point to the next
+/// free block of its size. The lists belong to the thread the program runs
+/// on (see the stack module), the only one that allocates.
+const STEP: usize = 16;
+const CLASSES: usize = 16;
+
+thread_local! {
+    static FREE: [Cell<*mut u8>; CLASSES] = const { [const { Cell::new(null_mut()) }; CLASSES] };
+}
+
+/// The size class of a block of `size` bytes, when it is pooled: 1 for up
+/// to 16 bytes, 2 for up to 32, and so on.
+fn class(size: usize) -> Option<usize> {
+    let class = size.div_ceil(STEP).max(1);
+    (class <= CLASSES).then_some(class)
+}
+
+/// The layout a block of `size` bytes is allocated with: a whole size
+/// class for a pooled one, so any block of the class can serve it.
+fn block_layout(size: usize) -> Layout {
+    let bytes = class(size).map_or(size, |class| class * STEP);
+    Layout::from_size_align(bytes.max(1), 8).expect("a block fits in memory")
+}
+
+/// A block of at least `size` bytes, aligned to 8, from the pool when one of
+/// its size is free, else from the system; its bytes zero when `zeroed`.
+pub(crate) fn allocate(size: usize, zeroed: bool) -> *mut u8 {
+    if let Some(class) = class(size) {
+        let reused = FREE.with(|free| {
+            let head = free[class - 1].get();
+            if !head.is_null() {
+                // SAFETY: a free block holds the next one's address first
+                free[class - 1].set(unsafe { head.cast::<*mut u8>().read() });
+            }
+            head
+        });
+        if !reused.is_null() {
+            if zeroed {
+                // SAFETY: the block has room for its whole size class
+                unsafe { reused.write_bytes(0, class * STEP) };
+            }
+            return reused;
+        }
+    }
+
+    let layout = block_layout(size);
+    // SAFETY: the layout is never zero-sized
+    let block = unsafe {
+        if zeroed {
+            alloc_zeroed(layout)
+        } else {
+            alloc(layout)
+        }
+    };
+    if block.is_null() {
+        handle_alloc_error(layout);
+    }
+
+    block
+}
+
+/// Gives a block from [`allocate`] back: to the pool when it is small,
+/// else to the system.
+///
+/// # Safety
+///
+/// `block` must come from [`allocate`] with the same `size`, and may not
+/// be used again.
+pub(crate) unsafe fn release_block(block: *mut u8, size: usize) {
+    match class(size) {
+        Some(class) => FREE.with(|free| {
+            // SAFETY: the block has room for an address, and is unused now
+            unsafe { block.cast::<*mut u8>().write(free[class - 1].get()) };
+            free[class - 1].set(block);
+        }),
+        // SAFETY: the caller guarantees a block allocated with this layout
+        None => unsafe { dealloc(block, block_layout(size)) },
+    }
 }
 
 /// A new block of `size` zero bytes for a struct or an enum value, which
@@ -54,13 +138,7 @@ fn object_layout(size: i64) -> Layout {
 /// set to 1 there.
 #[unsafe(no_mangle)]
 pub extern "C" fn fors_alloc(size: i64) -> *mut u8 {
-    let layout = object_layout(size);
-    // SAFETY: an object always holds its count, so the size isn't zero
-    let block = unsafe { alloc_zeroed(layout) };
-    if block.is_null() {
-        handle_alloc_error(layout);
-    }
-
+    let block = allocate(size as usize, true);
     allocated();
     block
 }
@@ -74,8 +152,8 @@ pub extern "C" fn fors_alloc(size: i64) -> *mut u8 {
 /// be used again.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn fors_free(block: *mut u8, size: i64) {
-    // SAFETY: the caller guarantees a block allocated with this layout
-    unsafe { dealloc(block, object_layout(size)) }
+    // SAFETY: the caller guarantees a block from fors_alloc of this size
+    unsafe { release_block(block, size as usize) }
     freed();
 }
 

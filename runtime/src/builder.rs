@@ -4,24 +4,41 @@
 //! The compiled code makes a builder with [`fors_builder_new`], writes each
 //! piece (a constant, a text, a number, or a value through its type's write
 //! function), and ends with [`fors_builder_finish`], which gives a new text
-//! and frees the builder. Values are written as the VM shows them: an int as
+//! and keeps the builder for the next one. Values are written as the VM shows them: an int as
 //! its digits, a float as the shortest text that reads back as it (`1.0`,
 //! `1e21`), and a text inside a list or a struct in quotes, escaped.
 
 use crate::text::{self, Text};
+use std::cell::RefCell;
 
 /// The bytes written so far.
 pub struct Builder {
     bytes: Vec<u8>,
 }
 
-/// A new, empty builder.
-#[unsafe(no_mangle)]
-pub extern "C" fn fors_builder_new() -> *mut Builder {
-    Box::into_raw(Box::new(Builder { bytes: Vec::new() }))
+/// Builders finished and kept for the next one, their buffers' room with
+/// them: a program builds a text for every interpolation, `string` and
+/// `print`, and making a builder and growing its buffer each time costs
+/// more than writing into one already there. A few are kept (an
+/// interpolation can hold others while its parts are worked out), and none
+/// with a buffer grown large.
+const SPARES: usize = 16;
+const KEPT_ROOM: usize = 64 * 1024;
+
+thread_local! {
+    static SPARE: RefCell<Vec<*mut Builder>> = const { RefCell::new(Vec::new()) };
 }
 
-/// The text written, as a new text with the count 1; the builder is freed.
+/// A new, empty builder (one kept from before, when there is one).
+#[unsafe(no_mangle)]
+pub extern "C" fn fors_builder_new() -> *mut Builder {
+    SPARE
+        .with(|spare| spare.borrow_mut().pop())
+        .unwrap_or_else(|| Box::into_raw(Box::new(Builder { bytes: Vec::new() })))
+}
+
+/// The text written, as a new text with the count 1; the builder is kept
+/// for the next one, or freed.
 ///
 /// # Safety
 ///
@@ -29,8 +46,26 @@ pub extern "C" fn fors_builder_new() -> *mut Builder {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn fors_builder_finish(builder: *mut Builder) -> *mut Text {
     // SAFETY: the caller hands over a builder made by fors_builder_new
-    let builder = unsafe { Box::from_raw(builder) };
-    text::make(&builder.bytes)
+    let made = text::make(unsafe { &(*builder).bytes });
+    // SAFETY: the builder is the caller's no more
+    unsafe { (*builder).bytes.clear() };
+    let kept = SPARE.with(|spare| {
+        let mut spare = spare.borrow_mut();
+        // SAFETY: as above
+        let room = unsafe { (*builder).bytes.capacity() };
+        if spare.len() < SPARES && room <= KEPT_ROOM {
+            spare.push(builder);
+            true
+        } else {
+            false
+        }
+    });
+    if !kept {
+        // SAFETY: made by Box::into_raw in fors_builder_new, used no more
+        drop(unsafe { Box::from_raw(builder) });
+    }
+
+    made
 }
 
 /// The builder behind a pointer from the compiled code.

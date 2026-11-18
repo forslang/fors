@@ -12,7 +12,7 @@
 //! the text. The other functions here borrow their arguments, never keeping
 //! or freeing them, and a text they return is new, with the count 1.
 
-use std::alloc::{Layout, alloc, dealloc, handle_alloc_error};
+use std::alloc::Layout;
 use std::mem::{align_of, size_of};
 use std::ptr::copy_nonoverlapping;
 
@@ -137,13 +137,8 @@ fn make_joined(parts: &[&[u8]]) -> *mut Text {
         }
     }
 
-    let layout = layout(length);
-    // SAFETY: the layout is never zero-sized, since it holds the header
-    let block = unsafe { alloc(layout) };
-    if block.is_null() {
-        handle_alloc_error(layout);
-    }
-
+    // a small text comes from the pool (see memory::allocate)
+    let block = memory::allocate(layout(length).size(), false);
     let text = block.cast::<Text>();
     // SAFETY: the block was just allocated with room for the header and all
     // the parts' bytes, aligned for the header, and no part can overlap it
@@ -201,7 +196,7 @@ pub unsafe extern "C" fn fors_text_release(text: *mut Text) {
         (*text).count -= 1;
         if (*text).count == 0 {
             let length = (*text).length as usize;
-            dealloc(text.cast::<u8>(), layout(length));
+            memory::release_block(text.cast::<u8>(), layout(length).size());
             memory::freed();
         }
     }

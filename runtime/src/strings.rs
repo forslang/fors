@@ -167,7 +167,8 @@ pub unsafe extern "C" fn fors_text_join(items: *const List, separator: *const Te
     }
 }
 
-/// `replace`: every `old` (which isn't empty) replaced by `new`.
+/// `replace`: every `old` (which isn't empty) replaced by `new`; the text
+/// itself, with another reference, when it holds no `old`.
 ///
 /// # Safety
 ///
@@ -180,6 +181,13 @@ pub unsafe extern "C" fn fors_text_replace(
 ) -> *mut Text {
     // SAFETY: the caller guarantees the texts
     let (content, old, new) = unsafe { (str_of(text), str_of(old), str_of(new)) };
+    if !content.contains(old) {
+        let same = text.cast_mut();
+        // SAFETY: a live text, which the caller gets another reference to
+        unsafe { text::fors_text_retain(same) };
+        return same;
+    }
+
     text::make(content.replace(old, new).as_bytes())
 }
 
