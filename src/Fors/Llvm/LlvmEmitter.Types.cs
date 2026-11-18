@@ -133,6 +133,15 @@ internal sealed partial class LlvmEmitter
     }
 
     var from = value.Type;
+
+    // native code can't hold a value as unknown (a variable declared
+    // `: unknown` on purpose): the VM runs such a program
+    if (to == TypeSymbol.Unknown && from != TypeSymbol.Unknown && !IsUnknownOptional(from))
+    {
+      Discard(value);
+      return Unsupported($"this {from} as unknown", span);
+    }
+
     if (from == to || Compatible(from, to))
     {
       // the type that tells more, when only one has unknowns in it
@@ -194,6 +203,7 @@ internal sealed partial class LlvmEmitter
     // beside `[1, none]`): a new one, each item converted; maps and sets
     // are held as lists, their order unchanged by converting
     if (Underlying(from) is ListTypeSymbol fromList && Underlying(to) is ListTypeSymbol toList
+        && !HasUnknown(toList.Element)
         && (from, to) is (ListTypeSymbol, ListTypeSymbol) or (MapTypeSymbol, MapTypeSymbol) or (SetTypeSymbol, SetTypeSymbol))
     {
       var converted = Temp();
@@ -206,12 +216,17 @@ internal sealed partial class LlvmEmitter
     return Unsupported($"this {from} as {to}", span);
   }
 
+  // An optional of a type nothing tells (`[] >> get(0)`), which is as
+  // unknown as unknown itself.
+  private static bool IsUnknownOptional(TypeSymbol type) =>
+    type is OptionalTypeSymbol optional && optional.Inner == TypeSymbol.Unknown;
+
   // A function making a new list of each item of one converted.
   private string ConvertList(ListTypeSymbol from, ListTypeSymbol to, Span span) =>
     Helper($"convert.{TypeId(from)}", to, "ptr", "ptr %a", () =>
     {
       // items of a type nothing tells don't exist: such a list is empty
-      if (from.Element == TypeSymbol.Unknown || HasUnknown(from.Element))
+      if (from.Element == TypeSymbol.Unknown)
       {
         var empty = Temp();
         Emit($"{empty} = call ptr @fors_list_new(ptr {Desc(to.Element)}, i64 0)");
