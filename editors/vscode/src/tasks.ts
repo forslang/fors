@@ -143,6 +143,7 @@ function forsTask(
   folder: WorkspaceFolder,
   definition?: ForsTaskDefinition,
   test?: string,
+  name?: string,
 ): Task {
   const relative = path.relative(folder.uri.fsPath, file);
   const cli = cliCommand(context, folder);
@@ -155,7 +156,7 @@ function forsTask(
   const task = new Task(
     definition ?? { type: "fors", command, file: relative, ...(test === undefined ? {} : { test }) },
     folder,
-    test === undefined ? `${command} ${relative}` : `test "${test}" in ${relative}`,
+    name ?? (test === undefined ? `${command} ${relative}` : `test "${test}" in ${relative}`),
     "fors",
     execution,
     "$fors",
@@ -196,17 +197,30 @@ export function currentProject(): { projectFile: string; folder: WorkspaceFolder
   return undefined;
 }
 
+// A project's task names no file, so in tasks.json it follows the project
+// around the open file (see resolveTask) rather than staying on one file.
+function projectTask(
+  context: ExtensionContext,
+  command: "run" | "build",
+  project: { projectFile: string; folder: WorkspaceFolder },
+): Task {
+  return forsTask(context, command, mainOf(project.projectFile), project.folder, { type: "fors", command }, undefined,
+    `${command} project`);
+}
+
+// The project's tasks first, then the open file's (unless it is the
+// project's main file, which they already cover).
 function provideTasks(context: ExtensionContext): Task[] {
   const result: Task[] = [];
   const project = currentProject();
+  const main = project && mainOf(project.projectFile);
   if (project) {
-    const main = mainOf(project.projectFile);
-    result.push(forsTask(context, "run", main, project.folder), forsTask(context, "build", main, project.folder));
+    result.push(projectTask(context, "run", project), projectTask(context, "build", project));
   }
 
   const file = activeForsFile();
   const folder = file && workspace.getWorkspaceFolder(Uri.file(file));
-  if (file && folder && path.basename(file) !== projectFileName && !result.some((t) => t.definition.file === path.relative(folder.uri.fsPath, file))) {
+  if (file && folder && path.basename(file) !== projectFileName && (!main || path.resolve(file) !== path.resolve(main))) {
     result.push(forsTask(context, "run", file, folder), forsTask(context, "build", file, folder));
   }
 
@@ -253,7 +267,7 @@ async function runProject(context: ExtensionContext, command: "run" | "build") {
     return;
   }
 
-  await tasks.executeTask(forsTask(context, command, mainOf(project.projectFile), project.folder));
+  await tasks.executeTask(projectTask(context, command, project));
 }
 
 // The tests of a file (the open one by default), or only the one named.
