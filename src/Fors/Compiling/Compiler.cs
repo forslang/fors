@@ -1384,8 +1384,8 @@ internal partial class Compiler
 
   private string _innerName = "a lambda";
 
-  private Compiler InnerCompiler(Chunk chunk) =>
-    new(_globals, _modules, _diagnostics, chunk, _structs, _hideSpans, this, _usedModules, _imports, _useInsertion,
+  private Compiler InnerCompiler(Chunk chunk, DiagnosticBag? diagnostics = null) =>
+    new(_globals, _modules, diagnostics ?? _diagnostics, chunk, _structs, _hideSpans, this, _usedModules, _imports, _useInsertion,
       _mayUseSystem)
     {
       TraceSource = TraceSource, _cases = _cases, _caseFunctions = _caseFunctions, ResultOperators = ResultOperators,
@@ -2684,13 +2684,13 @@ internal partial class Compiler
       return;
     }
 
-    var visible = new List<(string Name, int Slot)>();
+    var visible = new List<(string Name, int Slot, Span? Declared)>();
     for (var i = _locals.Count - 1; i >= 0; i--)
     {
       var local = _locals[i];
       if (local.Name != "" && visible.All(v => v.Name != local.Name))
       {
-        visible.Add((local.Name, local.Slot));
+        visible.Add((local.Name, local.Slot, local.Declared));
       }
     }
 

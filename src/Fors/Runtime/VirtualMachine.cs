@@ -108,6 +108,52 @@ internal class VirtualMachine
 
   public Value Global(int slot) => (uint)slot < (uint)_globals.Length ? _globals[slot] : Value.None;
 
+  // For the debugger: runs a function with arguments while the program is
+  // paused at a statement (on the program's own thread, from the statement
+  // hook), giving its value or the message of the error it stopped with.
+  // Whatever happens, the program's own state is put back as it was, so it
+  // goes on as if nothing had run.
+  public (Value Value, string? Error) Evaluate(Value function, Value[] arguments)
+  {
+    var top = _top;
+    var frameBase = _base;
+    var ip = _ip;
+    var frameCount = _frameCount;
+    var frame = _frames[_frameCount];
+    try
+    {
+      return (CallFunction(function, arguments), null);
+    }
+    catch (RuntimeError ex)
+    {
+      return (Value.None, ex.Message);
+    }
+    catch (ProgramExit)
+    {
+      return (Value.None, "'exit' doesn't stop the program while evaluating");
+    }
+    catch (OverflowException)
+    {
+      return (Value.None, "integer overflow");
+    }
+    catch (DivideByZeroException)
+    {
+      return (Value.None, "division by zero");
+    }
+    catch (InsufficientExecutionStackException)
+    {
+      return (Value.None, "a value is nested too deeply for this thread's stack");
+    }
+    finally
+    {
+      _top = top;
+      _base = frameBase;
+      _ip = ip;
+      _frameCount = frameCount;
+      _frames[_frameCount] = frame;
+    }
+  }
+
   // The failed assert that stopped the program, if one did.
   public AssertionFailure? Assertion { get; private set; }
 

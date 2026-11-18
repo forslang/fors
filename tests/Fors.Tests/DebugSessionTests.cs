@@ -171,6 +171,136 @@ public class DebugSessionTests
     Assert.Equal(new DebugEnd(0, null), end);
   }
 
+  // An expression evaluated in a frame of the paused program, as its value
+  // or "error: why".
+  private static string Evaluate(DebugSession session, string expression, int frame = 0)
+  {
+    var answer = new TaskCompletionSource<string>();
+    session.Evaluate(expression, frame, (variable, error) =>
+      answer.SetResult(variable is null ? $"error: {error}" : variable.Value));
+    Assert.True(answer.Task.Wait(TimeSpan.FromSeconds(20)), "the evaluation never answered");
+    return answer.Task.Result;
+  }
+
+  private const string Evaluated = """
+    struct Pos { x: int, y: int }
+    fn double(n: int): int {
+      n * 2
+    }
+    fn find(xs: [int], wanted: int): int? {
+      none -> mut found
+      xs >> for x {
+        if x == wanted {
+          x => found
+        }
+      }
+      found
+    }
+    [3, 4, 5] -> xs
+    Pos(x: 1, y: 2) -> p
+    (7, "seven") -> pair
+    xs >> find(4) -> best
+    double(xs >> length) >> print
+    """;
+
+  [Fact]
+  public void NamesAndPaths_AreReadAsTheyAre()
+  {
+    var seen = new List<string>();
+    var (_, output, _) = Debug(Evaluated, [18], _ => s =>
+    {
+      seen.AddRange([Evaluate(s, "xs"), Evaluate(s, "p.y"), Evaluate(s, "pair.1"), Evaluate(s, "(p).x")]);
+      s.Continue();
+    });
+
+    Assert.Equal(["[3, 4, 5]", "2", "\"seven\"", "1"], seen);
+    Assert.Equal("6\n", output);
+  }
+
+  [Fact]
+  public void Expressions_RunOnThePausedProgram()
+  {
+    var seen = new List<string>();
+    var (_, output, _) = Debug(Evaluated, [18], _ => s =>
+    {
+      seen.AddRange([
+        Evaluate(s, "xs >> get(0)"),
+        Evaluate(s, "double(p.x + p.y)"),
+        Evaluate(s, "[5, 1] >> std.lists.sort"),
+        Evaluate(s, "best + 1"),
+        Evaluate(s, "\"{pair.0} is {pair.1}\""),
+        Evaluate(s, "{\n  2 -> two\n  two * two\n}"),
+      ]);
+      s.Continue();
+    });
+
+    Assert.Equal(["3", "6", "[1, 5]", "5", "\"7 is seven\"", "4"], seen);
+    Assert.Equal("6\n", output);
+  }
+
+  [Fact]
+  public void AnExpression_SeesTheFrameAskedFor()
+  {
+    var seen = new List<string>();
+    Debug(Evaluated, [9], n => s =>
+    {
+      if (n == 1)
+      {
+        seen.AddRange([Evaluate(s, "x * 100"), Evaluate(s, "wanted"), Evaluate(s, "pair", frame: 1),
+          Evaluate(s, "x", frame: 1)]);
+      }
+
+      s.Continue();
+    });
+
+    Assert.Equal(["400", "4", "(7, \"seven\")", "error: 'x' is not defined"], seen);
+  }
+
+  [Fact]
+  public void WhatCantBeEvaluated_SaysWhy()
+  {
+    var seen = new List<string>();
+    var (_, output, end) = Debug(Evaluated, [18], _ => s =>
+    {
+      seen.AddRange([
+        Evaluate(s, "xs + 1"),
+        Evaluate(s, "5 => best"),
+        Evaluate(s, "fn f(): int { 1 }"),
+        Evaluate(s, "1 / (p.x - 1)"),
+        Evaluate(s, "nope"),
+      ]);
+      s.Continue();
+    });
+
+    Assert.Equal([
+      "error: expected int, found [int]",
+      "error: evaluating can't change the program's variables ('=>')",
+      "error: only an expression can be evaluated",
+      "error: division by zero",
+      "error: 'nope' is not defined",
+    ], seen);
+    Assert.Equal("6\n", output);
+    Assert.Equal(new DebugEnd(0, null), end);
+  }
+
+  [Fact]
+  public void AFunctionAnExpressionCalls_DoesntStopAtItsBreakpoints()
+  {
+    var seen = new List<string>();
+    var (stops, _, _) = Debug(Evaluated, [3, 18], n => s =>
+    {
+      if (n == 1)
+      {
+        seen.Add(Evaluate(s, "double(21)"));
+      }
+
+      s.Continue();
+    });
+
+    Assert.Equal(["breakpoint 18", "breakpoint 3"], stops.Select(s => $"{s.Reason} {s.Line}"));
+    Assert.Equal(["42"], seen);
+  }
+
   [Fact]
   public void APlainRun_HasNoStatementInstructions()
   {

@@ -881,12 +881,12 @@ public static partial class Pipeline
   private static bool TryCompile(string source, SourceKind kind, string? path, Func<string, string?>? readFile,
     [NotNullWhen(true)] out Chunk? chunk, [NotNullWhen(false)] out IReadOnlyList<Diagnostic>? diagnostics,
     out IReadOnlyList<Diagnostic> warnings, bool trace = false, Action<ProgramNode, TypeChecker>? onChecked = null,
-    Action<TypeChecker>? onModuleChecked = null)
+    Action<TypeChecker>? onModuleChecked = null, Action<TypeChecker, Compiler>? onCompiled = null)
   {
     try
     {
       return TryCompileInner(source, kind, path, readFile, out chunk, out diagnostics, out warnings, trace,
-        onChecked, onModuleChecked);
+        onChecked, onModuleChecked, onCompiled);
     }
     catch (InsufficientExecutionStackException)
     {
@@ -900,14 +900,22 @@ public static partial class Pipeline
   // A program compiled for the debugger: with a Statement instruction at
   // each statement's start and what the debugger needs to know of its
   // chunks (see Chunk.Debug).
+  // The checker and the compiler come back too, so expressions typed while
+  // the program is paused can be checked and compiled where it is.
   internal static bool TryCompileForDebugger(string source, string path, Func<string, string?>? readFile,
     [NotNullWhen(true)] out Chunk? chunk, [NotNullWhen(false)] out IReadOnlyList<Diagnostic>? diagnostics,
-    out IReadOnlyList<Diagnostic> warnings)
+    out IReadOnlyList<Diagnostic> warnings, out TypeChecker? checker, out Compiler? compiler)
   {
     Chunk.CompilingForDebugger = true;
+    TypeChecker? programChecker = null;
+    Compiler? programCompiler = null;
     try
     {
-      return TryCompile(source, SourceKind.Program, path, readFile, out chunk, out diagnostics, out warnings);
+      var compiled = TryCompile(source, SourceKind.Program, path, readFile, out chunk, out diagnostics, out warnings,
+        onCompiled: (c, p) => (programChecker, programCompiler) = (c, p));
+      checker = programChecker;
+      compiler = programCompiler;
+      return compiled;
     }
     finally
     {
@@ -929,7 +937,7 @@ public static partial class Pipeline
   private static bool TryCompileInner(string source, SourceKind kind, string? path, Func<string, string?>? readFile,
     [NotNullWhen(true)] out Chunk? chunk, [NotNullWhen(false)] out IReadOnlyList<Diagnostic>? diagnostics,
     out IReadOnlyList<Diagnostic> warnings, bool trace, Action<ProgramNode, TypeChecker>? onChecked,
-    Action<TypeChecker>? onModuleChecked)
+    Action<TypeChecker>? onModuleChecked, Action<TypeChecker, Compiler>? onCompiled)
   {
     // A standard library file may use other standard modules
     // (std.time.date_times uses std.time.dates), never a file of its own.
@@ -1039,6 +1047,7 @@ public static partial class Pipeline
     diagnostics = null;
     compiled.ProjectFolder = path is null ? null : Path.GetFullPath(ModuleRoot(path));
     chunk = compiled;
+    onCompiled?.Invoke(checker, compiler);
     return true;
   }
 

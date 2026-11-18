@@ -169,6 +169,30 @@ public sealed class DebugAdapterTests : IDisposable
   }
 
   [Fact]
+  public void AnExpression_IsEvaluatedInTheFrameAskedFor()
+  {
+    var program = Program("fn double(n: int): int {\n  n * 2\n}\n[1, 2] -> xs\ndouble(3) >> print\n");
+    Start(program, [2]);
+    Expect("event", "stopped");
+
+    var inner = Ask("evaluate", new JsonObject { ["expression"] = "n * 10", ["frameId"] = 1, ["context"] = "watch" });
+    Assert.Equal("30", (string?)inner["result"]);
+    var outer = Ask("evaluate", new JsonObject { ["expression"] = "xs", ["frameId"] = 2, ["context"] = "hover" });
+    Assert.Equal("[1, 2]", (string?)outer["result"]);
+    var items = (JsonArray)Ask("variables", new JsonObject
+    {
+      ["variablesReference"] = (int?)outer["variablesReference"],
+    })["variables"]!;
+    Assert.Equal(["[0]=1", "[1]=2"], items.Select(v => $"{(string?)v!["name"]}={(string?)v["value"]}"));
+
+    Request("evaluate", new JsonObject { ["expression"] = "n + \"a\"", ["frameId"] = 1 });
+    var failed = Expect("response", "evaluate");
+    Assert.False((bool?)failed["success"]);
+    Assert.Equal("expected int, found string", (string?)failed["message"]);
+    Ask("disconnect");
+  }
+
+  [Fact]
   public void SteppingOver_StopsAtTheNextLine()
   {
     var program = Program("1 -> a\na + 1 -> b\nb >> print\n");

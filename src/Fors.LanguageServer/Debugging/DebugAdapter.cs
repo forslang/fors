@@ -37,7 +37,11 @@ internal sealed class DebugAdapter(MessageTransport transport, TextWriter logger
 
   // The variables a stop's references stand for (a frame's locals, the
   // globals, a value's parts); given out while paused, forgotten on going on.
+  // An evaluation's answer gives them out from the program's thread, so
+  // they are only touched under _referencesLock.
   private readonly Dictionary<int, Func<IReadOnlyList<DebugVariable>>> _references = [];
+
+  private readonly Lock _referencesLock = new();
 
   private bool _disconnected;
 
@@ -87,6 +91,7 @@ internal sealed class DebugAdapter(MessageTransport transport, TextWriter logger
         {
           ["supportsConfigurationDoneRequest"] = true,
           ["supportsTerminateRequest"] = true,
+          ["supportsEvaluateForHovers"] = true,
         });
         SendEvent("initialized");
         break;
@@ -118,6 +123,9 @@ internal sealed class DebugAdapter(MessageTransport transport, TextWriter logger
         break;
       case "variables":
         Variables(request, arguments);
+        break;
+      case "evaluate":
+        Evaluate(request, arguments);
         break;
       case "continue":
         Go(request, s => s.Continue(), new JsonObject { ["allThreadsContinued"] = true });
@@ -306,7 +314,13 @@ internal sealed class DebugAdapter(MessageTransport transport, TextWriter logger
   {
     var reference = (int?)arguments["variablesReference"] ?? 0;
     var variables = new JsonArray();
-    if (_references.TryGetValue(reference, out var list))
+    Func<IReadOnlyList<DebugVariable>>? list;
+    lock (_referencesLock)
+    {
+      _references.TryGetValue(reference, out list);
+    }
+
+    if (list is not null)
     {
       foreach (var variable in list())
       {
@@ -325,16 +339,54 @@ internal sealed class DebugAdapter(MessageTransport transport, TextWriter logger
 
   private int Reference(Func<IReadOnlyList<DebugVariable>> variables)
   {
-    var reference = _references.Count + 1;
-    _references[reference] = variables;
-    return reference;
+    lock (_referencesLock)
+    {
+      var reference = _references.Count + 1;
+      _references[reference] = variables;
+      return reference;
+    }
+  }
+
+  // An expression from the debug console, a watch or a hover, evaluated in
+  // the frame asked for (the innermost without one) on the paused program;
+  // answered from the program's thread once it has run, so requests keep
+  // being read meanwhile.
+  private void Evaluate(JsonObject request, JsonObject arguments)
+  {
+    if (_session is not { } session)
+    {
+      Respond(request, success: false, message: "no program is running");
+      return;
+    }
+
+    var expression = (string?)arguments["expression"] ?? "";
+    var frame = Math.Max(0, ((int?)arguments["frameId"] ?? 1) - 1);
+    session.Evaluate(expression, frame, (variable, error) =>
+    {
+      if (variable is null)
+      {
+        Respond(request, success: false, message: error ?? "nothing to show");
+        return;
+      }
+
+      Respond(request, body: new JsonObject
+      {
+        ["result"] = variable.Value,
+        ["type"] = variable.Type,
+        ["variablesReference"] = variable.HasChildren ? Reference(variable.Children) : 0,
+      });
+    });
   }
 
   // Lets the program go on; the references given out while it was paused
   // mean nothing after.
   private void Go(JsonObject request, Action<DebugSession> go, JsonObject? body = null)
   {
-    _references.Clear();
+    lock (_referencesLock)
+    {
+      _references.Clear();
+    }
+
     Respond(request, body: body);
     if (_session is { } session)
     {

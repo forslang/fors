@@ -1,5 +1,10 @@
+using System.Collections.Concurrent;
 using Fors.Bytecode;
+using Fors.Checking;
+using Fors.Compiling;
+using Fors.Lexing;
 using Fors.Runtime;
+using Fors.Syntax;
 
 namespace Fors.Debugging;
 
@@ -86,6 +91,27 @@ public sealed class DebugSession
 
   private IReadOnlyList<DebugVariable> _globals = [];
 
+  // The program's checker and compiler, for expressions typed while it is
+  // paused, and the type of each name where it is declared.
+  private readonly TypeChecker _checker;
+
+  private readonly Compiler _compiler;
+
+  private readonly IReadOnlyDictionary<Span, TypeSymbol> _declaredTypes;
+
+  // The frames as Frames lists them, with what evaluating in one needs.
+  private IReadOnlyList<FrameData> _frameData = [];
+
+  private sealed record FrameData(int Base, IReadOnlyList<(string Name, int Slot, Span? Declared)> Locals);
+
+  // Work for the program's thread while it is paused (evaluating), and
+  // whether it is paused, so work never waits on a program that went on.
+  private readonly ConcurrentQueue<Action> _work = new();
+
+  private bool _paused;
+
+  private bool _evaluating;
+
   private enum Mode
   {
     Run,
@@ -97,9 +123,12 @@ public sealed class DebugSession
   private static StringComparer PathComparer =>
     OperatingSystem.IsLinux() ? StringComparer.Ordinal : StringComparer.OrdinalIgnoreCase;
 
-  private DebugSession(Chunk chunk, string path)
+  private DebugSession(Chunk chunk, string path, TypeChecker checker, Compiler compiler)
   {
     _chunk = chunk;
+    _checker = checker;
+    _compiler = compiler;
+    _declaredTypes = checker.DeclaredTypes;
     _path = Path.GetFullPath(path);
     CollectStatementLines(chunk, []);
   }
@@ -108,14 +137,15 @@ public sealed class DebugSession
   public static DebugSession? Compile(string source, string path, out IReadOnlyList<Diagnostic> diagnostics,
     out IReadOnlyList<Diagnostic> warnings, Func<string, string?>? readFile = null)
   {
-    if (!Pipeline.TryCompileForDebugger(source, path, readFile, out var chunk, out var errors, out warnings))
+    if (!Pipeline.TryCompileForDebugger(source, path, readFile, out var chunk, out var errors, out warnings,
+          out var checker, out var compiler))
     {
       diagnostics = errors;
       return null;
     }
 
     diagnostics = [];
-    return new DebugSession(chunk, path);
+    return new DebugSession(chunk, path, checker!, compiler!);
   }
 
   // Sets a file's breakpoints, replacing the ones it had, and says for each
@@ -212,6 +242,12 @@ public sealed class DebugSession
       throw new Stopped();
     }
 
+    // the program's own functions, called by an expression being evaluated
+    if (_evaluating)
+    {
+      return;
+    }
+
     var vm = _vm!;
     var depth = vm.Depth;
     var location = Location(vm.CurrentSpan);
@@ -250,8 +286,34 @@ public sealed class DebugSession
 
     _frames = DescribeFrames(vm);
     _globals = [.. _chunk.Debug?.Globals.Select(g => Describe(g.Name, vm.Global(g.Slot))) ?? []];
+    lock (_lock)
+    {
+      _paused = true;
+    }
+
     stopped(new DebugStop(reason, location));
-    _resume.Wait();
+
+    // Each release is either work (an evaluation) or going on.
+    while (true)
+    {
+      _resume.Wait();
+      Action? work;
+      lock (_lock)
+      {
+        if (!_work.TryDequeue(out work))
+        {
+          _paused = false;
+        }
+      }
+
+      if (work is null)
+      {
+        break;
+      }
+
+      work();
+    }
+
     if (_stopRequested)
     {
       throw new Stopped();
@@ -269,6 +331,8 @@ public sealed class DebugSession
   private List<DebugFrame> DescribeFrames(VirtualMachine vm)
   {
     var frames = new List<DebugFrame>();
+    var data = new List<FrameData>();
+    _frameData = data;
     foreach (var (chunk, ip, frameBase) in vm.DebugFrames().Reverse())
     {
       if ((uint)ip >= (uint)chunk.Count || chunk.Spans[ip].IsHidden)
@@ -277,7 +341,10 @@ public sealed class DebugSession
       }
 
       var name = ReferenceEquals(chunk, _chunk) ? "main" : chunk.Debug?.Name is { Length: > 0 } known ? known : "?";
-      frames.Add(new DebugFrame(name, Location(chunk.Spans[ip]), Locals(vm, chunk, ip, frameBase)));
+      var scope = Scope(chunk, ip);
+      frames.Add(new DebugFrame(name, Location(chunk.Spans[ip]),
+        [.. scope.Select(l => Describe(l.Name, vm.StackValue(frameBase + l.Slot)))]));
+      data.Add(new FrameData(frameBase, scope));
     }
 
     return frames;
@@ -285,14 +352,14 @@ public sealed class DebugSession
 
   // The locals visible at the statement an instruction is in: the nearest
   // Statement at or before it.
-  private static List<DebugVariable> Locals(VirtualMachine vm, Chunk chunk, int ip, int frameBase)
+  private static IReadOnlyList<(string Name, int Slot, Span? Declared)> Scope(Chunk chunk, int ip)
   {
     var code = chunk.Code;
     for (var i = ip; i >= 0; i--)
     {
       if (code[i].Op == OpCode.Statement && chunk.Debug is { } debug && code[i].Operand < debug.Scopes.Count)
       {
-        return [.. debug.Scopes[code[i].Operand].Select(l => Describe(l.Name, vm.StackValue(frameBase + l.Slot)))];
+        return debug.Scopes[code[i].Operand];
       }
     }
 
@@ -359,6 +426,166 @@ public sealed class DebugSession
 
   private static List<DebugVariable> Numbered(IReadOnlyList<Value> items) =>
     [.. items.Take(MostParts).Select((item, i) => Describe($"[{i}]", item))];
+
+  // Evaluates an expression in one of the paused program's frames (0 the
+  // innermost, as Frames lists them) and calls done with its value, or with
+  // why there is none, on the program's thread (or at once when the program
+  // isn't paused). A name or a path of fields and tuple items is read
+  // straight from the values; anything else is checked and compiled where
+  // the program is paused, with the frame's locals as its names, and run on
+  // the paused program, which goes on afterwards as if nothing had run.
+  // Breakpoints don't stop the program's functions it calls, and it can't
+  // change the program's variables ('=>' is refused).
+  public void Evaluate(string expression, int frame, Action<DebugVariable?, string?> done)
+  {
+    lock (_lock)
+    {
+      if (!_paused)
+      {
+        done(null, "the program isn't paused");
+        return;
+      }
+
+      _work.Enqueue(() =>
+      {
+        var finished = false;
+        try
+        {
+          var (variable, error) = EvaluateHere(expression, frame);
+          finished = true;
+          done(variable, error);
+        }
+        finally
+        {
+          if (!finished)
+          {
+            done(null, "the program was stopped");
+          }
+        }
+      });
+    }
+
+    _resume.Release();
+  }
+
+  private (DebugVariable? Variable, string? Error) EvaluateHere(string text, int frame)
+  {
+    var parsed = Pipeline.Parse(text, EvaluationFile);
+    if (parsed.Diagnostics.FirstOrDefault() is { } parseError)
+    {
+      return (null, parseError.MessageWithHint);
+    }
+
+    if (parsed.Tokens.Any(t => t.Kind == TokenKind.FatArrow))
+    {
+      return (null, "evaluating can't change the program's variables ('=>')");
+    }
+
+    var program = parsed.Program;
+    if (program.Statements is not [ExpressionStatement { Expression: var expression }]
+        || program.Uses.Count + program.Functions.Count + program.NativeFunctions.Count + program.Structs.Count
+        + program.Enums.Count + program.Traits.Count + program.TypeAliases.Count + program.Impls.Count
+        + program.Tests.Count > 0)
+    {
+      return (null, "only an expression can be evaluated");
+    }
+
+    var vm = _vm!;
+    var data = (uint)frame < (uint)_frameData.Count ? _frameData[frame] : null;
+    if (ReadPath(expression, vm, data) is { } read)
+    {
+      return (Describe("", read), null);
+    }
+
+    // The frame's locals and the globals they don't hide become the
+    // expression's names, with their values now and their types where they
+    // are declared; an optional that isn't none here is taken as what it
+    // holds, as a check before the pause would have narrowed it.
+    var names = new List<(string Name, Value Value, TypeSymbol Type)>();
+    foreach (var local in data?.Locals ?? [])
+    {
+      var type = local.Declared is { } declared && _declaredTypes.TryGetValue(declared, out var found)
+        ? found
+        : TypeSymbol.Unknown;
+      names.Add((local.Name, vm.StackValue(data!.Base + local.Slot), type));
+    }
+
+    foreach (var global in _chunk.Debug?.Globals ?? [])
+    {
+      if (names.All(n => n.Name != global.Name) && _checker.GlobalType(global.Name) is { } type)
+      {
+        names.Add((global.Name, vm.Global(global.Slot), type));
+      }
+    }
+
+    var typed = names.Select(n =>
+    {
+      var type = TypeSymbol.Substitute(n.Type, new Dictionary<string, TypeSymbol>());
+      return (n.Name, type is OptionalTypeSymbol optional && !n.Value.IsNone ? optional.Inner : type);
+    }).ToList();
+    var diagnostics = new DiagnosticBag();
+    _checker.CheckEvaluation(expression, typed, diagnostics);
+    if (diagnostics.FirstOrDefault() is { } typeError)
+    {
+      return (null, typeError.MessageWithHint);
+    }
+
+    var values = names.Select(n => n.Value).ToArray();
+    var function = _compiler.CompileEvaluation(expression, [.. names.Select(n => n.Name)], diagnostics);
+    if (diagnostics.FirstOrDefault() is { } compileError)
+    {
+      return (null, compileError.MessageWithHint);
+    }
+
+    _evaluating = true;
+    try
+    {
+      var (value, error) = vm.Evaluate(Value.Function(function), values);
+      return error is null ? (Describe("", value), null) : (null, error);
+    }
+    finally
+    {
+      _evaluating = false;
+    }
+  }
+
+  // What an expression's places are named for, so they never meet the
+  // program's own.
+  private const string EvaluationFile = "<evaluation>";
+
+  // A name of the frame's locals or the globals, or a path of fields and
+  // tuple items from one (`p.pos.x`, `pair.0`), read as it is; null for
+  // anything else, which is compiled.
+  private Value? ReadPath(Expression expression, VirtualMachine vm, FrameData? frame)
+  {
+    switch (expression)
+    {
+      case NameExpression name:
+        if (frame?.Locals.LastOrDefault(l => l.Name == name.Name) is { Name: not null } local)
+        {
+          return vm.StackValue(frame.Base + local.Slot);
+        }
+
+        return _chunk.Debug?.Globals.LastOrDefault(g => g.Name == name.Name) is { Name: not null } global
+          ? vm.Global(global.Slot)
+          : null;
+      case ParenthesizedExpression parenthesized:
+        return ReadPath(parenthesized.Inner, vm, frame);
+      case FieldExpression field when ReadPath(field.Target, vm, frame) is { } target:
+        if (target.IsStruct)
+        {
+          var structure = target.AsStruct;
+          var index = structure.Shape.FieldNames.ToList().IndexOf(field.Name);
+          return index >= 0 ? structure.Fields[index] : null;
+        }
+
+        return target.IsTuple && int.TryParse(field.Name, out var item) && (uint)item < (uint)target.AsTuple.Length
+          ? target.AsTuple[item]
+          : null;
+      default:
+        return null;
+    }
+  }
 
   // Every line with a statement, through every function's chunk.
   private void CollectStatementLines(Chunk chunk, HashSet<Chunk> seen)

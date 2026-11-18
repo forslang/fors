@@ -11,7 +11,7 @@ internal sealed class ChunkDebug
 {
   public string Name { get; set; } = "";
 
-  public List<IReadOnlyList<(string Name, int Slot)>> Scopes { get; } = [];
+  public List<IReadOnlyList<(string Name, int Slot, Span? Declared)>> Scopes { get; } = [];
 
   public List<(string Name, int Slot)> Globals { get; } = [];
 }
