@@ -1292,8 +1292,12 @@ public sealed class LlvmTests : IDisposable
     Assert.Equal(vmOutput.ToString(), output);
     var vmError = vmErrors.Select(e => $"{path}:{e.Span.Start.Line}:{e.Span.Start.Column}: error: {e.Message}\n");
     Assert.Equal(vmDebug + string.Concat(vmError), errors);
-    Assert.Equal(vmExit ?? (vmErrors.Count == 0 ? 0 : 1), exitCode);
+    Assert.Equal(ExitStatus(vmExit ?? (vmErrors.Count == 0 ? 0 : 1)), exitCode);
   }
+
+  // The exit status a process with this code shows: all 32 bits on Windows,
+  // the lowest 8 elsewhere (so `exit(-2147483648)` exits with 0 on Linux).
+  private static int ExitStatus(int code) => OperatingSystem.IsWindows() ? code : code & 0xFF;
 
   // A program using a module of its own: its functions, generic ones too,
   // its structs and enums, through the module's name or by name.
