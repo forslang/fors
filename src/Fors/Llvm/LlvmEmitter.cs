@@ -205,15 +205,6 @@ internal sealed partial class LlvmEmitter(string file, NativeInputs inputs, Diag
       Unsupported("modules", use.Span);
     }
 
-    foreach (var declaration in program.Traits)
-    {
-      Unsupported("traits", declaration.Span);
-    }
-
-    foreach (var declaration in program.Impls)
-    {
-      Unsupported("traits", declaration.Span);
-    }
   }
 
   private void RegisterFunction(FunctionDeclaration function)

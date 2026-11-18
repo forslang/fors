@@ -45,6 +45,10 @@ internal partial class TypeChecker
 {
   private readonly Dictionary<string, TraitDefinition> _traits = [];
 
+  // The traits by the names this file uses for them, for the native
+  // backend, which finds a trait call's impl from the type it is used with.
+  internal IReadOnlyDictionary<string, TraitDefinition> Traits => _traits;
+
   // The constraints of each of the program's own generic functions, in
   // the order of their type parameters and then as written: what a call
   // must pass dictionaries for.
@@ -561,7 +565,7 @@ internal partial class TypeChecker
   // The impl of a trait for a type. Impls are keyed by a struct's or enum's
   // definition, so one for `Box[int]` is found for a `Box[string]` too, and
   // the type must fit the one the impl was written for.
-  private static ImplInfo? FindImpl(TraitDefinition trait, TypeSymbol type) =>
+  internal static ImplInfo? FindImpl(TraitDefinition trait, TypeSymbol type) =>
     ImplKey(type) is { } key && trait.Impls.TryGetValue(key, out var impls)
       ? impls.FirstOrDefault(i => i.Type == type) ?? impls.FirstOrDefault(i => TypeSymbol.IsAssignable(i.Type, type))
       : null;
@@ -712,6 +716,8 @@ internal partial class TypeChecker
         {
           functions[i] = DefaultImplFunction(impl, traitFunction, defaultBody);
           defaultCalls.Add(_defaultCalls[functions[i]!]);
+          _functionSignatures[functions[i]!] =
+            (FunctionTypeSymbol)TypeSymbol.Substitute(trait.Functions[i].Signature, selfBinding);
         }
       }
 
@@ -836,6 +842,7 @@ internal partial class TypeChecker
       RegisterConstraints(function);
       EnterConstraints(function);
       CheckFunctionBody(function.Parameters, signature, function.Body, function.ReturnType, $"'{function.Name}'");
+      _functionSignatures[function] = signature;
       _constraints = [];
       _typeParameters = NoTypeParameters;
     }
@@ -851,6 +858,7 @@ internal partial class TypeChecker
         Signature: signature);
       Record(function.NameSpan, function.Name, variable);
       CheckFunctionBody(function.Parameters, signature, function.Body, function.ReturnType, $"'{function.Name}'");
+      _functionSignatures[function] = signature;
     }
   }
 

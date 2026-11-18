@@ -42,8 +42,7 @@ public sealed class LlvmTests : IDisposable
   }
 
   [Theory]
-  [InlineData("trait Show { fn show(value: Self): string }\n1 >> print", "--experimental-llvm doesn't support traits yet",
-    "trait Show { fn show(value: Self): string }")]
+  [InlineData("1.. -> numbers\n1 >> print", "--experimental-llvm doesn't support endless ranges yet", "1..")]
   public void WhatIsntSupported_IsAnErrorWhereItIs(string source, string message, string covered)
   {
     var error = Pipeline.EmitLlvm(source, "x.fors").Diagnostics.First();
@@ -788,6 +787,48 @@ public sealed class LlvmTests : IDisposable
     pair >> print
     "bye" >> print
     3 >> exit
+    """,
+    // traits: impls for a struct, an enum and int, a default body calling
+    // the impl's own function, calls on a generic function's T, and orders
+    // derived and written by hand
+    """
+    trait Show {
+      fn show(value: Self): string
+      fn shout(value: Self): string { (value >> show) ++ "!" }
+    }
+    struct Point { x: int, y: int }
+    enum Light { Red, Green }
+    impl Show for Point {
+      fn show(p: Point): string { "({p.x}, {p.y})" }
+    }
+    impl Show for Light {
+      fn show(l: Light): string { l >> match { Red { "red" } Green { "green" } } }
+      fn shout(l: Light): string { "LIGHT" }
+    }
+    impl Show for int {
+      fn show(n: int): string { "#{n}" }
+    }
+    fn show_all[T: Show](items: [T]): [string] { items >> for item { item >> show } }
+    fn loudest[T: Show](item: T): string { item >> shout }
+    Point(x: 1, y: 2) >> show >> print
+    Point(x: 1, y: 2) >> shout >> print
+    Red >> show >> print
+    Green >> shout >> print
+    7 >> show >> print
+    show_all([Point(x: 0, y: 0), Point(x: 5, y: 6)]) >> print
+    show_all([1, 2]) >> print
+    loudest(Green) >> print
+    loudest(3) >> print
+    struct Card { rank: int, name: string }
+    impl Ordered for Card {
+      fn compare(a: Card, b: Card): int { compare(a.rank, b.rank) }
+    }
+    struct Pos: Ordered { y: int, x: int }
+    [Card(rank: 3, name: "c"), Card(rank: 1, name: "a"), Card(rank: 2, name: "b"), Card(rank: 1, name: "z")]
+      >> std.lists.sort >> print
+    (Card(rank: 1, name: "x") < Card(rank: 2, name: "a")) >> print
+    [Pos(y: 2, x: 1), Pos(y: 1, x: 9), Pos(y: 1, x: 3)] >> std.lists.sort >> print
+    [Card(rank: 5, name: "e"), Card(rank: 9, name: "n")] >> std.lists.max >> print
     """,
     "\"x\" >> int >> print",
     "\"a b\" >> std.strings.split(\"\") >> print",

@@ -643,6 +643,12 @@ internal sealed partial class LlvmEmitter
       }
     }
 
+    // a trait's function: the impl's for the type it is used with
+    if (inputs.TraitTargets.TryGetValue(e.Callee, out var traitTarget) && ImplFunction(traitTarget) is { } impl)
+    {
+      return EmitArguments(e) is { } values ? CallFunction(Instance(impl, e, values), values, e) : V.Never;
+    }
+
     // a native, or a function of the standard library written in Fors
     if (inputs.Natives.TryGetValue(e, out var target))
     {

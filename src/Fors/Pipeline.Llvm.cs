@@ -47,6 +47,7 @@ public static partial class Pipeline
     var declared = new Dictionary<Span, TypeSymbol>();
     var signatures = new Dictionary<FunctionDeclaration, FunctionTypeSymbol>(ReferenceEqualityComparer.Instance);
     var natives = new Dictionary<CallExpression, NativeFunctionDeclaration>(ReferenceEqualityComparer.Instance);
+    var traitTargets = new Dictionary<Expression, TraitTarget>(ReferenceEqualityComparer.Instance);
     foreach (var source in standard.Checkers.Append(checker))
     {
       foreach (var (expression, type) in source.ExpressionTypes)
@@ -68,10 +69,15 @@ public static partial class Pipeline
       {
         natives[call] = target;
       }
+
+      foreach (var (expression, target) in source.TraitTargets)
+      {
+        traitTargets[expression] = target;
+      }
     }
 
     return new NativeInputs(types, declared, signatures, natives, standard.Bodies, standard.Modules, standard.Siblings,
-      standard.Standard);
+      standard.Standard, traitTargets, checker.Traits);
   }
 
   private sealed record NativeStandard(

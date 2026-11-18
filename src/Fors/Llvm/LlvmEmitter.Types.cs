@@ -590,6 +590,15 @@ internal sealed partial class LlvmEmitter
           Terminate($"ret i64 {difference}");
           return;
         }
+        case StructTypeSymbol or EnumTypeSymbol when !equality && HandOrder(type) is { } handOrder:
+        {
+          // the program's own order: its compare's sign
+          var function = Instance(handOrder, [type, type], TypeSymbol.Int);
+          var order = Temp();
+          Emit($"{order} = call i64 {function.Symbol}({Ir(type)} %a, {Ir(type)} %b)");
+          Terminate($"ret i64 {Sign(order)}");
+          return;
+        }
         case StructTypeSymbol structType:
         {
           SameObject(a, b);
@@ -624,6 +633,22 @@ internal sealed partial class LlvmEmitter
           return;
       }
     });
+
+  // -1, 0 or 1 as the number is negative, zero or positive.
+  private string Sign(string number)
+  {
+    var positive = Temp();
+    Emit($"{positive} = icmp sgt i64 {number}, 0");
+    var negative = Temp();
+    Emit($"{negative} = icmp slt i64 {number}, 0");
+    var up = Temp();
+    Emit($"{up} = zext i1 {positive} to i64");
+    var down = Temp();
+    Emit($"{down} = zext i1 {negative} to i64");
+    var sign = Temp();
+    Emit($"{sign} = sub i64 {up}, {down}");
+    return sign;
+  }
 
   // In a compare function: the same block compares as equal at once.
   private void SameObject(V a, V b)

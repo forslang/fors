@@ -18,4 +18,6 @@ internal sealed record NativeInputs(
   IReadOnlyDictionary<NativeFunctionDeclaration, FunctionDeclaration> Bodies,
   IReadOnlyDictionary<NativeFunctionDeclaration, string?> Modules,
   IReadOnlyDictionary<FunctionDeclaration, IReadOnlyDictionary<string, FunctionDeclaration>> Siblings,
-  IReadOnlyDictionary<(string? Module, string Name), FunctionDeclaration> Standard);
+  IReadOnlyDictionary<(string? Module, string Name), FunctionDeclaration> Standard,
+  IReadOnlyDictionary<Expression, TraitTarget> TraitTargets,
+  IReadOnlyDictionary<string, TraitDefinition> Traits);

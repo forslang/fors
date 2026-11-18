@@ -370,6 +370,35 @@ internal sealed partial class LlvmEmitter
       state.Loops, state.Piped, state.InMain, state.BlockDepth, state.Returns);
   }
 
+  // Traits
+
+  // The function a trait call goes to: the impl's (or the trait's default
+  // body) for the type it was checked with, or inside a generic function's
+  // copy, for the type its type parameter stands for there. Null when it
+  // can't be told, or isn't compiled from a body (the prelude's Number).
+  private FunctionDeclaration? ImplFunction(TraitTarget target)
+  {
+    var function = target switch
+    {
+      ImplTarget impl => impl.Function,
+      DictionaryTarget dictionary when _bindings.TryGetValue(dictionary.TypeParameter, out var type)
+                                       && inputs.Traits.TryGetValue(dictionary.Trait, out var trait)
+                                       && TypeChecker.FindImpl(trait, type) is { } found =>
+        found.Functions[dictionary.Index],
+      _ => null,
+    };
+    return function is not null && signatures.ContainsKey(function) ? function : null;
+  }
+
+  // A struct's or enum's order written by hand (`impl Ordered for Card`):
+  // its `compare` function, or null.
+  private FunctionDeclaration? HandOrder(TypeSymbol type) =>
+    type is StructTypeSymbol { Definition.HandOrdered: true } or EnumTypeSymbol { Definition.HandOrdered: true }
+    && inputs.Traits.TryGetValue("Ordered", out var ordered) && TypeChecker.FindImpl(ordered, type) is { } impl
+    && impl.Functions is [{ } compare] && signatures.ContainsKey(compare)
+      ? compare
+      : null;
+
   // Result
 
   private static bool IsResult(TypeSymbol type) =>
