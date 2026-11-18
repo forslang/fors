@@ -718,7 +718,14 @@ internal sealed partial class LlvmEmitter
     // a function value: a variable holding one, or any expression giving one
     if (e.Callee is not NameExpression { Name: var name } || Lookup(name) is not null)
     {
-      var callee = EmitExpression(e.Callee);
+      // a function value the function is lent (a local function calling
+      // itself, or one it copied in) needn't be held for its call, which
+      // lets the call be a tail call
+      var lent = e.Callee is NameExpression { Name: var lentName } && Lookup(lentName) is { Owned: false } variable
+                 && variable.Type is FunctionTypeSymbol && _f.TailCalls.Contains(e)
+        ? variable
+        : null;
+      var callee = lent is not null ? Load(lent, retain: false) : EmitExpression(e.Callee);
       if (IsDead(callee))
       {
         return V.Never;
@@ -742,7 +749,9 @@ internal sealed partial class LlvmEmitter
         values.Add(emitted);
       }
 
-      return CallValue(callee, values, e);
+      return lent is not null
+        ? CallCode(code: null, callee, (FunctionTypeSymbol)callee.Type, values, e, releaseBlock: false)
+        : CallValue(callee, values, e);
     }
 
     var arguments = new List<V>();
@@ -836,9 +845,9 @@ internal sealed partial class LlvmEmitter
   // A direct call of one of the program's (or the standard library's)
   // functions, which borrows the arguments; they are released after.
   private V CallFunction(Function function, IReadOnlyList<V> arguments, CallExpression e) =>
-    CallFunction(function, arguments, e.Span);
+    CallFunction(function, arguments, e.Span, e);
 
-  private V CallFunction(Function function, IReadOnlyList<V> arguments, Span span)
+  private V CallFunction(Function function, IReadOnlyList<V> arguments, Span span, CallExpression? call = null)
   {
     {
       if (arguments.Count != function.Type.Parameters.Count)
@@ -860,6 +869,11 @@ internal sealed partial class LlvmEmitter
 
       var list = string.Join(", ", passed.Select(a => $"{Ir(a.Type)} {a.Ir}"));
       var returns = function.Type.ReturnType;
+      if (call is not null && IsTailCall(call, returns))
+      {
+        return TailCall(function.Symbol, [.. function.Type.Parameters.Select(Ir)], list, returns);
+      }
+
       var result = new V("false", returns);
       if (IsVoid(returns))
       {

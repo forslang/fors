@@ -299,6 +299,7 @@ internal sealed partial class LlvmEmitter
           new V(value, captured[i].Variable.Type));
       }
 
+      StartTailCalls(["ptr", .. type.Parameters.Select(Ir)], function.Body);
       var body = EmitBlock(function.Body, used: !IsVoid(type.ReturnType));
       FinishBody(body, type.ReturnType, function.Body.Span);
       _lambdas.Append($"define internal {ReturnIr(type.ReturnType)} {codes[function.Name].Code}"
@@ -405,6 +406,7 @@ internal sealed partial class LlvmEmitter
         new V(value, captured[i].Variable.Type));
     }
 
+    StartTailCalls(["ptr", .. type.Parameters.Select(Ir)], e.Body);
     var body = EmitBlock(e.Body, used: !IsVoid(type.ReturnType));
     FinishBody(body, type.ReturnType, e.Body.Span);
     var functionText = _f;
@@ -498,6 +500,13 @@ internal sealed partial class LlvmEmitter
     }
 
     var list = string.Join(", ", [$"ptr {block.Ir}", .. passed.Select(a => $"{Ir(a.Type)} {a.Ir}")]);
+
+    // only with a block the function is lent, which outlives its call
+    if (!releaseBlock && IsTailCall(e, type.ReturnType))
+    {
+      return TailCall(code, ["ptr", .. type.Parameters.Select(Ir)], list, type.ReturnType);
+    }
+
     var result = V.None;
     if (IsVoid(type.ReturnType))
     {

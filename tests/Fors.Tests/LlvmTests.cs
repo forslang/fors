@@ -61,6 +61,24 @@ public sealed class LlvmTests : IDisposable
     return result.Text;
   }
 
+  // A call in tail position to a function of the same parameter types is a
+  // musttail call, the function's values released before it; one to a
+  // function of other parameter types is a plain tail call, and one whose
+  // value is used further isn't one.
+  [Fact]
+  public void ACallInTailPosition_IsATailCall()
+  {
+    var ir = Ir("""
+      fn f(n: int): int { if n == 0 { 0 } else { f(n - 1) } }
+      fn g(n: int, m: int): int { f(n + m) }
+      fn h(n: int): int { f(n) + 1 }
+      [f(1), g(1, 2), h(3)] >> print
+      """);
+    Assert.Contains("musttail call i64 @fors.f(i64", ir);
+    Assert.Matches(@"= tail call i64 @fors\.f\(i64 [^\n]*\n\s*ret i64", ir);
+    Assert.Single(System.Text.RegularExpressions.Regex.Matches(ir, "musttail"));
+  }
+
   [Fact]
   public void ALiteral_IsAConstantWithTheHeaderOfAnyText()
   {
@@ -947,6 +965,43 @@ public sealed class LlvmTests : IDisposable
     (Card(rank: 1, name: "x") < Card(rank: 2, name: "a")) >> print
     [Pos(y: 2, x: 1), Pos(y: 1, x: 9), Pos(y: 1, x: 3)] >> std.lists.sort >> print
     [Card(rank: 5, name: "e"), Card(rank: 9, name: "n")] >> std.lists.max >> print
+    """,
+    // tail calls run in constant stack: recursion a million deep, mutual
+    // recursion, a function returning none, a return's value, a match's
+    // arm, a local function calling itself and a group calling each other
+    """
+    fn count(n: int, total: int): int {
+      if n == 0 { total } else { count(n - 1, total + 1) }
+    }
+    fn is_even(n: int): bool { if n == 0 { true } else { is_odd(n - 1) } }
+    fn is_odd(n: int): bool { if n == 0 { false } else { is_even(n - 1) } }
+    fn down(n: int) { if n > 0 { down(n - 1) } }
+    fn joined(n: int, text: string): string {
+      if n == 0 { return text }
+      joined(n - 1, if n % 100000 == 0 { text ++ "." } else { text })
+    }
+    fn walk(xs: [int], i: int, sum: int): int {
+      xs >> get(i) >> match {
+        none { sum }
+        x { walk(xs, i + 1, sum + x) }
+      }
+    }
+    fn local(n: int): int {
+      fn go(k: int, acc: int): int { if k == 0 { acc } else { go(k - 1, acc + 2) } }
+      go(n, 0)
+    }
+    fn grouped(n: int): bool {
+      fn a(k: int): bool { if k == 0 { true } else { b(k - 1) } }
+      fn b(k: int): bool { if k == 0 { false } else { a(k - 1) } }
+      a(n)
+    }
+    count(1000000, 0) >> print
+    is_even(300000) >> print
+    down(500000)
+    joined(1000000, "") >> print
+    walk(0..200000 >> for i { i }, 0, 0) >> print
+    local(1000000) >> print
+    grouped(300001) >> print
     """,
     // a hand-written order that differs from the fields' order: aces high,
     // in sort, min, max, `<` and compare

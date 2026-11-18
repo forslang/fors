@@ -71,6 +71,12 @@ internal sealed partial class LlvmEmitter(string file, NativeInputs inputs, Diag
     public readonly StringBuilder Code = new();
     public string Label = "entry";
     public bool Terminated;
+
+    // The calls in tail position (see MarkTailCalls), and the function's
+    // parameter types in LLVM, which a call must share to be a musttail
+    // call; null in main and in tests, which have no tail calls.
+    public readonly HashSet<CallExpression> TailCalls = new(ReferenceEqualityComparer.Instance);
+    public string? Signature;
   }
 
   // A loop's targets, how many scopes were open around it (so a jump knows
@@ -373,6 +379,7 @@ internal sealed partial class LlvmEmitter(string file, NativeInputs inputs, Diag
       Emit($"store {Ir(type)} {incoming}, ptr {slot.Pointer}");
     }
 
+    StartTailCalls(function.Type.Parameters.Select(Ir), declaration.Body);
     var value = EmitBlock(declaration.Body, used: !IsVoid(returns));
     FinishBody(value, returns, declaration.Body.Span);
     return $"define internal {ReturnIr(returns)} {function.Symbol}({string.Join(", ", parameters)}) {{\n"
@@ -406,6 +413,82 @@ internal sealed partial class LlvmEmitter(string file, NativeInputs inputs, Diag
 
     ReleaseScopesFrom(0);
     Terminate($"ret {Ir(returns)} {result.Ir}");
+  }
+
+  // Tail calls: a call whose value is the function's own (its body's last
+  // expression, through blocks, an if's branches, a match's arms and a
+  // then's body, and a return's value) releases the function's values and
+  // is the function's last instruction, so deep recursion runs in constant
+  // stack as on the VM. A call to a function with the same parameter types
+  // is a musttail call, which LLVM always makes one; any other is a tail
+  // call, which an optimized build usually does.
+  private void StartTailCalls(IEnumerable<string> parameterTypes, Expression body)
+  {
+    _f.Signature = string.Join(", ", parameterTypes);
+    MarkTailCalls(body);
+  }
+
+  private void MarkTailCalls(Expression expression)
+  {
+    switch (expression)
+    {
+      case BlockExpression { Statements: [.., ExpressionStatement last] }:
+        MarkTailCalls(last.Expression);
+        break;
+      case IfExpression e:
+        MarkTailCalls(e.Then);
+        if (e.Else is not null)
+        {
+          MarkTailCalls(e.Else);
+        }
+
+        break;
+      case ParenthesizedExpression e:
+        MarkTailCalls(e.Inner);
+        break;
+      case MatchExpression e:
+        foreach (var arm in e.Arms)
+        {
+          MarkTailCalls(arm.Body);
+        }
+
+        break;
+      case ThenExpression e:
+        MarkTailCalls(e.Body);
+        break;
+      case CallExpression e:
+        _f.TailCalls.Add(e);
+        break;
+    }
+  }
+
+  // Whether this call, giving `returns`, can be the function's last
+  // instruction: it is in tail position and gives what the function does
+  // (none for none), so nothing is left to do with its value.
+  private bool IsTailCall(CallExpression e, TypeSymbol returns) =>
+    _f.Signature is not null && _f.TailCalls.Contains(e) && returns != TypeSymbol.Never
+    && (IsVoid(_returns) ? IsVoid(returns) : returns == _returns);
+
+  // The call as the function's last instruction: the function's values are
+  // released first (the arguments are the callee's already), then its
+  // value returned.
+  private V TailCall(string callee, IReadOnlyList<string> parameterTypes, string arguments, TypeSymbol returns)
+  {
+    ReleaseScopesFrom(0);
+    var kind = string.Join(", ", parameterTypes) == _f.Signature ? "musttail" : "tail";
+    if (IsVoid(returns))
+    {
+      Emit($"{kind} call void {callee}({arguments})");
+      Terminate("ret void");
+    }
+    else
+    {
+      var value = Temp();
+      Emit($"{value} = {kind} call {Ir(returns)} {callee}({arguments})");
+      Terminate($"ret {Ir(returns)} {value}");
+    }
+
+    return V.Never;
   }
 
   private void StartFunction(bool inMain, TypeSymbol returns)
@@ -478,6 +561,11 @@ internal sealed partial class LlvmEmitter(string file, NativeInputs inputs, Diag
         break;
       case ReturnStatement s when !_inMain:
       {
+        if (s.Value is not null && _f.Signature is not null)
+        {
+          MarkTailCalls(s.Value);
+        }
+
         var value = s.Value is null ? V.None : EmitExpression(s.Value);
         if (IsDead(value))
         {
