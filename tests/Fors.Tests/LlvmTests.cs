@@ -857,6 +857,21 @@ public sealed class LlvmTests : IDisposable
     first_big(5.. >> seqs.map(fn(n) { n * n })) >> print
     seqs.from([1, 2]) >> for x { (1..) >> seqs.take(x) >> seqs.to_list } >> print
     """,
+    // floats.format (rounding from the exact value, a tie to the even
+    // digit, as the VM's) and math.sum_range, ending in an overflow
+    """
+    use std.floats
+    use std.math
+    [2.5, 3.5, 0.125, 1.005, -0.0, -0.001, 1e21, 123.456] >> for x {
+      "{x >> floats.format(0)} {x >> floats.format(2)} {x >> floats.format(5)}"
+    } >> print
+    [1.0 / 0.0, 0.0 / 0.0, -1.0 / 0.0] >> for x { x >> floats.format(3) } >> print
+    (1..=100) >> math.sum_range >> print
+    (5..1) >> math.sum_range >> print
+    (-10..=10) >> math.sum_range >> print
+    (0..4000000000) >> math.sum_range >> print
+    (0..5000000000) >> math.sum_range >> print
+    """,
     // local time, through the machine's offset from UTC
     """
     use std.time.{timestamps, date_times}

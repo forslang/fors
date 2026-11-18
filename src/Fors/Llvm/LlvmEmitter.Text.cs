@@ -22,6 +22,7 @@ internal sealed partial class LlvmEmitter
     declare i64 @fors_text_index_of(ptr, ptr)
     declare i64 @fors_text_count(ptr, ptr)
     declare ptr @fors_text_ints(ptr, ptr, ptr)
+    declare ptr @fors_float_format(double, i64)
     declare zeroext i1 @fors_text_is(ptr, i64)
     declare i64 @fors_text_code(ptr)
     declare ptr @fors_text_from_code(i64)
@@ -191,6 +192,60 @@ internal sealed partial class LlvmEmitter
         var value = Temp();
         Emit($"{value} = call double @atan2(double {y.Ir}, double {x.Ir})");
         return new V(value, TypeSymbol.Float);
+      }
+      case ("std.floats.format", [var number, var decimals]):
+      {
+        var below = Temp();
+        Emit($"{below} = icmp slt i64 {decimals.Ir}, 0");
+        var above = Temp();
+        Emit($"{above} = icmp sgt i64 {decimals.Ir}, 100");
+        var outside = Temp();
+        Emit($"{outside} = or i1 {below}, {above}");
+        FailWithIf(outside, b =>
+        {
+          WriteBytes(b, "can't show ");
+          Emit($"call void @fors_write_int(ptr {b}, i64 {decimals.Ir})");
+          WriteBytes(b, " decimals (0 to 100)");
+        }, span);
+        var text = Temp();
+        Emit($"{text} = call ptr @fors_float_format(double {number.Ir}, i64 {decimals.Ir})");
+        return new V(text, TypeSymbol.String);
+      }
+      // Gauss's sum in 128 bits, so only a sum past 64 bits is an overflow
+      case ("std.math.sum_range", [var numbers]):
+      {
+        var start = Temp();
+        Emit($"{start} = extractvalue {{ i64, i64 }} {numbers.Ir}, 0");
+        var end = Temp();
+        Emit($"{end} = extractvalue {{ i64, i64 }} {numbers.Ir}, 1");
+        var empty = Temp();
+        Emit($"{empty} = icmp sle i64 {end}, {start}");
+        var wideStart = Temp();
+        Emit($"{wideStart} = sext i64 {start} to i128");
+        var wideEnd = Temp();
+        Emit($"{wideEnd} = sext i64 {end} to i128");
+        var count = Temp();
+        Emit($"{count} = sub i128 {wideEnd}, {wideStart}");
+        var ends = Temp();
+        Emit($"{ends} = add i128 {wideStart}, {wideEnd}");
+        var pair = Temp();
+        Emit($"{pair} = sub i128 {ends}, 1");
+        var product = Temp();
+        Emit($"{product} = mul i128 {count}, {pair}");
+        var sum = Temp();
+        Emit($"{sum} = sdiv i128 {product}, 2");
+        var total = Temp();
+        Emit($"{total} = select i1 {empty}, i128 0, i128 {sum}");
+        var low = Temp();
+        Emit($"{low} = icmp slt i128 {total}, -9223372036854775808");
+        var high = Temp();
+        Emit($"{high} = icmp sgt i128 {total}, 9223372036854775807");
+        var overflow = Temp();
+        Emit($"{overflow} = or i1 {low}, {high}");
+        FailWithIf(overflow, b => WriteBytes(b, "integer overflow"), span);
+        var result = Temp();
+        Emit($"{result} = trunc i128 {total} to i64");
+        return new V(result, TypeSymbol.Int);
       }
       case ("std.floats.pow", [var number, var exponent]):
       {

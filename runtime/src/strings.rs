@@ -429,3 +429,19 @@ pub unsafe extern "C" fn fors_text_parse_float(text: *const Text, number: *mut f
         Err(_) => false,
     }
 }
+
+/// `std.floats.format`: the number with exactly `decimals` digits after the
+/// point (0 to 100, which the compiled code checks), rounded from its exact
+/// value with a tie going to the even digit, as .NET's "F" format does on
+/// the VM; `inf`, `-inf` and `nan` as they print.
+#[unsafe(no_mangle)]
+pub extern "C" fn fors_float_format(value: f64, decimals: i64) -> *mut Text {
+    let shown = if value.is_nan() {
+        "nan".to_string()
+    } else if value.is_infinite() {
+        if value > 0.0 { "inf" } else { "-inf" }.to_string()
+    } else {
+        format!("{value:.0$}", decimals.clamp(0, 100) as usize)
+    };
+    text::make(shown.as_bytes())
+}
