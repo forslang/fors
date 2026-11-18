@@ -5,7 +5,8 @@ using System.Globalization;
 namespace Fors.Cli;
 
 // `fors test --experimental-llvm`: a file's tests built into one native
-// executable (inside a project in its build folder as <name>.tests, else in
+// executable (inside a project in its configuration's build folder as
+// <name>.tests, build/debug by default, else in
 // the cache folder `run` uses), run once per test with the test's number,
 // so a failing test can't stop the others, as the VM gives each test a VM
 // of its own. The runtime writes what happened to a report file (see the
@@ -14,7 +15,8 @@ public static class NativeTests
 {
   // The file's tests' results, or null when the executable couldn't be
   // linked (the reason printed).
-  public static TestRunResult? Run(string source, string path, Func<string, bool> only, ErrorFormat format)
+  public static TestRunResult? Run(string source, string path, Func<string, bool> only, ErrorFormat format,
+    NativeConfiguration configuration = NativeConfiguration.Debug)
   {
     if (!NativeBuild.IsSupported)
     {
@@ -34,9 +36,9 @@ public static class NativeTests
     }
 
     var output = project is { } found
-      ? Commands.BuildCommand.OutputFor(path, found, "", out _) + ".tests"
-      : Path.Combine(NativeBuild.CacheFolder(path), Path.GetFileNameWithoutExtension(path) + ".tests");
-    if (NativeBuild.TryLinkProgram(emitted.Text, output, createFolder: true) is not { } executable)
+      ? Commands.BuildCommand.OutputFor(path, found, "", out _, configuration) + ".tests"
+      : Path.Combine(NativeBuild.CacheFolder(path, configuration), Path.GetFileNameWithoutExtension(path) + ".tests");
+    if (NativeBuild.TryLinkProgram(emitted.Text, output, createFolder: true, configuration) is not { } executable)
     {
       return null;
     }

@@ -52,6 +52,8 @@ public class RunCommand : Command
     Hidden = true,
   };
 
+  private readonly Option<string> _configuration = ConfigurationOption.Create(NativeConfiguration.Debug);
+
   private bool _tracing;
 
   private string[] _programArguments = [];
@@ -70,6 +72,7 @@ public class RunCommand : Command
     Add(_trace);
     Add(_errorFormat);
     Add(_llvm);
+    Add(_configuration);
     SetAction(Run);
 
     _dumps = [(_tokens, DumpKind.Tokens), (_ast, DumpKind.Ast), (_bytecode, DumpKind.Bytecode)];
@@ -121,7 +124,8 @@ public class RunCommand : Command
 
     return dumpKind switch
     {
-      DumpKind.None when result.GetValue(_llvm) => RunNative(source, path),
+      DumpKind.None when result.GetValue(_llvm) =>
+        RunNative(source, path, ConfigurationOption.Parse(result.GetValue(_configuration))),
       DumpKind.None => RunSource(source, path),
       DumpKind.Bytecode => DumpBytecode(source, path),
       DumpKind.Tokens => DumpTokens(Pipeline.Parse(source), path, source),
@@ -165,7 +169,7 @@ public class RunCommand : Command
   // two share it; otherwise in a cache folder of its own, rather than next
   // to the source) and runs it with the program's arguments and the
   // console, giving back its exit code.
-  private int RunNative(string source, string path)
+  private int RunNative(string source, string path, NativeConfiguration configuration)
   {
     if (!ProjectCheck.TryRead(path, _format, out var project))
     {
@@ -176,15 +180,15 @@ public class RunCommand : Command
     var createFolder = true;
     if (project is { } found)
     {
-      output = BuildCommand.OutputFor(path, found, "", out var clash);
+      output = BuildCommand.OutputFor(path, found, "", out var clash, configuration);
       if (clash is not null)
       {
         output = null;
       }
     }
 
-    output ??= Path.Combine(NativeBuild.CacheFolder(path), Path.GetFileNameWithoutExtension(path));
-    if (NativeBuild.TryBuild(path, source, output, createFolder, _format) is not { } executable)
+    output ??= Path.Combine(NativeBuild.CacheFolder(path, configuration), Path.GetFileNameWithoutExtension(path));
+    if (NativeBuild.TryBuild(path, source, output, createFolder, _format, configuration) is not { } executable)
     {
       return ExitCode.Failure;
     }
@@ -271,6 +275,12 @@ public class RunCommand : Command
 
   private void FlagValidator(CommandResult result)
   {
+    if (ConfigurationOption.Misplaced(result, _configuration, _llvm) is { } misplaced)
+    {
+      result.AddError(misplaced);
+      return;
+    }
+
     if (_dumps.Count(dump => result.GetValue(dump.Option)) > 1)
     {
       result.AddError("use only one of --tokens, --ast and --bytecode");

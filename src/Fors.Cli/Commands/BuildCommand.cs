@@ -19,6 +19,8 @@ public class BuildCommand : Command
 
   private readonly Option<string> _errorFormat = ErrorFormatOption.Create();
 
+  private readonly Option<string> _configuration = ConfigurationOption.Create(NativeConfiguration.Debug);
+
   // The LLVM experiment: an executable through LLVM and the Rust runtime.
   private readonly Option<bool> _llvm = new("--experimental-llvm")
   {
@@ -32,6 +34,7 @@ public class BuildCommand : Command
     Add(_output);
     Add(_errorFormat);
     Add(_llvm);
+    Add(_configuration);
     SetAction(Run);
 
     Validators.Add(FileValidator);
@@ -73,12 +76,13 @@ public class BuildCommand : Command
     // An executable through LLVM has no extension (NativeBuild adds .exe on
     // Windows); otherwise a .istapp.
     var llvm = result.GetValue(_llvm);
+    var configuration = ConfigurationOption.Parse(result.GetValue(_configuration));
     var extension = llvm ? "" : FileExtensions.Compiled;
     var output = result.GetValue(_output);
     var createFolder = false;
     if (output is null && project is { } found)
     {
-      output = OutputFor(path, found, extension, out var clash);
+      output = OutputFor(path, found, extension, out var clash, llvm ? configuration : null);
       createFolder = true;
       if (clash is not null)
       {
@@ -88,7 +92,7 @@ public class BuildCommand : Command
 
     if (llvm)
     {
-      return NativeBuild.Build(path, source, output, createFolder, format, timer);
+      return NativeBuild.Build(path, source, output, createFolder, format, configuration, timer);
     }
 
     output ??= Path.ChangeExtension(path, FileExtensions.Compiled);
@@ -149,26 +153,31 @@ public class BuildCommand : Command
     string.Equals(Path.GetFullPath(a), Path.GetFullPath(b),
       OperatingSystem.IsLinux() ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase);
 
-  // Where a project's file is built to; with a reason in clash when another
-  // file named like the project would be built over the main file's
-  // build/<name>.istapp (or build/<name>, its executable).
+  // Where a project's file is built to (a native build in the folder of
+  // its configuration, build/debug or build/release); with a reason in
+  // clash when another file named like the project would be built over the
+  // main file's build/<name>.istapp (or its executable).
   internal static string OutputFor(string path, (string Root, ProjectFile File) project, string extension,
-    out string? clash)
+    out string? clash, NativeConfiguration? configuration = null)
   {
-    var output = InBuildFolder(path, project.Root, project.File, extension);
+    var folder = configuration is { } chosen
+      ? Path.Combine(BuildFolder, ConfigurationOption.Name(chosen))
+      : BuildFolder;
+    var output = InBuildFolder(path, project.Root, project.File, extension, folder);
+    var shown = folder.Replace('\\', '/');
     clash = project.File is { Main: { } main, Name: { } name }
             && !SamePath(path, Path.Combine(project.Root, main))
-            && SamePath(output, Path.Combine(project.Root, BuildFolder, name + extension))
-      ? $"'{path}' would be built over the main file's {BuildFolder}/{name}{extension}; name the output with -o"
+            && SamePath(output, Path.Combine(project.Root, folder, name + extension))
+      ? $"'{path}' would be built over the main file's {shown}/{name}{extension}; name the output with -o"
       : null;
     return output;
   }
 
   // Where a project's file is built to, as a path from the current folder.
-  private static string InBuildFolder(string path, string root, ProjectFile project, string extension)
+  private static string InBuildFolder(string path, string root, ProjectFile project, string extension, string folder)
   {
     var full = Path.GetFullPath(path);
-    var buildFolder = Path.Combine(root, BuildFolder);
+    var buildFolder = Path.Combine(root, folder);
     var isMain = project.Main is { } main && project.Name is not null
                  && SamePath(full, Path.Combine(root, main));
     var built = isMain
@@ -183,6 +192,12 @@ public class BuildCommand : Command
 
   private void FileValidator(CommandResult result)
   {
+    if (ConfigurationOption.Misplaced(result, _configuration, _llvm) is { } misplaced)
+    {
+      result.AddError(misplaced);
+      return;
+    }
+
     var path = result.GetValue(_file);
     if (path is null)
     {

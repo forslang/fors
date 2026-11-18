@@ -47,6 +47,8 @@ public class TestCommand : Command
     Hidden = true,
   };
 
+  private readonly Option<string> _configuration = ConfigurationOption.Create(NativeConfiguration.Debug);
+
   public TestCommand() : base("test", "runs the tests in Fors files")
   {
     Add(_paths);
@@ -54,7 +56,15 @@ public class TestCommand : Command
     Add(_exact);
     Add(_errorFormat);
     Add(_llvm);
+    Add(_configuration);
     SetAction(Run);
+    Validators.Add(result =>
+    {
+      if (ConfigurationOption.Misplaced(result, _configuration, _llvm) is { } misplaced)
+      {
+        result.AddError(misplaced);
+      }
+    });
   }
 
   private int Run(ParseResult result)
@@ -64,6 +74,7 @@ public class TestCommand : Command
     var filter = result.GetValue(_filter);
     var exact = result.GetValue(_exact);
     var llvm = result.GetValue(_llvm);
+    var configuration = ConfigurationOption.Parse(result.GetValue(_configuration));
     Func<string, bool> only = filter is null ? _ => true
       : exact ? name => name == filter
       : name => name.Contains(filter, StringComparison.OrdinalIgnoreCase);
@@ -112,7 +123,9 @@ public class TestCommand : Command
         endsBlank = false;
         var shown = ConsoleWriter.FormatPath(file);
         Console.Out.WriteLine(Paint(shown, Bold, color));
-        var tested = llvm ? NativeTests.Run(source, file, only, format) : Pipeline.Test(source, file, only);
+        var tested = llvm
+          ? NativeTests.Run(source, file, only, format, configuration)
+          : Pipeline.Test(source, file, only);
         if (tested is null)
         {
           broken++;

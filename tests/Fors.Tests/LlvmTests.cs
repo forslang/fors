@@ -1133,8 +1133,8 @@ public sealed class LlvmTests : IDisposable
     WriteProject();
 
     Assert.Equal(ExitCode.Success, Invoke("build", "--experimental-llvm", InFolder("main.fors")));
-    var executable = NativeBuild.ExecutableName(InFolder("build", "demo"));
-    Assert.True(File.Exists(InFolder("build", "demo.ll")));
+    var executable = NativeBuild.ExecutableName(InFolder("build", "debug", "demo"));
+    Assert.True(File.Exists(InFolder("build", "debug", "demo.ll")));
     Assert.Equal((0, "42\n", ""), Execute(executable));
     Assert.False(File.Exists(InFolder("main.ll")));
     Assert.False(File.Exists(NativeBuild.ExecutableName(InFolder("main"))));
@@ -1153,8 +1153,8 @@ public sealed class LlvmTests : IDisposable
     File.WriteAllText(InFolder("tools", "gen.fors"), "1 >> print");
 
     Assert.Equal(ExitCode.Success, Invoke("build", "--experimental-llvm", InFolder("tools", "gen.fors")));
-    Assert.True(File.Exists(InFolder("build", "tools", "gen.ll")));
-    Assert.Equal((0, "1\n", ""), Execute(NativeBuild.ExecutableName(InFolder("build", "tools", "gen"))));
+    Assert.True(File.Exists(InFolder("build", "debug", "tools", "gen.ll")));
+    Assert.Equal((0, "1\n", ""), Execute(NativeBuild.ExecutableName(InFolder("build", "debug", "tools", "gen"))));
   }
 
   [Fact]
@@ -1194,11 +1194,11 @@ public sealed class LlvmTests : IDisposable
     }
 
     WriteProject();
-    var executable = NativeBuild.ExecutableName(InFolder("build", "demo"));
+    var executable = NativeBuild.ExecutableName(InFolder("build", "debug", "demo"));
 
     Assert.Equal(ExitCode.Success, Invoke("build", "--experimental-llvm", InFolder("main.fors")));
     var linked = File.GetLastWriteTimeUtc(executable);
-    Assert.True(File.Exists(InFolder("build", "demo.stamp")));
+    Assert.True(File.Exists(InFolder("build", "debug", "demo.stamp")));
     Thread.Sleep(20);
     Assert.Equal(ExitCode.Success, Invoke("build", "--experimental-llvm", InFolder("main.fors")));
     Assert.Equal(linked, File.GetLastWriteTimeUtc(executable));
@@ -1206,6 +1206,38 @@ public sealed class LlvmTests : IDisposable
     File.WriteAllText(InFolder("main.fors"), "6 * 8 >> print");
     Assert.Equal(ExitCode.Success, Invoke("build", "--experimental-llvm", InFolder("main.fors")));
     Assert.Equal((0, "48\n", ""), Execute(executable));
+  }
+
+  // Debug (the default, as dotnet build and cargo build) and release each
+  // have a folder of their own, so switching keeps both builds.
+  [Fact]
+  public void DebugAndRelease_AreBuiltIntoFoldersOfTheirOwn()
+  {
+    if (!ToolsAreThere())
+    {
+      return;
+    }
+
+    WriteProject();
+
+    Assert.Equal(ExitCode.Success, Invoke("build", "--experimental-llvm", InFolder("main.fors")));
+    Assert.Equal(ExitCode.Success, Invoke("build", "--experimental-llvm", "-c", "release", InFolder("main.fors")));
+    Assert.Equal(ExitCode.Success, Invoke("run", "--experimental-llvm", "-c", "release", InFolder("main.fors")));
+    Assert.Equal((0, "42\n", ""), Execute(NativeBuild.ExecutableName(InFolder("build", "debug", "demo"))));
+    Assert.Equal((0, "42\n", ""), Execute(NativeBuild.ExecutableName(InFolder("build", "release", "demo"))));
+    Assert.NotEqual(File.ReadAllText(InFolder("build", "debug", "demo.stamp")),
+      File.ReadAllText(InFolder("build", "release", "demo.stamp")));
+  }
+
+  [Theory]
+  [InlineData("build")]
+  [InlineData("run")]
+  [InlineData("test")]
+  public void AConfiguration_WithoutTheNativeBuild_IsAUsageError(string command)
+  {
+    var result = new Fors.Cli.Commands.ForsCommand().Parse([command, "-c", "release", "x.fors"]);
+
+    Assert.Contains(result.Errors, e => e.Message == "--configuration only applies with --experimental-llvm");
   }
 
   // `fors run --experimental-llvm` builds first, then runs the executable:
@@ -1222,7 +1254,7 @@ public sealed class LlvmTests : IDisposable
     File.WriteAllText(InFolder("main.fors"), "std.env.arguments() >> length >> exit");
 
     Assert.Equal(2, Invoke("run", "--experimental-llvm", InFolder("main.fors"), "a", "b"));
-    Assert.True(File.Exists(NativeBuild.ExecutableName(InFolder("build", "demo"))));
+    Assert.True(File.Exists(NativeBuild.ExecutableName(InFolder("build", "debug", "demo"))));
     Assert.Equal(0, Invoke("run", "--experimental-llvm", InFolder("main.fors")));
   }
 
@@ -1313,7 +1345,7 @@ public sealed class LlvmTests : IDisposable
     }
 
     Assert.Equal(6, native.Tests.Count(t => !t.Passed));
-    Assert.True(File.Exists(NativeBuild.ExecutableName(InFolder("build", "demo.tests"))));
+    Assert.True(File.Exists(NativeBuild.ExecutableName(InFolder("build", "debug", "demo.tests"))));
   }
 
   [Theory]
