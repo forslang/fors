@@ -9,25 +9,29 @@
 //!
 //! - [`errors`]: `fors_set_file` (the source file's name, which `main` gives
 //!   first) and `fors_fail` (a runtime error, ending the program).
-//! - [`print`]: `fors_print_int`, `fors_print_bool`, `fors_print_text` and
-//!   `fors_print_list`, each writing its value and `\n` to stdout, as
-//!   `print` does.
+//! - [`print`]: `fors_print_int`, `fors_print_bool` and `fors_print_text`,
+//!   each writing its value and `\n` to stdout, as `print` does.
+//! - [`builder`]: building text a piece at a time, for `print`, `string`
+//!   and interpolation, and writing values as the VM shows them.
 //! - [`text`]: what text is at the boundary, `fors_text_retain` and
 //!   `fors_text_release` (reference counting), and `fors_text_concat`,
-//!   `fors_text_from_int`, `fors_text_from_bool`, `fors_text_equal` and
-//!   `fors_text_length`.
-//! - [`list`]: what a list is at the boundary, `fors_list_retain` and
-//!   `fors_list_release`, and `fors_list_new`, `fors_list_concat`,
-//!   `fors_list_push_value`, `fors_list_push_pointer`, `fors_list_equal`
-//!   and `fors_text_from_list`.
-//! - [`memory`]: `fors_check_leaks`, which `main` calls last, to check
-//!   (when `FORS_CHECK_LEAKS` is set) that everything made was freed.
+//!   `fors_text_equal`, `fors_text_compare` and `fors_text_length`.
+//! - [`desc`]: what a container knows about its items, which the compiler
+//!   writes once per type.
+//! - [`list`]: what a list is at the boundary, its reference counting, and
+//!   making, joining, growing, comparing and writing lists.
+//! - [`memory`]: blocks for structs and enum values (`fors_alloc`,
+//!   `fors_free` and their reference counts), and `fors_check_leaks`, which
+//!   `main` calls last, to check (when `FORS_CHECK_LEAKS` is set) that
+//!   everything made was freed.
 //!
 //! Build with `cargo build --release`; the library is
 //! `target/release/libfors_runtime.a` (`fors_runtime.lib` on Windows). What
 //! clang must link besides it:
 //! `cargo rustc --release -- --print native-static-libs`.
 
+pub mod builder;
+pub mod desc;
 pub mod errors;
 pub mod list;
 pub mod memory;

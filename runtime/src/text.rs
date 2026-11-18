@@ -13,7 +13,6 @@
 //! or freeing them, and a text they return is new, with the count 1.
 
 use std::alloc::{Layout, alloc, dealloc, handle_alloc_error};
-use std::io::Write;
 use std::mem::{align_of, size_of};
 use std::ptr::copy_nonoverlapping;
 
@@ -159,25 +158,6 @@ pub unsafe extern "C" fn fors_text_concat(a: *const Text, b: *const Text) -> *mu
     make_joined(&[left, right])
 }
 
-/// An int as text, as `string` shows it: `-5`, `42`. Written in a buffer on
-/// the stack first, so the text is the only allocation.
-#[unsafe(no_mangle)]
-pub extern "C" fn fors_text_from_int(value: i64) -> *mut Text {
-    // the longest is the smallest int, -9223372036854775808
-    const SIZE: usize = 20;
-    let mut buffer = [0u8; SIZE];
-    let mut free = &mut buffer[..];
-    write!(free, "{value}").expect("an int fits in 20 bytes");
-    let written = SIZE - free.len();
-    make(&buffer[..written])
-}
-
-/// A bool as text: `true` or `false`.
-#[unsafe(no_mangle)]
-pub extern "C" fn fors_text_from_bool(value: bool) -> *mut Text {
-    make(if value { b"true" } else { b"false" })
-}
-
 /// `a == b`: whether the two texts hold the same bytes.
 ///
 /// # Safety
@@ -201,4 +181,16 @@ pub unsafe extern "C" fn fors_text_length(text: *const Text) -> i64 {
     // SAFETY: the caller guarantees a valid text
     let content = unsafe { bytes(text) };
     content.iter().filter(|&&byte| byte & 0xC0 != 0x80).count() as i64
+}
+
+/// The order of two texts, by code point (UTF-8's byte order is the code
+/// points' order, as the VM's `TextOrder` is): -1, 0 or 1.
+///
+/// # Safety
+///
+/// `a` and `b` must point to valid texts (see [`bytes`]).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn fors_text_compare(a: *const Text, b: *const Text) -> i64 {
+    // SAFETY: the caller guarantees two valid texts
+    unsafe { bytes(a).cmp(bytes(b)) as i64 }
 }

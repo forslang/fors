@@ -14,14 +14,14 @@ public static partial class Pipeline
   // sourceName is the source's path, as given, which runtime errors name.
   public static LlvmResult EmitLlvm(string source, string sourceName)
   {
-    var (program, types, warnings, diagnostics) = CheckProgram(source, sourceName);
-    if (program is null || types is null)
+    var (program, types, declared, warnings, diagnostics) = CheckProgramWithDeclarations(source, sourceName);
+    if (program is null || types is null || declared is null)
     {
       return new LlvmResult("", diagnostics ?? [], warnings);
     }
 
     var bag = new DiagnosticBag();
-    var text = new LlvmEmitter(sourceName, types, bag).Emit(program);
+    var text = new LlvmEmitter(sourceName, types, declared, bag).Emit(program);
     return text is null
       ? new LlvmResult("", [.. bag.OrderBy(d => d.Span.Start.Index)], warnings)
       : new LlvmResult(text, [], warnings);
@@ -34,14 +34,25 @@ public static partial class Pipeline
     IReadOnlyList<Diagnostic> Warnings, IReadOnlyList<Diagnostic>? Diagnostics) CheckProgram(string source,
       string? path)
   {
+    var (program, types, _, warnings, diagnostics) = CheckProgramWithDeclarations(source, path);
+    return (program, types, warnings, diagnostics);
+  }
+
+  // As CheckProgram, with the type of each name where it is declared too.
+  internal static (ProgramNode? Program, IReadOnlyDictionary<Expression, TypeSymbol>? Types,
+    IReadOnlyDictionary<Span, TypeSymbol>? Declared, IReadOnlyList<Diagnostic> Warnings,
+    IReadOnlyList<Diagnostic>? Diagnostics) CheckProgramWithDeclarations(string source, string? path)
+  {
     ProgramNode? program = null;
     IReadOnlyDictionary<Expression, TypeSymbol>? types = null;
+    IReadOnlyDictionary<Span, TypeSymbol>? declared = null;
     if (!TryCompile(source, SourceKind.Program, path, null, out _, out var diagnostics, out var warnings,
-          onChecked: (checkedProgram, checker) => (program, types) = (checkedProgram, checker.ExpressionTypes)))
+          onChecked: (checkedProgram, checker) =>
+            (program, types, declared) = (checkedProgram, checker.ExpressionTypes, checker.DeclaredTypes)))
     {
-      return (null, null, warnings, diagnostics);
+      return (null, null, null, warnings, diagnostics);
     }
 
-    return (program, types, warnings, null);
+    return (program, types, declared, warnings, null);
   }
 }

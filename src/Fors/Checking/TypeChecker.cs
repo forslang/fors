@@ -604,19 +604,28 @@ internal partial class TypeChecker(
 
   internal IReadOnlyDictionary<Expression, TypeSymbol> ExpressionTypes => _expressionTypes;
 
+  // The type of each name where it is declared (a bind, a parameter, a
+  // loop's variable, a pattern's name, a function), by the span of the name
+  // there, for the native backend.
+  internal IReadOnlyDictionary<Span, TypeSymbol> DeclaredTypes =>
+    _symbols.Where(s => s.Span == s.Definition).GroupBy(s => s.Span).ToDictionary(g => g.Key, g => g.Last().Type);
+
   // What every expression's check gives goes through here: with what has
   // been inferred so far put in (and an optional of a type still being
   // inferred free, as `unknown?` is `unknown`), and recorded when asked.
   [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+  // The type is recorded as it is, holes and all, and resolved at the end
+  // (ResolveRecords): resolving it now would make a `none -> mut best` that
+  // nothing has assigned yet an open hole, which a later `5 => best` would
+  // make an int rather than an int?.
   private TypeSymbol Recorded(Expression expression, TypeSymbol type)
   {
-    type = Resolve(type);
     if (RecordTypes)
     {
       _expressionTypes[expression] = type;
     }
 
-    return type;
+    return Resolve(type);
   }
 
   private TypeSymbol CheckExpression(Expression expression) => Recorded(expression, CheckUnrecorded(expression));
@@ -682,7 +691,7 @@ internal partial class TypeChecker(
         }
 
         Record(e.Span, e.Name, variable);
-        return Resolve(variable.Type);
+        return variable.Type;
       }
       case ParenthesizedExpression e:
         return CheckExpression(e.Inner);

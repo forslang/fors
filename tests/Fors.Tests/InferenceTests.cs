@@ -174,6 +174,6 @@ public class InferenceTests
     var result = Pipeline.EmitLlvm("[] -> mut xs\n0..3 >> for i { xs >> push(i) => xs }\nxs >> print", "x.fors");
 
     Assert.Empty(result.Diagnostics);
-    Assert.Contains("@fors_list_push_value(", result.Text);
+    Assert.Contains("@fors_list_push(", result.Text);
   }
 }

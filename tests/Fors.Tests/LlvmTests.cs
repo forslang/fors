@@ -42,21 +42,11 @@ public sealed class LlvmTests : IDisposable
   }
 
   [Theory]
-  [InlineData("(\"a\" < \"b\") >> print", "--experimental-llvm doesn't support this operator on text yet",
-    "\"a\" < \"b\"")]
-  [InlineData("\"{1.5}\" >> print", "--experimental-llvm doesn't support floats yet", "1.5")]
   [InlineData("[1: 2] -> m", "--experimental-llvm doesn't support maps yet", "[1: 2]")]
-  [InlineData("[] -> xs\nxs >> print",
-    "--experimental-llvm doesn't support a list whose items nothing tells the type of (write '-> xs: [int]') yet", "[]")]
-  [InlineData("[1, 2] >> get(0) >> print",
-    "--experimental-llvm doesn't support 'get' without '??' (it gives an optional) yet", "[1, 2] >> get(0)")]
-  [InlineData("fn f(s: float): int { 1 }\n1 >> print",
-    "--experimental-llvm doesn't support types other than int, bool, string, none and lists of them yet", "float")]
-  [InlineData("struct P { x: int }\n1 >> print", "--experimental-llvm doesn't support structs yet", "struct P { x: int }")]
   [InlineData("fn id[T](x: T): T { x }\n1 >> print", "--experimental-llvm doesn't support generic functions yet", "id")]
-  [InlineData("[1] >> for x { x } -> ys", "--experimental-llvm doesn't support a for whose list is used yet",
-    "[1] >> for x { x }")]
   [InlineData("fn(x: int): int { x } -> f", "--experimental-llvm doesn't support lambdas yet", "fn(x: int): int { x }")]
+  [InlineData("trait Show { fn show(value: Self): string }\n1 >> print", "--experimental-llvm doesn't support traits yet",
+    "trait Show { fn show(value: Self): string }")]
   public void WhatIsntSupported_IsAnErrorWhereItIs(string source, string message, string covered)
   {
     var error = Pipeline.EmitLlvm(source, "x.fors").Diagnostics.First();
@@ -100,21 +90,22 @@ public sealed class LlvmTests : IDisposable
   }
 
   [Fact]
-  public void Interpolation_JoinsEachPartAsText()
+  public void Interpolation_WritesEachPartIntoOneBuilder()
   {
     var ir = Ir("1 -> n\n\"n is {n}, {n > 0}\" >> print");
 
-    Assert.Contains("call ptr @fors_text_from_int(i64", ir);
-    Assert.Contains("call ptr @fors_text_from_bool(i1 zeroext", ir);
-    Assert.Equal(3, ir.Split("call ptr @fors_text_concat(").Length - 1);
+    Assert.Single(ir.Split("define i32 @main")[1].Split("call ptr @fors_builder_new()").Skip(1));
+    Assert.Contains("call void @fors_write_int(ptr", ir);
+    Assert.Contains("call void @fors_write_bool(ptr", ir);
+    Assert.Contains("call ptr @fors_builder_finish(ptr", ir);
+    Assert.DoesNotContain("call ptr @fors_text_concat(", ir);
   }
 
   [Fact]
-  public void StringOfAValue_CallsTheRuntime_AndOfTextIsTheTextItself()
+  public void StringOfAValue_WritesIt_AndOfTextIsTheTextItself()
   {
-    Assert.Contains("call ptr @fors_text_from_int(i64 5)", Ir("5 >> string >> print"));
-    Assert.Contains("call ptr @fors_text_from_bool(i1 zeroext true)", Ir("string(true) >> print"));
-    Assert.DoesNotContain("@fors_text_from", Ir("\"a\" >> string >> print").Split("define i32 @main")[1]);
+    Assert.Matches(@"call void @fors_write_int\(ptr %t\d+, i64 5\)", Ir("5 >> string >> print"));
+    Assert.DoesNotContain("@fors_builder_new", Ir("\"a\" >> string >> print").Split("define i32 @main")[1]);
   }
 
   [Fact]
@@ -155,20 +146,22 @@ public sealed class LlvmTests : IDisposable
   {
     var ir = Ir("[5, 6] >> print");
 
-    Assert.Contains("call ptr @fors_list_new(i64 0, i64 2)", ir);
-    Assert.Contains("getelementptr inbounds %list, ptr", ir);
+    Assert.Contains("call ptr @fors_list_new(ptr @desc.", ir);
+    Assert.Contains("getelementptr inbounds i64, ptr", ir);
     Assert.Contains("store i64 6, ptr", ir);
-    Assert.Contains("call void @fors_print_list(", ir);
+    Assert.Contains("call void @fors_list_write(", ir);
     Assert.Contains("call void @fors_list_release(", ir);
   }
 
+  // A list's items are described to the runtime: their size, and the
+  // functions retaining, releasing, comparing and writing one.
   [Theory]
-  [InlineData("[true] >> print", "@fors_list_new(i64 1, i64 1)")]
-  [InlineData("[\"a\"] >> print", "@fors_list_new(i64 2, i64 1)")]
-  [InlineData("[[1]] >> print", "@fors_list_new(i64 3, i64 1)")]
-  [InlineData("[] -> xs: [string]\nxs >> push(\"a\") >> print", "@fors_list_push_pointer(ptr")]
-  [InlineData("[] -> xs: [bool]\nxs >> push(true) >> print", "@fors_list_push_value(ptr")]
-  public void ALists_ItemsKind_IsToldToTheRuntime(string source, string expected)
+  [InlineData("[true] >> print", "constant %desc { i64 1, ")]
+  [InlineData("[\"a\"] >> print", "constant %desc { i64 8, ")]
+  [InlineData("[(1, true)] >> print", "constant %desc { i64 16, ")]
+  [InlineData("[1, none] >> print", "constant %desc { i64 16, ")]
+  [InlineData("[] -> xs: [string]\nxs >> push(\"a\") >> print", "@fors_list_push(ptr")]
+  public void ALists_Items_AreDescribedToTheRuntime(string source, string expected)
   {
     Assert.Contains(expected, Ir(source));
   }
@@ -401,6 +394,157 @@ public sealed class LlvmTests : IDisposable
     grid >> push([]) => grid
     grid >> print
     """,
+    // floats: literals, arithmetic in IEEE's way, the total order, and
+    // printed as the VM prints them
+    """
+    1.5 + 2.25 >> print
+    [0.1 + 0.2, 1e21, 1.5e-7, -0.0, 100.0, 1e16, 1e17, 0.0001, 1e-5] >> print
+    (1.0 / 0.0) >> print
+    (-1.0 / 0.0) >> print
+    (0.0 / 0.0) >> print
+    (7.5 % 2.0) >> print
+    -2.5 >> print
+    (0.0 / 0.0 == 0.0 / 0.0) >> print
+    (-0.0 == 0.0) >> print
+    (1.5 < 2.5) >> print
+    (0.0 / 0.0 > 1e300) >> print
+    3 >> float >> print
+    "x = {2.5}" >> print
+    [(1.5, "a")] >> print
+    """,
+    // optionals: none, ??, ?>>, narrowing, the binding if, get, last, an if
+    // without an else, and none in lists and tuples
+    """
+    fn find(xs: [int], wanted: int): int? {
+      xs >> for x { if x == wanted { return x } }
+      none
+    }
+    fn label(n: int?): string {
+      if n == none { return "nothing" }
+      "got {n + 1}"
+    }
+    [3, 9, 4] -> xs
+    (xs >> get(1) ?? -1) >> print
+    (xs >> get(5) ?? -1) >> print
+    xs >> get(0) >> print
+    xs >> get(7) >> print
+    [] -> empty: [string]
+    empty >> last >> print
+    xs >> last >> print
+    find(xs, 9) >> print
+    find(xs, 8) >> print
+    label(find(xs, 4)) >> print
+    label(none) >> print
+    if find(xs, 3) -> found { "found {found}" >> print } else { "no" >> print }
+    if find(xs, 5) -> found { "found {found}" >> print } else { "no" >> print }
+    (if xs >> length > 2 { "long" }) >> print
+    (if xs >> length > 9 { "long" }) >> print
+    xs >> get(2) ?>> string >> print
+    xs >> get(9) ?>> string >> print
+    ["a", "b"] >> get(1) ?>> string >> print
+    none -> mut best
+    xs >> for x { if best == none || x > (best ?? 0) { x => best } }
+    best >> print
+    [1, none, 3] >> print
+    (1, none) -> pair
+    pair >> print
+    ("kept" ?? "never") >> print
+    0..5 >> for i { xs >> get(i) ?? continue } >> print
+    """,
+    // tuples: made, read, taken apart in binds, loops and assignments,
+    // compared and printed
+    """
+    fn swap(p: (int, string)): (string, int) { (p.1, p.0) }
+    (1, "one") -> pair
+    pair >> print
+    pair.0 >> print
+    pair.1 >> print
+    pair >> swap >> print
+    pair -> (number, word)
+    "{number} {word}" >> print
+    [(1, "a"), (2, "b")] >> for (n, w) { "{w}{n}" } >> print
+    (0, 1) -> mut (a, b)
+    0..10 >> for _ { (b, a + b) => (a, b) }
+    a >> print
+    ((1, "a") == (1, "a")) >> print
+    ((1, "a") < (1, "b")) >> print
+    ((1, ("x", [2])), true) >> print
+    (3, 4) >> then (x, y) { x * y } >> print
+    """,
+    // structs: made with fields in any order and defaults, read, copied
+    // with changes, changed through a path, compared and printed
+    """
+    struct Point { x: int, y: int = 0 }
+    struct Line { from: Point, to: Point, name: string = "line" }
+    fn length_squared(l: Line): int {
+      (l.to.x - l.from.x) * (l.to.x - l.from.x) + (l.to.y - l.from.y) * (l.to.y - l.from.y)
+    }
+    Point(y: 2, x: 1) -> p
+    p >> print
+    Point(x: 5) >> print
+    p.x + p.y >> print
+    p with(y: 9) >> print
+    p >> print
+    Line(from: p, to: Point(x: 4, y: 6)) -> mut l
+    l >> print
+    l >> length_squared >> print
+    10 => l.to.x
+    l >> print
+    "named" => l.name
+    l.name >> print
+    (p == Point(x: 1, y: 2)) >> print
+    (p == Point(x: 1, y: 3)) >> print
+    [p, Point(x: 0)] >> print
+    """,
+    // enums and match: cases with and without values, named values, nested
+    // patterns, literals, tuples, optionals and guards on the value's case
+    """
+    enum Shape { Circle(int), Rect(width: int, height: int), Empty }
+    enum Tree { Leaf(int), Node(Tree, Tree) }
+    fn area(s: Shape): int {
+      s >> match {
+        Circle(r) { 3 * r * r }
+        Rect(width, height) { width * height }
+        Empty { 0 }
+      }
+    }
+    fn sum(t: Tree): int {
+      t >> match {
+        Leaf(n) { n }
+        Node(left, right) { sum(left) + sum(right) }
+      }
+    }
+    fn describe(n: int?): string {
+      n >> match {
+        none { "none" }
+        0 { "zero" }
+        1 { "one" }
+        other { "many: {other}" }
+      }
+    }
+    [Circle(2), Rect(width: 3, height: 4), Empty, Rect(height: 1, width: 5)] -> shapes
+    shapes >> print
+    shapes >> for s { s >> area } >> print
+    Node(Leaf(1), Node(Leaf(2), Leaf(3))) -> tree
+    tree >> print
+    tree >> sum >> print
+    describe(none) >> print
+    describe(0) >> print
+    describe(1) >> print
+    describe(7) >> print
+    (Circle(2) == Circle(2)) >> print
+    (Circle(2) == Empty) >> print
+    (1, "a") >> match {
+      (0, _) { "zero" }
+      (n, "a") { "a with {n}" }
+      _ { "other" }
+    } >> print
+    Ok(5) -> result
+    result >> match {
+      Ok(n) { n * 2 }
+      Err(_) { 0 }
+    } >> print
+    """,
   };
 
   [Theory]
@@ -430,6 +574,36 @@ public sealed class LlvmTests : IDisposable
     Assert.Equal(string.Concat(vmError), errors);
     Assert.Equal(vmErrors.Count == 0 ? 0 : 1, exitCode);
   }
+
+  // The examples the native backend compiles print their .out natively too.
+  [Theory]
+  [InlineData("fizzbuzz.fors")]
+  [InlineData("fizzbuzz_while.fors")]
+  public void AnExample_PrintsItsOutputNatively(string name)
+  {
+    var examples = ExamplesDirectory();
+    var source = File.ReadAllText(Path.Combine(examples, name));
+    var emitted = Pipeline.EmitLlvm(source, name);
+    Assert.Empty(emitted.Diagnostics);
+    if (!ToolsAreThere(RuntimeFunctionsCalled(emitted.Text)))
+    {
+      return;
+    }
+
+    var ir = Path.Combine(_folder, "example.ll");
+    var executable = NativeBuild.ExecutableName(Path.Combine(_folder, "example"));
+    File.WriteAllText(ir, emitted.Text);
+    Assert.True(NativeBuild.TryLink(ir, executable, out var error), error);
+    var (exitCode, output, errors) = Execute(executable);
+
+    var expected = File.ReadAllText(Path.Combine(examples, Path.ChangeExtension(name, ".out"))).Replace("\r\n", "\n");
+    Assert.Equal(expected, output);
+    Assert.Equal("", errors);
+    Assert.Equal(0, exitCode);
+  }
+
+  private static string ExamplesDirectory([System.Runtime.CompilerServices.CallerFilePath] string thisFile = "") =>
+    Path.GetFullPath(Path.Combine(Path.GetDirectoryName(thisFile)!, "..", "..", "examples"));
 
   // Where `fors build --experimental-llvm` writes: as a .istapp would go,
   // without the extension (.exe on Windows), with the .ll beside it.

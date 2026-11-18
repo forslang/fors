@@ -1,24 +1,25 @@
 //! Lists, and what the compiled code does with them.
 //!
 //! A list is a pointer to one block of memory: a [`List`] header (its
-//! reference count, its length and the kind of its items), followed right
-//! after by its items, 8 bytes each: an int as it is, a bool as 0 or 1, a
-//! text or a list as its pointer. The compiled code reads the length and the
-//! items itself, at the same places (`%list` in its IR), and writes the
-//! items of a list it has just made with [`fors_list_new`].
+//! reference count, its length, how many items it has room for, and the
+//! [`Desc`] of its items), followed by its items, each `desc.size` bytes,
+//! one after the other. The compiled code reads the length and the items
+//! itself, at the same places (`%list` in its IR), and writes the items of a
+//! list it has just made with [`fors_list_new`].
 //!
-//! A list holds a reference to each text or list in it, given up when the
+//! A list holds a reference to whatever its items hold, given up when the
 //! list is freed. The functions here borrow their arguments, as the text
-//! ones do, so an item they put in a new list is retained; a list they
-//! return is new, with the count 1.
+//! ones do, so an item they copy into a new list is retained; a list they
+//! return is new, with the count 1. [`fors_list_append`] is the exception:
+//! it takes over both the list and the item, for a list being built.
 
-use std::alloc::{Layout, alloc_zeroed, dealloc, handle_alloc_error};
-use std::io::Write;
+use std::alloc::{Layout, alloc_zeroed, dealloc, handle_alloc_error, realloc};
 use std::mem::{align_of, size_of};
 use std::ptr::copy_nonoverlapping;
 
+use crate::builder::{self, Builder};
+use crate::desc::Desc;
 use crate::memory;
-use crate::text::{self, Text};
 
 /// A list's header; its items follow it in the same block.
 #[repr(C)]
@@ -27,44 +28,35 @@ pub struct List {
     count: i64,
     /// How many items follow the header.
     length: i64,
-    /// What the items are: [`INT`], [`BOOL`], [`TEXT`] or [`LIST`].
-    tag: i64,
+    /// How many items the block has room for.
+    capacity: i64,
+    /// What the items are.
+    desc: *const Desc,
 }
-
-/// Ints, and the items of an empty list, which has none.
-const INT: i64 = 0;
-const BOOL: i64 = 1;
-const TEXT: i64 = 2;
-const LIST: i64 = 3;
 
 /// Where a list's items start, counted from the header.
 const HEADER: usize = size_of::<List>();
 
-/// The size of an item.
-const ITEM: usize = size_of::<i64>();
-
-/// Whether items of this kind are held by reference count.
-fn counted(tag: i64) -> bool {
-    tag == TEXT || tag == LIST
-}
-
-/// The block of a list of `length` items.
+/// The block of a list with room for `capacity` items of `size` bytes.
 ///
 /// # Panics
 ///
 /// If the list would be larger than memory allows; with `panic = "abort"`
 /// the process stops.
-fn layout(length: usize) -> Layout {
-    length
-        .checked_mul(ITEM)
+fn layout(capacity: usize, size: usize) -> Layout {
+    capacity
+        .checked_mul(size)
         .and_then(|items| items.checked_add(HEADER))
-        .and_then(|size| Layout::from_size_align(size, align_of::<List>()).ok())
+        .and_then(|bytes| Layout::from_size_align(bytes, align_of::<List>()).ok())
         .expect("a list fits in memory")
 }
 
-/// A new list of `length` items, all 0 for now, its count 1.
-fn make(tag: i64, length: usize) -> *mut List {
-    let layout = layout(length);
+/// A new list of `length` items, all zero bytes for now, its count 1.
+fn make(desc: *const Desc, length: usize) -> *mut List {
+    // SAFETY: the compiled code passes a descriptor that lives as long as
+    // the program
+    let size = unsafe { (*desc).size() };
+    let layout = layout(length, size);
     // SAFETY: the layout is never zero-sized, since it holds the header
     let block = unsafe { alloc_zeroed(layout) };
     if block.is_null() {
@@ -78,7 +70,8 @@ fn make(tag: i64, length: usize) -> *mut List {
         list.write(List {
             count: 1,
             length: length as i64,
-            tag,
+            capacity: length as i64,
+            desc,
         });
     }
 
@@ -90,14 +83,12 @@ fn make(tag: i64, length: usize) -> *mut List {
 ///
 /// # Safety
 ///
-/// `list` must point to a live list with more than `index` items.
-unsafe fn slot(list: *const List, index: usize) -> *mut i64 {
+/// `list` must point to a live list with room for more than `index` items.
+unsafe fn slot(list: *const List, index: usize) -> *mut u8 {
     // SAFETY: the caller guarantees the item is inside the list's block
     unsafe {
-        list.cast::<u8>()
-            .cast_mut()
-            .add(HEADER + index * ITEM)
-            .cast::<i64>()
+        let size = (*(*list).desc).size();
+        list.cast::<u8>().cast_mut().add(HEADER + index * size)
     }
 }
 
@@ -111,47 +102,27 @@ unsafe fn length(list: *const List) -> usize {
     unsafe { (*list).length as usize }
 }
 
-/// Takes another reference to the text or list in an item.
+/// The descriptor of a list's items.
 ///
 /// # Safety
 ///
-/// `slot` must be an item of a live list whose items are `tag`.
-unsafe fn retain_item(slot: *const i64, tag: i64) {
-    // SAFETY: an item of a counted kind holds a live text's or list's pointer
-    unsafe {
-        match tag {
-            TEXT => text::fors_text_retain(slot.cast::<*mut Text>().read()),
-            LIST => fors_list_retain(slot.cast::<*mut List>().read()),
-            _ => {}
-        }
-    }
+/// `list` must point to a live list.
+unsafe fn desc<'a>(list: *const List) -> &'a Desc {
+    // SAFETY: the caller guarantees a live list, whose descriptor lives as
+    // long as the program
+    unsafe { &*(*list).desc }
 }
 
-/// Gives up the reference an item holds to its text or list.
+/// A new list of `length` items described by `desc`, all zero bytes, its
+/// count 1. The compiled code then writes every item, handing each one's
+/// references to the list.
 ///
 /// # Safety
 ///
-/// As [`retain_item`], and the item may not be used again.
-unsafe fn release_item(slot: *const i64, tag: i64) {
-    // SAFETY: an item of a counted kind holds a reference of its own
-    unsafe {
-        match tag {
-            TEXT => text::fors_text_release(slot.cast::<*mut Text>().read()),
-            LIST => fors_list_release(slot.cast::<*mut List>().read()),
-            _ => {}
-        }
-    }
-}
-
-/// A new list of `length` items whose kind is `tag`, all 0, its count 1.
-/// The compiled code then writes every item, handing each one's reference
-/// to the list.
+/// `desc` must point to a descriptor that lives as long as the program.
 #[unsafe(no_mangle)]
-pub extern "C" fn fors_list_new(tag: i64, length: i64) -> *mut List {
-    make(
-        tag,
-        usize::try_from(length).expect("a list's length isn't negative"),
-    )
+pub unsafe extern "C" fn fors_list_new(desc: *const Desc, length: i64) -> *mut List {
+    make(desc, length as usize)
 }
 
 /// Takes another reference to a list. Nothing for null.
@@ -161,228 +132,197 @@ pub extern "C" fn fors_list_new(tag: i64, length: i64) -> *mut List {
 /// `list` must be null or point to a live list.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn fors_list_retain(list: *mut List) {
-    // SAFETY: the caller guarantees a live list, or null
-    unsafe {
-        if !list.is_null() {
-            (*list).count += 1;
-        }
+    if list.is_null() {
+        return;
     }
+
+    // SAFETY: the caller guarantees a live list
+    unsafe { (*list).count += 1 }
 }
 
-/// Gives up a reference to a list, freeing it, and giving up what its items
-/// hold, when it was the last. Nothing for null.
+/// Gives up a reference to a list; the last one releases its items and
+/// frees it. Nothing for null.
 ///
 /// # Safety
 ///
-/// `list` must be null or point to a live list, and the caller must hold the
-/// reference it gives up: after this, it may not use the list again.
+/// `list` must be null or point to a live list, and the reference given up
+/// may not be used again.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn fors_list_release(list: *mut List) {
-    // SAFETY: the caller guarantees a live list, or null, and a reference to
-    // give up; the block was allocated by `make` with this layout
-    unsafe {
-        if list.is_null() {
-            return;
-        }
-
-        (*list).count -= 1;
-        if (*list).count != 0 {
-            return;
-        }
-
-        let items = length(list);
-        let tag = (*list).tag;
-        if counted(tag) {
-            for index in 0..items {
-                release_item(slot(list, index), tag);
-            }
-        }
-
-        dealloc(list.cast::<u8>(), layout(items));
-        memory::freed();
+    if list.is_null() {
+        return;
     }
+
+    // SAFETY: the caller guarantees a live list; once the count reaches 0
+    // nothing else refers to it, so its items and block can go
+    unsafe {
+        (*list).count -= 1;
+        if (*list).count > 0 {
+            return;
+        }
+
+        let desc = desc(list);
+        for index in 0..length(list) {
+            (desc.release)(slot(list, index));
+        }
+
+        let layout = layout((*list).capacity as usize, desc.size());
+        dealloc(list.cast::<u8>(), layout);
+    }
+
+    memory::freed();
 }
 
-/// A new list of `parts`' items, one list after the other, of kind `tag`,
-/// each item it holds retained.
+/// A new list of the items of each part, one after the other, then
+/// `extra` zeroed items, described by `desc`, each copied item retained.
 ///
 /// # Safety
 ///
-/// Every part must point to a live list whose items are `tag`, or none.
-unsafe fn joined(parts: &[*const List], tag: i64, extra: usize) -> *mut List {
-    // SAFETY: the caller guarantees live lists
+/// Each part must point to a live list whose items `desc` describes.
+unsafe fn joined(parts: &[*const List], desc: *const Desc, extra: usize) -> *mut List {
+    // SAFETY: the caller guarantees live lists of these items
     unsafe {
-        let total = parts
-            .iter()
-            .try_fold(extra, |sum, &part| sum.checked_add(length(part)))
-            .expect("a list fits in memory");
-        let list = make(tag, total);
+        let total = parts.iter().map(|&part| length(part)).sum::<usize>() + extra;
+        let list = make(desc, total);
+        let size = (*desc).size();
         let mut at = 0;
         for &part in parts {
             let count = length(part);
-            copy_nonoverlapping(slot(part, 0), slot(list, at), count);
+            if count > 0 {
+                copy_nonoverlapping(slot(part, 0), slot(list, at), count * size);
+            }
             at += count;
         }
 
-        if counted(tag) {
-            for index in 0..at {
-                retain_item(slot(list, index), tag);
-            }
+        for index in 0..at {
+            ((*desc).retain)(slot(list, index));
         }
 
         list
     }
 }
 
-/// `a ++ b`: a new list of `a`'s items then `b`'s, of kind `tag` (the
-/// compiler's; one of them may be an empty list made with another).
+/// `a ++ b`: a new list of a's items, then b's.
 ///
 /// # Safety
 ///
-/// `a` and `b` must point to live lists whose items are `tag`, or none.
+/// `a` and `b` must point to live lists whose items `desc` describes.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn fors_list_concat(a: *const List, b: *const List, tag: i64) -> *mut List {
-    // SAFETY: the caller guarantees two live lists
-    unsafe { joined(&[a, b], tag, 0) }
+pub unsafe extern "C" fn fors_list_concat(a: *const List, b: *const List, desc: *const Desc) -> *mut List {
+    // SAFETY: the caller guarantees both lists
+    unsafe { joined(&[a, b], desc, 0) }
 }
 
-/// `xs >> push(x)` for an int or bool item: a new list of `list`'s items and
-/// `item`.
+/// `xs >> push(x)`: a new list of the list's items and then the item at
+/// `item`, which is retained.
 ///
 /// # Safety
 ///
-/// `list` must point to a live list whose items are `tag`, or none.
+/// `list` must point to a live list whose items `desc` describes, and
+/// `item` to a value of that type.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn fors_list_push_value(list: *const List, item: i64, tag: i64) -> *mut List {
-    // SAFETY: the caller guarantees a live list; the new one has room for
-    // one more item after the copied ones
+pub unsafe extern "C" fn fors_list_push(list: *const List, item: *const u8, desc: *const Desc) -> *mut List {
+    // SAFETY: the caller guarantees the list and the item
     unsafe {
-        let pushed = joined(&[list], tag, 1);
-        slot(pushed, length(list)).write(item);
+        let pushed = joined(&[list], desc, 1);
+        let last = slot(pushed, length(pushed) - 1);
+        copy_nonoverlapping(item, last, (*desc).size());
+        ((*desc).retain)(last);
         pushed
     }
 }
 
-/// `xs >> push(x)` for a text or list item: a new list of `list`'s items and
-/// `item`, retained.
+/// Adds the item at `item` to the end of a list being built, taking over
+/// the list (whose count must be 1) and the item's references, and gives
+/// the list, which may have moved.
 ///
 /// # Safety
 ///
-/// `list` must point to a live list whose items are `tag`, or none, and
-/// `item` to a live text or list as `tag` says.
+/// `list` must point to a live list that nothing else refers to, and
+/// `item` to a value of its items' type, which may not be released after.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn fors_list_push_pointer(
-    list: *const List,
-    item: *mut u8,
-    tag: i64,
-) -> *mut List {
-    // SAFETY: as fors_list_push_value, and the item is live
+pub unsafe extern "C" fn fors_list_append(list: *mut List, item: *const u8) -> *mut List {
+    // SAFETY: the caller hands over the list and the item
     unsafe {
-        let pushed = joined(&[list], tag, 1);
-        let at = slot(pushed, length(list));
-        at.cast::<*mut u8>().write(item);
-        retain_item(at, tag);
-        pushed
-    }
-}
+        let size = desc(list).size();
+        let mut list = list;
+        if (*list).length == (*list).capacity {
+            let old = layout((*list).capacity as usize, size);
+            let capacity = ((*list).capacity as usize * 2).max(4);
+            let new = layout(capacity, size);
+            let block = realloc(list.cast::<u8>(), old, new.size());
+            if block.is_null() {
+                handle_alloc_error(new);
+            }
 
-/// `a == b`: the same items in the same order, compared by what they are
-/// (texts by their bytes, lists item by item).
-///
-/// # Safety
-///
-/// `a` and `b` must point to live lists of items of one kind, or none.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn fors_list_equal(a: *const List, b: *const List) -> bool {
-    // SAFETY: the caller guarantees two live lists
-    unsafe {
-        if std::ptr::eq(a, b) {
-            return true;
+            list = block.cast::<List>();
+            (*list).capacity = capacity as i64;
         }
 
-        let items = length(a);
-        if items != length(b) {
+        copy_nonoverlapping(item, slot(list, length(list)), size);
+        (*list).length += 1;
+        list
+    }
+}
+
+/// Whether two lists have equal items, in the same order.
+///
+/// # Safety
+///
+/// `a` and `b` must point to live lists of the same type of item.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn fors_list_equal(a: *const List, b: *const List) -> bool {
+    // SAFETY: the caller guarantees both lists
+    unsafe {
+        if length(a) != length(b) {
             return false;
         }
 
-        let tag = (*a).tag;
-        (0..items).all(|index| {
-            let (left, right) = (slot(a, index), slot(b, index));
-            match tag {
-                TEXT => text::fors_text_equal(
-                    left.cast::<*const Text>().read(),
-                    right.cast::<*const Text>().read(),
-                ),
-                LIST => fors_list_equal(
-                    left.cast::<*const List>().read(),
-                    right.cast::<*const List>().read(),
-                ),
-                _ => left.read() == right.read(),
-            }
-        })
+        let desc = desc(a);
+        (0..length(a)).all(|index| (desc.equal)(slot(a, index), slot(b, index)))
     }
 }
 
-/// A list as `print` shows it, as the VM's does: `[1, 2]`, its texts quoted
-/// with `\`, `"`, line breaks, tabs and `{` escaped (`["a\n"]`), so what is
-/// printed reads back as code.
+/// The order of two lists, item by item, a shorter list first when one
+/// starts the other: -1, 0 or 1.
 ///
 /// # Safety
 ///
-/// `list` must point to a live list.
-pub(crate) unsafe fn write(list: *const List, out: &mut Vec<u8>) {
-    // SAFETY: the caller guarantees a live list, whose items are its tag's
+/// As [`fors_list_equal`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn fors_list_compare(a: *const List, b: *const List) -> i64 {
+    // SAFETY: the caller guarantees both lists
     unsafe {
-        let tag = (*list).tag;
-        out.push(b'[');
+        let desc = desc(a);
+        for index in 0..length(a).min(length(b)) {
+            let order = (desc.compare)(slot(a, index), slot(b, index));
+            if order != 0 {
+                return order;
+            }
+        }
+
+        (length(a).cmp(&length(b))) as i64
+    }
+}
+
+/// Writes a list as the VM shows it: `[1, "a"]`, each item as its type
+/// writes one inside a list.
+///
+/// # Safety
+///
+/// `builder` must be a live builder and `list` a live list.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn fors_list_write(builder: *mut Builder, list: *const List) {
+    // SAFETY: the caller guarantees both
+    unsafe {
+        let desc = desc(list);
+        builder::fors_write_bytes(builder, b"[".as_ptr(), 1);
         for index in 0..length(list) {
             if index > 0 {
-                out.extend_from_slice(b", ");
+                builder::fors_write_bytes(builder, b", ".as_ptr(), 2);
             }
-
-            let item = slot(list, index);
-            match tag {
-                BOOL => out.extend_from_slice(if item.read() != 0 { b"true" } else { b"false" }),
-                TEXT => quote(text::bytes(item.cast::<*const Text>().read()), out),
-                LIST => write(item.cast::<*const List>().read(), out),
-                INT => write!(out, "{}", item.read()).expect("a Vec can be written to"),
-                _ => unreachable!("the compiler only makes lists of the four kinds"),
-            }
+            (desc.write)(builder, slot(list, index));
         }
-
-        out.push(b']');
+        builder::fors_write_bytes(builder, b"]".as_ptr(), 1);
     }
-}
-
-/// A text inside a list: in quotes, escaped as the VM escapes it. The bytes
-/// escaped are plain ASCII, which never appears inside another UTF-8
-/// character, so the text can be walked byte by byte.
-fn quote(text: &[u8], out: &mut Vec<u8>) {
-    out.push(b'"');
-    for &byte in text {
-        match byte {
-            b'\\' => out.extend_from_slice(b"\\\\"),
-            b'"' => out.extend_from_slice(b"\\\""),
-            b'\n' => out.extend_from_slice(b"\\n"),
-            b'\r' => out.extend_from_slice(b"\\r"),
-            b'\t' => out.extend_from_slice(b"\\t"),
-            b'{' => out.extend_from_slice(b"\\{"),
-            _ => out.push(byte),
-        }
-    }
-
-    out.push(b'"');
-}
-
-/// A list as text, as `string` shows it (see [`write`]).
-///
-/// # Safety
-///
-/// `list` must point to a live list.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn fors_text_from_list(list: *const List) -> *mut Text {
-    let mut out = Vec::new();
-    // SAFETY: the caller guarantees a live list
-    unsafe { write(list, &mut out) };
-    text::make(&out)
 }
