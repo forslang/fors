@@ -1,7 +1,7 @@
 {
   "name": "fors",
   "displayName": "Fors",
-  "description": "Fors language support: highlighting, the language server, and tasks to run and build",
+  "description": "Fors language support: highlighting, the language server, tasks to run and build, and a debugger",
   "version": "0.0.1",
   "main": "./out/extension.js",
   "scripts": {
@@ -15,7 +15,8 @@
     "onCommand:workbench.action.tasks.runTask",
     "onCommand:workbench.action.tasks.build",
     "onCommand:workbench.action.tasks.test",
-    "workspaceContains:**/fors.project"
+    "workspaceContains:**/fors.project",
+    "onDebug"
   ],
   "categories": [
     "Programming Languages"
@@ -145,13 +146,6 @@
         }
       ]
     },
-    "keybindings": [
-      {
-        "command": "fors.runFile",
-        "key": "f5",
-        "when": "editorLangId == fors && !inDebugMode"
-      }
-    ],
     "taskDefinitions": [
       {
         "type": "fors",
@@ -196,6 +190,67 @@
           "severity": 4,
           "message": 5
         }
+      }
+    ],
+    "breakpoints": [
+      {
+        "language": "fors"
+      }
+    ],
+    "debuggers": [
+      {
+        "type": "fors",
+        "label": "Fors",
+        "languages": [
+          "fors"
+        ],
+        "configurationAttributes": {
+          "launch": {
+            "required": [
+              "program"
+            ],
+            "properties": {
+              "program": {
+                "type": "string",
+                "description": "The .fors file to debug.",
+                "default": "${file}"
+              },
+              "stopOnEntry": {
+                "type": "boolean",
+                "description": "Pause at the program's first statement.",
+                "default": false
+              },
+              "args": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "Arguments for the program (std.env.arguments).",
+                "default": []
+              }
+            }
+          }
+        },
+        "initialConfigurations": [
+          {
+            "type": "fors",
+            "request": "launch",
+            "name": "Debug Fors file",
+            "program": "${file}"
+          }
+        ],
+        "configurationSnippets": [
+          {
+            "label": "Fors: Debug File",
+            "description": "Debug the open .fors file",
+            "body": {
+              "type": "fors",
+              "request": "launch",
+              "name": "Debug Fors file",
+              "program": "^\"\\${file}\""
+            }
+          }
+        ]
       }
     ]
   },

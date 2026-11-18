@@ -9,7 +9,11 @@ var transport = new MessageTransport(input, output);
 // thread with a large stack, as the CLI does (only reserved, not used).
 const int stackSize = 256 * 1024 * 1024;
 var exitCode = 0;
-var thread = new Thread(() => exitCode = new LanguageServer(transport, Console.Error).Run(), stackSize);
+// `--debug-adapter`: the Debug Adapter Protocol, for VS Code's debugger,
+// over the same framing (see Debugging.DebugAdapter)
+var thread = new Thread(() => exitCode = args.Contains("--debug-adapter")
+  ? new Fors.LanguageServer.Debugging.DebugAdapter(transport, Console.Error).Run()
+  : new LanguageServer(transport, Console.Error).Run(), stackSize);
 thread.Start();
 thread.Join();
 return exitCode;

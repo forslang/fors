@@ -1,0 +1,416 @@
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Fors.Debugging;
+using Fors.LanguageServer.Protocol;
+
+namespace Fors.LanguageServer.Debugging;
+
+// The Debug Adapter Protocol, for VS Code's debugger: `fors-language-server
+// --debug-adapter`, over stdin and stdout with the same framing as the
+// language server. A launch compiles the program for the debugger (see
+// DebugSession), which starts once the editor has sent its breakpoints
+// (configurationDone); the program runs on its own thread, whose output,
+// pauses and end come here as events. One thread, id 1. Requests are
+// handled one at a time on the thread reading them; events from the
+// program's thread go through the same lock when written.
+internal sealed class DebugAdapter(MessageTransport transport, TextWriter logger)
+{
+  private readonly Lock _writing = new();
+
+  private int _seq;
+
+  private DebugSession? _session;
+
+  private bool _configured;
+
+  private bool _noDebug;
+
+  private bool _stopOnEntry;
+
+  private bool _started;
+
+  private string[] _arguments = [];
+
+  // Breakpoints the editor sent before the program was compiled, by file.
+  private readonly Dictionary<string, List<int>> _pendingBreakpoints = [];
+
+  // The variables a stop's references stand for (a frame's locals, the
+  // globals, a value's parts); given out while paused, forgotten on going on.
+  private readonly Dictionary<int, Func<IReadOnlyList<DebugVariable>>> _references = [];
+
+  private bool _disconnected;
+
+  public int Run()
+  {
+    while (!_disconnected && transport.Read() is { } message)
+    {
+      JsonObject request;
+      try
+      {
+        request = JsonNode.Parse(message) as JsonObject ?? throw new JsonException("not an object");
+      }
+      catch (JsonException ex)
+      {
+        logger.WriteLine($"[debug] can't read a message: {ex.Message}");
+        continue;
+      }
+
+      if ((string?)request["type"] != "request")
+      {
+        continue;
+      }
+
+      var command = (string?)request["command"] ?? "";
+      var arguments = request["arguments"] as JsonObject ?? [];
+      try
+      {
+        Handle(request, command, arguments);
+      }
+      catch (Exception ex) when (ex is JsonException or InvalidOperationException or IOException
+                                   or UnauthorizedAccessException or ArgumentException or FormatException)
+      {
+        Respond(request, success: false, message: ex.Message);
+      }
+    }
+
+    _session?.Stop();
+    return 0;
+  }
+
+  private void Handle(JsonObject request, string command, JsonObject arguments)
+  {
+    switch (command)
+    {
+      case "initialize":
+        Respond(request, body: new JsonObject
+        {
+          ["supportsConfigurationDoneRequest"] = true,
+          ["supportsTerminateRequest"] = true,
+        });
+        SendEvent("initialized");
+        break;
+      case "launch":
+        Launch(request, arguments);
+        break;
+      case "setBreakpoints":
+        SetBreakpoints(request, arguments);
+        break;
+      case "setExceptionBreakpoints":
+        Respond(request, body: new JsonObject { ["breakpoints"] = new JsonArray() });
+        break;
+      case "configurationDone":
+        _configured = true;
+        Respond(request);
+        StartIfReady();
+        break;
+      case "threads":
+        Respond(request, body: new JsonObject
+        {
+          ["threads"] = new JsonArray(new JsonObject { ["id"] = 1, ["name"] = "main" }),
+        });
+        break;
+      case "stackTrace":
+        StackTrace(request);
+        break;
+      case "scopes":
+        Scopes(request, arguments);
+        break;
+      case "variables":
+        Variables(request, arguments);
+        break;
+      case "continue":
+        Go(request, s => s.Continue(), new JsonObject { ["allThreadsContinued"] = true });
+        break;
+      case "next":
+        Go(request, s => s.StepOver());
+        break;
+      case "stepIn":
+        Go(request, s => s.StepIn());
+        break;
+      case "stepOut":
+        Go(request, s => s.StepOut());
+        break;
+      case "pause":
+        _session?.Pause();
+        Respond(request);
+        break;
+      case "terminate":
+        _session?.Stop();
+        Respond(request);
+        break;
+      case "disconnect":
+        _session?.Stop();
+        Respond(request);
+        _disconnected = true;
+        break;
+      default:
+        Respond(request, success: false, message: $"'{command}' isn't supported");
+        break;
+    }
+  }
+
+  // Compiles the program; it starts once the editor has sent its
+  // breakpoints. A program that doesn't compile shows its errors and ends.
+  private void Launch(JsonObject request, JsonObject arguments)
+  {
+    var program = (string?)arguments["program"];
+    if (string.IsNullOrEmpty(program))
+    {
+      Respond(request, success: false, message: "the launch configuration has no 'program'");
+      return;
+    }
+
+    program = Path.GetFullPath(program);
+    _noDebug = (bool?)arguments["noDebug"] ?? false;
+    _stopOnEntry = (bool?)arguments["stopOnEntry"] ?? false;
+    _arguments = arguments["args"] is JsonArray given ? [.. given.Select(a => (string?)a ?? "")] : [];
+    var source = File.ReadAllText(program);
+    var session = DebugSession.Compile(source, program, out var diagnostics, out var warnings);
+    foreach (var warning in warnings)
+    {
+      Output("console", Describe(warning, program, "warning"));
+    }
+
+    Respond(request);
+    if (session is null)
+    {
+      foreach (var diagnostic in diagnostics)
+      {
+        Output("stderr", Describe(diagnostic, program, "error"));
+      }
+
+      SendEvent("exited", new JsonObject { ["exitCode"] = 1 });
+      SendEvent("terminated");
+      return;
+    }
+
+    _session = session;
+    _program = program;
+    if (!_noDebug)
+    {
+      foreach (var (file, lines) in _pendingBreakpoints)
+      {
+        session.SetBreakpoints(file, lines);
+      }
+    }
+
+    StartIfReady();
+  }
+
+  private void StartIfReady()
+  {
+    if (_session is not { } session || !_configured || _started)
+    {
+      return;
+    }
+
+    _started = true;
+    session.Start(new EventWriter(this, "stdout"), new EventWriter(this, "stderr"), null, _arguments,
+      stop => SendEvent("stopped", new JsonObject
+      {
+        ["reason"] = stop.Reason,
+        ["threadId"] = 1,
+        ["allThreadsStopped"] = true,
+      }),
+      end =>
+      {
+        if (end.Error is { } error)
+        {
+          Output("stderr", Describe(error, _program ?? "", "error"));
+        }
+
+        SendEvent("exited", new JsonObject { ["exitCode"] = end.ExitCode });
+        SendEvent("terminated");
+      },
+      _stopOnEntry && !_noDebug);
+  }
+
+  // The program launched, for its errors' places.
+  private string? _program;
+
+  private void SetBreakpoints(JsonObject request, JsonObject arguments)
+  {
+    var path = (string?)arguments["source"]?["path"];
+    var lines = arguments["breakpoints"] is JsonArray given
+      ? given.Select(b => (int?)b?["line"] ?? 0).ToList()
+      : [];
+    if (path is null)
+    {
+      Respond(request, body: new JsonObject { ["breakpoints"] = new JsonArray() });
+      return;
+    }
+
+    // a run without debugging never stops
+    _pendingBreakpoints[path] = lines;
+    var verified = _noDebug || _session is null
+      ? lines.Select(_ => true).ToList()
+      : _session.SetBreakpoints(path, lines);
+    var breakpoints = new JsonArray();
+    for (var i = 0; i < lines.Count; i++)
+    {
+      breakpoints.Add((JsonNode)new JsonObject { ["verified"] = verified[i], ["line"] = lines[i] });
+    }
+
+    Respond(request, body: new JsonObject { ["breakpoints"] = breakpoints });
+  }
+
+  private void StackTrace(JsonObject request)
+  {
+    var frames = new JsonArray();
+    var all = _session?.Frames ?? [];
+    for (var i = 0; i < all.Count; i++)
+    {
+      var frame = all[i];
+      frames.Add((JsonNode)new JsonObject
+      {
+        ["id"] = i + 1,
+        ["name"] = frame.Name,
+        ["source"] = new JsonObject
+        {
+          ["name"] = Path.GetFileName(frame.Location.File),
+          ["path"] = frame.Location.File,
+        },
+        ["line"] = frame.Location.Line,
+        ["column"] = frame.Location.Column,
+      });
+    }
+
+    Respond(request, body: new JsonObject { ["stackFrames"] = frames, ["totalFrames"] = all.Count });
+  }
+
+  private void Scopes(JsonObject request, JsonObject arguments)
+  {
+    var frames = _session?.Frames ?? [];
+    var index = ((int?)arguments["frameId"] ?? 1) - 1;
+    var scopes = new JsonArray();
+    if ((uint)index < (uint)frames.Count)
+    {
+      var locals = frames[index].Locals;
+      scopes.Add((JsonNode)Scope("Locals", Reference(() => locals), expensive: false));
+    }
+
+    var globals = _session?.Globals ?? [];
+    scopes.Add((JsonNode)Scope("Globals", Reference(() => globals), expensive: false));
+    Respond(request, body: new JsonObject { ["scopes"] = scopes });
+  }
+
+  private static JsonObject Scope(string name, int reference, bool expensive) => new()
+  {
+    ["name"] = name,
+    ["variablesReference"] = reference,
+    ["expensive"] = expensive,
+  };
+
+  private void Variables(JsonObject request, JsonObject arguments)
+  {
+    var reference = (int?)arguments["variablesReference"] ?? 0;
+    var variables = new JsonArray();
+    if (_references.TryGetValue(reference, out var list))
+    {
+      foreach (var variable in list())
+      {
+        variables.Add((JsonNode)new JsonObject
+        {
+          ["name"] = variable.Name,
+          ["value"] = variable.Value,
+          ["type"] = variable.Type,
+          ["variablesReference"] = variable.HasChildren ? Reference(variable.Children) : 0,
+        });
+      }
+    }
+
+    Respond(request, body: new JsonObject { ["variables"] = variables });
+  }
+
+  private int Reference(Func<IReadOnlyList<DebugVariable>> variables)
+  {
+    var reference = _references.Count + 1;
+    _references[reference] = variables;
+    return reference;
+  }
+
+  // Lets the program go on; the references given out while it was paused
+  // mean nothing after.
+  private void Go(JsonObject request, Action<DebugSession> go, JsonObject? body = null)
+  {
+    _references.Clear();
+    Respond(request, body: body);
+    if (_session is { } session)
+    {
+      go(session);
+    }
+  }
+
+  // A diagnostic as `file:line:col: error: message`, as the CLI's short
+  // form writes it, which VS Code makes a link.
+  private static string Describe(Diagnostic diagnostic, string program, string severity)
+  {
+    var file = diagnostic.Span.Start.File ?? program;
+    return $"{file}:{diagnostic.Span.Start.Line}:{diagnostic.Span.Start.Column}: {severity}: " +
+           $"{diagnostic.MessageWithHint}\n";
+  }
+
+  private void Output(string category, string text) =>
+    SendEvent("output", new JsonObject { ["category"] = category, ["output"] = text });
+
+  private void Respond(JsonObject request, bool success = true, string? message = null, JsonObject? body = null)
+  {
+    var response = new JsonObject
+    {
+      ["type"] = "response",
+      ["request_seq"] = (int?)request["seq"] ?? 0,
+      ["success"] = success,
+      ["command"] = (string?)request["command"] ?? "",
+    };
+    if (message is not null)
+    {
+      response["message"] = message;
+    }
+
+    if (body is not null)
+    {
+      response["body"] = body;
+    }
+
+    Send(response);
+  }
+
+  private void SendEvent(string name, JsonObject? body = null)
+  {
+    var message = new JsonObject { ["type"] = "event", ["event"] = name };
+    if (body is not null)
+    {
+      message["body"] = body;
+    }
+
+    Send(message);
+  }
+
+  private void Send(JsonObject message)
+  {
+    lock (_writing)
+    {
+      message["seq"] = ++_seq;
+      transport.Write(message.ToJsonString());
+    }
+  }
+
+  // The program's output, as output events.
+  private sealed class EventWriter(DebugAdapter adapter, string category) : TextWriter
+  {
+    public override Encoding Encoding => Encoding.UTF8;
+
+    public override void Write(char value) => adapter.Output(category, value.ToString());
+
+    public override void Write(string? value)
+    {
+      if (!string.IsNullOrEmpty(value))
+      {
+        adapter.Output(category, value);
+      }
+    }
+
+    public override void WriteLine(string? value) => Write(value + "\n");
+  }
+}

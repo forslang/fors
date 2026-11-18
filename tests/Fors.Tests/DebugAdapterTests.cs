@@ -1,0 +1,213 @@
+using System.Collections.Concurrent;
+using System.IO.Pipes;
+using System.Text.Json.Nodes;
+using Fors.LanguageServer.Debugging;
+using Fors.LanguageServer.Protocol;
+
+namespace Fors.Tests;
+
+// The Debug Adapter Protocol, as VS Code speaks it: an adapter on a thread
+// of its own, talked to over pipes, since the program runs on yet another
+// thread and the test answers its events.
+public sealed class DebugAdapterTests : IDisposable
+{
+  private readonly string _folder = Directory.CreateTempSubdirectory("fors-dap-").FullName;
+
+  private readonly AnonymousPipeServerStream _toAdapter = new(PipeDirection.Out);
+
+  private readonly AnonymousPipeServerStream _fromAdapter = new(PipeDirection.In);
+
+  private readonly MessageTransport _client;
+
+  private readonly BlockingCollection<JsonObject> _received = [];
+
+  private readonly Thread _adapter;
+
+  private int _seq;
+
+  public DebugAdapterTests()
+  {
+    var adapterInput = new AnonymousPipeClientStream(PipeDirection.In, _toAdapter.ClientSafePipeHandle);
+    var adapterOutput = new AnonymousPipeClientStream(PipeDirection.Out, _fromAdapter.ClientSafePipeHandle);
+    _adapter = new Thread(() =>
+    {
+      try
+      {
+        new DebugAdapter(new MessageTransport(adapterInput, adapterOutput), TextWriter.Null).Run();
+      }
+      catch (Exception ex) when (ex is IOException or ObjectDisposedException)
+      {
+        // the test ended and closed the pipes
+      }
+    }, 16 * 1024 * 1024) { IsBackground = true };
+    _adapter.Start();
+    _client = new MessageTransport(_fromAdapter, _toAdapter);
+    new Thread(() =>
+    {
+      try
+      {
+        while (_client.Read() is { } message)
+        {
+          _received.Add((JsonObject)JsonNode.Parse(message)!);
+        }
+      }
+      catch (Exception ex) when (ex is IOException or ObjectDisposedException)
+      {
+        // the test ended and closed the pipes
+      }
+    }) { IsBackground = true }.Start();
+  }
+
+  public void Dispose()
+  {
+    _toAdapter.Dispose();
+    _fromAdapter.Dispose();
+    Directory.Delete(_folder, recursive: true);
+  }
+
+  private string Program(string source)
+  {
+    var path = Path.Combine(_folder, "main.fors");
+    File.WriteAllText(path, source);
+    return path;
+  }
+
+  private void Request(string command, JsonObject? arguments = null)
+  {
+    var message = new JsonObject { ["seq"] = ++_seq, ["type"] = "request", ["command"] = command };
+    if (arguments is not null)
+    {
+      message["arguments"] = arguments;
+    }
+
+    _client.Write(message.ToJsonString());
+  }
+
+  // The next message that is this response or event, the others before it
+  // kept in `skipped`.
+  private JsonObject Expect(string kind, string name, List<JsonObject>? skipped = null)
+  {
+    while (_received.TryTake(out var message, TimeSpan.FromSeconds(20)))
+    {
+      if ((string?)message["type"] == kind && (string?)message[kind == "event" ? "event" : "command"] == name)
+      {
+        return message;
+      }
+
+      skipped?.Add(message);
+    }
+
+    Assert.Fail($"no {kind} '{name}' came");
+    return null!;
+  }
+
+  private JsonObject Ask(string command, JsonObject? arguments = null)
+  {
+    Request(command, arguments);
+    var response = Expect("response", command);
+    Assert.True((bool?)response["success"], (string?)response["message"]);
+    return response["body"] as JsonObject ?? [];
+  }
+
+  private void Start(string program, int[] breakpoints, bool noDebug = false)
+  {
+    Ask("initialize", new JsonObject { ["adapterID"] = "fors" });
+    Expect("event", "initialized");
+    Ask("launch", new JsonObject { ["program"] = program, ["noDebug"] = noDebug });
+    var lines = new JsonArray();
+    foreach (var line in breakpoints)
+    {
+      lines.Add((JsonNode)new JsonObject { ["line"] = line });
+    }
+
+    Ask("setBreakpoints", new JsonObject
+    {
+      ["source"] = new JsonObject { ["path"] = program },
+      ["breakpoints"] = lines,
+    });
+    Ask("configurationDone");
+  }
+
+  [Fact]
+  public void ABreakpoint_StopsTheProgram_WhoseFramesAndVariablesCanBeRead()
+  {
+    var program = Program("fn double(n: int): int {\n  n * 2\n}\n[1, 2] -> xs\ndouble(3) >> print\nxs >> print\n");
+    Start(program, [2]);
+
+    Assert.Equal("breakpoint", (string?)Expect("event", "stopped")["body"]!["reason"]);
+    var frames = (JsonArray)Ask("stackTrace", new JsonObject { ["threadId"] = 1 })["stackFrames"]!;
+    Assert.Equal(["double:2", "main:5"], frames.Select(f => $"{(string?)f!["name"]}:{(int?)f["line"]}"));
+    Assert.Equal(program, (string?)frames[0]!["source"]!["path"]);
+
+    var scopes = (JsonArray)Ask("scopes", new JsonObject { ["frameId"] = 1 })["scopes"]!;
+    Assert.Equal(["Locals", "Globals"], scopes.Select(s => (string?)s!["name"]));
+    var locals = (JsonArray)Ask("variables", new JsonObject
+    {
+      ["variablesReference"] = (int?)scopes[0]!["variablesReference"],
+    })["variables"]!;
+    Assert.Equal(["n=3"], locals.Select(v => $"{(string?)v!["name"]}={(string?)v["value"]}"));
+
+    var globals = (JsonArray)Ask("variables", new JsonObject
+    {
+      ["variablesReference"] = (int?)scopes[1]!["variablesReference"],
+    })["variables"]!;
+    var xs = globals.Single(v => (string?)v!["name"] == "xs")!;
+    Assert.Equal("[1, 2]", (string?)xs["value"]);
+    var items = (JsonArray)Ask("variables", new JsonObject
+    {
+      ["variablesReference"] = (int?)xs["variablesReference"],
+    })["variables"]!;
+    Assert.Equal(["[0]=1", "[1]=2"], items.Select(v => $"{(string?)v!["name"]}={(string?)v["value"]}"));
+
+    Ask("continue", new JsonObject { ["threadId"] = 1 });
+    var skipped = new List<JsonObject>();
+    Assert.Equal(0, (int?)Expect("event", "exited", skipped)["body"]!["exitCode"]);
+    Assert.Equal("6\n[1, 2]\n", string.Concat(skipped.Where(m => (string?)m["event"] == "output")
+      .Select(m => (string?)m["body"]!["output"])));
+    Expect("event", "terminated");
+    Ask("disconnect");
+  }
+
+  [Fact]
+  public void SteppingOver_StopsAtTheNextLine()
+  {
+    var program = Program("1 -> a\na + 1 -> b\nb >> print\n");
+    Start(program, [1]);
+    Expect("event", "stopped");
+
+    Ask("next", new JsonObject { ["threadId"] = 1 });
+    Assert.Equal("step", (string?)Expect("event", "stopped")["body"]!["reason"]);
+    var frames = (JsonArray)Ask("stackTrace", new JsonObject { ["threadId"] = 1 })["stackFrames"]!;
+    Assert.Equal(2, (int?)frames[0]!["line"]);
+    Ask("disconnect");
+  }
+
+  [Fact]
+  public void ARunWithoutDebugging_NeverStops()
+  {
+    var program = Program("1 -> a\na >> print\n");
+    Start(program, [1], noDebug: true);
+
+    var skipped = new List<JsonObject>();
+    Expect("event", "terminated", skipped);
+    Assert.DoesNotContain(skipped, m => (string?)m["event"] == "stopped");
+    Ask("disconnect");
+  }
+
+  [Fact]
+  public void AProgramWithErrors_ShowsThemAndEnds()
+  {
+    var program = Program("undefined_name >> print\n");
+    Ask("initialize");
+    Expect("event", "initialized");
+
+    Request("launch", new JsonObject { ["program"] = program });
+    var skipped = new List<JsonObject>();
+    Expect("event", "terminated", skipped);
+    var output = string.Concat(skipped.Where(m => (string?)m["event"] == "output")
+      .Select(m => (string?)m["body"]!["output"]));
+    Assert.Contains("main.fors:1:1: error: 'undefined_name' is not defined", output);
+    Assert.Contains(skipped, m => (string?)m["event"] == "exited" && (int?)m["body"]!["exitCode"] == 1);
+    Ask("disconnect");
+  }
+}

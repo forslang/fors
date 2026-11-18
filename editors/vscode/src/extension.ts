@@ -2,15 +2,15 @@ import { existsSync } from "node:fs";
 import path from "node:path";
 import { workspace, ExtensionContext, window } from "vscode";
 import { LanguageClient } from "vscode-languageclient/node";
+import { registerDebugger } from "./debugger";
 import { registerTasks } from "./tasks";
 
 let client: LanguageClient | null = null;
 
-export async function activate(context: ExtensionContext) {
-  // Before the server, so running and building work even without it.
-  registerTasks(context);
-
-  const serverPath =
+// The language server: the setting, or the build in this repository. The
+// debugger runs the same program with --debug-adapter.
+export function serverPathOf(context: ExtensionContext): string {
+  return (
     workspace.getConfiguration("fors").get<string>("server.path")?.trim() ||
     context.asAbsolutePath(
       path.join(
@@ -23,7 +23,17 @@ export async function activate(context: ExtensionContext) {
         "net10.0",
         "Fors.LanguageServer.dll",
       ),
-    );
+    )
+  );
+}
+
+export async function activate(context: ExtensionContext) {
+  // Before the server, so running, building and debugging work even
+  // without it.
+  registerTasks(context);
+  registerDebugger(context);
+
+  const serverPath = serverPathOf(context);
 
   // A bare command name (fors-language-server) is found on the PATH when
   // started; only a path can be checked here.
