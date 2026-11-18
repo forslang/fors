@@ -291,21 +291,39 @@ internal sealed partial class LlvmEmitter
       case ("dbg", [var value]):
       {
         // `line:column: value`, at the end of the call, to stderr
+        // (in the library's code, or as a value, the program's call)
+        var (line, column) = EndPosition(e.Span);
         var builder = Temp();
         Emit($"{builder} = call ptr @fors_builder_new()");
-        WriteBytes(builder, $"{e.Span.End.Line.ToString(CultureInfo.InvariantCulture)}:" +
-                            $"{e.Span.End.Column.ToString(CultureInfo.InvariantCulture)}: ");
+        Emit($"call void @fors_write_int(ptr {builder}, i64 {line})");
+        WriteBytes(builder, ":");
+        Emit($"call void @fors_write_int(ptr {builder}, i64 {column})");
+        WriteBytes(builder, ": ");
         Write(builder, value);
-        var line = Temp();
-        Emit($"{line} = call ptr @fors_builder_finish(ptr {builder})");
-        Emit($"call void @fors_print_error(ptr {line})");
-        Emit($"call void @fors_text_release(ptr {line})");
+        var shown = Temp();
+        Emit($"{shown} = call ptr @fors_builder_finish(ptr {builder})");
+        Emit($"call void @fors_print_error(ptr {shown})");
+        Emit($"call void @fors_text_release(ptr {shown})");
         return value;
       }
       case ("exit", [var code]):
+      {
+        // what an operating system takes, as on the VM
+        var tooLow = Temp();
+        Emit($"{tooLow} = icmp slt i64 {code.Ir}, -2147483648");
+        var tooHigh = Temp();
+        Emit($"{tooHigh} = icmp sgt i64 {code.Ir}, 2147483647");
+        var outside = Temp();
+        Emit($"{outside} = or i1 {tooLow}, {tooHigh}");
+        FailWithIf(outside, b =>
+        {
+          WriteBytes(b, "an exit code must fit in 32 bits, found ");
+          Write(b, code);
+        }, span);
         Emit($"call void @fors_exit(i64 {code.Ir})");
         Terminate("unreachable");
         return V.Never;
+      }
       case ("assert", [var condition]):
         FailWithIf(Not(condition.Ir), b => WriteBytes(b, "assert failed"), span);
         return V.None;

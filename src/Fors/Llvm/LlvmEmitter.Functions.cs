@@ -592,6 +592,8 @@ internal sealed partial class LlvmEmitter
       return TailCall(code, ["ptr", .. type.Parameters.Select(Ir)], list, type.ReturnType);
     }
 
+    CheckStack(e.Span);
+
     // a function value may be one the library made (a sequence's pull)
     var saved = EnterLibrary(releaseBlock, e.Span);
     var result = V.None;

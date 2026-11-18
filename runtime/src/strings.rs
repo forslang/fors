@@ -382,7 +382,7 @@ pub unsafe extern "C" fn fors_text_parse_int(text: *const Text, number: *mut i64
 
 /// Parses a float as `float` does: an optional sign, then `inf`, `nan` or
 /// digits with an optional fraction (digits after the point) and exponent.
-/// False when it isn't one.
+/// False when it isn't one, or when its digits are too large for a float.
 ///
 /// # Safety
 ///
@@ -421,6 +421,9 @@ pub unsafe extern "C" fn fors_text_parse_float(text: *const Text, number: *mut f
     }
 
     match content.strip_prefix('+').unwrap_or(content).parse::<f64>() {
+        // digits too large for a float are refused, as on the VM; only
+        // the words inf and nan give those
+        Ok(parsed) if !parsed.is_finite() && unsigned != "inf" && unsigned != "nan" => false,
         Ok(parsed) => {
             // SAFETY: the caller guarantees a writable number
             unsafe { *number = parsed };

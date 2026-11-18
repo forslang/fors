@@ -188,7 +188,8 @@ public class RunCommand : Command
     }
 
     output ??= Path.Combine(NativeBuild.CacheFolder(path, configuration), Path.GetFileNameWithoutExtension(path));
-    if (NativeBuild.TryBuild(path, source, output, createFolder, _format, configuration) is not { } executable)
+    if (NativeBuild.TryBuild(path, source, output, createFolder, _format, configuration,
+          warningsFirst: true) is not { } executable)
     {
       return ExitCode.Failure;
     }

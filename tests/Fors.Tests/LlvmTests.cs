@@ -109,7 +109,7 @@ public sealed class LlvmTests : IDisposable
   {
     var ir = Ir("1 -> n\n\"n is {n}, {n > 0}\" >> print");
 
-    Assert.Single(ir.Split("define i32 @main")[1].Split("call ptr @fors_builder_new()").Skip(1));
+    Assert.Single(ir.Split("define internal i32 @fors.main")[1].Split("call ptr @fors_builder_new()").Skip(1));
     Assert.Contains("call void @fors_write_int(ptr", ir);
     Assert.Contains("call void @fors_write_bool(ptr", ir);
     Assert.Contains("call ptr @fors_builder_finish(ptr", ir);
@@ -120,7 +120,7 @@ public sealed class LlvmTests : IDisposable
   public void StringOfAValue_WritesIt_AndOfTextIsTheTextItself()
   {
     Assert.Matches(@"call void @fors_write_int\(ptr %t\d+, i64 5\)", Ir("5 >> string >> print"));
-    Assert.DoesNotContain("@fors_builder_new", Ir("\"a\" >> string >> print").Split("define i32 @main")[1]);
+    Assert.DoesNotContain("@fors_builder_new", Ir("\"a\" >> string >> print").Split("define internal i32 @fors.main")[1]);
   }
 
   [Fact]
@@ -1115,7 +1115,76 @@ public sealed class LlvmTests : IDisposable
     "\"x\" >> int >> print",
     "\"a b\" >> std.strings.split(\"\") >> print",
     "(0.0 / 0.0) >> int >> print",
+    // the runtime checks the VM makes: a key a map literal already holds
+    // when its keys are only known as it runs (naming the one written
+    // first), an exit code past 32 bits, digits too large for a float
+    "\"before\" >> print\n\"a\" -> k\n[k: 1, \"a\": 2] >> print",
+    "[0.0: \"a\", -0.0: \"b\"] >> print",
+    "2 -> two\n[[1, two]: 1, [1, 2]: 2] >> print",
+    "\"before\" >> print\n4294967296 >> exit",
+    "-2147483648 >> exit",
+    "\"1e999\" >> float >> print",
+    "\"1e999\" >> parse_float >> print\n\"1e308\" >> float >> print\n\"-inf\" >> float >> print",
+    // dbg called from the library's code: at the end of the program's call
+    "[1, 2] >> std.lists.map(dbg) >> print",
+    // values thousands of levels deep, compared, used as keys and printed
+    // by the compiler's recursive functions on the program's big stack
+    """
+    enum L { Nil, Cons(int, L) }
+    Nil -> mut xs: L
+    0..50000 >> for i { Cons(i, xs) => xs }
+    (xs == xs) >> print
+    [xs: 1] >> length >> print
+    "{xs}" >> slice(0..10) >> print
+    """,
   };
+
+  // Recursion that isn't in tail position, past what the stack holds: a
+  // runtime error at a call, as on the VM (whose column is wherever its
+  // stack ran out), not a crash.
+  [Theory]
+  [InlineData("fn f(n: int): int { 1 + f(n + 1) }\nf(0) >> print")]
+  [InlineData("fn f(n: int): int { 1 + ([n] >> std.lists.map(fn(x: int): int { f(x + 1) }) >> get(0) ?? 0) }\nf(0) >> print")]
+  public void AStackOverflow_IsARuntimeError(string source)
+  {
+    var path = Path.Combine(_folder, "deep.fors");
+    var emitted = Pipeline.EmitLlvm(source, path);
+    Assert.Empty(emitted.Diagnostics);
+    if (!ToolsAreThere(RuntimeFunctionsCalled(emitted.Text)))
+    {
+      return;
+    }
+
+    var ir = Path.Combine(_folder, "deep.ll");
+    var executable = NativeBuild.ExecutableName(Path.Combine(_folder, "deep"));
+    File.WriteAllText(ir, emitted.Text);
+    Assert.True(NativeBuild.TryLink(ir, executable, out var error), error);
+
+    var (exitCode, output, errors) = Execute(executable);
+
+    Assert.Equal(1, exitCode);
+    Assert.Equal("", output);
+    Assert.Matches(@"^.*deep\.fors:1:\d+: error: stack overflow\n$", errors);
+  }
+
+  // `fors run --experimental-llvm` shows a program's warnings and errors as
+  // `fors run` does on the VM: the warnings first.
+  [Fact]
+  public void RunningNatively_ShowsWarningsAndErrorsAsTheVmsRunDoes()
+  {
+    if (!ToolsAreThere())
+    {
+      return;
+    }
+
+    File.WriteAllText(InFolder("both.fors"), "1 -> unused\nundefined_name >> print\n2 -> also_unused\n");
+    var cli = typeof(Fors.Cli.Commands.ForsCommand).Assembly.Location;
+    var vm = Execute("dotnet", cli, "run", "--error-format", "short", InFolder("both.fors"));
+    var native = Execute("dotnet", cli, "run", "--experimental-llvm", "--error-format", "short", InFolder("both.fors"));
+
+    Assert.Contains("warning: 'unused' is never used", vm.Errors);
+    Assert.Equal(vm, native);
+  }
 
   [Theory]
   [MemberData(nameof(Programs))]

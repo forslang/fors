@@ -59,7 +59,7 @@ public static class NativeBuild
   // stamp next to the executable holds a hash of the program's IR and the
   // runtime library, and when they are the same, clang isn't run again.
   public static string? TryBuild(string path, string source, string? output, bool createFolder, ErrorFormat format,
-    NativeConfiguration configuration)
+    NativeConfiguration configuration, bool warningsFirst = false)
   {
     if (!IsSupported)
     {
@@ -68,7 +68,25 @@ public static class NativeBuild
     }
 
     var emitted = Pipeline.EmitLlvm(source, path);
-    if (emitted.Diagnostics.Any() || emitted.Warnings.Any())
+    if (warningsFirst)
+    {
+      // as `run` on the VM shows them: the warnings before the program
+      // runs, then its errors if it doesn't compile
+      if (emitted.Warnings.Any())
+      {
+        DiagnosticsReporter.Report([.. DiagnosticsReporter.InOrder(emitted.Warnings)], path, source, format);
+        if (format == ErrorFormat.Frame)
+        {
+          Console.Error.Write('\n');
+        }
+      }
+
+      if (emitted.Diagnostics.Any())
+      {
+        DiagnosticsReporter.Report([.. DiagnosticsReporter.InOrder(emitted.Diagnostics)], path, source, format);
+      }
+    }
+    else if (emitted.Diagnostics.Any() || emitted.Warnings.Any())
     {
       DiagnosticsReporter.Report(
         [.. DiagnosticsReporter.InOrder(emitted.Diagnostics.Concat(emitted.Warnings))], path, source, format);

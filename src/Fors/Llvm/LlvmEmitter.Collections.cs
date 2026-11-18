@@ -22,6 +22,9 @@ internal sealed partial class LlvmEmitter
     var empty = Temp();
     Emit($"{empty} = call ptr @fors_list_new(ptr {Desc(entries.Element)}, i64 0)");
     var map = new V(empty, entries);
+    // keys that are all plain literals were compared when compiling
+    var checkKeys = !e.Entries.All(entry => entry.Key is IntLiteralExpression or FloatLiteralExpression
+      or StringLiteralExpression or BoolLiteralExpression or NoneLiteralExpression);
     foreach (var entry in e.Entries)
     {
       var key = Coerce(EmitExpression(entry.Key), type.Key, entry.Key.Span);
@@ -32,10 +35,31 @@ internal sealed partial class LlvmEmitter
       }
 
       EnsureKey(key, e.Span);
+      if (checkKeys && !ReferenceEquals(entry, e.Entries[0]))
+      {
+        EnsureNewKey(map, key, entries, e.Span);
+      }
+
       map = CallSystem("map_set", [map, key, value], entries, entry.Span);
     }
 
     return map with { Type = type };
+  }
+
+  // A key a map literal already holds is a runtime error, as on the VM,
+  // naming the key written first.
+  private void EnsureNewKey(V map, V key, ListTypeSymbol entries, Span span)
+  {
+    Retain(map);
+    Retain(key);
+    var at = CallSystem("map_find", [map, key], TypeSymbol.Int, span);
+    FailWithIf(Found(at).Ir, b =>
+    {
+      WriteBytes(b, "duplicate key ");
+      var entry = LoadItem(ItemAddress(map.Ir, at.Ir, entries.Element), entries.Element);
+      Write(b, ExtractItem(entry, 0));
+      WriteBytes(b, " in map literal");
+    }, span);
   }
 
   // A function of std.system written in Fors, compiled in for the types

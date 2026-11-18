@@ -82,6 +82,10 @@ internal sealed partial class LlvmEmitter(string file, NativeInputs inputs, Diag
     // Whether it is the standard library's code, whose runtime errors are
     // reported at the program's call into it, as on the VM.
     public bool Library;
+
+    // An alloca whose address says where the function's frame is, made
+    // when a call first checks the stack (see CheckStack).
+    public string? StackMarker;
   }
 
   // A loop's targets, how many scopes were open around it (so a jump knows
@@ -189,6 +193,11 @@ internal sealed partial class LlvmEmitter(string file, NativeInputs inputs, Diag
 
     @fors.at.line = internal global i64 0
     @fors.at.column = internal global i64 0
+    @fors.at.end_line = internal global i64 0
+    @fors.at.end_column = internal global i64 0
+    @fors_stack_limit = external global i64
+
+    declare i32 @fors_run_main(ptr, i32, ptr)
 
     declare void @fors_set_file(ptr, i64)
     declare void @fors_fail(ptr, i64, i64, i64) noreturn
@@ -289,7 +298,40 @@ internal sealed partial class LlvmEmitter(string file, NativeInputs inputs, Diag
 
     Emit("call void @fors_check_leaks()");
     Terminate("ret i32 0");
-    return $"define i32 @main(i32 %argc, ptr %argv) {{\nentry:\n{_f.Allocas}{_f.Code}}}\n";
+    return MainOf($"define internal i32 @fors.main(i32 %argc, ptr %argv) {{\nentry:\n{_f.Allocas}{_f.Code}}}\n");
+  }
+
+  // The program's body, and the real main, which runs it on a stack of its
+  // own (the runtime's fors_run_main).
+  private static string MainOf(string body) => body + """
+
+    define i32 @main(i32 %argc, ptr %argv) {
+    entry:
+      %code = call i32 @fors_run_main(ptr @fors.main, i32 %argc, ptr %argv)
+      ret i32 %code
+    }
+
+    """;
+
+  // Before a call of the program's functions: a runtime error when the
+  // stack is all but used up, as the VM gives when its stack is full,
+  // rather than a crash. Where the function's frame is, an alloca's
+  // address, is compared with the limit the runtime set.
+  private void CheckStack(Span span)
+  {
+    if (_f.StackMarker is null)
+    {
+      _f.StackMarker = "%stack.marker";
+      _f.Allocas.Append("  %stack.marker = alloca i8\n");
+    }
+
+    var here = Temp();
+    Emit($"{here} = ptrtoint ptr {_f.StackMarker} to i64");
+    var limit = Temp();
+    Emit($"{limit} = load i64, ptr @fors_stack_limit");
+    var low = Temp();
+    Emit($"{low} = icmp ult i64 {here}, {limit}");
+    FailIf(low, "stack overflow", span);
   }
 
   // For `fors test`: a main that sets up the modules' values, as the VM
@@ -335,7 +377,7 @@ internal sealed partial class LlvmEmitter(string file, NativeInputs inputs, Diag
     StartBlock(done);
     Emit("call void @fors_test_passed()");
     Terminate("ret i32 0");
-    return $"define i32 @main(i32 %argc, ptr %argv) {{\nentry:\n{_f.Allocas}{_f.Code}}}\n";
+    return MainOf($"define internal i32 @fors.main(i32 %argc, ptr %argv) {{\nentry:\n{_f.Allocas}{_f.Code}}}\n");
   }
 
   // A test's body, as a function taking nothing and giving none.
@@ -440,50 +482,68 @@ internal sealed partial class LlvmEmitter(string file, NativeInputs inputs, Diag
   // Runtime errors in the standard library's code: the VM reports them at
   // the program's call into it (its spans are hidden), so the program's
   // code keeps where it calls the library in @fors.at.line and .column
-  // around each such call (put back after, since the library may call the
-  // program back), and the library's code reports that.
+  // (and where the call ends, for dbg, in .end_line and .end_column) around
+  // each such call (put back after, since the library may call the program
+  // back), and the library's code reports that.
   private static bool IsLibrary(Span span) =>
     span.Start.File is { } file && Pipeline.IsStandardLibraryFile(file);
 
-  private (string Line, string Column) ErrorPosition(Span span)
+  private static readonly string[] AtGlobals =
+    ["@fors.at.line", "@fors.at.column", "@fors.at.end_line", "@fors.at.end_column"];
+
+  private (string Line, string Column) ErrorPosition(Span span) => PositionOf(span.Start, 0);
+
+  // Where a call ends, as dbg shows it.
+  private (string Line, string Column) EndPosition(Span span) => PositionOf(span.End, 2);
+
+  private (string Line, string Column) PositionOf(Position position, int global)
   {
     if (!_f.Library)
     {
-      return (span.Start.Line.ToString(CultureInfo.InvariantCulture),
-        span.Start.Column.ToString(CultureInfo.InvariantCulture));
+      return (position.Line.ToString(CultureInfo.InvariantCulture),
+        position.Column.ToString(CultureInfo.InvariantCulture));
     }
 
     var line = Temp();
-    Emit($"{line} = load i64, ptr @fors.at.line");
+    Emit($"{line} = load i64, ptr {AtGlobals[global]}");
     var column = Temp();
-    Emit($"{column} = load i64, ptr @fors.at.column");
+    Emit($"{column} = load i64, ptr {AtGlobals[global + 1]}");
     return (line, column);
   }
 
   // Around a call from the program's code into the library's: where it is
   // called, then what was there before.
-  private (string Line, string Column)? EnterLibrary(bool library, Span span)
+  private string[]? EnterLibrary(bool library, Span span)
   {
     if (!library || _f.Library)
     {
       return null;
     }
 
-    var line = Temp();
-    Emit($"{line} = load i64, ptr @fors.at.line");
-    var column = Temp();
-    Emit($"{column} = load i64, ptr @fors.at.column");
-    Emit($"store i64 {span.Start.Line}, ptr @fors.at.line");
-    Emit($"store i64 {span.Start.Column}, ptr @fors.at.column");
-    return (line, column);
+    var saved = new string[AtGlobals.Length];
+    for (var i = 0; i < AtGlobals.Length; i++)
+    {
+      saved[i] = Temp();
+      Emit($"{saved[i]} = load i64, ptr {AtGlobals[i]}");
+    }
+
+    long[] place = [span.Start.Line, span.Start.Column, span.End.Line, span.End.Column];
+    for (var i = 0; i < AtGlobals.Length; i++)
+    {
+      Emit($"store i64 {place[i]}, ptr {AtGlobals[i]}");
+    }
+
+    return saved;
   }
 
-  private void LeaveLibrary((string Line, string Column)? saved)
+  private void LeaveLibrary(string[]? saved)
   {
-    if (saved is var (line, column) && !_f.Terminated)
+    if (saved is not null && !_f.Terminated)
     {
-      Emit($"store i64 {line}, ptr @fors.at.line");
-      Emit($"store i64 {column}, ptr @fors.at.column");
+      for (var i = 0; i < AtGlobals.Length; i++)
+      {
+        Emit($"store i64 {saved[i]}, ptr {AtGlobals[i]}");
+      }
     }
   }
 

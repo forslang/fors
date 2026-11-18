@@ -912,6 +912,7 @@ internal sealed partial class LlvmEmitter
         return TailCall(function.Symbol, [.. function.Type.Parameters.Select(Ir)], list, returns);
       }
 
+      CheckStack(span);
       var saved = EnterLibrary(entering, span);
       var result = new V("false", returns);
       if (IsVoid(returns))

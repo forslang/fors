@@ -26,6 +26,9 @@
 //!   making, joining, growing, comparing and writing lists.
 //! - [`test`]: running one of a file's tests (`fors_test_index`,
 //!   `fors_test_passed`, `fors_test_assertion`) and reporting how it went.
+//! - [`stack`]: `fors_run_main`, which the compiled `main` calls to run
+//!   the program on a big stack, and `fors_stack_limit`, which the compiled
+//!   code checks before each call.
 //! - [`memory`]: blocks for structs and enum values (`fors_alloc`,
 //!   `fors_free` and their reference counts), and `fors_check_leaks`, which
 //!   `main` calls last, to check (when `FORS_CHECK_LEAKS` is set) that
@@ -42,6 +45,7 @@ pub mod errors;
 pub mod list;
 pub mod memory;
 pub mod print;
+pub mod stack;
 pub mod strings;
 pub mod system;
 pub mod test;

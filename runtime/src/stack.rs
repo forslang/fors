@@ -1,0 +1,57 @@
+//! Running the program on a stack of its own, and the limit the compiled
+//! code checks before each call.
+//!
+//! A program runs on a thread with a stack of [`STACK_SIZE`], as the VM's
+//! CLI runs the VM on a big one, so values many thousands of levels deep (a
+//! long linked list) can be compared, printed and freed by the compiler's
+//! recursive functions. Before a call of the program's functions, the
+//! compiled code compares where its own frame is with [`fors_stack_limit`]
+//! and reports `stack overflow` at the call rather than crash, as the VM
+//! does when its stack is full.
+
+use std::sync::atomic::{AtomicU64, Ordering};
+
+/// The size of the program's stack.
+pub const STACK_SIZE: usize = 256 * 1024 * 1024;
+
+/// What is left below the limit, for the frames of the call that finds it
+/// passed, the runtime's own functions, and the compiler's helpers.
+const MARGIN: usize = 4 * 1024 * 1024;
+
+/// The lowest address a frame of the program may start at (the stack grows
+/// down); the compiled code reads it as an `i64`.
+#[unsafe(no_mangle)]
+pub static fors_stack_limit: AtomicU64 = AtomicU64::new(0);
+
+/// The program's `main`, as the compiler writes it.
+pub type Main = extern "C" fn(i32, *const *const std::ffi::c_char) -> i32;
+
+/// Runs `body` with `argc` and `argv` on a thread with a stack of
+/// [`STACK_SIZE`], giving back its exit code. The real `main`, which the
+/// compiler writes, only calls this.
+///
+/// # Safety
+///
+/// `argv` must hold `argc` C strings, which live as long as the program.
+///
+/// # Panics
+///
+/// When the thread can't be started.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn fors_run_main(body: Main, argc: i32, argv: *const *const std::ffi::c_char) -> i32 {
+    // raw pointers aren't Send; the strings outlive the thread, which is
+    // joined before this returns
+    let arguments = argv as usize;
+    std::thread::Builder::new()
+        .stack_size(STACK_SIZE)
+        .spawn(move || {
+            let marker = 0u8;
+            let top = std::ptr::from_ref(&marker) as usize;
+            let limit = top.saturating_sub(STACK_SIZE - MARGIN);
+            fors_stack_limit.store(limit as u64, Ordering::Relaxed);
+            body(argc, arguments as *const *const std::ffi::c_char)
+        })
+        .expect("the program's thread can be started")
+        .join()
+        .unwrap_or(1)
+}
