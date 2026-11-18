@@ -26,4 +26,6 @@ internal sealed record NativeInputs(
   IReadOnlyDictionary<Span, Span> UseDefinitions,
   IReadOnlyList<ProgramNode> ModulePrograms,
   string? ProjectFolder,
-  IReadOnlyDictionary<object, FunctionDeclaration> HandOrders);
+  IReadOnlyDictionary<object, FunctionDeclaration> HandOrders,
+  IReadOnlyDictionary<Expression, NativeFunctionDeclaration> NativeValues,
+  IReadOnlyDictionary<Expression, FunctionDeclaration> GenericFunctionValues);

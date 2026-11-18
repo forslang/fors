@@ -62,6 +62,21 @@ internal sealed partial class LlvmEmitter
         return EmitCase(enumType, info, [], e.Span);
       case NameExpression e when _functions.TryGetValue(e.Name, out var function):
         return FunctionValue(e.Name, function);
+      case NameExpression e when inputs.GenericFunctionValues.TryGetValue(e, out var generic)
+                                 && TypeOf(e) is FunctionTypeSymbol genericType && signatures.ContainsKey(generic):
+        // with types nothing told, a block that can only be printed and
+        // compared, as nothing can call it
+        return genericType.Parameters.Append(genericType.ReturnType).Any(t => t == TypeSymbol.Unknown || HasUnknown(t))
+          ? WrapperValue($"generic {e.Name}", $"fn {e.Name}", genericType, e.Span, _ => V.Never)
+          : FunctionValue(e.Name, Instance(generic, genericType.Parameters, genericType.ReturnType));
+      case NameExpression or FieldExpression when inputs.NativeValues.TryGetValue(expression, out var native):
+        return NativeValue(expression, native);
+      case NameExpression or FieldExpression
+        when TypeOf(expression) is FunctionTypeSymbol { ReturnType: EnumTypeSymbol enumType } caseType
+             && FindCase(enumType, expression is NameExpression n ? n.Name : ((FieldExpression)expression).Name) is
+               { } caseInfo
+             && enumType.ValueTypes(caseInfo).Count == caseType.Parameters.Count:
+        return CaseValue(enumType, caseInfo, caseType, expression.Span);
       case LambdaExpression e:
         return EmitLambda(e);
       case EndlessRangeExpression e:

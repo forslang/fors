@@ -125,15 +125,93 @@ internal sealed partial class LlvmEmitter
       var body = returns == "void" ? $"  {call}\n  ret void\n" : $"  %r = {call}\n  ret {returns} %r\n";
       _lambdas.Append($"define internal {returns} {block}.code({string.Join(", ", ["ptr %env", .. parameters])}) {{\n"
                       + $"entry:\n{body}}}\n\n");
-      var (nameText, _) = (Text(name), 0);
       _globalDefinitions.Append($"{block} = internal global {ClosureIr} "
-                                + $"{{ i64 -1, ptr {block}.code, ptr null, ptr {nameText} }}\n");
+                                + $"{{ i64 -1, ptr {block}.code, ptr null, ptr {Text("fn " + name)} }}\n");
     }
 
     return new V(block, function.Type);
   }
 
   private readonly Dictionary<string, string> _functionBlocks = [];
+
+  // A native (or a standard library Fors function) used as a value, for
+  // the type it is used as: a constant block whose code calls it. Printed
+  // as the VM prints it, `<native fn print>`, `<native fn std.lists.max>`
+  // or `<fn abs>` for one written in Fors.
+  private V NativeValue(Expression expression, NativeFunctionDeclaration native)
+  {
+    if (TypeOf(expression) is not FunctionTypeSymbol type)
+    {
+      return Unsupported("this function as a value", expression.Span);
+    }
+
+    var module = inputs.Modules.GetValueOrDefault(native);
+    var name = module is null ? native.Name : $"{module}.{native.Name}";
+    var written = inputs.Bodies.TryGetValue(native, out var body);
+    return WrapperValue($"native {name}", written ? $"fn {native.Name}" : $"native fn {name}", type,
+      expression.Span, arguments =>
+      {
+        if (written)
+        {
+          return CallFunction(Instance(body!, [.. arguments.Select(a => a.Type)], type.ReturnType), arguments,
+            expression.Span);
+        }
+
+        var call = new CallExpression(expression,
+          [.. arguments.Select((_, i) => new NameExpression($"argument{i}", expression.Span))], expression.Span);
+        return EmitBuiltin(name, [.. arguments], call, type.ReturnType);
+      });
+  }
+
+  // A case holding values used as a function (`xs >> map(Ok)`): a constant
+  // block whose code makes the case of its arguments.
+  private V CaseValue(EnumTypeSymbol enumType, EnumCaseInfo info, FunctionTypeSymbol type, Span span) =>
+    WrapperValue($"case {TypeId(enumType)}.{info.Index}", $"fn {info.Name}", type, span,
+      arguments => MakeCase(enumType, info,
+        [.. arguments.Select((a, i) => Coerce(a, enumType.ValueTypes(info)[i], span))]));
+
+  // A constant block for a function of the given type whose code is
+  // written by `body` from its arguments (each the code's own), one per key
+  // and type, so the same function used twice is the same value. With a
+  // type the checker couldn't tell, the block has no code: it can only be
+  // printed and compared, as nothing can call it.
+  private V WrapperValue(string key, string shown, FunctionTypeSymbol type, Span span, Func<List<V>, V> body)
+  {
+    var cacheKey = $"{key} {type}";
+    if (!_functionBlocks.TryGetValue(cacheKey, out var block))
+    {
+      block = $"@closure.{_functionBlocks.Count}";
+      _functionBlocks[cacheKey] = block;
+      var code = "null";
+      if (!type.Parameters.Any(p => p == TypeSymbol.Unknown || HasUnknown(p))
+          && type.ReturnType != TypeSymbol.Unknown && !HasUnknown(type.ReturnType))
+      {
+        code = $"{block}.code";
+        var saved = SaveState();
+        StartFunction(inMain: false, type.ReturnType);
+        // its errors are reported where it is called from, as the VM does
+        _f.Library = true;
+        var incoming = new List<string> { "ptr %env" };
+        var arguments = new List<V>();
+        for (var i = 0; i < type.Parameters.Count; i++)
+        {
+          incoming.Add($"{Ir(type.Parameters[i])} %a{i}");
+          arguments.Add(new V($"%a{i}", type.Parameters[i]));
+        }
+
+        var value = body(arguments);
+        FinishBody(value, type.ReturnType, span);
+        _lambdas.Append($"define internal {ReturnIr(type.ReturnType)} {code}({string.Join(", ", incoming)}) {{\n"
+                        + $"entry:\n{_f.Allocas}{_f.Code}}}\n\n");
+        RestoreState(saved);
+      }
+
+      _globalDefinitions.Append($"{block} = internal global {ClosureIr} "
+                                + $"{{ i64 -1, ptr {code}, ptr null, ptr {Text(shown)} }}\n");
+    }
+
+    return new V(block, type);
+  }
 
   // A trait's function used as a value (`xs >> map(show)`): the impl's
   // function for the types it is used with, as a value.
@@ -199,7 +277,7 @@ internal sealed partial class LlvmEmitter
     Emit($"store i64 1, ptr {block}");
     StoreField(group.BlockIr, block, 1, "ptr", sibling.Code);
     StoreField(group.BlockIr, block, 2, "ptr", group.Release);
-    StoreField(group.BlockIr, block, 3, "ptr", Text(name));
+    StoreField(group.BlockIr, block, 3, "ptr", Text("fn " + name));
     for (var i = 0; i < group.Captured.Count; i++)
     {
       var type = group.Captured[i].Variable.Type;
@@ -339,7 +417,7 @@ internal sealed partial class LlvmEmitter
       Emit($"store i64 1, ptr {block}");
       StoreField(blockIr, block, 1, "ptr", codes[function.Name].Code);
       StoreField(blockIr, block, 2, "ptr", release);
-      StoreField(blockIr, block, 3, "ptr", Text(function.Name));
+      StoreField(blockIr, block, 3, "ptr", Text("fn " + function.Name));
       for (var i = 0; i < captured.Count; i++)
       {
         var value = Load(captured[i].Variable);
@@ -440,7 +518,7 @@ internal sealed partial class LlvmEmitter
     Emit($"store i64 1, ptr {block}");
     StoreField(blockIr, block, 1, "ptr", code);
     StoreField(blockIr, block, 2, "ptr", $"{code}.release");
-    StoreField(blockIr, block, 3, "ptr", Text(self ?? "lambda"));
+    StoreField(blockIr, block, 3, "ptr", Text("fn " + (self ?? "lambda")));
     for (var i = 0; i < captured.Count; i++)
     {
       var value = Load(captured[i].Variable);
@@ -479,10 +557,17 @@ internal sealed partial class LlvmEmitter
   private V CallCode(string? code, V block, FunctionTypeSymbol type, IReadOnlyList<V> arguments, CallExpression e,
     bool releaseBlock)
   {
+    // a function whose types the checker couldn't tell can't be called
+    if (arguments.Count != type.Parameters.Count
+        || type.Parameters.Any(p => p == TypeSymbol.Unknown || HasUnknown(p)))
+    {
+      return Unsupported($"calling a {type}", e.Span);
+    }
+
     var passed = new List<V>();
     for (var i = 0; i < arguments.Count; i++)
     {
-      var converted = Coerce(arguments[i], type.Parameters[i], e.Arguments[i].Span);
+      var converted = Coerce(arguments[i], type.Parameters[i], i < e.Arguments.Count ? e.Arguments[i].Span : e.Span);
       if (IsDead(converted))
       {
         return V.Never;
@@ -553,10 +638,11 @@ internal sealed partial class LlvmEmitter
       Terminate("ret void");
     });
 
-  // Writing a function the way the VM shows one: `<fn name>`.
+  // Writing a function the way the VM shows one: `<fn name>`, its block
+  // holding what goes between the brackets.
   private void WriteFunction(string builder, V value)
   {
-    WriteBytes(builder, "<fn ");
+    WriteBytes(builder, "<");
     var address = Temp();
     Emit($"{address} = getelementptr inbounds {ClosureIr}, ptr {value.Ir}, i32 0, i32 3");
     var name = Temp();

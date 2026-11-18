@@ -31,6 +31,7 @@ internal sealed partial class LlvmEmitter
         return V.Never;
       }
 
+      EnsureKey(key, e.Span);
       map = CallSystem("map_set", [map, key, value], entries, entry.Span);
     }
 
@@ -51,6 +52,55 @@ internal sealed partial class LlvmEmitter
   // A map or set as the list it is held as.
   private static V AsList(V value) => value with { Type = Underlying(value.Type) };
 
+  // Functions compare by identity, so nothing holding one can be a map key
+  // or a set's item: as on the VM, putting one in is a runtime error. Its
+  // type says so (a none or an empty list of them, which the VM takes, is
+  // refused too).
+  private void EnsureKey(V key, Span span)
+  {
+    if (HoldsFunction(key.Type, []))
+    {
+      FailWithIf("true", b =>
+      {
+        WriteBytes(b, "can't use ");
+        Write(b, key);
+        WriteBytes(b, " as a map key");
+      }, span);
+    }
+  }
+
+  // The same for a list's first item, when it has one.
+  private void EnsureKeys(V list, Span span)
+  {
+    if (list.Type is not ListTypeSymbol { Element: var element } || !HoldsFunction(element, []))
+    {
+      return;
+    }
+
+    var some = Temp();
+    Emit($"{some} = icmp sgt i64 {LengthOf(list.Ir)}, 0");
+    FailWithIf(some, b =>
+    {
+      WriteBytes(b, "can't use ");
+      Write(b, LoadItem(ItemAddress(list.Ir, "0", element), element));
+      WriteBytes(b, " as a map key");
+    }, span);
+  }
+
+  private static bool HoldsFunction(TypeSymbol type, HashSet<object> seen) => type switch
+  {
+    FunctionTypeSymbol => true,
+    ListTypeSymbol t => HoldsFunction(t.Element, seen),
+    SetTypeSymbol t => HoldsFunction(t.Element, seen),
+    MapTypeSymbol t => HoldsFunction(t.Key, seen) || HoldsFunction(t.Value, seen),
+    OptionalTypeSymbol t => HoldsFunction(t.Inner, seen),
+    TupleTypeSymbol t => t.Elements.Any(e => HoldsFunction(e, seen)),
+    StructTypeSymbol t => seen.Add(t.Definition) && t.Fields.Any(f => HoldsFunction(f.Type, seen)),
+    EnumTypeSymbol t => seen.Add(t.Definition)
+                        && t.Definition.Cases.Any(c => t.ValueTypes(c).Any(v => HoldsFunction(v, seen))),
+    _ => false,
+  };
+
   // The natives for maps and sets, and those the standard library's
   // functions use; null for any other.
   private V? EmitCollectionBuiltin(string name, List<V> arguments, CallExpression e, TypeSymbol? resultType)
@@ -67,6 +117,7 @@ internal sealed partial class LlvmEmitter
       case ("has", [{ Type: MapTypeSymbol } map, var key]):
         return Found(CallSystem("map_find", [AsList(map), key], TypeSymbol.Int, span));
       case ("set", [{ Type: MapTypeSymbol type } map, var key, var value]):
+        EnsureKey(key, span);
         return CallSystem("map_set", [AsList(map), key, value], Underlying(type), span) with { Type = type };
       case ("remove", [{ Type: MapTypeSymbol type } map, var key]):
         return CallSystem("map_remove", [AsList(map), key], Underlying(type), span) with { Type = type };
@@ -83,6 +134,7 @@ internal sealed partial class LlvmEmitter
       case ("Set" or "std.sets.from_list", [{ Type: ListTypeSymbol list } items]):
       {
         var type = new SetTypeSymbol(list.Element);
+        EnsureKeys(items, span);
         return CallSystem("set_from_list", [items], Underlying(type), span) with { Type = type };
       }
       case ("std.sets.to_list", [{ Type: SetTypeSymbol } set]):
@@ -90,6 +142,7 @@ internal sealed partial class LlvmEmitter
       case ("has", [{ Type: SetTypeSymbol } set, var item]):
         return Found(CallSystem("set_find", [AsList(set), item], TypeSymbol.Int, span));
       case ("push", [{ Type: SetTypeSymbol type } set, var item]):
+        EnsureKey(item, span);
         return CallSystem("set_add", [AsList(set), item], Underlying(type), span) with { Type = type };
       case ("remove", [{ Type: SetTypeSymbol type } set, var item]):
         return CallSystem("set_remove", [AsList(set), item], Underlying(type), span) with { Type = type };

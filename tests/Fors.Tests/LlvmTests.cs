@@ -1083,6 +1083,27 @@ public sealed class LlvmTests : IDisposable
     } >> std.strings.ends_with("is a folder, not a file") >> print
     path >> files.remove >> print
     """,
+    // built-ins, standard functions, cases and generic functions as values:
+    // wrapped for the type they are used as, printed as the VM prints them
+    """
+    use std.lists
+    fn first[T](xs: [T]): T { xs >> get(0) >> expect("empty") }
+    enum Shape { Circle(radius: int), Empty }
+    [1, 2] >> lists.map(print) -> _
+    ["ccc", "a", "bb"] >> lists.sort_by(length) >> print
+    ["ab", "c"] >> lists.map(std.strings.chars) >> print
+    [[3, 1], [2]] >> lists.map(first) >> print
+    [1, 2] >> lists.map(Ok) >> print
+    [1, 2] >> lists.map(Circle) >> print
+    [" a ", "b "] >> lists.map(std.strings.trim) >> print
+    print >> print
+    std.lists.max >> print
+    std.math.max >> print
+    (print == print) >> print
+    first >> print
+    """,
+    "[:] >> set([\"a\": print], 1)",
+    "\"x\" >> print\n[print] >> Set >> print",
     "assert_eq([1], [2])",
     // an error in the standard library's code, at the program's call into
     // it, also a call in tail position and one through a callback

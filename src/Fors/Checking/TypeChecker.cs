@@ -619,6 +619,79 @@ internal partial class TypeChecker(
 
   internal IReadOnlyDictionary<CallExpression, NativeFunctionDeclaration> NativeTargets => _nativeTargets;
 
+  // A native (or a standard library Fors function) used as a value
+  // (`xs >> map(print)`, `["a": length]`): the shape it is used as, for
+  // the native backend, which wraps it in a function of that type.
+  private readonly Dictionary<Expression, NativeFunctionDeclaration> _nativeValues =
+    new(ReferenceEqualityComparer.Instance);
+
+  internal IReadOnlyDictionary<Expression, NativeFunctionDeclaration> NativeValues => _nativeValues;
+
+  // A native used as a value where a function type is expected: the shape
+  // whose parameters fit, with its type parameters taken from that type,
+  // so `xs >> map(print)` passes a `fn(int): none`. Anywhere else, or when
+  // no shape fits, it keeps the type it has as a name.
+  private TypeSymbol CheckNativeValue(Expression expression, Variable native, FunctionTypeSymbol expected)
+  {
+    var type = CheckExpression(expression);
+    var shapes = native.Shapes!;
+    var index = PickShape(shapes, expected.Parameters);
+    if (index < 0 || shapes[index].Parameters.Count != expected.Parameters.Count)
+    {
+      return type;
+    }
+
+    var shape = shapes[index];
+    var bindings = new Dictionary<string, TypeSymbol>();
+    for (var i = 0; i < shape.Parameters.Count; i++)
+    {
+      Unify(shape.Parameters[i], expected.Parameters[i], bindings);
+    }
+
+    var instantiated = TypeSymbol.Substitute(shape, bindings);
+    if (!TypeSymbol.IsAssignable(expected, instantiated))
+    {
+      return type;
+    }
+
+    _nativeValues[expression] = native.Declarations![index];
+    return instantiated;
+  }
+
+  // One of the program's generic functions used as a value where a
+  // function type is expected (`xs >> map(first)`): its type parameters
+  // taken from that type, for the native backend, which compiles the copy
+  // for those types.
+  private readonly Dictionary<Expression, FunctionDeclaration> _genericFunctionValues =
+    new(ReferenceEqualityComparer.Instance);
+
+  internal IReadOnlyDictionary<Expression, FunctionDeclaration> GenericFunctionValues => _genericFunctionValues;
+
+  private TypeSymbol CheckGenericFunctionValue(NameExpression e, Variable function, FunctionTypeSymbol expected)
+  {
+    var type = CheckExpression(e);
+    var signature = function.Signature!;
+    if (signature.Parameters.Count != expected.Parameters.Count)
+    {
+      return type;
+    }
+
+    var bindings = new Dictionary<string, TypeSymbol>();
+    for (var i = 0; i < signature.Parameters.Count; i++)
+    {
+      Unify(signature.Parameters[i], expected.Parameters[i], bindings);
+    }
+
+    var instantiated = (FunctionTypeSymbol)TypeSymbol.Substitute(signature, bindings);
+    if (!TypeSymbol.IsAssignable(expected, instantiated))
+    {
+      return type;
+    }
+
+    _genericFunctionValues[e] = function.Function!;
+    return instantiated;
+  }
+
   // The function (of this file, or of a module it uses) each call of one
   // goes to, for the native backend.
   private readonly Dictionary<CallExpression, FunctionDeclaration> _functionTargets =
@@ -718,6 +791,15 @@ internal partial class TypeChecker(
         if (variable.Declarations is not null)
         {
           _nativeNames.Add(e.Span);
+          if (!ReferenceEquals(expression, _callee))
+          {
+            _nativeValues[e] = variable.Declarations[0];
+          }
+        }
+
+        if (variable.Function is { TypeParameters.Count: > 0 } generic && !ReferenceEquals(expression, _callee))
+        {
+          _genericFunctionValues[e] = generic;
         }
 
         Record(e.Span, e.Name, variable);
@@ -772,6 +854,10 @@ internal partial class TypeChecker(
           if (!ReferenceEquals(expression, _callee))
           {
             ReportIfOnlyCallable(found, name, e.Span);
+            if (found.Declarations is { } declarations)
+            {
+              _nativeValues[e] = declarations[0];
+            }
           }
 
           return found.Type;
@@ -861,6 +947,13 @@ internal partial class TypeChecker(
     return Recorded(expression, expression switch
     {
       _ when expected is null => CheckExpression(expression),
+      NameExpression or FieldExpression when expected is FunctionTypeSymbol wanted
+                                             && !ReferenceEquals(expression, _callee)
+                                             && NativeOf(expression) is { Shapes: not null, Declarations: not null } native =>
+        CheckNativeValue(expression, native, wanted),
+      NameExpression e when expected is FunctionTypeSymbol wanted && !ReferenceEquals(expression, _callee)
+                            && Lookup(e.Name) is { Function.TypeParameters.Count: > 0, Signature: not null } function =>
+        CheckGenericFunctionValue(e, function, wanted),
       LambdaExpression e => CheckLambda(e, expected as FunctionTypeSymbol),
       MatchExpression e => CheckMatch(e, expected),
       CallExpression e when CaseCreatedBy(e) is { } info => CaseCreationStage(e, info, expected),
@@ -1011,13 +1104,16 @@ internal partial class TypeChecker(
     var argumentTypes = new List<TypeSymbol>();
     foreach (var argument in e.Arguments)
     {
-      // A lambda, a case used as a function, or a tuple holding either
-      // takes its types from here.
+      // A lambda, a case or a built-in used as a function, or a tuple
+      // holding either takes its types from here.
       // (In parentheses too, which pass an expected type on.)
       var bare = Unparenthesized(argument);
       var argumentExpected = bare is LambdaExpression or TupleExpression
                              || CaseNamed(bare) is { Types.Count: > 0 }
                              || (bare is NameExpression n && Lookup(n.Name) is { TraitFunction: not null })
+                             || (bare is NameExpression or FieldExpression
+                                 && NativeOf(bare) is { Shapes: not null, Declarations: not null })
+                             || (bare is NameExpression g && Lookup(g.Name) is { Function.TypeParameters.Count: > 0 })
         ? ExpectedArgument(callee, calleeType, argumentTypes, argumentTypes.Count, e.Arguments.Count)
         : null;
       argumentTypes.Add(CheckExpression(argument, argumentExpected));
