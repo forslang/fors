@@ -69,6 +69,11 @@ internal sealed partial class LlvmEmitter
         return genericType.Parameters.Append(genericType.ReturnType).Any(t => t == TypeSymbol.Unknown || HasUnknown(t))
           ? WrapperValue($"generic {e.Name}", $"fn {e.Name}", genericType, e.Span, _ => V.Never)
           : FunctionValue(e.Name, Instance(generic, genericType.Parameters, genericType.ReturnType));
+      case NameExpression or FieldExpression
+        when ModuleFunctionAt(expression) is { } moduleFunction && TypeOf(expression) is FunctionTypeSymbol functionType
+             && !functionType.Parameters.Append(functionType.ReturnType).Any(t => t == TypeSymbol.Unknown || HasUnknown(t)):
+        return FunctionValue(moduleFunction.Name,
+          Instance(moduleFunction, functionType.Parameters, functionType.ReturnType));
       case NameExpression or FieldExpression when inputs.NativeValues.TryGetValue(expression, out var native):
         return NativeValue(expression, native);
       case NameExpression or FieldExpression
@@ -840,16 +845,27 @@ internal sealed partial class LlvmEmitter
 
   // A module's value read from another file (`limit` brought in by `use`,
   // or `common.limit`): the global its bind made.
-  private Variable? ValueDeclaredElsewhere(Expression expression)
+  private Variable? ValueDeclaredElsewhere(Expression expression) =>
+    DefinitionOf(expression) is { } definition && _valueAt.TryGetValue(definition, out var value) ? value : null;
+
+  // A module's function used as a value (`common.half`, or `half` brought
+  // in by `use`): its declaration.
+  private FunctionDeclaration? ModuleFunctionAt(Expression expression) =>
+    DefinitionOf(expression) is { } definition
+      ? inputs.ModulePrograms.SelectMany(p => p.Functions)
+        .FirstOrDefault(f => f.NameSpan == definition && signatures.ContainsKey(f))
+      : null;
+
+  // Where a name from another file is declared, as the checker resolved it.
+  private Span? DefinitionOf(Expression expression)
   {
     var span = expression is FieldExpression field
       ? new Span(field.Span.End with { Index = field.Span.End.Index - field.Name.Length,
         Column = field.Span.End.Column - field.Name.Length }, field.Span.End)
       : expression.Span;
-    return (inputs.UseDefinitions.TryGetValue(span, out var definition)
-            || inputs.UseDefinitions.TryGetValue(expression.Span, out definition))
-           && _valueAt.TryGetValue(definition, out var value)
-      ? value
+    return inputs.UseDefinitions.TryGetValue(span, out var definition)
+           || inputs.UseDefinitions.TryGetValue(expression.Span, out definition)
+      ? definition
       : null;
   }
 

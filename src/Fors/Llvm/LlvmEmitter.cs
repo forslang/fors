@@ -170,6 +170,8 @@ internal sealed partial class LlvmEmitter(string file, NativeInputs inputs, Diag
       return null;
     }
 
+    // before the string constants are written: it makes the files' names
+    var files = FileTable();
     var output = new StringBuilder();
     output.Append(Header);
     output.Append(TextHeader);
@@ -177,6 +179,7 @@ internal sealed partial class LlvmEmitter(string file, NativeInputs inputs, Diag
     output.Append(_typeDefinitions);
     output.Append(_stringDefinitions);
     output.Append(_globalDefinitions);
+    output.Append(files);
     output.Append('\n');
     output.Append(_helpers);
     output.Append(_lambdas);
@@ -195,12 +198,14 @@ internal sealed partial class LlvmEmitter(string file, NativeInputs inputs, Diag
     @fors.at.column = internal global i64 0
     @fors.at.end_line = internal global i64 0
     @fors.at.end_column = internal global i64 0
+    @fors.at.file = internal global i64 0
     @fors_stack_limit = external global i64
 
     declare i32 @fors_run_main(ptr, i32, ptr)
 
     declare void @fors_set_file(ptr, i64)
-    declare void @fors_fail(ptr, i64, i64, i64) noreturn
+    declare void @fors_set_files(ptr, i64)
+    declare void @fors_fail(ptr, i64, i64, i64, i64) noreturn
     declare void @fors_print_int(i64)
     declare void @fors_print_bool(i1 zeroext)
     declare void @fors_print_text(ptr)
@@ -225,7 +230,7 @@ internal sealed partial class LlvmEmitter(string file, NativeInputs inputs, Diag
     declare ptr @fors_list_push(ptr, ptr, ptr)
     declare ptr @fors_list_push_owned(ptr, ptr, ptr)
     declare ptr @fors_list_slice(ptr, i64, i64, ptr)
-    declare void @fors_fail_text(ptr, i64, i64) noreturn
+    declare void @fors_fail_text(ptr, i64, i64, i64) noreturn
     declare ptr @fors_list_append(ptr, ptr)
     declare zeroext i1 @fors_list_equal(ptr, ptr)
     declare i64 @fors_list_compare(ptr, ptr)
@@ -284,6 +289,7 @@ internal sealed partial class LlvmEmitter(string file, NativeInputs inputs, Diag
     _lastUses = LastUses([.. inputs.ModulePrograms.SelectMany(m => m.Statements), .. statements]);
     var (name, length) = String(file);
     Emit($"call void @fors_set_file(ptr {name}, i64 {length})");
+    SetFiles();
     Emit("call void @fors_set_arguments(i32 %argc, ptr %argv)");
     EmitModuleValues();
     foreach (var statement in statements)
@@ -344,6 +350,7 @@ internal sealed partial class LlvmEmitter(string file, NativeInputs inputs, Diag
     StartFunction(inMain: true, TypeSymbol.None);
     var (name, length) = String(file);
     Emit($"call void @fors_set_file(ptr {name}, i64 {length})");
+    SetFiles();
     Emit("call void @fors_set_arguments(i32 1, ptr %argv)");
     EmitModuleValues();
 
@@ -489,9 +496,64 @@ internal sealed partial class LlvmEmitter(string file, NativeInputs inputs, Diag
     span.Start.File is { } file && Pipeline.IsStandardLibraryFile(file);
 
   private static readonly string[] AtGlobals =
-    ["@fors.at.line", "@fors.at.column", "@fors.at.end_line", "@fors.at.end_column"];
+    ["@fors.at.line", "@fors.at.column", "@fors.at.end_line", "@fors.at.end_column", "@fors.at.file"];
 
-  private (string Line, string Column) ErrorPosition(Span span) => PositionOf(span.Start, 0);
+  // Where a runtime error is: its file's number (see FileNumber), line and
+  // column.
+  private (string File, string Line, string Column) ErrorPosition(Span span)
+  {
+    var (line, column) = PositionOf(span.Start, 0);
+    if (!_f.Library)
+    {
+      return (FileNumber(span.Start).ToString(CultureInfo.InvariantCulture), line, column);
+    }
+
+    var number = Temp();
+    Emit($"{number} = load i64, ptr {AtGlobals[4]}");
+    return (number, line, column);
+  }
+
+  // The files runtime errors can be in, by number: the program's own file
+  // first, then each module's as its code is written. main gives the
+  // runtime their names (fors_set_files), from a table written last.
+  private readonly Dictionary<string, int> _fileNumbers = [];
+
+  private int FileNumber(Position position)
+  {
+    var name = position.File ?? file;
+    if (_fileNumbers.Count == 0)
+    {
+      _fileNumbers[file] = 0;
+    }
+
+    if (!_fileNumbers.TryGetValue(name, out var number))
+    {
+      number = _fileNumbers.Count;
+      _fileNumbers[name] = number;
+    }
+
+    return number;
+  }
+
+  private void SetFiles()
+  {
+    var count = Temp();
+    Emit($"{count} = load i64, ptr @fors.files.count");
+    Emit($"call void @fors_set_files(ptr @fors.files, i64 {count})");
+  }
+
+  // Each file's name as a pointer and a length, in their numbers' order.
+  private string FileTable()
+  {
+    FileNumber(new Position(0, 1, 1));
+    var entries = _fileNumbers.OrderBy(pair => pair.Value).Select(pair =>
+    {
+      var (name, length) = String(pair.Key);
+      return $"{{ ptr, i64 }} {{ ptr {name}, i64 {length} }}";
+    }).ToList();
+    return $"@fors.files = private constant [{entries.Count} x {{ ptr, i64 }}] [{string.Join(", ", entries)}]\n"
+           + $"@fors.files.count = private constant i64 {entries.Count}\n";
+  }
 
   // Where a call ends, as dbg shows it.
   private (string Line, string Column) EndPosition(Span span) => PositionOf(span.End, 2);
@@ -527,7 +589,7 @@ internal sealed partial class LlvmEmitter(string file, NativeInputs inputs, Diag
       Emit($"{saved[i]} = load i64, ptr {AtGlobals[i]}");
     }
 
-    long[] place = [span.Start.Line, span.Start.Column, span.End.Line, span.End.Column];
+    long[] place = [span.Start.Line, span.Start.Column, span.End.Line, span.End.Column, FileNumber(span.Start)];
     for (var i = 0; i < AtGlobals.Length; i++)
     {
       Emit($"store i64 {place[i]}, ptr {AtGlobals[i]}");

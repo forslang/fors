@@ -87,8 +87,9 @@ public static class NativeTests
       return fields switch
       {
         ["passed"] => new TestResult(name, span, null, null, null, output),
-        ["failed", var line, var column, { } message, var expected, var actual] =>
-          new TestResult(name, span, new Diagnostic(message, At(source, path, line, column)), expected, actual, output),
+        ["failed", var line, var column, { } message, var expected, var actual, var file] =>
+          new TestResult(name, span, new Diagnostic(message, At(source, path, line, column, file)), expected, actual,
+            output),
         ["exit", var code] => new TestResult(name, span, new Diagnostic($"the test called exit({code})", span), null,
           null, output),
         _ => new TestResult(name, span,
@@ -153,9 +154,23 @@ public static class NativeTests
     return fields;
   }
 
-  // The place a failure names, as an empty span in the file.
-  internal static Span At(string source, string path, string? line, string? column)
+  // The place a failure names, as an empty span: in the program's file, or
+  // in a module's when the report names one (its source read to find the
+  // place's index, as the frame shows it).
+  internal static Span At(string source, string path, string? line, string? column, string? file = null)
   {
+    if (file is not null)
+    {
+      try
+      {
+        source = File.ReadAllText(file);
+      }
+      catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+      {
+        source = "";
+      }
+    }
+
     var lineNumber = int.TryParse(line, CultureInfo.InvariantCulture, out var l) ? l : 1;
     var columnNumber = int.TryParse(column, CultureInfo.InvariantCulture, out var c) ? c : 1;
     var index = 0;
@@ -165,7 +180,10 @@ public static class NativeTests
       index = next < 0 ? source.Length : next + 1;
     }
 
-    var position = new Position(Math.Min(index + columnNumber - 1, source.Length), lineNumber, columnNumber);
+    var position = new Position(Math.Min(index + columnNumber - 1, source.Length), lineNumber, columnNumber)
+    {
+      File = file,
+    };
     return new Span(position, position);
   }
 }

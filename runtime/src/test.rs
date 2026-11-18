@@ -9,7 +9,8 @@
 //! stdout instead, so its output keeps its order, as the VM keeps it.
 //!
 //! The report: a line saying what happened (`passed`, `failed` or `exit`),
-//! then for `failed` the line, column, message, expected and actual, and
+//! then for `failed` the line, column, message, expected, actual and file
+//! (a module's, when the error isn't in the program's own file), and
 //! for `exit` the code, each as its length in bytes on a line and then its
 //! bytes and a line break (a length of -1 for a value there isn't).
 //!
@@ -61,11 +62,19 @@ fn write_report_at(path: &str, kind: &str, fields: &[Option<&str>]) {
     let _ = std::fs::write(path, content);
 }
 
+/// Where a runtime error is: its line and column, and its file when it is
+/// a module's rather than the program's own.
+pub struct Place<'a> {
+    pub file: Option<&'a str>,
+    pub line: i64,
+    pub column: i64,
+}
+
 /// Reports a failure (a runtime error), with the values of a failed
 /// `assert_eq` just before it.
-pub fn report_failure(message: &str, line: i64, column: i64) {
+pub fn report_failure(message: &str, place: &Place) {
     if let Some(path) = report() {
-        write_failure(path, message, line, column);
+        write_failure(path, message, place);
     }
 }
 
@@ -78,27 +87,34 @@ fn error_report() -> Option<String> {
 
 /// Reports a runtime error of a run to the error report, when there is
 /// one; false when there isn't, and the error is for stderr.
-pub fn report_error(message: &str, line: i64, column: i64) -> bool {
+pub fn report_error(message: &str, place: &Place) -> bool {
     match error_report() {
         Some(path) => {
-            write_failure(&path, message, line, column);
+            write_failure(&path, message, place);
             true
         }
         None => false,
     }
 }
 
-fn write_failure(path: &str, message: &str, line: i64, column: i64) {
+fn write_failure(path: &str, message: &str, place: &Place) {
     let assertion = ASSERTION.lock().ok().and_then(|mut kept| kept.take());
     let (expected, actual) = match &assertion {
         Some((expected, actual)) => (Some(expected.as_str()), Some(actual.as_str())),
         None => (None, None),
     };
-    let (line, column) = (line.to_string(), column.to_string());
+    let (line, column) = (place.line.to_string(), place.column.to_string());
     write_report_at(
         path,
         "failed",
-        &[Some(&line), Some(&column), Some(message), expected, actual],
+        &[
+            Some(&line),
+            Some(&column),
+            Some(message),
+            expected,
+            actual,
+            place.file,
+        ],
     );
 }
 

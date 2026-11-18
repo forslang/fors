@@ -1588,6 +1588,34 @@ public sealed class LlvmTests : IDisposable
     Assert.Contains(">> print", traced.Errors);
   }
 
+  // A runtime error in a module's code names the module's file, as on the
+  // VM, also when the module is reached through the standard library.
+  [Theory]
+  [InlineData("0 >> utils.half >> print")]
+  [InlineData("[1, 0] >> std.lists.map(utils.half) >> print")]
+  public void ARuntimeErrorInAModule_NamesTheModulesFile(string call)
+  {
+    if (!ToolsAreThere("fors_fail", "fors_set_files"))
+    {
+      return;
+    }
+
+    File.WriteAllText(InFolder("fors.project"), "Project(name: \"demo\")");
+    File.WriteAllText(InFolder("utils.fors"), "pub fn half(n: int): int {\n  100 / n\n}\n");
+    File.WriteAllText(InFolder("main.fors"), $"use utils\n\"before\" >> print\n{call}\n");
+    var cli = typeof(Fors.Cli.Commands.ForsCommand).Assembly.Location;
+
+    foreach (var format in new[] { "short", "frame" })
+    {
+      var vm = Execute("dotnet", cli, "run", "--vm", "--error-format", format, InFolder("main.fors"));
+      var native = Execute("dotnet", cli, "run", "--error-format", format, InFolder("main.fors"));
+
+      Assert.Contains("utils.fors:2:3", vm.Errors);
+      Assert.Equal((vm.ExitCode, vm.Output), (native.ExitCode, native.Output));
+      Assert.Equal(vm.Errors.Replace("^^^^^^^", "^"), native.Errors);
+    }
+  }
+
   // Without clang, run and test fall back to the VM, saying why, while
   // build, whose output would be something else, fails.
   [Fact]

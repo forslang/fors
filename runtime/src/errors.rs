@@ -1,10 +1,21 @@
-//! Runtime errors: the source file's name, kept for the errors, and
+//! Runtime errors: the source files' names, kept for the errors, and
 //! `fors_fail`, which reports one in the VM's format and ends the program.
 
 use std::sync::OnceLock;
 
 /// The source file's name, given once by `main`.
 static FILE: OnceLock<String> = OnceLock::new();
+
+/// The names of the files runtime errors can be in, by number: the
+/// program's own file first, then its modules'.
+static FILES: OnceLock<Vec<String>> = OnceLock::new();
+
+/// A file's name as the compiled code gives it: a pointer and a length.
+#[repr(C)]
+pub struct FileName {
+    start: *const u8,
+    length: i64,
+}
 
 /// UTF-8 bytes the compiled code passes as a pointer and a length (a file's
 /// name, an error's message), as text.
@@ -40,6 +51,36 @@ pub unsafe extern "C" fn fors_set_file(file: *const u8, length: usize) {
     let _ = FILE.set(name.to_owned());
 }
 
+/// Keeps the files' names, which [`fors_fail`] is given the numbers of.
+/// `main` calls it after [`fors_set_file`]; a second call changes nothing.
+///
+/// # Safety
+///
+/// `files` must point to `count` file names, each as for `utf8` above.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn fors_set_files(files: *const FileName, count: i64) {
+    let mut names = Vec::new();
+    for index in 0..count.max(0) as usize {
+        // SAFETY: the caller guarantees count names, each valid UTF-8
+        let name = unsafe {
+            let entry = &*files.add(index);
+            utf8(entry.start, entry.length as usize)
+        };
+        names.push(name.to_owned());
+    }
+    let _ = FILES.set(names);
+}
+
+/// The name of file number `file`: the program's own for 0 or one there
+/// isn't.
+fn file_name(file: i64) -> &'static str {
+    let own = FILE.get().map_or("<missing>", String::as_str);
+    match (FILES.get(), usize::try_from(file)) {
+        (Some(names), Ok(index)) if index > 0 && index < names.len() => &names[index],
+        _ => own,
+    }
+}
+
 /// Writes a runtime error to stderr in the VM's format,
 /// `file:line:col: error: message` (or to the report `fors run` asked for,
 /// see the test module), and ends the program with exit code 1. Everything
@@ -51,14 +92,27 @@ pub unsafe extern "C" fn fors_set_file(file: *const u8, length: usize) {
 /// As for `utf8` above: `message` points to `length` bytes of UTF-8 that can
 /// be read.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn fors_fail(message: *const u8, length: usize, line: i64, column: i64) -> ! {
+pub unsafe extern "C" fn fors_fail(
+    message: *const u8,
+    length: usize,
+    file: i64,
+    line: i64,
+    column: i64,
+) -> ! {
     // SAFETY: the caller guarantees what # Safety above asks
     let message = unsafe { utf8(message, length) };
-    let file = FILE.get().map_or("<missing>", String::as_str);
+    let name = file_name(file);
+    // the program's own file is the one the report is about already
+    let other = (file > 0 && name != file_name(0)).then_some(name);
+    let place = crate::test::Place {
+        file: other,
+        line,
+        column,
+    };
     if crate::test::running() {
-        crate::test::report_failure(message, line, column);
-    } else if !crate::test::report_error(message, line, column) {
-        eprintln!("{file}:{line}:{column}: error: {message}");
+        crate::test::report_failure(message, &place);
+    } else if !crate::test::report_error(message, &place) {
+        eprintln!("{name}:{line}:{column}: error: {message}");
     }
     std::process::exit(1)
 }
@@ -72,12 +126,13 @@ pub unsafe extern "C" fn fors_fail(message: *const u8, length: usize, line: i64,
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn fors_fail_text(
     message: *const crate::text::Text,
+    file: i64,
     line: i64,
     column: i64,
 ) -> ! {
     // SAFETY: the caller guarantees a live text, whose bytes are UTF-8
     unsafe {
         let bytes = crate::text::bytes(message);
-        fors_fail(bytes.as_ptr(), bytes.len(), line, column)
+        fors_fail(bytes.as_ptr(), bytes.len(), file, line, column)
     }
 }
