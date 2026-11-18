@@ -67,9 +67,16 @@ internal sealed partial class LlvmEmitter
       TypeChecker.Unify(signature.ReturnType, result, bindings);
     }
 
+    // a Number nothing tells is an int, as the checker takes it
     foreach (var parameter in declaration.TypeParameters)
     {
-      bindings.TryAdd(parameter.Name, TypeSymbol.Unknown);
+      var number = parameter.Constraints.Any(c => c.Name == "Number");
+      if (number && bindings.TryGetValue(parameter.Name, out var bound) && bound == TypeSymbol.Unknown)
+      {
+        bindings[parameter.Name] = TypeSymbol.Int;
+      }
+
+      bindings.TryAdd(parameter.Name, number ? TypeSymbol.Int : TypeSymbol.Unknown);
     }
 
     if (!_declarationIds.TryGetValue(declaration, out var id))

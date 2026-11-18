@@ -63,8 +63,11 @@ internal sealed partial class LlvmEmitter
   {
     _ when type == TypeSymbol.Unknown => true,
     ListTypeSymbol t => HasUnknown(t.Element),
+    SetTypeSymbol t => HasUnknown(t.Element),
+    MapTypeSymbol t => HasUnknown(t.Key) || HasUnknown(t.Value),
     OptionalTypeSymbol t => HasUnknown(t.Inner),
     TupleTypeSymbol t => t.Elements.Any(HasUnknown),
+    FunctionTypeSymbol t => t.Parameters.Any(HasUnknown) || HasUnknown(t.ReturnType),
     _ => false,
   };
 
@@ -132,7 +135,8 @@ internal sealed partial class LlvmEmitter
     var from = value.Type;
     if (from == to || Compatible(from, to))
     {
-      return value with { Type = to };
+      // the type that tells more, when only one has unknowns in it
+      return value with { Type = HasUnknown(to) && !HasUnknown(from) && to != TypeSymbol.Unknown ? from : to };
     }
 
     if (IsVoid(to) && IsVoid(from))
@@ -176,9 +180,62 @@ internal sealed partial class LlvmEmitter
       return new V(result, to);
     }
 
+    // a list, map or set of one type as one of another (`[1]` as an `[int?]`
+    // beside `[1, none]`): a new one, each item converted; maps and sets
+    // are held as lists, their order unchanged by converting
+    if (Underlying(from) is ListTypeSymbol fromList && Underlying(to) is ListTypeSymbol toList
+        && (from, to) is (ListTypeSymbol, ListTypeSymbol) or (MapTypeSymbol, MapTypeSymbol) or (SetTypeSymbol, SetTypeSymbol))
+    {
+      var converted = Temp();
+      Emit($"{converted} = call ptr {ConvertList(fromList, toList, span)}(ptr {value.Ir})");
+      Release(value);
+      return new V(converted, to);
+    }
+
     Discard(value);
     return Unsupported($"this {from} as {to}", span);
   }
+
+  // A function making a new list of each item of one converted.
+  private string ConvertList(ListTypeSymbol from, ListTypeSymbol to, Span span) =>
+    Helper($"convert.{TypeId(from)}", to, "ptr", "ptr %a", () =>
+    {
+      // items of a type nothing tells don't exist: such a list is empty
+      if (from.Element == TypeSymbol.Unknown || HasUnknown(from.Element))
+      {
+        var empty = Temp();
+        Emit($"{empty} = call ptr @fors_list_new(ptr {Desc(to.Element)}, i64 0)");
+        Terminate($"ret ptr {empty}");
+        return;
+      }
+
+      var length = LengthOf("%a");
+      var list = Temp();
+      Emit($"{list} = call ptr @fors_list_new(ptr {Desc(to.Element)}, i64 {length})");
+      var counter = "%i";
+      _f.Allocas.Append("  %i = alloca i64\n");
+      Emit($"store i64 0, ptr {counter}");
+      var test = NewLabel("convert.test");
+      var body = NewLabel("convert.body");
+      var done = NewLabel("convert.done");
+      Terminate($"br label %{test}");
+      StartBlock(test);
+      var index = Temp();
+      Emit($"{index} = load i64, ptr {counter}");
+      var more = Temp();
+      Emit($"{more} = icmp slt i64 {index}, {length}");
+      Terminate($"br i1 {more}, label %{body}, label %{done}");
+      StartBlock(body);
+      var item = LoadItem(ItemAddress("%a", index, from.Element), from.Element);
+      var converted = Coerce(item, to.Element, span);
+      Emit($"store {Ir(to.Element)} {converted.Ir}, ptr {ItemAddress(list, index, to.Element)}");
+      var next = Temp();
+      Emit($"{next} = add i64 {index}, 1");
+      Emit($"store i64 {next}, ptr {counter}");
+      Terminate($"br label %{test}");
+      StartBlock(done);
+      Terminate($"ret ptr {list}");
+    });
 
   // Whether values of the two types are held alike, so one serves as the
   // other unchanged: the same type, or one whose unknowns (an empty list's
@@ -215,6 +272,13 @@ internal sealed partial class LlvmEmitter
       (EnumTypeSymbol x, EnumTypeSymbol y) => ReferenceEquals(x.Definition.Declaration, y.Definition.Declaration)
                                               && x.TypeArguments.Zip(y.TypeArguments)
                                                 .All(p => CompatibleArgument(p.First, p.Second)),
+      // a function is its block whatever its types, and where one side
+      // doesn't tell them (a name the checker typed without context, `(show)`)
+      // the other's are the ones it is called with
+      (FunctionTypeSymbol x, FunctionTypeSymbol y) =>
+        x.Parameters.Count == y.Parameters.Count
+        && x.Parameters.Append(x.ReturnType).Zip(y.Parameters.Append(y.ReturnType))
+          .All(p => CompatibleArgument(p.First, p.Second)),
       _ => false,
     };
   }

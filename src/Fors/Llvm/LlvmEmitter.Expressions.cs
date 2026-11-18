@@ -127,6 +127,8 @@ internal sealed partial class LlvmEmitter
         return EmitOptionalPipe(e);
       case PlaceholderPipeExpression e:
         return EmitPiped(e.Value, e.Stage);
+      case FanOutExpression e:
+        return EmitFanOut(e);
       case JumpExpression e:
         EmitStatement(e.Jump);
         return V.Never;
@@ -590,6 +592,44 @@ internal sealed partial class LlvmEmitter
     return _f.Terminated ? V.Never : result;
   }
 
+  // `x >> (f, g)`: the value worked out once and held where each stage's
+  // stand-in reads it, the stages' values a tuple.
+  private V EmitFanOut(FanOutExpression e)
+  {
+    if (TypeOf(e) is not TupleTypeSymbol type)
+    {
+      return Unsupported("this fan-out", e.Span);
+    }
+
+    var value = EmitExpression(e.Value);
+    if (IsDead(value))
+    {
+      return V.Never;
+    }
+
+    PushScope();
+    var held = Local("piped", value.Type);
+    Store(held, value);
+    _piped.Push(held);
+    var tuple = Zero(type);
+    for (var i = 0; i < e.Stages.Count && !_f.Terminated; i++)
+    {
+      var item = Coerce(EmitExpression(e.Stages[i]), type.Elements[i], e.Stages[i].Span);
+      if (IsDead(item))
+      {
+        break;
+      }
+
+      var next = Temp();
+      Emit($"{next} = insertvalue {Ir(type)} {tuple}, {Ir(type.Elements[i])} {item.Ir}, {i}");
+      tuple = next;
+    }
+
+    _piped.Pop();
+    PopScope();
+    return _f.Terminated ? V.Never : new V(tuple, type);
+  }
+
   // Each part as text, written into one builder.
   private V EmitInterpolation(InterpolatedStringExpression e)
   {
@@ -1040,6 +1080,19 @@ internal sealed partial class LlvmEmitter
         Emit($"{index} = sub i64 {length}, 1");
         return ItemAt(list, listType, index, resultType, e.Span);
       }
+      case ("get", [var range, var index]) when range.Type == TypeSymbol.Range && index.Type == TypeSymbol.Int:
+        return RangeItem(range, index.Ir);
+      case ("last", [var range]) when range.Type == TypeSymbol.Range:
+      {
+        // a range that isn't empty ends at end - 1
+        var start = ExtractItem(range, 0);
+        var end = ExtractItem(range, 1);
+        var nonEmpty = Temp();
+        Emit($"{nonEmpty} = icmp sgt i64 {end.Ir}, {start.Ir}");
+        var number = Temp();
+        Emit($"{number} = sub i64 {end.Ir}, 1");
+        return OptionalInt(nonEmpty, number);
+      }
       case ("float", [var number]) when number.Type == TypeSymbol.Int:
       {
         var value = Temp();
@@ -1060,6 +1113,42 @@ internal sealed partial class LlvmEmitter
 
   // The item at an index, as an optional: none outside the list, negative
   // indices included. The list is released after.
+  // A range's number at an index, as get gives it: none outside it
+  // (negative indices included, and one whose number would pass 64 bits).
+  private V RangeItem(V range, string index)
+  {
+    var start = ExtractItem(range, 0);
+    var end = ExtractItem(range, 1);
+    var sum = Temp();
+    Emit($"{sum} = call {{ i64, i1 }} @llvm.sadd.with.overflow.i64(i64 {start.Ir}, i64 {index})");
+    var number = Temp();
+    Emit($"{number} = extractvalue {{ i64, i1 }} {sum}, 0");
+    var overflow = Temp();
+    Emit($"{overflow} = extractvalue {{ i64, i1 }} {sum}, 1");
+    var notNegative = Temp();
+    Emit($"{notNegative} = icmp sge i64 {index}, 0");
+    var beforeEnd = Temp();
+    Emit($"{beforeEnd} = icmp slt i64 {number}, {end.Ir}");
+    var fits = Temp();
+    Emit($"{fits} = xor i1 {overflow}, true");
+    var some = Temp();
+    Emit($"{some} = and i1 {notNegative}, {beforeEnd}");
+    var inside = Temp();
+    Emit($"{inside} = and i1 {some}, {fits}");
+    return OptionalInt(inside, number);
+  }
+
+  // An int? that has the number when present holds.
+  private V OptionalInt(string present, string number)
+  {
+    var type = TypeSymbol.Optional(TypeSymbol.Int);
+    var flagged = Temp();
+    Emit($"{flagged} = insertvalue {Ir(type)} zeroinitializer, i1 {present}, 0");
+    var value = Temp();
+    Emit($"{value} = insertvalue {Ir(type)} {flagged}, i64 {number}, 1");
+    return new V(value, type);
+  }
+
   private V ItemAt(V list, ListTypeSymbol listType, string index, TypeSymbol? resultType, Span span)
   {
     // items of a type nothing told (`[] >> lists.first`): natively only an

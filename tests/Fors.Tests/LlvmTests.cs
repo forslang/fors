@@ -1127,6 +1127,52 @@ public sealed class LlvmTests : IDisposable
     "\"1e999\" >> parse_float >> print\n\"1e308\" >> float >> print\n\"-inf\" >> float >> print",
     // dbg called from the library's code: at the end of the program's call
     "[1, 2] >> std.lists.map(dbg) >> print",
+    // ranges read by index, as get, get_or and last do
+    "((10..13) >> get(2)) >> print\n(5..1) >> get(0) >> print\n((5000000000..5000000003) >> get(2) ?? 0) >> print\n"
+    + "(10..13) >> get_or(-1, 0) >> print\n(10..13) >> get_or(1, 0) >> print\n(1..4) >> last >> print\n"
+    + "(3..3) >> last >> print\n(-5..-2) >> last >> print",
+    // generic built-ins, functions and cases as values: their types from how
+    // the value is used
+    """
+    use std.lists
+    fn twice[T](x: T): [T] { [x, x] }
+    print -> p
+    "via a variable" >> p
+    std.lists.sort -> order
+    [2, 1] >> order >> print
+    dbg -> show
+    7 >> show >> print
+    twice -> t
+    "a" >> t >> print
+    Err -> fail
+    "no" >> fail >> print
+    (Ok == Ok) >> print
+    [:] >> set("say", print) -> actions
+    actions >> get("say") -> say
+    if say != none { say("hi") }
+    """,
+    // a Number nothing tells is an int; an item of a list nothing types is
+    // never there
+    "fn total[T: Number](xs: [T]): T {\n  zero() -> mut sum: T\n  xs >> for x { sum + x => sum }\n  sum\n}\n"
+    + "[] -> mut empty\nempty >> total >> print\n[] >> std.lists.sum >> print",
+    "\"before\" >> print\n[] >> get(0) >> expect(\"the input is empty\") >> print",
+    // fan-out: the value worked out once
+    """
+    use std.lists
+    fn noisy(): [int] {
+      "computed" >> print
+      [5, 2, 9]
+    }
+    fn sub(a: int, b: int): int { a - b }
+    noisy() >> (lists.min, lists.max, lists.sum, length, then xs { xs >> length > 2 }) -> (low, high, total, n, many)
+    "{low ?? 0} {high ?? 0} {total} {n} {many}" >> print
+    3 >> (sub(9, _), sub(_, 2)) >> print
+    """,
+    // lists and maps as ones of a wider type
+    "[[1], [1, none]] -> x\nx >> print\n[[\"a\": 1], [\"b\": none]] -> y\ny >> print",
+    // a trait's function in parentheses, called on the spot
+    "trait Show { fn show(v: Self): string }\nimpl Show for int { fn show(n: int): string { \"#{n}\" } }\n"
+    + "(show)(1) >> print",
     // map keys and set items of a type with a hand-written order: kept
     // apart when the order finds them as large, by their fields, as on the VM
     """
@@ -1563,8 +1609,9 @@ public sealed class LlvmTests : IDisposable
     Assert.True(File.Exists(NativeBuild.ExecutableName(InFolder("build", "debug", "demo.tests"))));
   }
 
-  // A program the native backend doesn't support yet runs on the VM, with
-  // a note saying why; so does a trace, which only the VM gives.
+  // A program the native backend refuses (values whose types it is told
+  // are unknown, on purpose) runs on the VM, with a note saying why; so does
+  // a trace, which only the VM gives.
   [Fact]
   public void WhatTheNativeBackendRefuses_RunsOnTheVm()
   {
@@ -1573,17 +1620,17 @@ public sealed class LlvmTests : IDisposable
       return;
     }
 
-    File.WriteAllText(InFolder("fan.fors"), "[5, 6] >> (length, then ys { ys }) -> (n, xs)\n(n, xs) >> print\n");
+    File.WriteAllText(InFolder("mixed.fors"), "fn(a: unknown, b: unknown) { [a, b] }(1, \"a\") >> print\n");
     var cli = typeof(Fors.Cli.Commands.ForsCommand).Assembly.Location;
 
-    var (exitCode, output, errors) = Execute("dotnet", cli, "run", InFolder("fan.fors"));
-    var traced = Execute("dotnet", cli, "run", "--trace", InFolder("fan.fors"));
+    var (exitCode, output, errors) = Execute("dotnet", cli, "run", InFolder("mixed.fors"));
+    var traced = Execute("dotnet", cli, "run", "--trace", InFolder("mixed.fors"));
 
     Assert.Equal(0, exitCode);
-    Assert.Equal("(2, [5, 6])\n", output);
-    Assert.Matches(@"^note: the native backend doesn't support .+ yet \(.*fan\.fors:1:\d+\), so it runs on the VM\r?\n$",
+    Assert.Equal("[1, \"a\"]\n", output);
+    Assert.Matches(@"^note: the native backend doesn't support .+ yet \(.*mixed\.fors:1:\d+\), so it runs on the VM\r?\n$",
       errors);
-    Assert.Equal((0, "(2, [5, 6])\n"), (traced.ExitCode, traced.Output));
+    Assert.Equal((0, "[1, \"a\"]\n"), (traced.ExitCode, traced.Output));
     Assert.DoesNotContain("note:", traced.Errors);
     Assert.Contains(">> print", traced.Errors);
   }

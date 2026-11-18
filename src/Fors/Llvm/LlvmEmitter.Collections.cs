@@ -194,6 +194,9 @@ internal sealed partial class LlvmEmitter
       case ("get_or", [{ Type: ListTypeSymbol listType } list, var index, var fallback]) when index.Type == TypeSymbol.Int:
         return OrFallback(ItemAt(list, listType, index.Ir, TypeSymbol.Optional(listType.Element), span), fallback,
           resultType ?? listType.Element, span);
+      case ("get_or", [var range, var index, var fallback])
+        when range.Type == TypeSymbol.Range && index.Type == TypeSymbol.Int:
+        return OrFallback(RangeItem(range, index.Ir), fallback, resultType ?? TypeSymbol.Int, span);
       case ("slice", [{ Type: ListTypeSymbol type } list, var range]) when range.Type == TypeSymbol.Range:
       {
         var start = ExtractItem(range, 0);
@@ -276,6 +279,11 @@ internal sealed partial class LlvmEmitter
           FailWith(message.Ir, span);
           return V.Never;
         }, span);
+      // a value that can only be none (an item of a list nothing types)
+      case ("expect", [var value, var message]) when IsVoid(value.Type) || value.Type == TypeSymbol.Unknown:
+        Discard(value);
+        FailWith(message.Ir, span);
+        return V.Never;
     }
 
     return null;

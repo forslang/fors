@@ -658,6 +658,19 @@ internal partial class TypeChecker(
     return instantiated;
   }
 
+  // A function's type as a value where nothing says which types it is used
+  // with: a generic one (a native of one shape, or one of the program's)
+  // with a fresh hole for each type parameter, so how the value is used
+  // tells them (`print -> p`, then `"hi" >> p` makes `p` a fn(string): none),
+  // as a generic call's are; any other as it is.
+  private TypeSymbol ValueType(Variable variable)
+  {
+    var signature = variable.Shapes is [var shape] ? shape : variable.Function is not null ? variable.Signature : null;
+    return signature is not null && TypeParametersIn(signature).Any()
+      ? TypeSymbol.Substitute(signature, WithHoles([], signature))
+      : variable.Type;
+  }
+
   // One of the program's generic functions used as a value where a
   // function type is expected (`xs >> map(first)`): its type parameters
   // taken from that type, for the native backend, which compiles the copy
@@ -803,7 +816,7 @@ internal partial class TypeChecker(
         }
 
         Record(e.Span, e.Name, variable);
-        return variable.Type;
+        return ReferenceEquals(expression, _callee) ? variable.Type : ValueType(variable);
       }
       case ParenthesizedExpression e:
         return CheckExpression(e.Inner);
@@ -858,6 +871,8 @@ internal partial class TypeChecker(
             {
               _nativeValues[e] = declarations[0];
             }
+
+            return ValueType(found);
           }
 
           return found.Type;

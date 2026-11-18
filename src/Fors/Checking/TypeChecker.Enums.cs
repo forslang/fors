@@ -491,6 +491,16 @@ internal partial class TypeChecker
 
     var expectedFunction = expected as FunctionTypeSymbol;
     var bindings = ExpectedArguments(info.Enum, expectedFunction?.ReturnType);
+    if (expected is null)
+    {
+      // as a value nothing gives a type to: holes, which how it is used
+      // fills (`Err -> fail`, then `"no" >> fail`)
+      foreach (var parameter in info.Enum.TypeParameters)
+      {
+        bindings.TryAdd(parameter, NewHole());
+      }
+    }
+
     if (expectedFunction is not null && expectedFunction.Parameters.Count == info.Types.Count)
     {
       for (var i = 0; i < info.Types.Count; i++)

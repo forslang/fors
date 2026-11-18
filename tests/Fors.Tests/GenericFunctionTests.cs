@@ -144,14 +144,21 @@ public class GenericFunctionTests
       "expected [U], found [int]", "[1]");
   }
 
-  // As a value where no function type is expected, a generic function has
-  // its type parameters erased, so one function's T never meets another's.
+  // As a value where no function type is expected, a generic function's
+  // type parameters are holes that how the value is used fills, each use of
+  // its name its own, so one function's T never meets another's.
   [Theory]
-  [InlineData("fn id[T](x: T): T { x }\nid -> f\nf(1) ++ \"a\"")]
   [InlineData("fn id[T](x: T): T { x }\nfn first[T](xs: [T]): T { xs >> get(0) >> expect(\"empty\") }\n[id, first]")]
-  public void AGenericFunctionAsAValue_HasItsTypeParametersErased(string source)
+  [InlineData("fn id[T](x: T): T { x }\nid -> f\nid -> g\nf(1) + 1 -> a\ng(\"a\") ++ \"b\" -> b")]
+  public void AGenericFunctionAsAValue_TakesItsTypesFromHowItIsUsed(string source)
   {
     AssertClean(source);
+  }
+
+  [Fact]
+  public void AGenericFunctionAsAValue_IsOneFunction()
+  {
+    AssertError("fn id[T](x: T): T { x }\nid -> f\nf(1) ++ \"a\"", "expected string or list, found int", "f(1)");
   }
 
   // Where a function type is expected, it takes its type parameters from
