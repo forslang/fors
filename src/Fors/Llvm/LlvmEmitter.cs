@@ -205,7 +205,7 @@ internal sealed partial class LlvmEmitter(string file, NativeInputs inputs, Diag
 
     declare void @fors_set_file(ptr, i64)
     declare void @fors_set_files(ptr, i64)
-    declare void @fors_fail(ptr, i64, i64, i64, i64) noreturn
+    declare void @fors_fail(ptr, i64, i64, i64, i64, i64, i64) noreturn
     declare void @fors_print_int(i64)
     declare void @fors_print_bool(i1 zeroext)
     declare void @fors_print_text(ptr)
@@ -230,7 +230,7 @@ internal sealed partial class LlvmEmitter(string file, NativeInputs inputs, Diag
     declare ptr @fors_list_push(ptr, ptr, ptr)
     declare ptr @fors_list_push_owned(ptr, ptr, ptr)
     declare ptr @fors_list_slice(ptr, i64, i64, ptr)
-    declare void @fors_fail_text(ptr, i64, i64, i64) noreturn
+    declare void @fors_fail_text(ptr, i64, i64, i64, i64, i64) noreturn
     declare ptr @fors_list_append(ptr, ptr)
     declare zeroext i1 @fors_list_equal(ptr, ptr)
     declare i64 @fors_list_compare(ptr, ptr)
@@ -498,19 +498,20 @@ internal sealed partial class LlvmEmitter(string file, NativeInputs inputs, Diag
   private static readonly string[] AtGlobals =
     ["@fors.at.line", "@fors.at.column", "@fors.at.end_line", "@fors.at.end_column", "@fors.at.file"];
 
-  // Where a runtime error is: its file's number (see FileNumber), line and
-  // column.
-  private (string File, string Line, string Column) ErrorPosition(Span span)
+  // Where a runtime error is: its file's number (see FileNumber), and the
+  // line and column it starts and ends at, so the CLI underlines all of it.
+  private (string File, string Line, string Column, string EndLine, string EndColumn) ErrorPosition(Span span)
   {
     var (line, column) = PositionOf(span.Start, 0);
+    var (endLine, endColumn) = PositionOf(span.End, 2);
     if (!_f.Library)
     {
-      return (FileNumber(span.Start).ToString(CultureInfo.InvariantCulture), line, column);
+      return (FileNumber(span.Start).ToString(CultureInfo.InvariantCulture), line, column, endLine, endColumn);
     }
 
     var number = Temp();
     Emit($"{number} = load i64, ptr {AtGlobals[4]}");
-    return (number, line, column);
+    return (number, line, column, endLine, endColumn);
   }
 
   // The files runtime errors can be in, by number: the program's own file

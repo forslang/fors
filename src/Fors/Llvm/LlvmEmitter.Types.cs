@@ -1330,8 +1330,9 @@ internal sealed partial class LlvmEmitter
   private void Fail(string message, Span span)
   {
     var (name, length) = String(message);
-    var (file, line, column) = ErrorPosition(span);
-    Emit($"call void @fors_fail(ptr {name}, i64 {length}, i64 {file}, i64 {line}, i64 {column})");
+    var (file, line, column, endLine, endColumn) = ErrorPosition(span);
+    Emit($"call void @fors_fail(ptr {name}, i64 {length}, i64 {file}, i64 {line}, i64 {column}, " +
+         $"i64 {endLine}, i64 {endColumn})");
     Terminate("unreachable");
   }
 }

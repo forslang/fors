@@ -406,6 +406,72 @@ pub unsafe extern "C" fn fors_list_remove_owned(
     }
 }
 
+/// `std.lists.sort`: the list (taken over) in the order its items'
+/// `compare` gives, sorted in place when nothing else refers to it. The sort
+/// is a stable merge sort over the items' indices, asking `compare(right,
+/// left)` as the standard library's merge sort did; the items' bytes are
+/// then moved once into their places, so no reference changes hands.
+/// Written by hand rather than with `sort_by`, which may stop the program
+/// when a `compare` written in Fors isn't a total order.
+///
+/// # Safety
+///
+/// `list` must point to a live list whose items `desc` describes, whose
+/// reference the caller gives up.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn fors_list_sort_owned(list: *mut List, desc: *const Desc) -> *mut List {
+    // SAFETY: the caller hands over the list
+    unsafe {
+        let list = unique(list, desc);
+        let count = length(list);
+        if count < 2 {
+            return list;
+        }
+
+        let compare = (*desc).compare;
+        let mut order: Vec<usize> = (0..count).collect();
+        let mut merged = vec![0; count];
+        let mut width = 1;
+        while width < count {
+            let mut start = 0;
+            while start < count {
+                let middle = (start + width).min(count);
+                let end = (start + 2 * width).min(count);
+                let (mut left, mut right) = (start, middle);
+                for place in merged.iter_mut().take(end).skip(start) {
+                    let take_right = left == middle
+                        || right < end
+                            && compare(slot(list, order[right]), slot(list, order[left])) < 0;
+                    if take_right {
+                        *place = order[right];
+                        right += 1;
+                    } else {
+                        *place = order[left];
+                        left += 1;
+                    }
+                }
+
+                start = end;
+            }
+
+            std::mem::swap(&mut order, &mut merged);
+            width *= 2;
+        }
+
+        let size = (*desc).size();
+        let mut items = vec![0u8; count * size];
+        for (place, &index) in order.iter().enumerate() {
+            copy_nonoverlapping(
+                slot(list, index),
+                items.as_mut_ptr().add(place * size),
+                size,
+            );
+        }
+        copy_nonoverlapping(items.as_ptr(), slot(list, 0), count * size);
+        list
+    }
+}
+
 /// Whether two lists have equal items, in the same order.
 ///
 /// # Safety

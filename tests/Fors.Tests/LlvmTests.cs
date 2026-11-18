@@ -1622,6 +1622,8 @@ public sealed class LlvmTests : IDisposable
       Assert.Equal(expected.Failure?.Message, actual.Failure?.Message);
       Assert.Equal(expected.Failure?.Span.Start.Line, actual.Failure?.Span.Start.Line);
       Assert.Equal(expected.Failure?.Span.Start.Column, actual.Failure?.Span.Start.Column);
+      Assert.Equal(expected.Failure?.Span.End.Line, actual.Failure?.Span.End.Line);
+      Assert.Equal(expected.Failure?.Span.End.Column, actual.Failure?.Span.End.Column);
       Assert.Equal(expected.Expected, actual.Expected);
       Assert.Equal(expected.Actual, actual.Actual);
       Assert.Equal(expected.Output, actual.Output);
@@ -1681,7 +1683,7 @@ public sealed class LlvmTests : IDisposable
 
       Assert.Contains("utils.fors:2:3", vm.Errors);
       Assert.Equal((vm.ExitCode, vm.Output), (native.ExitCode, native.Output));
-      Assert.Equal(vm.Errors.Replace("^^^^^^^", "^"), native.Errors);
+      Assert.Equal(vm, native);
     }
   }
 
@@ -1736,12 +1738,9 @@ public sealed class LlvmTests : IDisposable
     var vm = Execute("dotnet", cli, "run", "--vm", InFolder("fails.fors"));
     var native = Execute("dotnet", cli, "run", InFolder("fails.fors"));
 
-    // the runtime knows only where the error starts, so its underline is
-    // one character
     Assert.Contains("actual:   [1, 2]", vm.Errors);
-    Assert.Contains("┌─", vm.Errors);
-    Assert.Equal((vm.ExitCode, vm.Output), (native.ExitCode, native.Output));
-    Assert.Equal(vm.Errors.Replace("^^^^^^^^^^^^^^^^^^^^^^^^^", "^"), native.Errors);
+    Assert.Contains("^^^^^^^^^^^^^^^^^^^^^^^^^", vm.Errors);
+    Assert.Equal(vm, native);
   }
 
   [Fact]

@@ -16,6 +16,7 @@ internal sealed partial class LlvmEmitter
     declare ptr @fors_list_insert_owned(ptr, i64, ptr, ptr)
     declare ptr @fors_list_replace_owned(ptr, i64, ptr, ptr)
     declare ptr @fors_list_remove_owned(ptr, i64, ptr)
+    declare ptr @fors_list_sort_owned(ptr, ptr)
     declare ptr @fors_sys_read_lines_at(ptr, i64, ptr, ptr, ptr, ptr)
     declare void @fors_sys_write_text(ptr, ptr, i1 zeroext, ptr, ptr)
     declare ptr @fors_sys_path_kind(ptr)

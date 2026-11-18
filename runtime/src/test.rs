@@ -9,8 +9,9 @@
 //! stdout instead, so its output keeps its order, as the VM keeps it.
 //!
 //! The report: a line saying what happened (`passed`, `failed` or `exit`),
-//! then for `failed` the line, column, message, expected, actual and file
-//! (a module's, when the error isn't in the program's own file), and
+//! then for `failed` the line, column, message, expected, actual, file (a
+//! module's, when the error isn't in the program's own file), and the line
+//! and column the error's place ends at, and
 //! for `exit` the code, each as its length in bytes on a line and then its
 //! bytes and a line break (a length of -1 for a value there isn't).
 //!
@@ -62,12 +63,14 @@ fn write_report_at(path: &str, kind: &str, fields: &[Option<&str>]) {
     let _ = std::fs::write(path, content);
 }
 
-/// Where a runtime error is: its line and column, and its file when it is
-/// a module's rather than the program's own.
+/// Where a runtime error is: its line and column, where its place ends,
+/// and its file when it is a module's rather than the program's own.
 pub struct Place<'a> {
     pub file: Option<&'a str>,
     pub line: i64,
     pub column: i64,
+    pub end_line: i64,
+    pub end_column: i64,
 }
 
 /// Reports a failure (a runtime error), with the values of a failed
@@ -104,6 +107,7 @@ fn write_failure(path: &str, message: &str, place: &Place) {
         None => (None, None),
     };
     let (line, column) = (place.line.to_string(), place.column.to_string());
+    let (end_line, end_column) = (place.end_line.to_string(), place.end_column.to_string());
     write_report_at(
         path,
         "failed",
@@ -114,6 +118,8 @@ fn write_failure(path: &str, message: &str, place: &Place) {
             expected,
             actual,
             place.file,
+            Some(&end_line),
+            Some(&end_column),
         ],
     );
 }

@@ -98,6 +98,8 @@ pub unsafe extern "C" fn fors_fail(
     file: i64,
     line: i64,
     column: i64,
+    end_line: i64,
+    end_column: i64,
 ) -> ! {
     // SAFETY: the caller guarantees what # Safety above asks
     let message = unsafe { utf8(message, length) };
@@ -108,6 +110,8 @@ pub unsafe extern "C" fn fors_fail(
         file: other,
         line,
         column,
+        end_line,
+        end_column,
     };
     if crate::test::running() {
         crate::test::report_failure(message, &place);
@@ -129,10 +133,20 @@ pub unsafe extern "C" fn fors_fail_text(
     file: i64,
     line: i64,
     column: i64,
+    end_line: i64,
+    end_column: i64,
 ) -> ! {
     // SAFETY: the caller guarantees a live text, whose bytes are UTF-8
     unsafe {
         let bytes = crate::text::bytes(message);
-        fors_fail(bytes.as_ptr(), bytes.len(), file, line, column)
+        fors_fail(
+            bytes.as_ptr(),
+            bytes.len(),
+            file,
+            line,
+            column,
+            end_line,
+            end_column,
+        )
     }
 }

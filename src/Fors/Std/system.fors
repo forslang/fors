@@ -289,30 +289,6 @@ fn list_set[T](items: [T], index: int, item: T): [T] {
   items >> std.system.list_replace(index, item)
 }
 
-# The list in `sort`'s order, equal items keeping their places: a merge
-# sort.
-fn list_sort[T](items: [T]): [T] {
-  items >> length -> count
-  if count < 2 { return items }
-  items >> slice(0..count / 2) >> list_sort -> left
-  items >> slice(count / 2..count) >> list_sort -> right
-  [] -> mut merged: [T]
-  0 -> mut i
-  0 -> mut j
-  while i < (left >> length) && j < (right >> length) {
-    left >> std.system.item(i) -> a
-    right >> std.system.item(j) -> b
-    if std.system.compare(b, a) < 0 {
-      merged >> push(b) => merged
-      j + 1 => j
-    } else {
-      merged >> push(a) => merged
-      i + 1 => i
-    }
-  }
-  merged ++ (left >> slice(i..(left >> length))) ++ (right >> slice(j..(right >> length)))
-}
-
 # The first of the smallest items, or `none` for an empty list.
 fn list_min[T](items: [T]): T? {
   if items >> length == 0 { return none }

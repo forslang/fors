@@ -87,9 +87,10 @@ public static class NativeTests
       return fields switch
       {
         ["passed"] => new TestResult(name, span, null, null, null, output),
-        ["failed", var line, var column, { } message, var expected, var actual, var file] =>
-          new TestResult(name, span, new Diagnostic(message, At(source, path, line, column, file)), expected, actual,
-            output),
+        ["failed", var line, var column, { } message, var expected, var actual, var file, var endLine,
+          var endColumn] =>
+          new TestResult(name, span, new Diagnostic(message, At(source, path, line, column, file, endLine, endColumn)),
+            expected, actual, output),
         ["exit", var code] => new TestResult(name, span, new Diagnostic($"the test called exit({code})", span), null,
           null, output),
         _ => new TestResult(name, span,
@@ -154,10 +155,11 @@ public static class NativeTests
     return fields;
   }
 
-  // The place a failure names, as an empty span: in the program's file, or
-  // in a module's when the report names one (its source read to find the
-  // place's index, as the frame shows it).
-  internal static Span At(string source, string path, string? line, string? column, string? file = null)
+  // The place a failure names: in the program's file, or in a module's when
+  // the report names one (its source read to find the place's indices, as
+  // the frame shows it), from where it starts to where it ends.
+  internal static Span At(string source, string path, string? line, string? column, string? file = null,
+    string? endLine = null, string? endColumn = null)
   {
     if (file is not null)
     {
@@ -171,6 +173,13 @@ public static class NativeTests
       }
     }
 
+    var start = PositionAt(source, file, line, column);
+    var end = endLine is null || endColumn is null ? start : PositionAt(source, file, endLine, endColumn);
+    return new Span(start, end.Index < start.Index ? start : end);
+  }
+
+  private static Position PositionAt(string source, string? file, string? line, string? column)
+  {
     var lineNumber = int.TryParse(line, CultureInfo.InvariantCulture, out var l) ? l : 1;
     var columnNumber = int.TryParse(column, CultureInfo.InvariantCulture, out var c) ? c : 1;
     var index = 0;
@@ -180,10 +189,9 @@ public static class NativeTests
       index = next < 0 ? source.Length : next + 1;
     }
 
-    var position = new Position(Math.Min(index + columnNumber - 1, source.Length), lineNumber, columnNumber)
+    return new Position(Math.Min(index + columnNumber - 1, source.Length), lineNumber, columnNumber)
     {
       File = file,
     };
-    return new Span(position, position);
   }
 }

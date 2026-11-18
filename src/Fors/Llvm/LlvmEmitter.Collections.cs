@@ -235,8 +235,14 @@ internal sealed partial class LlvmEmitter
         return new V(inside, TypeSymbol.Bool);
       }
 
+      // in the runtime, through the items' compare (in place when nothing
+      // else holds the list)
       case ("std.lists.sort", [{ Type: ListTypeSymbol type } list]):
-        return CallSystem("list_sort", [list], type, span);
+      {
+        var sorted = Temp();
+        Emit($"{sorted} = call ptr @fors_list_sort_owned(ptr {list.Ir}, ptr {Desc(type.Element)})");
+        return new V(sorted, type);
+      }
       case ("std.lists.min" or "std.lists.max", [{ Type: ListTypeSymbol } list]):
         return CallSystem($"list_{name[(name.LastIndexOf('.') + 1)..]}", [list], resultType, span);
 
@@ -312,8 +318,9 @@ internal sealed partial class LlvmEmitter
   // A runtime error with a message the program made.
   private void FailWith(string text, Span span)
   {
-    var (file, line, column) = ErrorPosition(span);
-    Emit($"call void @fors_fail_text(ptr {text}, i64 {file}, i64 {line}, i64 {column})");
+    var (file, line, column, endLine, endColumn) = ErrorPosition(span);
+    Emit($"call void @fors_fail_text(ptr {text}, i64 {file}, i64 {line}, i64 {column}, i64 {endLine}, " +
+         $"i64 {endColumn})");
     Terminate("unreachable");
   }
 }

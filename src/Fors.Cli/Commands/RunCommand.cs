@@ -222,12 +222,15 @@ public class RunCommand : Command
       }
 
       if (NativeTests.ReadReport(report) is
-          ["failed", var line, var column, { } message, var expected, var actual, var file])
+          ["failed", var line, var column, { } message, var expected, var actual, var file, var endLine,
+            var endColumn])
       {
         var notes = expected is not null && actual is not null
           ? new[] { $"expected: {expected}", $"actual:   {actual}" }
           : null;
-        return Finish([new Diagnostic(message, NativeTests.At(source, path, line, column, file), Notes: notes)], path,
+        return Finish(
+          [new Diagnostic(message, NativeTests.At(source, path, line, column, file, endLine, endColumn), Notes: notes)],
+          path,
           source);
       }
 
