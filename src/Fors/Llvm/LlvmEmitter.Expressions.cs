@@ -714,6 +714,28 @@ internal sealed partial class LlvmEmitter
         return CallFunction(Instance(body, e, values), values, e);
       }
 
+      // what a parameter of a plain type takes is held as that type (a
+      // narrowed optional unwrapped; anything else, passed through unknown,
+      // refused)
+      for (var i = 0; i < values.Count && i < target.Parameters.Count; i++)
+      {
+        if (target.Parameters[i].Type is NamedType { Name: "int" or "float" or "string" or "bool", Arguments: null or [] }
+            plain)
+        {
+          values[i] = Coerce(values[i], plain.Name switch
+          {
+            "int" => TypeSymbol.Int,
+            "float" => TypeSymbol.Float,
+            "string" => TypeSymbol.String,
+            _ => TypeSymbol.Bool,
+          }, i < e.Arguments.Count ? e.Arguments[i].Span : e.Span);
+          if (IsDead(values[i]))
+          {
+            return V.Never;
+          }
+        }
+      }
+
       var module = inputs.Modules.GetValueOrDefault(target);
       return EmitBuiltin(module is null ? target.Name : $"{module}.{target.Name}", values, e, resultType);
     }
@@ -1023,7 +1045,14 @@ internal sealed partial class LlvmEmitter
   // indices included. The list is released after.
   private V ItemAt(V list, ListTypeSymbol listType, string index, TypeSymbol? resultType, Span span)
   {
-    var type = resultType as OptionalTypeSymbol ?? (OptionalTypeSymbol)TypeSymbol.Optional(listType.Element);
+    // items of a type nothing told (`[] >> lists.first`): natively only an
+    // empty list has them, so the item is none
+    if ((resultType as OptionalTypeSymbol ?? TypeSymbol.Optional(listType.Element)) is not OptionalTypeSymbol type)
+    {
+      Release(list);
+      return V.None;
+    }
+
     var length = LengthOf(list.Ir);
     var notNegative = Temp();
     Emit($"{notNegative} = icmp sge i64 {index}, 0");

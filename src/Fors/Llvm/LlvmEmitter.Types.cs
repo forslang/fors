@@ -289,7 +289,12 @@ internal sealed partial class LlvmEmitter
   // Whether an optional has a value.
   private string IsPresent(V value)
   {
-    var inner = ((OptionalTypeSymbol)value.Type).Inner;
+    // none itself, or a value of a type nothing told, which only none is
+    if (value.Type is not OptionalTypeSymbol { Inner: var inner })
+    {
+      return IsVoid(value.Type) ? "false" : "true";
+    }
+
     var present = Temp();
     if (IsVoid(inner))
     {

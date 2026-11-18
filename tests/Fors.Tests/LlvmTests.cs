@@ -1102,6 +1102,8 @@ public sealed class LlvmTests : IDisposable
     (print == print) >> print
     first >> print
     """,
+    // an empty list whose items nothing tells: its first item is none
+    "use std.lists\n[] >> lists.first >> print\n([] >> get_or(0, 7)) >> print",
     "[:] >> set([\"a\": print], 1)",
     "\"x\" >> print\n[print] >> Set >> print",
     "assert_eq([1], [2])",

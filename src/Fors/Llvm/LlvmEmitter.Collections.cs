@@ -260,7 +260,10 @@ internal sealed partial class LlvmEmitter
   // An optional's value, or the fallback (already worked out) when none;
   // the one not given is released.
   private V OrFallback(V optional, V fallback, TypeSymbol type, Span span) =>
-    Branch(IsPresent(optional), type, () =>
+    optional.Type is not OptionalTypeSymbol
+      // none (an item of a type nothing told)
+      ? Coerce(fallback, type, span)
+      : Branch(IsPresent(optional), type, () =>
     {
       Release(fallback);
       return Unwrap(optional);
