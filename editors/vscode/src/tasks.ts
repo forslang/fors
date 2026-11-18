@@ -17,11 +17,13 @@ import {
 // A Fors task in tasks.json: { "type": "fors", "command": "run" }, with an
 // optional file (relative to the workspace folder); without one, the main
 // file of the project around the active editor, or of the workspace folder.
-// A test task runs the file's tests, or only the one named `test`.
+// A test task runs the file's tests, or only the one named `test`. The
+// configuration (debug, the default, or release) is the native build's.
 interface ForsTaskDefinition extends TaskDefinition {
   command: Command;
   file?: string;
   test?: string;
+  configuration?: "debug" | "release";
 }
 
 type Command = "run" | "build" | "test";
@@ -148,9 +150,10 @@ function forsTask(
   const relative = path.relative(folder.uri.fsPath, file);
   const cli = cliCommand(context, folder);
   const only = test === undefined ? [] : ["--filter", test, "--exact"];
+  const configuration = definition?.configuration ? ["-c", definition.configuration] : [];
   const execution = new ProcessExecution(
     cli.command,
-    [...cli.args, command, relative, ...only, "--error-format", "short"],
+    [...cli.args, command, relative, ...only, ...configuration, "--error-format", "short"],
     { cwd: folder.uri.fsPath },
   );
   const task = new Task(
@@ -203,9 +206,11 @@ function projectTask(
   context: ExtensionContext,
   command: "run" | "build",
   project: { projectFile: string; folder: WorkspaceFolder },
+  configuration?: "release",
 ): Task {
-  return forsTask(context, command, mainOf(project.projectFile), project.folder, { type: "fors", command }, undefined,
-    `${command} project`);
+  const definition: ForsTaskDefinition = { type: "fors", command, ...(configuration ? { configuration } : {}) };
+  return forsTask(context, command, mainOf(project.projectFile), project.folder, definition, undefined,
+    configuration ? `${command} project (${configuration})` : `${command} project`);
 }
 
 // The project's tasks first, then the open file's (unless it is the
@@ -215,7 +220,11 @@ function provideTasks(context: ExtensionContext): Task[] {
   const project = currentProject();
   const main = project && mainOf(project.projectFile);
   if (project) {
-    result.push(projectTask(context, "run", project), projectTask(context, "build", project));
+    result.push(
+      projectTask(context, "run", project),
+      projectTask(context, "build", project),
+      projectTask(context, "build", project, "release"),
+    );
   }
 
   const file = activeForsFile();

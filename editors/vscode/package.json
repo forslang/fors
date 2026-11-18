@@ -2,7 +2,7 @@
   "name": "fors",
   "displayName": "Fors",
   "description": "Fors language support: highlighting, the language server, tasks to run and build, and a debugger",
-  "version": "0.0.3",
+  "version": "0.0.4",
   "main": "./out/extension.js",
   "scripts": {
     "build": "tsc -p .",
@@ -169,6 +169,14 @@
           "file": {
             "type": "string",
             "description": "The file, relative to the workspace folder. Left out, the main file of the project around the open file, or of the workspace folder."
+          },
+          "configuration": {
+            "type": "string",
+            "enum": [
+              "debug",
+              "release"
+            ],
+            "description": "The native build's configuration: debug (the default) or release, which is optimized."
           }
         }
       }
