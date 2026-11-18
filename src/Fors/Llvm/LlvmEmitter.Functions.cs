@@ -235,6 +235,104 @@ internal sealed partial class LlvmEmitter
       ? EmitClosure(e.Parameters, e.Body, type, self: null)
       : Unsupported("this lambda", e.Span);
 
+  // A generic local function (`fn both[U](x: U): [U]` in a block): a closure
+  // per set of types the rest of its block uses it with, made where it is
+  // declared, each in a local of its own (name.copyN); its uses load the one
+  // for their types. Each copy's body is written with its type parameters
+  // bound, and calls itself through the block it gets, as any local
+  // function does.
+  private readonly Dictionary<string, (FunctionDeclaration Function, FunctionTypeSymbol Declared,
+    Dictionary<string, string> Instances)> _genericLocals = [];
+
+  private void EmitGenericLocalFunction(LocalFunctionStatement s, IEnumerable<Statement> rest)
+  {
+    var function = s.Function;
+    if (!inputs.LocalSignatures.TryGetValue(function, out var declared))
+    {
+      Unsupported("this local function", function.NameSpan);
+      return;
+    }
+
+    var instances = new Dictionary<string, string>();
+    _genericLocals[function.Name] = (function, declared, instances);
+    var uses = rest.SelectMany(TypeChecker.Descendants).ToList();
+    var callees = uses.OfType<CallExpression>().Select(c => c.Callee).OfType<NameExpression>()
+      .Where(n => n.Name == function.Name).ToHashSet(ReferenceEqualityComparer.Instance);
+    var found = uses.OfType<CallExpression>().Where(c => c.Callee is NameExpression n && n.Name == function.Name)
+      .Select(c => LocalBindings(function, declared, c))
+      .Concat(uses.OfType<NameExpression>().Where(n => n.Name == function.Name && !callees.Contains(n))
+        .Select(n => LocalBindings(function, declared, n)));
+    foreach (var bindings in found)
+    {
+      var key = LocalKey(function, bindings);
+      if (instances.ContainsKey(key))
+      {
+        continue;
+      }
+
+      var type = (FunctionTypeSymbol)TypeSymbol.Substitute(declared, bindings);
+      var saved = _bindings;
+      _bindings = new Dictionary<string, TypeSymbol>(saved.Concat(bindings).GroupBy(p => p.Key)
+        .ToDictionary(g => g.Key, g => g.Last().Value));
+      var value = EmitClosure(function.Parameters, function.Body, type, self: function.Name);
+      _bindings = saved;
+      if (IsDead(value))
+      {
+        return;
+      }
+
+      var localName = $"{function.Name}.copy{instances.Count}";
+      Store(Local(localName, type), value);
+      instances[key] = localName;
+    }
+  }
+
+  // A use of a generic local function: the types its type parameters stand
+  // for there, from a call's arguments and value, or a value's type.
+  private Dictionary<string, TypeSymbol> LocalBindings(FunctionDeclaration function, FunctionTypeSymbol declared,
+    Expression use)
+  {
+    var bindings = new Dictionary<string, TypeSymbol>();
+    if (use is CallExpression call)
+    {
+      for (var i = 0; i < Math.Min(call.Arguments.Count, declared.Parameters.Count); i++)
+      {
+        if (TypeOf(call.Arguments[i]) is { } argument)
+        {
+          TypeChecker.Unify(declared.Parameters[i], argument, bindings);
+        }
+      }
+
+      if (TypeOf(call) is { } result)
+      {
+        TypeChecker.Unify(declared.ReturnType, result, bindings);
+      }
+    }
+    else if (TypeOf(use) is FunctionTypeSymbol type)
+    {
+      TypeChecker.Unify(declared, type, bindings);
+    }
+
+    foreach (var parameter in function.TypeParameters)
+    {
+      bindings.TryAdd(parameter.Name, TypeSymbol.Unknown);
+    }
+
+    return bindings;
+  }
+
+  private static string LocalKey(FunctionDeclaration function, Dictionary<string, TypeSymbol> bindings) =>
+    string.Join(", ", function.TypeParameters.Select(p => bindings[p.Name]));
+
+  // The copy of a generic local function a use of its name goes to: the
+  // local holding it, or the one a closure copied it into.
+  private Variable? GenericLocal(Expression use, string name) =>
+    _genericLocals.TryGetValue(name, out var local)
+    && local.Instances.TryGetValue(LocalKey(local.Function, LocalBindings(local.Function, local.Declared, use)),
+      out var instance)
+      ? Lookup(instance)
+      : null;
+
   // `fn twice(n: int): int { … }` in a block: a function value bound to a
   // local of its name, which its own body calls through the block it gets.
   private void EmitLocalFunction(LocalFunctionStatement s)
@@ -452,6 +550,8 @@ internal sealed partial class LlvmEmitter
 
     var used = TypeChecker.Descendants(e.Body).OfType<NameExpression>().Select(n => n.Name)
       .Where(n => !parameters.Contains(n)).Distinct().ToList();
+    // a generic local function used in it: each of its copies
+    used.AddRange(used.Where(_genericLocals.ContainsKey).SelectMany(n => _genericLocals[n].Instances.Values).ToList());
     MakeSiblingsUsed(used);
     var captured = used
       .Select(n => (Name: n, Variable: LookupLocal(n))).Where(c => c.Variable is not null)
@@ -624,6 +724,69 @@ internal sealed partial class LlvmEmitter
     }
 
     return result;
+  }
+
+  // A function value as one of another type: a block holding it, whose
+  // code converts each argument to the type the function takes, calls it,
+  // and converts what it gives; it shows as the function it holds.
+  private const string ConvertedIr = "{ i64, ptr, ptr, ptr, ptr }";
+
+  private V ConvertFunction(V value, FunctionTypeSymbol from, FunctionTypeSymbol to, Span span)
+  {
+    var parameters = to.Parameters.Select((p, i) => $"{Ir(p)} %a{i}");
+    var code = Helper($"converted.{TypeId(from)}", to, ReturnIr(to.ReturnType),
+      string.Join(", ", ["ptr %env", .. parameters]), () =>
+      {
+        var held = Temp();
+        Emit($"{held} = getelementptr inbounds {ConvertedIr}, ptr %env, i32 0, i32 4");
+        var original = Temp();
+        Emit($"{original} = load ptr, ptr {held}");
+        var arguments = new List<string> { $"ptr {original}" };
+        for (var i = 0; i < to.Parameters.Count; i++)
+        {
+          var argument = Coerce(new V($"%a{i}", to.Parameters[i]), from.Parameters[i], span);
+          arguments.Add($"{Ir(from.Parameters[i])} {argument.Ir}");
+        }
+
+        var codeAddress = Temp();
+        Emit($"{codeAddress} = getelementptr inbounds {ClosureIr}, ptr {original}, i32 0, i32 1");
+        var originalCode = Temp();
+        Emit($"{originalCode} = load ptr, ptr {codeAddress}");
+        if (IsVoid(from.ReturnType))
+        {
+          Emit($"call void {originalCode}({string.Join(", ", arguments)})");
+          Terminate(IsVoid(to.ReturnType) ? "ret void" : $"ret {Ir(to.ReturnType)} {Zero(to.ReturnType)}");
+          return;
+        }
+
+        var result = Temp();
+        Emit($"{result} = call {Ir(from.ReturnType)} {originalCode}({string.Join(", ", arguments)})");
+        var converted = Coerce(new V(result, from.ReturnType), to.ReturnType, span);
+        Terminate(IsVoid(to.ReturnType) ? "ret void" : $"ret {Ir(to.ReturnType)} {converted.Ir}");
+      });
+    var release = Helper($"converted.release.{TypeId(from)}", to, "void", "ptr %o", () =>
+    {
+      var held = Temp();
+      Emit($"{held} = getelementptr inbounds {ConvertedIr}, ptr %o, i32 0, i32 4");
+      var original = Temp();
+      Emit($"{original} = load ptr, ptr {held}");
+      Release(new V(original, from));
+      Emit("call void @fors_free(ptr %o, i64 40)");
+      Terminate("ret void");
+    });
+
+    var nameAddress = Temp();
+    Emit($"{nameAddress} = getelementptr inbounds {ClosureIr}, ptr {value.Ir}, i32 0, i32 3");
+    var name = Temp();
+    Emit($"{name} = load ptr, ptr {nameAddress}");
+    var block = Temp();
+    Emit($"{block} = call ptr @fors_alloc(i64 40)");
+    Emit($"store i64 1, ptr {block}");
+    StoreField(ConvertedIr, block, 1, "ptr", code);
+    StoreField(ConvertedIr, block, 2, "ptr", release);
+    StoreField(ConvertedIr, block, 3, "ptr", name);
+    StoreField(ConvertedIr, block, 4, "ptr", value.Ir);
+    return new V(block, to);
   }
 
   // The function releasing a function value's block when its last

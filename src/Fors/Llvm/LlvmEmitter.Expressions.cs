@@ -56,6 +56,8 @@ internal sealed partial class LlvmEmitter
         return SiblingValue(e.Name, sibling);
       case NameExpression e when Lookup(e.Name) is { } variable:
         return Load(variable);
+      case NameExpression e when GenericLocal(e, e.Name) is { } instance:
+        return Load(instance);
       case NameExpression or FieldExpression when ValueDeclaredElsewhere(expression) is { } value:
         return Load(value);
       case NameExpression e when TypeOf(e) is EnumTypeSymbol enumType && FindCase(enumType, e.Name) is { } info:
@@ -142,9 +144,17 @@ internal sealed partial class LlvmEmitter
     PushScope();
     _blockDepth++;
     var result = V.None;
+    var genericLocals = new List<string>();
     for (var i = 0; i < block.Statements.Count; i++)
     {
       var statement = block.Statements[i];
+      if (statement is LocalFunctionStatement { Function.TypeParameters.Count: > 0 } generic)
+      {
+        EmitGenericLocalFunction(generic, block.Statements.Skip(i + 1));
+        genericLocals.Add(generic.Function.Name);
+        continue;
+      }
+
       // local functions one after another see each other
       if (statement is LocalFunctionStatement && i + 1 < block.Statements.Count
                                                && block.Statements[i + 1] is LocalFunctionStatement)
@@ -165,6 +175,11 @@ internal sealed partial class LlvmEmitter
       {
         EmitStatement(statement);
       }
+    }
+
+    foreach (var name in genericLocals)
+    {
+      _genericLocals.Remove(name);
     }
 
     // the block's value is worked out before its variables go
@@ -795,6 +810,14 @@ internal sealed partial class LlvmEmitter
 
       return CallCode(groupSibling.Code, new V("%env", groupSibling.Type), groupSibling.Type, siblingArguments, e,
         releaseBlock: false);
+    }
+
+    // a generic local function: the copy for this call's types
+    if (e.Callee is NameExpression { Name: var localName } && Lookup(localName) is null
+                                                            && GenericLocal(e, localName) is { } instance)
+    {
+      var copy = Load(instance);
+      return EmitArguments(e) is { } values ? CallValue(copy, values, e) : V.Never;
     }
 
     // a function value: a variable holding one, or any expression giving one

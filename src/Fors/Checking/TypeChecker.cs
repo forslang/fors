@@ -612,6 +612,13 @@ internal partial class TypeChecker(
 
   internal IReadOnlyDictionary<FunctionDeclaration, FunctionTypeSymbol> FunctionSignatures => _functionSignatures;
 
+  // The same for local functions, kept apart: a local function is a value
+  // of its block, never compiled on its own as a top-level one is.
+  private readonly Dictionary<FunctionDeclaration, FunctionTypeSymbol> _localFunctionSignatures = [];
+
+  internal IReadOnlyDictionary<FunctionDeclaration, FunctionTypeSymbol> LocalFunctionSignatures =>
+    _localFunctionSignatures;
+
   // The native (or the standard library's Fors function) each call goes
   // to, as the shape of its declaration it used, for the native backend.
   private readonly Dictionary<CallExpression, NativeFunctionDeclaration> _nativeTargets =
@@ -2717,6 +2724,9 @@ internal partial class TypeChecker(
     CheckFunctionBody(function.Parameters, signature, function.Body, function.ReturnType, $"'{function.Name}'");
     _typeParameters = outerTypeParameters;
     _constraints = outerConstraints;
+    // with its type parameters, for the native backend's copies of a
+    // generic one
+    _localFunctionSignatures[function] = signature;
   }
 
   private void Declare(string name, Span nameSpan, TypeSymbol type, bool mutable)

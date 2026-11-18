@@ -180,6 +180,16 @@ internal sealed partial class LlvmEmitter
       return new V(result, to);
     }
 
+    // a function as one of another type (`fn(v: int?) { v }` where an
+    // `fn(none): int?` goes): a block of its own around it, whose code
+    // converts what it is given and what it gives
+    if (from is FunctionTypeSymbol fromFunction && to is FunctionTypeSymbol toFunction
+        && fromFunction.Parameters.Count == toFunction.Parameters.Count
+        && !HasUnknown(fromFunction) && !HasUnknown(toFunction))
+    {
+      return ConvertFunction(value, fromFunction, toFunction, span);
+    }
+
     // a list, map or set of one type as one of another (`[1]` as an `[int?]`
     // beside `[1, none]`): a new one, each item converted; maps and sets
     // are held as lists, their order unchanged by converting

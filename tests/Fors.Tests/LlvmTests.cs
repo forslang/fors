@@ -42,8 +42,8 @@ public sealed class LlvmTests : IDisposable
   }
 
   [Theory]
-  [InlineData("fn f() {\n  fn id[T](x: T): T { x }\n  id(1) >> print\n}\nf()",
-    "the native backend doesn't support this local function yet", "id")]
+  [InlineData("fn(a: unknown): unknown { a }(1) >> print",
+    "the native backend doesn't support calling a fn(unknown): unknown yet", "fn(a: unknown): unknown { a }(1)")]
   public void WhatIsntSupported_IsAnErrorWhereItIs(string source, string message, string covered)
   {
     var error = Pipeline.EmitLlvm(source, "x.fors").Diagnostics.First();
@@ -1170,6 +1170,24 @@ public sealed class LlvmTests : IDisposable
     """,
     // lists and maps as ones of a wider type
     "[[1], [1, none]] -> x\nx >> print\n[[\"a\": 1], [\"b\": none]] -> y\ny >> print",
+    // generic local functions: a copy per set of types they are used with,
+    // as a value too, copying what they use from around them
+    """
+    fn outer[T](x: T, tag: string): [T] {
+      fn pair[U](a: U, b: U): [U] { [a, b] }
+      fn tagged[U](a: U): string { "{tag}:{a}" }
+      pair("s", "t") >> print
+      x >> tagged >> print
+      [1, 2] >> std.lists.flat_map(fn(n: int): [int] { pair(n, n) }) >> print
+      ["a"] >> std.lists.map(tagged) >> print
+      pair(x, x)
+    }
+    outer(1, "one") >> print
+    outer("b", "two") >> print
+    """,
+    // a function as one of a wider type, wrapped
+    "fn apply(f: fn(none): int?): int? { f(none) }\nfn(v: int?) { (v ?? 5) + 1 } -> g\napply(g) >> print\ng >> print\n"
+    + "[\"a\": none] >> std.maps.map_values(fn(v: int?) { v }) >> print",
     // a trait's function in parentheses, called on the spot
     "trait Show { fn show(v: Self): string }\nimpl Show for int { fn show(n: int): string { \"#{n}\" } }\n"
     + "(show)(1) >> print",
