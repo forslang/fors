@@ -12,6 +12,15 @@ namespace Fors.Debugging;
 // module's), a line and a column, counted from 1.
 public sealed record DebugLocation(string File, int Line, int Column);
 
+// A breakpoint: its line, and optionally a condition (an expression, which
+// must be true there for it to stop), a hit condition (how many times it
+// must be reached first: "5" the fifth time, ">= 5", "> 5", "<= 5", "< 5",
+// "== 5", or "% 5" every fifth time; counted when the condition holds) and
+// a log message (written out instead of stopping, with {expressions} in it
+// as in Fors text).
+public sealed record DebugBreakpoint(int Line, string? Condition = null, string? HitCondition = null,
+  string? LogMessage = null);
+
 // Why a program paused, and where: "entry", "breakpoint", "step" or "pause".
 public sealed record DebugStop(string Reason, DebugLocation Location);
 
@@ -58,7 +67,20 @@ public sealed class DebugSession
 
   private readonly string _path;
 
-  private readonly Dictionary<string, HashSet<int>> _breakpoints = new(PathComparer);
+  private readonly Dictionary<string, Dictionary<int, Breakpoint>> _breakpoints = new(PathComparer);
+
+  // A breakpoint as set, with how many times it has been hit.
+  private sealed class Breakpoint(DebugBreakpoint given, Func<int, bool> hitCondition)
+  {
+    public DebugBreakpoint Given { get; } = given;
+
+    public Func<int, bool> HitCondition { get; } = hitCondition;
+
+    public int Hits { get; set; }
+  }
+
+  // Where logpoints write, and where a condition that fails says why.
+  private Action<string> _logged = _ => { };
 
   // The lines of each file that have a statement, where a breakpoint can be.
   private readonly Dictionary<string, SortedSet<int>> _statementLines = new(PathComparer);
@@ -149,27 +171,75 @@ public sealed class DebugSession
   }
 
   // Sets a file's breakpoints, replacing the ones it had, and says for each
-  // line asked for whether a statement is there (only those are kept).
-  public IReadOnlyList<bool> SetBreakpoints(string file, IReadOnlyList<int> lines)
+  // whether it is kept: a statement must be on its line, and its hit
+  // condition must be one this understands.
+  public IReadOnlyList<bool> SetBreakpoints(string file, IReadOnlyList<int> lines) =>
+    SetBreakpoints(file, [.. lines.Select(line => new DebugBreakpoint(line))]);
+
+  public IReadOnlyList<bool> SetBreakpoints(string file, IReadOnlyList<DebugBreakpoint> breakpoints)
   {
     var full = Path.GetFullPath(file);
     var known = _statementLines.GetValueOrDefault(full);
-    var verified = lines.Select(line => known?.Contains(line) == true).ToList();
+    var kept = new Dictionary<int, Breakpoint>();
+    var verified = new List<bool>();
+    foreach (var breakpoint in breakpoints)
+    {
+      var hitCondition = HitCondition(breakpoint.HitCondition);
+      var ok = known?.Contains(breakpoint.Line) == true && hitCondition is not null;
+      verified.Add(ok);
+      if (ok)
+      {
+        kept[breakpoint.Line] = new Breakpoint(breakpoint, hitCondition!);
+      }
+    }
+
     lock (_lock)
     {
-      _breakpoints[full] = [.. lines.Where((_, i) => verified[i])];
+      _breakpoints[full] = kept;
     }
 
     return verified;
   }
 
+  // A hit condition as a test of the hit count; null when it can't be read.
+  private static Func<int, bool>? HitCondition(string? text)
+  {
+    if (string.IsNullOrWhiteSpace(text))
+    {
+      return _ => true;
+    }
+
+    var trimmed = text.Trim();
+    var operators = new[] { ">=", "<=", "==", ">", "<", "%" };
+    var op = operators.FirstOrDefault(trimmed.StartsWith) ?? "==";
+    var number = trimmed[(trimmed.StartsWith(op) ? op.Length : 0)..].Trim();
+    if (!int.TryParse(number, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture,
+          out var n))
+    {
+      return null;
+    }
+
+    return op switch
+    {
+      ">=" => hits => hits >= n,
+      "<=" => hits => hits <= n,
+      ">" => hits => hits > n,
+      "<" => hits => hits < n,
+      "%" => hits => n > 0 && hits % n == 0,
+      _ => hits => hits == n,
+    };
+  }
+
   // Runs the program on a thread of its own (with a big stack, as the CLI
   // runs the VM), calling stopped whenever it pauses and ended once it is
-  // over. With stopOnEntry, it pauses at its first statement.
+  // over. With stopOnEntry, it pauses at its first statement. Logpoints'
+  // lines, and why a breakpoint's condition couldn't be worked out, go to
+  // logged.
   public void Start(TextWriter output, TextWriter error, TextReader? input, IReadOnlyList<string> arguments,
-    Action<DebugStop> stopped, Action<DebugEnd> ended, bool stopOnEntry)
+    Action<DebugStop> stopped, Action<DebugEnd> ended, bool stopOnEntry, Action<string>? logged = null)
   {
     _entryPending = stopOnEntry;
+    _logged = logged ?? (_ => { });
     var hook = new Hook(this, stopped);
     var thread = new Thread(() =>
     {
@@ -253,6 +323,7 @@ public sealed class DebugSession
     var location = Location(vm.CurrentSpan);
     var place = vm.CurrentPlace;
     string? reason;
+    Breakpoint? reached = null;
     lock (_lock)
     {
       var sameLine = SameLine(location, _stepLocation);
@@ -265,20 +336,36 @@ public sealed class DebugSession
           Mode.StepOut when depth < _stepDepth => "step",
           _ => null,
         };
-      if (reason is null && _breakpoints.TryGetValue(location.File, out var lines) && lines.Contains(location.Line)
+      if (reason is null && _breakpoints.TryGetValue(location.File, out var lines)
+          && lines.TryGetValue(location.Line, out var breakpoint)
           && !(depth == _lastDepth && SameLine(location, _lastLocation) && place != _lastStatement))
       {
-        reason = "breakpoint";
+        reached = breakpoint;
       }
 
       _lastDepth = depth;
       _lastLocation = location;
       _lastStatement = place;
-      if (reason is null)
+      if (reason is null && reached is null)
+      {
+        return;
+      }
+    }
+
+    // A breakpoint's condition, hit count and log message are worked out
+    // here, on the program's thread, as an evaluation in the innermost frame.
+    if (reason is null)
+    {
+      if (reached is null || !ShouldStop(vm, reached))
       {
         return;
       }
 
+      reason = "breakpoint";
+    }
+
+    lock (_lock)
+    {
       _entryPending = false;
       _pauseRequested = false;
       _mode = Mode.Run;
@@ -451,7 +538,8 @@ public sealed class DebugSession
         var finished = false;
         try
         {
-          var (variable, error) = EvaluateHere(expression, frame);
+          var (value, error) = EvaluateValue(expression, frame);
+          var variable = value is { } found ? Describe("", found) : null;
           finished = true;
           done(variable, error);
         }
@@ -468,7 +556,7 @@ public sealed class DebugSession
     _resume.Release();
   }
 
-  private (DebugVariable? Variable, string? Error) EvaluateHere(string text, int frame)
+  private (Value? Value, string? Error) EvaluateValue(string text, int frame)
   {
     var parsed = Pipeline.Parse(text, EvaluationFile);
     if (parsed.Diagnostics.FirstOrDefault() is { } parseError)
@@ -494,7 +582,7 @@ public sealed class DebugSession
     var data = (uint)frame < (uint)_frameData.Count ? _frameData[frame] : null;
     if (ReadPath(expression, vm, data) is { } read)
     {
-      return (Describe("", read), null);
+      return (read, null);
     }
 
     // The frame's locals and the globals they don't hide become the
@@ -541,7 +629,7 @@ public sealed class DebugSession
     try
     {
       var (value, error) = vm.Evaluate(Value.Function(function), values);
-      return error is null ? (Describe("", value), null) : (null, error);
+      return error is null ? (value, null) : (null, error);
     }
     finally
     {
@@ -552,6 +640,55 @@ public sealed class DebugSession
   // What an expression's places are named for, so they never meet the
   // program's own.
   private const string EvaluationFile = "<evaluation>";
+
+  // Whether a breakpoint reached stops the program: its condition holds (a
+  // condition that can't be worked out stops it, saying why), its hit count
+  // is one it wants, and it isn't a logpoint, which writes its line instead.
+  private bool ShouldStop(VirtualMachine vm, Breakpoint breakpoint)
+  {
+    var given = breakpoint.Given;
+    if (given.Condition is null && given.LogMessage is null)
+    {
+      breakpoint.Hits++;
+      return breakpoint.HitCondition(breakpoint.Hits);
+    }
+
+    var (chunk, ip, frameBase) = vm.DebugFrames()[^1];
+    _frameData = [new FrameData(frameBase, Scope(chunk, ip))];
+    if (!string.IsNullOrWhiteSpace(given.Condition))
+    {
+      var (value, error) = EvaluateValue(given.Condition, 0);
+      if (error is not null || value is not { IsBool: true })
+      {
+        _logged($"the condition '{given.Condition}' on line {given.Line} " +
+                (error is not null ? $"failed: {error}" : $"isn't a bool, so it stops: {value}") + "\n");
+        return true;
+      }
+
+      if (!value.Value.AsBool)
+      {
+        return false;
+      }
+    }
+
+    breakpoint.Hits++;
+    if (!breakpoint.HitCondition(breakpoint.Hits))
+    {
+      return false;
+    }
+
+    if (given.LogMessage is null)
+    {
+      return true;
+    }
+
+    // The message as Fors text, so {expressions} in it are interpolated.
+    var text = "\"" + given.LogMessage.Replace("\\", "\\\\").Replace("\"", "\\\"")
+      .Replace("\r", "\\r").Replace("\n", "\\n").Replace("\t", "\\t") + "\"";
+    var (message, failed) = EvaluateValue(text, 0);
+    _logged((failed ?? (message is { IsString: true } line ? line.AsString : message.ToString())) + "\n");
+    return false;
+  }
 
   // A name of the frame's locals or the globals, or a path of fields and
   // tuple items from one (`p.pos.x`, `pair.0`), read as it is; null for

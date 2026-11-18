@@ -193,6 +193,37 @@ public sealed class DebugAdapterTests : IDisposable
   }
 
   [Fact]
+  public void ALogpointAndAConditionalBreakpoint_ComeOverTheProtocol()
+  {
+    var program = Program("0..4 >> for i {\n  i * 2 -> twice\n  twice >> print\n}\n");
+    var capabilities = Ask("initialize");
+    Assert.True((bool?)capabilities["supportsLogPoints"]);
+    Assert.True((bool?)capabilities["supportsConditionalBreakpoints"]);
+    Assert.True((bool?)capabilities["supportsHitConditionalBreakpoints"]);
+    Expect("event", "initialized");
+    Ask("launch", new JsonObject { ["program"] = program });
+    Ask("setBreakpoints", new JsonObject
+    {
+      ["source"] = new JsonObject { ["path"] = program },
+      ["breakpoints"] = new JsonArray(
+        new JsonObject { ["line"] = 2, ["logMessage"] = "i={i}" },
+        new JsonObject { ["line"] = 3, ["condition"] = "twice == 4" }),
+    });
+    Ask("configurationDone");
+
+    var skipped = new List<JsonObject>();
+    Expect("event", "stopped", skipped);
+    var frames = (JsonArray)Ask("stackTrace", new JsonObject { ["threadId"] = 1 })["stackFrames"]!;
+    Assert.Equal(3, (int?)frames[0]!["line"]);
+    Ask("continue", new JsonObject { ["threadId"] = 1 });
+    Expect("event", "terminated", skipped);
+    var console = skipped.Where(m => (string?)m["event"] == "output" && (string?)m["body"]!["category"] == "console")
+      .Select(m => (string?)m["body"]!["output"]);
+    Assert.Equal(["i=0\n", "i=1\n", "i=2\n", "i=3\n"], console);
+    Ask("disconnect");
+  }
+
+  [Fact]
   public void SteppingOver_StopsAtTheNextLine()
   {
     var program = Program("1 -> a\na + 1 -> b\nb >> print\n");

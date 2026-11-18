@@ -34,16 +34,18 @@ public class DebugSessionTests
   // Runs the program, answering each stop with the command `next` gives for
   // it (by its number), and gives the stops, the output and how it ended.
   private static (List<Seen> Stops, string Output, DebugEnd End) Debug(string source, IReadOnlyList<int> breakpoints,
-    Func<int, Action<DebugSession>> next, bool stopOnEntry = false)
+    Func<int, Action<DebugSession>> next, bool stopOnEntry = false, IReadOnlyList<DebugBreakpoint>? detailed = null,
+    List<string>? logged = null)
   {
     var path = Path.Combine(Path.GetTempPath(), "fors-debug-test.fors");
     var session = DebugSession.Compile(source, path, out var diagnostics, out _);
     Assert.Empty(diagnostics);
     Assert.NotNull(session);
-    session.SetBreakpoints(path, breakpoints);
+    session.SetBreakpoints(path, detailed ?? [.. breakpoints.Select(line => new DebugBreakpoint(line))]);
     var events = new BlockingCollection<object>();
     var output = new StringWriter { NewLine = "\n" };
-    session.Start(output, output, null, [], stop => events.Add(stop), end => events.Add(end), stopOnEntry);
+    session.Start(output, output, null, [], stop => events.Add(stop), end => events.Add(end), stopOnEntry,
+      line => logged?.Add(line));
 
     var stops = new List<Seen>();
     while (events.TryTake(out var happened, TimeSpan.FromSeconds(20)))
@@ -299,6 +301,80 @@ public class DebugSessionTests
 
     Assert.Equal(["breakpoint 18", "breakpoint 3"], stops.Select(s => $"{s.Reason} {s.Line}"));
     Assert.Equal(["42"], seen);
+  }
+
+  private const string Counting = """
+    0 -> mut total
+    0..10 >> for i {
+      total + i => total
+    }
+    total >> print
+    """;
+
+  [Fact]
+  public void AConditionalBreakpoint_StopsOnlyWhereItsConditionHolds()
+  {
+    var (stops, output, _) = Debug(Counting, [], _ => s => s.Continue(),
+      detailed: [new DebugBreakpoint(3, Condition: "i % 4 == 1")]);
+
+    Assert.Equal(["i=1", "i=5", "i=9"], stops.Select(s => s.Locals));
+    Assert.Equal("45\n", output);
+  }
+
+  [Theory]
+  [InlineData("3", new[] { 2 })]
+  [InlineData(">= 8", new[] { 7, 8, 9 })]
+  [InlineData("< 3", new[] { 0, 1 })]
+  [InlineData("% 4", new[] { 3, 7 })]
+  [InlineData("== 10", new[] { 9 })]
+  public void AHitCondition_CountsTheTimesTheLineIsReached(string hitCondition, int[] stoppedAt)
+  {
+    var (stops, _, _) = Debug(Counting, [], _ => s => s.Continue(),
+      detailed: [new DebugBreakpoint(3, HitCondition: hitCondition)]);
+
+    Assert.Equal(stoppedAt.Select(i => $"i={i}"), stops.Select(s => s.Locals));
+  }
+
+  [Fact]
+  public void AHitCount_CountsOnlyWhenTheConditionHolds()
+  {
+    var (stops, _, _) = Debug(Counting, [], _ => s => s.Continue(),
+      detailed: [new DebugBreakpoint(3, Condition: "i % 2 == 0", HitCondition: "2")]);
+
+    Assert.Equal(["i=2"], stops.Select(s => s.Locals));
+  }
+
+  [Fact]
+  public void ALogpoint_WritesItsLineAndGoesOn()
+  {
+    var logged = new List<string>();
+    var (stops, output, _) = Debug(Counting, [], _ => s => s.Continue(),
+      detailed: [new DebugBreakpoint(3, Condition: "i > 6", LogMessage: "i is {i}, \"total\" {total}")],
+      logged: logged);
+
+    Assert.Empty(stops);
+    Assert.Equal(["i is 7, \"total\" 21\n", "i is 8, \"total\" 28\n", "i is 9, \"total\" 36\n"], logged);
+    Assert.Equal("45\n", output);
+  }
+
+  [Fact]
+  public void AConditionThatFails_StopsAndSaysWhy()
+  {
+    var logged = new List<string>();
+    var (stops, _, _) = Debug(Counting, [], n => n == 1 ? s => s.Stop() : s => s.Continue(),
+      detailed: [new DebugBreakpoint(3, Condition: "i + \"a\"")], logged: logged);
+
+    Assert.Single(stops);
+    Assert.Equal(["the condition 'i + \"a\"' on line 3 failed: expected int, found string\n"], logged);
+  }
+
+  [Fact]
+  public void AHitConditionThatCantBeRead_IsNotVerified()
+  {
+    var session = DebugSession.Compile(Counting, "x.fors", out _, out _)!;
+
+    Assert.Equal([true, false], session.SetBreakpoints("x.fors",
+      [new DebugBreakpoint(3, HitCondition: "> 2"), new DebugBreakpoint(5, HitCondition: "often")]));
   }
 
   [Fact]

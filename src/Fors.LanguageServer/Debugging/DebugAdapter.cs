@@ -33,7 +33,7 @@ internal sealed class DebugAdapter(MessageTransport transport, TextWriter logger
   private string[] _arguments = [];
 
   // Breakpoints the editor sent before the program was compiled, by file.
-  private readonly Dictionary<string, List<int>> _pendingBreakpoints = [];
+  private readonly Dictionary<string, List<DebugBreakpoint>> _pendingBreakpoints = [];
 
   // The variables a stop's references stand for (a frame's locals, the
   // globals, a value's parts); given out while paused, forgotten on going on.
@@ -92,6 +92,9 @@ internal sealed class DebugAdapter(MessageTransport transport, TextWriter logger
           ["supportsConfigurationDoneRequest"] = true,
           ["supportsTerminateRequest"] = true,
           ["supportsEvaluateForHovers"] = true,
+          ["supportsConditionalBreakpoints"] = true,
+          ["supportsHitConditionalBreakpoints"] = true,
+          ["supportsLogPoints"] = true,
         });
         SendEvent("initialized");
         break;
@@ -197,9 +200,9 @@ internal sealed class DebugAdapter(MessageTransport transport, TextWriter logger
     _program = program;
     if (!_noDebug)
     {
-      foreach (var (file, lines) in _pendingBreakpoints)
+      foreach (var (file, breakpoints) in _pendingBreakpoints)
       {
-        session.SetBreakpoints(file, lines);
+        session.SetBreakpoints(file, breakpoints);
       }
     }
 
@@ -231,7 +234,8 @@ internal sealed class DebugAdapter(MessageTransport transport, TextWriter logger
         SendEvent("exited", new JsonObject { ["exitCode"] = end.ExitCode });
         SendEvent("terminated");
       },
-      _stopOnEntry && !_noDebug);
+      _stopOnEntry && !_noDebug,
+      line => Output("console", line));
   }
 
   // The program launched, for its errors' places.
@@ -241,7 +245,8 @@ internal sealed class DebugAdapter(MessageTransport transport, TextWriter logger
   {
     var path = (string?)arguments["source"]?["path"];
     var lines = arguments["breakpoints"] is JsonArray given
-      ? given.Select(b => (int?)b?["line"] ?? 0).ToList()
+      ? given.Select(b => new DebugBreakpoint((int?)b?["line"] ?? 0, Text(b?["condition"]),
+        Text(b?["hitCondition"]), Text(b?["logMessage"]))).ToList()
       : [];
     if (path is null)
     {
@@ -257,11 +262,14 @@ internal sealed class DebugAdapter(MessageTransport transport, TextWriter logger
     var breakpoints = new JsonArray();
     for (var i = 0; i < lines.Count; i++)
     {
-      breakpoints.Add((JsonNode)new JsonObject { ["verified"] = verified[i], ["line"] = lines[i] });
+      breakpoints.Add((JsonNode)new JsonObject { ["verified"] = verified[i], ["line"] = lines[i].Line });
     }
 
     Respond(request, body: new JsonObject { ["breakpoints"] = breakpoints });
   }
+
+  // A text the editor sent, null when it sent none or an empty one.
+  private static string? Text(JsonNode? node) => (string?)node is { Length: > 0 } text ? text : null;
 
   private void StackTrace(JsonObject request)
   {
