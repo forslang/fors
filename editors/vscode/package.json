@@ -2,7 +2,7 @@
   "name": "fors",
   "displayName": "Fors",
   "description": "Fors language support: highlighting, the language server, tasks to run and build, and a debugger",
-  "version": "0.0.1",
+  "version": "0.0.2",
   "main": "./out/extension.js",
   "scripts": {
     "build": "tsc -p .",
@@ -206,13 +206,10 @@
         ],
         "configurationAttributes": {
           "launch": {
-            "required": [
-              "program"
-            ],
             "properties": {
               "program": {
                 "type": "string",
-                "description": "The .fors file to debug.",
+                "description": "The .fors file to debug. Left out, the project's main file (from fors.project).",
                 "default": "${file}"
               },
               "stopOnEntry": {
@@ -248,6 +245,15 @@
               "request": "launch",
               "name": "Debug Fors file",
               "program": "^\"\\${file}\""
+            }
+          },
+          {
+            "label": "Fors: Debug Project",
+            "description": "Debug the project's main file (named in fors.project)",
+            "body": {
+              "type": "fors",
+              "request": "launch",
+              "name": "Debug project"
             }
           }
         ]

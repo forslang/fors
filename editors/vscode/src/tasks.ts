@@ -81,7 +81,7 @@ function findProject(file: string, folder: WorkspaceFolder): string | undefined 
 }
 
 // The project's main file: its `main: "…"`, or main.fors.
-function mainOf(projectFile: string): string {
+export function mainOf(projectFile: string): string {
   const text = readFileSync(projectFile, "utf8");
   return path.join(path.dirname(projectFile), mainField(text) ?? "main.fors");
 }
@@ -176,7 +176,7 @@ function activeForsFile(): string | undefined {
 
 // The project to run: the one around the active editor's file, else the one
 // at the root of a workspace folder.
-function currentProject(): { projectFile: string; folder: WorkspaceFolder } | undefined {
+export function currentProject(): { projectFile: string; folder: WorkspaceFolder } | undefined {
   const file = activeForsFile();
   if (file) {
     const folder = workspace.getWorkspaceFolder(Uri.file(file));

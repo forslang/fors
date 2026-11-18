@@ -8,11 +8,17 @@ import {
   ProviderResult,
   window,
 } from "vscode";
+import { existsSync } from "node:fs";
+import path from "node:path";
 import { serverPathOf } from "./extension";
+import { currentProject, mainOf } from "./tasks";
 
 // The debugger: the language server run with --debug-adapter speaks the
 // Debug Adapter Protocol (see Fors.LanguageServer's Debugging.DebugAdapter).
-// F5 in a .fors file without a launch.json debugs that file.
+// F5 in a .fors file without a launch.json debugs that file; a launch
+// configuration without a program debugs the project's main file, found as
+// `fors run` without a file finds it (the project around the open file, else
+// the one at a workspace folder's root).
 export function registerDebugger(context: ExtensionContext) {
   context.subscriptions.push(
     debug.registerDebugAdapterDescriptorFactory("fors", {
@@ -47,8 +53,23 @@ class ForsConfigurations implements DebugConfigurationProvider {
     }
 
     if (!config.program) {
-      window.showErrorMessage("the launch configuration has no 'program'");
-      return undefined;
+      const project = currentProject();
+      if (!project) {
+        window.showErrorMessage(
+          "no fors.project around the open file or in the workspace to find a main file in: set 'program'",
+        );
+        return undefined;
+      }
+
+      const main = mainOf(project.projectFile);
+      if (!existsSync(main)) {
+        window.showErrorMessage(
+          `this project has no ${path.basename(main)}: set 'program', or name the main file with main: in fors.project`,
+        );
+        return undefined;
+      }
+
+      return { ...config, program: main };
     }
 
     return config;
