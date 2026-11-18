@@ -35,6 +35,18 @@ export function registerDebugger(context: ExtensionContext) {
 }
 
 class ForsConfigurations implements DebugConfigurationProvider {
+  // A new launch.json: in a project, debugging its main file first (no
+  // program, see resolveDebugConfiguration), then the open file.
+  provideDebugConfigurations(): ProviderResult<DebugConfiguration[]> {
+    const file: DebugConfiguration = {
+      type: "fors",
+      request: "launch",
+      name: "Debug Fors file",
+      program: "${file}",
+    };
+    return currentProject() ? [{ type: "fors", request: "launch", name: "Debug project" }, file] : [file];
+  }
+
   // Without a launch.json (an empty configuration), the open .fors file.
   resolveDebugConfiguration(_folder: unknown, config: DebugConfiguration): ProviderResult<DebugConfiguration> {
     if (!config.type && !config.request && !config.name) {
