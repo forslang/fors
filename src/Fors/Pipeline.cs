@@ -798,10 +798,20 @@ public static partial class Pipeline
   // exited gets the code when the program stops with `exit`. input is what
   // the program reads with std.io's read_line (nothing when null), arguments
   // what it gets as its command-line arguments.
+  // Called with every program Run runs that a lone file would run the same
+  // way (no path, input or arguments): the tests set it to collect a corpus
+  // that checks the native backend against the VM (bench/native_check.py).
+  internal static Action<string>? ProgramRun;
+
   public static IReadOnlyList<Diagnostic> Run(string source, TextWriter output, TextWriter? debug = null,
     Action<IReadOnlyList<Diagnostic>>? warnings = null, string? path = null, bool trace = false,
     Action<int>? exited = null, TextReader? input = null, IReadOnlyList<string>? arguments = null)
   {
+    if (path is null && input is null && arguments is null && !trace)
+    {
+      ProgramRun?.Invoke(source);
+    }
+
     var compiled = TryCompile(source, SourceKind.Program, path, null, out var chunk, out var diagnostics,
       out var found, trace);
     if (found.Count > 0)

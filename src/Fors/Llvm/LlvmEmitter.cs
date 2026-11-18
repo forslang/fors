@@ -886,8 +886,9 @@ internal sealed partial class LlvmEmitter(string file, NativeInputs inputs, Diag
   // optional's value when it has one, anything else as it is.
   private void Append(Variable buffer, V value, Span span)
   {
+    // a round giving none adds nothing, as on the VM, whatever the items are
     var element = ((ListTypeSymbol)buffer.Type).Element;
-    if (IsVoid(value.Type) && !IsVoid(element))
+    if (IsVoid(value.Type))
     {
       return;
     }

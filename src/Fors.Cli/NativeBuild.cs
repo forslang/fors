@@ -153,14 +153,40 @@ public static class NativeBuild
   }
 
   // Where a file outside a project is built to by `run` and `test`: a
-  // folder of its own under the system's temporary folder, named by a hash
-  // of its path, rather than next to the source.
+  // folder of its own in Fors's cache, named by a hash of its path, rather
+  // than next to the source.
   public static string CacheFolder(string path, NativeConfiguration configuration)
   {
     var full = Path.GetFullPath(path);
     var key = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
       System.Text.Encoding.UTF8.GetBytes(OperatingSystem.IsLinux() ? full : full.ToUpperInvariant())))[..16];
-    return Path.Combine(Path.GetTempPath(), "fors", "run", key, Commands.ConfigurationOption.Name(configuration));
+    return Path.Combine(CacheRoot(), "run", key, Commands.ConfigurationOption.Name(configuration));
+  }
+
+  // Fors's cache: FORS_CACHE when it is set, else where the system keeps
+  // caches, as cargo and dotnet do (~/.cache/fors on Linux, honouring
+  // XDG_CACHE_HOME; %LOCALAPPDATA%\fors\cache on Windows; ~/Library/Caches/fors
+  // on macOS), never the temporary folder, which may be small.
+  public static string CacheRoot()
+  {
+    if (Environment.GetEnvironmentVariable("FORS_CACHE") is { Length: > 0 } given)
+    {
+      return given;
+    }
+
+    var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+    if (OperatingSystem.IsWindows())
+    {
+      return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "fors", "cache");
+    }
+
+    if (OperatingSystem.IsMacOS())
+    {
+      return Path.Combine(home, "Library", "Caches", "fors");
+    }
+
+    var xdg = Environment.GetEnvironmentVariable("XDG_CACHE_HOME");
+    return Path.Combine(xdg is { Length: > 0 } ? xdg : Path.Combine(home, ".cache"), "fors");
   }
 
   // What decides whether an executable is still up to date: the program

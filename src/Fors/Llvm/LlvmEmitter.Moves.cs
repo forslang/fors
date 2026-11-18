@@ -31,41 +31,45 @@ internal sealed partial class LlvmEmitter
   private readonly HashSet<NameExpression> _replaced = new(ReferenceEqualityComparer.Instance);
 
   // The last reads in the code of a function (or of main): those that no
-  // other mention of the name can follow.
+  // other mention of the name can follow. Mentions are ordered as they run,
+  // which is the tree's own order (a call's callee before its arguments, a
+  // condition before its branches), not their place in the text: in
+  // `x >> run >> run` the run written last is the outer call's, which runs
+  // first.
   private static HashSet<NameExpression> LastUses(IEnumerable<object> roots)
   {
-    var parents = new Dictionary<object, object>(ReferenceEqualityComparer.Instance);
-    var mentions = new Dictionary<string, List<(object Node, int Start)>>();
-    var stack = new Stack<object>(roots);
-    while (stack.Count > 0)
+    var (order, parents) = EvaluationOrder(roots);
+    var mentions = new Dictionary<string, List<(object Node, int At)>>();
+    foreach (var (node, at) in order)
     {
-      var node = stack.Pop();
-      switch (node)
+      var name = node switch
       {
-        case NameExpression name:
-          Add(name.Name, name, name.Span.Start.Index);
-          break;
-        // `v => p.x` reads p too
-        case AssignStatement { Fields.Count: > 0 } assign:
-          Add(assign.Name, assign, assign.Span.End.Index);
-          break;
+        NameExpression read => read.Name,
+        // `v => p.x` reads p too, after its value
+        AssignStatement { Fields.Count: > 0 } assign => assign.Name,
+        _ => null,
+      };
+      if (name is null)
+      {
+        continue;
       }
 
-      foreach (var child in TypeChecker.Children(node))
+      if (!mentions.TryGetValue(name, out var list))
       {
-        parents[child] = node;
-        stack.Push(child);
+        list = [];
+        mentions[name] = list;
       }
+
+      list.Add((node, at));
     }
 
     var last = new HashSet<NameExpression>(ReferenceEqualityComparer.Instance);
     foreach (var occurrences in mentions.Values)
     {
-      foreach (var (node, start) in occurrences)
+      foreach (var (node, at) in occurrences)
       {
         if (node is NameExpression read
-            && occurrences.All(other => ReferenceEquals(other.Node, node)
-                                        || other.Start < start
+            && occurrences.All(other => ReferenceEquals(other.Node, node) || other.At < at
                                         || Exclusive(node, other.Node, parents)))
         {
           last.Add(read);
@@ -74,17 +78,44 @@ internal sealed partial class LlvmEmitter
     }
 
     return last;
+  }
 
-    void Add(string name, object node, int start)
+  // Each node with when it runs, counted in the order the emitter writes
+  // the code (a node before its children, each child in order; an
+  // assignment to a field path after its value), and each node's parent.
+  private static (Dictionary<object, int> Order, Dictionary<object, object> Parents) EvaluationOrder(
+    IEnumerable<object> roots)
+  {
+    var order = new Dictionary<object, int>(ReferenceEqualityComparer.Instance);
+    var parents = new Dictionary<object, object>(ReferenceEqualityComparer.Instance);
+    var next = 0;
+    var stack = new Stack<(object Node, bool Done)>(roots.Reverse().Select(root => (root, false)));
+    while (stack.Count > 0)
     {
-      if (!mentions.TryGetValue(name, out var list))
+      var (node, done) = stack.Pop();
+      if (done)
       {
-        list = [];
-        mentions[name] = list;
+        order[node] = next++;
+        continue;
       }
 
-      list.Add((node, start));
+      if (node is AssignStatement { Fields.Count: > 0 })
+      {
+        stack.Push((node, true));
+      }
+      else
+      {
+        order[node] = next++;
+      }
+
+      foreach (var child in TypeChecker.Children(node).Reverse())
+      {
+        parents[child] = node;
+        stack.Push((child, false));
+      }
     }
+
+    return (order, parents);
   }
 
   // Whether two nodes lie in different branches of one `if` or `match`, so
@@ -156,27 +187,15 @@ internal sealed partial class LlvmEmitter
   }
 
   // The read of x in `… => x` that may hand x over, or null: the last one
-  // to run, which with left-to-right evaluation is the last in the text, so
-  // in `m >> set(k, (m >> get_or(k, 0)) + 1) => m` the one get_or uses up,
-  // leaving set the only holder. None when a read lies in a lambda (which
-  // could run, or copy the variable, while it is empty), the last one runs
-  // in a loop, or the value can jump away (`?? break`, `?`).
+  // to run, so in `m >> set(k, (m >> get_or(k, 0)) + 1) => m` the one
+  // get_or uses up, leaving set the only holder. None when a read lies in
+  // a lambda (which could run, or copy the variable, while it is empty),
+  // the last one runs in a loop, or the value can jump away (`?? break`,
+  // `?`).
   private NameExpression? ReplacedRead(AssignStatement s)
   {
-    var parents = new Dictionary<object, object>(ReferenceEqualityComparer.Instance);
-    var nodes = new List<object>();
-    var stack = new Stack<object>([s.Value]);
-    while (stack.Count > 0)
-    {
-      var node = stack.Pop();
-      nodes.Add(node);
-      foreach (var child in TypeChecker.Children(node))
-      {
-        parents[child] = node;
-        stack.Push(child);
-      }
-    }
-
+    var (order, parents) = EvaluationOrder([s.Value]);
+    var nodes = order.Keys.ToList();
     var reads = nodes.OfType<NameExpression>().Where(n => n.Name == s.Name).ToList();
     if (reads.Count == 0 || nodes.Any(n => n is JumpExpression or TryExpression)
                          || reads.Any(read => Above(read).Any(n => n is LambdaExpression or LocalFunctionStatement)))
@@ -184,9 +203,8 @@ internal sealed partial class LlvmEmitter
       return null;
     }
 
-    var last = reads.MaxBy(read => read.Span.Start.Index)!;
-    if (reads.Any(read => !ReferenceEquals(read, last) && read.Span.Start.Index == last.Span.Start.Index)
-        || Above(last).Any(n => n is ForExpression or WhileStatement))
+    var last = reads.MaxBy(read => order[read])!;
+    if (Above(last).Any(n => n is ForExpression or WhileStatement))
     {
       return null;
     }

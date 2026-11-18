@@ -872,6 +872,18 @@ public sealed class LlvmTests : IDisposable
     (0..4000000000) >> math.sum_range >> print
     (0..5000000000) >> math.sum_range >> print
     """,
+    // found by the corpus check: a parameter called twice through a pipe
+    // (`x >> run >> run` runs the outer call's callee, written last, first,
+    // so it is not the last use), and a for whose rounds give none
+    """
+    fn twice(run: fn(int): int, x: int): int { x >> run >> run }
+    twice(fn(x: int): int { x * 3 }, 2) >> print
+    [1, 2, 3] >> for n {} >> print
+    [1, 2] >> for n { n -> m } >> print
+    0 -> mut sum
+    0..10 >> for i { sum + i => sum } >> print
+    sum >> print
+    """,
     // local time, through the machine's offset from UTC
     """
     use std.time.{timestamps, date_times}
