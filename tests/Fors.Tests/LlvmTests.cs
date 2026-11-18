@@ -948,6 +948,26 @@ public sealed class LlvmTests : IDisposable
     [Pos(y: 2, x: 1), Pos(y: 1, x: 9), Pos(y: 1, x: 3)] >> std.lists.sort >> print
     [Card(rank: 5, name: "e"), Card(rank: 9, name: "n")] >> std.lists.max >> print
     """,
+    // a hand-written order that differs from the fields' order: aces high,
+    // in sort, min, max, `<` and compare
+    """
+    enum Suit: Ordered { Clubs, Diamonds, Hearts, Spades }
+    struct Card { rank: int, suit: Suit }
+    impl Ordered for Card {
+      fn compare(a: Card, b: Card): int {
+        compare(high(a.rank), high(b.rank)) -> by_rank
+        if by_rank != 0 { by_rank } else { compare(a.suit, b.suit) }
+      }
+    }
+    fn high(rank: int): int { if rank == 1 { 14 } else { rank } }
+    [Card(rank: 1, suit: Clubs), Card(rank: 10, suit: Hearts), Card(rank: 10, suit: Clubs), Card(rank: 2, suit: Spades)]
+      -> hand
+    hand >> std.lists.sort >> print
+    hand >> std.lists.max >> print
+    hand >> std.lists.min >> print
+    (Card(rank: 1, suit: Clubs) > Card(rank: 13, suit: Spades)) >> print
+    compare(Card(rank: 2, suit: Clubs), Card(rank: 1, suit: Clubs)) >> print
+    """,
     // files, the environment, the clock and assert_eq, through the standard
     // library's Fors functions over std.system
     """

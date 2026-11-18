@@ -9,7 +9,8 @@ namespace Fors.Llvm;
 // type parameters, the native (or standard function) each call goes to,
 // the body behind each standard function's declaration, each native's
 // module, and for a standard function the other functions of its module,
-// which its body calls by their bare names.
+// which its body calls by their bare names. HandOrders gives each
+// hand-written order's compare by its struct's or enum's declaration.
 internal sealed record NativeInputs(
   IReadOnlyDictionary<Expression, TypeSymbol> Types,
   IReadOnlyDictionary<Span, TypeSymbol> Declared,
@@ -24,4 +25,5 @@ internal sealed record NativeInputs(
   IReadOnlyDictionary<CallExpression, FunctionDeclaration> FunctionTargets,
   IReadOnlyDictionary<Span, Span> UseDefinitions,
   IReadOnlyList<ProgramNode> ModulePrograms,
-  string? ProjectFolder);
+  string? ProjectFolder,
+  IReadOnlyDictionary<object, FunctionDeclaration> HandOrders);

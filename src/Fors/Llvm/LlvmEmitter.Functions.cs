@@ -611,9 +611,13 @@ internal sealed partial class LlvmEmitter
   // A struct's or enum's order written by hand (`impl Ordered for Card`):
   // its `compare` function, or null.
   private FunctionDeclaration? HandOrder(TypeSymbol type) =>
-    type is StructTypeSymbol { Definition.HandOrdered: true } or EnumTypeSymbol { Definition.HandOrdered: true }
-    && inputs.Traits.TryGetValue("Ordered", out var ordered) && TypeChecker.FindImpl(ordered, type) is { } impl
-    && impl.Functions is [{ } compare] && signatures.ContainsKey(compare)
+    type switch
+    {
+      StructTypeSymbol { Definition.HandOrdered: true } s => s.Definition.Declaration,
+      EnumTypeSymbol { Definition.HandOrdered: true } e => (object)e.Definition.Declaration,
+      _ => null,
+    } is { } declaration && inputs.HandOrders.TryGetValue(declaration, out var compare)
+    && signatures.ContainsKey(compare)
       ? compare
       : null;
 

@@ -53,6 +53,7 @@ public static partial class Pipeline
     var traitTargets = new Dictionary<Expression, TraitTarget>(ReferenceEqualityComparer.Instance);
     var functionTargets = new Dictionary<CallExpression, FunctionDeclaration>(ReferenceEqualityComparer.Instance);
     var useDefinitions = new Dictionary<Span, Span>();
+    var handOrders = new Dictionary<object, FunctionDeclaration>(ReferenceEqualityComparer.Instance);
     foreach (var source in standard.Checkers.Concat(modules).Append(checker))
     {
       foreach (var (call, target) in source.FunctionTargets)
@@ -89,11 +90,16 @@ public static partial class Pipeline
       {
         traitTargets[expression] = target;
       }
+
+      foreach (var (declaration, compare) in source.HandOrderFunctions)
+      {
+        handOrders[declaration] = compare;
+      }
     }
 
     return new NativeInputs(types, declared, signatures, natives, standard.Bodies, standard.Modules, standard.Siblings,
       standard.Standard, traitTargets, checker.Traits, functionTargets, useDefinitions,
-      [.. modules.Select(m => m.Program)], projectFolder);
+      [.. modules.Select(m => m.Program)], projectFolder, handOrders);
   }
 
   private sealed record NativeStandard(

@@ -802,7 +802,11 @@ internal partial class TypeChecker
       else
       {
         found = true;
-        if (signatures[i] != expected)
+        if (signatures[i] == expected)
+        {
+          _handOrderFunctions[declaration] = function;
+        }
+        else
         {
           _diagnostics.Report($"'compare' must be {expected} here", function.NameSpan,
             hint: "it gives a negative int when the first comes first, 0 when they are as large, and a positive "
@@ -819,6 +823,14 @@ internal partial class TypeChecker
   }
 
   private readonly HashSet<object> _handOrders = new(ReferenceEqualityComparer.Instance);
+
+  private readonly Dictionary<object, FunctionDeclaration> _handOrderFunctions =
+    new(ReferenceEqualityComparer.Instance);
+
+  // Each hand-written order's compare, by its struct's or enum's
+  // declaration: an order isn't one of Ordered's impls, since Ordered has
+  // no functions, so the native backend finds it here.
+  internal IReadOnlyDictionary<object, FunctionDeclaration> HandOrderFunctions => _handOrderFunctions;
 
   // The file's own impls, registered.
   internal IReadOnlyList<ImplInfo> FileImpls => _fileImpls;
