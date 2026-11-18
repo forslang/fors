@@ -2,7 +2,7 @@
   "name": "fors",
   "displayName": "Fors",
   "description": "Fors language support: highlighting, the language server, tasks to run and build, and a debugger",
-  "version": "0.0.2",
+  "version": "0.0.3",
   "main": "./out/extension.js",
   "scripts": {
     "build": "tsc -p .",
@@ -228,14 +228,6 @@
             }
           }
         },
-        "initialConfigurations": [
-          {
-            "type": "fors",
-            "request": "launch",
-            "name": "Debug Fors file",
-            "program": "${file}"
-          }
-        ],
         "configurationSnippets": [
           {
             "label": "Fors: Debug File",
