@@ -455,7 +455,7 @@ internal partial class TypeChecker
     }
   }
 
-  private static IEnumerable<object> Children(object node)
+  internal static IEnumerable<object> Children(object node)
   {
     switch (node)
     {

@@ -258,6 +258,7 @@ internal sealed partial class LlvmEmitter(string file, NativeInputs inputs, Diag
   private string EmitMain(IReadOnlyList<Statement> statements)
   {
     StartFunction(inMain: true, TypeSymbol.None);
+    _lastUses = LastUses([.. inputs.ModulePrograms.SelectMany(m => m.Statements), .. statements]);
     var (name, length) = String(file);
     Emit($"call void @fors_set_file(ptr {name}, i64 {length})");
     Emit("call void @fors_set_arguments(i32 %argc, ptr %argv)");
@@ -292,6 +293,7 @@ internal sealed partial class LlvmEmitter(string file, NativeInputs inputs, Diag
 
     var main = SaveState();
     StartFunction(inMain: true, TypeSymbol.None);
+    _lastUses = LastUses(program.Statements);
     foreach (var statement in program.Statements)
     {
       EmitStatement(statement);
@@ -326,6 +328,7 @@ internal sealed partial class LlvmEmitter(string file, NativeInputs inputs, Diag
   private string EmitTest(TestDeclaration test, int index)
   {
     StartFunction(inMain: false, TypeSymbol.None);
+    _lastUses = LastUses([test.Body]);
     var value = EmitBlock(test.Body, used: false);
     FinishBody(value, TypeSymbol.None, test.Body.Span);
     return $"define internal void @fors.test.{index}() {{\nentry:\n{_f.Allocas}{_f.Code}}}\n\n";
@@ -358,6 +361,7 @@ internal sealed partial class LlvmEmitter(string file, NativeInputs inputs, Diag
   {
     var returns = function.Type.ReturnType;
     StartFunction(inMain: false, returns);
+    _lastUses = LastUses([declaration.Body]);
     var parameters = new List<string>();
     for (var i = 0; i < declaration.Parameters.Count; i++)
     {
@@ -570,7 +574,18 @@ internal sealed partial class LlvmEmitter(string file, NativeInputs inputs, Diag
       return;
     }
 
+    var replaced = s.Fields is null ? ReplacedRead(s) : null;
+    if (replaced is not null)
+    {
+      _replaced.Add(replaced);
+    }
+
     var value = EmitExpression(s.Value);
+    if (replaced is not null)
+    {
+      _replaced.Remove(replaced);
+    }
+
     if (IsDead(value))
     {
       return;
@@ -626,10 +641,12 @@ internal sealed partial class LlvmEmitter(string file, NativeInputs inputs, Diag
     var condition = NewLabel("while.condition");
     var body = NewLabel("while.body");
     var end = NewLabel("while.end");
+    _repeats.Add(_scopes.Count);
     StartBlock(condition);
     var test = EmitExpression(loop.Condition);
     if (IsDead(test))
     {
+      _repeats.RemoveAt(_repeats.Count - 1);
       return;
     }
 
@@ -638,6 +655,7 @@ internal sealed partial class LlvmEmitter(string file, NativeInputs inputs, Diag
     _loops.Push(new Loop(condition, end, _scopes.Count, null));
     Discard(EmitBlock(loop.Body, used: false));
     _loops.Pop();
+    _repeats.RemoveAt(_repeats.Count - 1);
     StartBlock(end, jumpTo: condition);
   }
 
@@ -833,6 +851,7 @@ internal sealed partial class LlvmEmitter(string file, NativeInputs inputs, Diag
   // the body, and its value added to the list being built.
   private void EmitRound(ForExpression loop, Func<V> item, Variable? buffer, string next, string done)
   {
+    _repeats.Add(_scopes.Count);
     _loops.Push(new Loop(next, done, _scopes.Count, buffer));
     PushScope();
     _blockDepth++;
@@ -860,6 +879,7 @@ internal sealed partial class LlvmEmitter(string file, NativeInputs inputs, Diag
     _blockDepth--;
     PopScope();
     _loops.Pop();
+    _repeats.RemoveAt(_repeats.Count - 1);
   }
 
   // Adds a round's value to the list a `for` builds: nothing for none, an

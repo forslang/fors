@@ -50,6 +50,8 @@ internal sealed partial class LlvmEmitter
         return EmitExpression(e.Inner);
       case NameExpression or FieldExpression when TraitFunctionValue(expression) is { } traitFunction:
         return traitFunction;
+      case NameExpression e when Moved(e) is { } moved:
+        return moved;
       case NameExpression e when SiblingAt(e.Name) is { } sibling:
         return SiblingValue(e.Name, sibling);
       case NameExpression e when Lookup(e.Name) is { } variable:
