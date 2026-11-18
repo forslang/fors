@@ -36,11 +36,21 @@ UNSUPPORTED = re.compile(r"--experimental-llvm doesn't support (.+?) yet")
 
 
 def run(command, timeout, environment=None):
+    # in a group of its own, so a timeout can stop the program fors run started too, which would
+    # otherwise keep the output pipes open and the check waiting for ever
+    group = ({"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == "nt"
+             else {"start_new_session": True})
+    process = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                               env=environment, **group)
     try:
-        done = subprocess.run(command, stdin=subprocess.DEVNULL, capture_output=True, timeout=timeout,
-                              env=environment)
-        return (done.returncode, done.stdout.decode("utf-8", "replace"), done.stderr.decode("utf-8", "replace"))
+        stdout, stderr = process.communicate(timeout=timeout)
+        return (process.returncode, stdout.decode("utf-8", "replace"), stderr.decode("utf-8", "replace"))
     except subprocess.TimeoutExpired:
+        if os.name == "nt":
+            subprocess.run(["taskkill", "/T", "/F", "/PID", str(process.pid)], capture_output=True)
+        else:
+            os.killpg(process.pid, 9)
+        process.communicate()
         return None
 
 
