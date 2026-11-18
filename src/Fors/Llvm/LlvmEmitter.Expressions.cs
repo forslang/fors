@@ -870,11 +870,7 @@ internal sealed partial class LlvmEmitter
         result = new V(value, returns);
       }
 
-      // the function borrowed them
-      foreach (var argument in passed)
-      {
-        Discard(argument);
-      }
+      // the function owns them now, and releases them when it ends
 
       if (returns == TypeSymbol.Never)
       {

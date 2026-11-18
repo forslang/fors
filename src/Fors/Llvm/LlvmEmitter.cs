@@ -365,7 +365,7 @@ internal sealed partial class LlvmEmitter(string file, NativeInputs inputs, Diag
       var type = function.Type.Parameters[i];
       var incoming = $"%p.{parameter.Name}";
       parameters.Add($"{Ir(type)} {incoming}");
-      var slot = Local(parameter.Name, type, owned: false);
+      var slot = Local(parameter.Name, type);
       Emit($"store {Ir(type)} {incoming}, ptr {slot.Pointer}");
     }
 
@@ -376,7 +376,8 @@ internal sealed partial class LlvmEmitter(string file, NativeInputs inputs, Diag
   }
 
   // A function's end: its body's value returned, or dropped when it
-  // returns none.
+  // returns none, and its parameters released (a function owns the
+  // arguments it is given).
   private void FinishBody(V value, TypeSymbol returns, Span span)
   {
     if (_f.Terminated)
@@ -387,12 +388,20 @@ internal sealed partial class LlvmEmitter(string file, NativeInputs inputs, Diag
     if (IsVoid(returns))
     {
       Discard(value);
+      ReleaseScopesFrom(0);
       Terminate("ret void");
       return;
     }
 
     var result = Coerce(value, returns, span);
-    Terminate(_f.Terminated ? "unreachable" : $"ret {Ir(returns)} {result.Ir}");
+    if (_f.Terminated)
+    {
+      Terminate("unreachable");
+      return;
+    }
+
+    ReleaseScopesFrom(0);
+    Terminate($"ret {Ir(returns)} {result.Ir}");
   }
 
   private void StartFunction(bool inMain, TypeSymbol returns)

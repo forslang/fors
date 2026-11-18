@@ -593,7 +593,10 @@ internal sealed partial class LlvmEmitter
         case StructTypeSymbol or EnumTypeSymbol when !equality && HandOrder(type) is { } handOrder:
         {
           // the program's own order: its compare's sign
+          // it owns what it is given, while the two here are only lent
           var function = Instance(handOrder, [type, type], TypeSymbol.Int);
+          Retain(new V("%a", type));
+          Retain(new V("%b", type));
           var order = Temp();
           Emit($"{order} = call i64 {function.Symbol}({Ir(type)} %a, {Ir(type)} %b)");
           Terminate($"ret i64 {Sign(order)}");

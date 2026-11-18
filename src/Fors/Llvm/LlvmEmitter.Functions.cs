@@ -278,8 +278,7 @@ internal sealed partial class LlvmEmitter
       {
         var name = $"%p.{i}";
         incoming.Add($"{Ir(type.Parameters[i])} {name}");
-        Store(Local(function.Parameters[i].Name, type.Parameters[i], owned: false),
-          new V(name, type.Parameters[i]));
+        Store(Local(function.Parameters[i].Name, type.Parameters[i]), new V(name, type.Parameters[i]));
       }
 
       Store(Local(function.Name, type, owned: false), new V("%env", type));
@@ -386,7 +385,7 @@ internal sealed partial class LlvmEmitter
       var parameterType = type.Parameters[i];
       var name = $"%p.{i}";
       incoming.Add($"{Ir(parameterType)} {name}");
-      Store(Local(e.Parameters[i].Name, parameterType, owned: false), new V(name, parameterType));
+      Store(Local(e.Parameters[i].Name, parameterType), new V(name, parameterType));
     }
 
     if (self is not null)
@@ -509,11 +508,7 @@ internal sealed partial class LlvmEmitter
       result = new V(value, type.ReturnType);
     }
 
-    foreach (var argument in passed)
-    {
-      Discard(argument);
-    }
-
+    // the function owns the arguments now; the block is only lent to it
     if (releaseBlock)
     {
       Release(block);
