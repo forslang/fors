@@ -145,13 +145,50 @@ public sealed class LlvmTests : IDisposable
   [Fact]
   public void AVariablesText_IsReleasedWhenItGoes_AndALiteralNever()
   {
-    var ir = Ir("\"a\" -> x\n{ x ++ \"b\" -> y\n  y >> print }\nx >> print");
+    var ir = Ir("fn show(s: string) { s >> print }\n\"a\" ++ \"b\" -> x\nshow(x)\nx >> print");
 
     Assert.Contains("call void @fors_text_retain(", ir);
     Assert.Contains("call void @fors_text_release(", ir);
     Assert.DoesNotContain("@fors_text_release(ptr @text", ir);
     Assert.DoesNotContain("@fors_text_retain(ptr @text", ir);
     Assert.Contains("call void @fors_check_leaks()", ir);
+  }
+
+  // A retain and the release of the same value with only reading between
+  // them change nothing, and are dropped; a call to the program's code
+  // between them keeps them, since it could reassign a global holding it.
+  [Fact]
+  public void ARetainAndReleaseAroundOnlyReading_AreDropped()
+  {
+    var main = Ir("\"a\" ++ \"b\" -> x\n(x == \"ab\") >> print\nx >> length >> print")
+      .Split("define internal i32 @fors.main")[1];
+    var kept = Ir(KeptAcrossACall).Split("define internal i32 @fors.main")[1];
+
+    Assert.DoesNotContain("@fors_text_retain(", main);
+    Assert.Contains("@fors_text_retain(", kept);
+  }
+
+  // g reassigns x while x's value is being compared: the retain keeps it
+  // alive across the call.
+  private const string KeptAcrossACall =
+    "\"a\" ++ \"b\" -> mut x\nfn g(): string {\n  \"c\" ++ \"d\" => x\n  \"ab\"\n}\n(x == g()) >> print\nx >> print";
+
+  [Fact]
+  public void AValueAGlobalHeld_OutlivesTheGlobalBeingReassigned()
+  {
+    var path = Path.Combine(_folder, "kept.fors");
+    var emitted = Pipeline.EmitLlvm(KeptAcrossACall, path);
+    if (!ToolsAreThere(RuntimeFunctionsCalled(emitted.Text)))
+    {
+      return;
+    }
+
+    var ir = Path.Combine(_folder, "kept.ll");
+    var executable = NativeBuild.ExecutableName(Path.Combine(_folder, "kept"));
+    File.WriteAllText(ir, emitted.Text);
+    Assert.True(NativeBuild.TryLink(ir, executable, out var error), error);
+
+    Assert.Equal((0, "true\ncd\n", ""), Execute(executable));
   }
 
   // Lists

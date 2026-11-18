@@ -185,7 +185,7 @@ internal sealed partial class LlvmEmitter(string file, NativeInputs inputs, Diag
     output.Append(_lambdas);
     output.Append(functions);
     output.Append(main);
-    return output.ToString();
+    return DropUselessPairs(output.ToString());
   }
 
   private const string Header = """

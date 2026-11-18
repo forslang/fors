@@ -58,7 +58,58 @@ pub(crate) unsafe fn bytes<'a>(text: *const Text) -> &'a [u8] {
     }
 }
 
-/// A new text holding a copy of `content`, its count 1.
+/// A text the runtime shares rather than makes: a header and up to one byte,
+/// in a static whose count is that of a literal, so retaining and releasing
+/// leave it alone and it is never written to.
+#[repr(C)]
+struct Shared {
+    header: Text,
+    byte: [u8; 8],
+}
+
+/// `""`.
+static EMPTY: Shared = Shared {
+    header: Text {
+        count: LITERAL,
+        length: 0,
+    },
+    byte: [0; 8],
+};
+
+/// Each one-byte text, an ASCII character: `chars` and `split` make many,
+/// which would otherwise each be a block of their own (the VM shares them
+/// too).
+static ASCII: [Shared; 128] = {
+    let mut table = [const {
+        Shared {
+            header: Text {
+                count: LITERAL,
+                length: 1,
+            },
+            byte: [0; 8],
+        }
+    }; 128];
+    let mut byte = 0;
+    while byte < 128 {
+        table[byte].byte[0] = byte as u8;
+        byte += 1;
+    }
+    table
+};
+
+/// The shared text holding `content`, when there is one.
+fn shared(content: &[u8]) -> Option<*mut Text> {
+    let found = match content {
+        [] => &EMPTY,
+        [byte] if *byte < 128 => &ASCII[*byte as usize],
+        _ => return None,
+    };
+    // never written through: its count is a literal's
+    Some(std::ptr::from_ref(found).cast::<Text>().cast_mut())
+}
+
+/// A new text holding a copy of `content`, its count 1 (or a shared one for
+/// `""` and an ASCII character, see [`Shared`]).
 pub(crate) fn make(content: &[u8]) -> *mut Text {
     make_joined(&[content])
 }
@@ -76,6 +127,16 @@ fn make_joined(parts: &[&[u8]]) -> *mut Text {
         .iter()
         .try_fold(0usize, |total, part| total.checked_add(part.len()))
         .expect("a text fits in memory");
+    if length <= 1 {
+        let mut byte = [0u8; 1];
+        for part in parts {
+            byte[..part.len()].copy_from_slice(part);
+        }
+        if let Some(text) = shared(&byte[..length]) {
+            return text;
+        }
+    }
+
     let layout = layout(length);
     // SAFETY: the layout is never zero-sized, since it holds the header
     let block = unsafe { alloc(layout) };

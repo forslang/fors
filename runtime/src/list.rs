@@ -472,6 +472,45 @@ pub unsafe extern "C" fn fors_list_sort_owned(list: *mut List, desc: *const Desc
     }
 }
 
+/// `std.system.map_find` and `set_find`: where `key` is among a list kept
+/// in order (a map's entries, whose key starts each entry, or a set's
+/// items), found by a binary search through `compare` (the key type's order
+/// for keys, taking the addresses of an entry and of the key): its index,
+/// or when it isn't there, minus one minus the index it would go at. The
+/// list and the key are only read.
+///
+/// # Safety
+///
+/// `list` must point to a live list kept in `compare`'s order, `key` to a
+/// value of its key type, and `compare` read a key at each address.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn fors_list_search(
+    list: *const List,
+    key: *const u8,
+    compare: unsafe extern "C" fn(*const u8, *const u8) -> i64,
+) -> i64 {
+    // SAFETY: the caller guarantees a live list in order and a key
+    unsafe {
+        let mut low = 0i64;
+        let mut high = (*list).length - 1;
+        while low <= high {
+            let middle = low + (high - low) / 2;
+            let order = compare(slot(list, middle as usize), key);
+            if order == 0 {
+                return middle;
+            }
+
+            if order < 0 {
+                low = middle + 1;
+            } else {
+                high = middle - 1;
+            }
+        }
+
+        -low - 1
+    }
+}
+
 /// Whether two lists have equal items, in the same order.
 ///
 /// # Safety

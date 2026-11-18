@@ -758,6 +758,11 @@ internal sealed partial class LlvmEmitter
         return V.Never;
       }
 
+      if (SearchOf(declaration) is { } search && values is [var searched, var key])
+      {
+        return Search(searched, key, search == "map_find", e.Span);
+      }
+
       return CallFunction(_byDeclaration.GetValueOrDefault(declaration) ?? Instance(declaration, e, values), values, e);
     }
 

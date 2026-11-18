@@ -1134,6 +1134,14 @@ internal sealed partial class LlvmEmitter
     return name;
   }
 
+  // The key order of two values at two addresses (see Comparison.Key), for
+  // the runtime's binary search over maps and sets.
+  private string SlotKeyCompare(TypeSymbol type) =>
+    Helper("slot.key", type, "i64", "ptr %s, ptr %t", () =>
+    {
+      Terminate($"ret i64 {KeyCompare(LoadSlot(type), LoadSlot(type, "%t"))}");
+    });
+
   private V LoadSlot(TypeSymbol type, string slot = "%s")
   {
     var value = Temp();

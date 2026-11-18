@@ -66,11 +66,47 @@ internal sealed partial class LlvmEmitter
   // given; the arguments are released after.
   private V CallSystem(string name, IReadOnlyList<V> arguments, TypeSymbol? result, Span span)
   {
+    if (name is "map_find" or "set_find" && arguments is [var list, var key])
+    {
+      return Search(list, key, name == "map_find", span);
+    }
+
     var declaration = inputs.Standard[("std.system", name)];
     var saved = _siblings;
     var function = Instance(declaration, [.. arguments.Select(a => a.Type)], result);
     _siblings = saved;
     return CallFunction(function, arguments, span);
+  }
+
+  // std.system's map_find or set_find, which the runtime's binary search
+  // does (see Search): "map_find", "set_find", or null for any other.
+  private string? SearchOf(FunctionDeclaration declaration) =>
+    inputs.Standard.TryGetValue(("std.system", "map_find"), out var mapFind) && ReferenceEquals(declaration, mapFind)
+      ? "map_find"
+      : inputs.Standard.TryGetValue(("std.system", "set_find"), out var setFind) && ReferenceEquals(declaration, setFind)
+        ? "set_find"
+        : null;
+
+  // std.system's map_find and set_find, in the runtime (fors_list_search):
+  // a binary search comparing a key in place with each entry's (the start
+  // of a map's entry, or a set's item) through the key type's key order,
+  // with no reference taken per step. Both arguments are released after.
+  private V Search(V list, V key, bool map, Span span)
+  {
+    if (list.Type is not ListTypeSymbol { Element: var element }
+        || map && element is not TupleTypeSymbol { Elements.Count: 2 })
+    {
+      return Unsupported("this search", span);
+    }
+
+    var keyType = map ? ((TupleTypeSymbol)element).Elements[0] : element;
+    var converted = Coerce(key, keyType, span);
+    var slot = Spill(converted);
+    var found = Temp();
+    Emit($"{found} = call i64 @fors_list_search(ptr {list.Ir}, ptr {slot}, ptr {SlotKeyCompare(keyType)})");
+    Release(list);
+    Release(converted);
+    return new V(found, TypeSymbol.Int);
   }
 
   // A map or set as the list it is held as.
