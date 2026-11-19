@@ -337,6 +337,26 @@ public sealed class TestCommandTests : IDisposable
     Assert.Equal(exitCode == 0 ? ExitCode.Success : ExitCode.Failure, Invoke(["test", file, .. options]));
   }
 
+  // A test that fails inside a module it uses shows the error in the
+  // module's file, not the test's.
+  [Fact]
+  public void AFailureInAModule_ShowsTheModulesFile()
+  {
+    Write("lib.fors", "pub fn half(n: int): int {\n  \"half\" >> todo\n}\n");
+    var file = Write("lib.tests.fors", "use lib.half\n\ntest \"halves\" {\n  4 >> half >> assert_eq(2)\n}\n");
+    var source = File.ReadAllText(file);
+    var test = Pipeline.Test(source, file).Tests.Single();
+
+    var shortForm = TestCommand.Failure(test, "lib.tests.fors", source, ErrorFormat.Short, color: false);
+    var frame = TestCommand.Failure(test, "lib.tests.fors", source, ErrorFormat.Frame, color: false);
+
+    Assert.EndsWith($"lib.fors:2:3: error: not implemented yet: half\n", shortForm);
+    Assert.DoesNotContain("lib.tests.fors", shortForm);
+    Assert.Contains("lib.fors:2:3", frame);
+    Assert.Contains("\"half\" >> todo", frame);
+    Assert.DoesNotContain("lib.tests.fors", frame);
+  }
+
   [Fact]
   public void NoTests_Succeeds()
   {

@@ -192,24 +192,27 @@ public class TestCommand : Command
 
   // Why a test failed: the error in its frame (or one line, with --error-
   // format short), then the two values of a failed assert_eq with a mark
-  // under their first difference, then what the test printed.
-  private static string Failure(TestResult test, string path, string source, ErrorFormat format, bool color)
+  // under their first difference, then what the test printed. An error in
+  // a module the test reached is shown in that module's file.
+  public static string Failure(TestResult test, string path, string source, ErrorFormat format, bool color)
   {
     var text = new StringBuilder();
     var failure = test.Failure!;
+    var files = DiagnosticsReporter.Files(path, source);
+    var (shown, shownSource) = files(failure.File);
     if (test is { Expected: { } expected, Actual: { } actual })
     {
       failure = failure with { Notes = null };
       text.Append(format == ErrorFormat.Short
-        ? DiagnosticRenderer.RenderShort(failure, path)
-        : DiagnosticRenderer.Render(failure, path, source, color));
+        ? DiagnosticRenderer.RenderShort(failure, shown)
+        : DiagnosticRenderer.Render(failure, shown, shownSource, color, files));
       text.Append(Difference(expected, actual, color));
     }
     else
     {
       text.Append(format == ErrorFormat.Short
-        ? DiagnosticRenderer.RenderShort(failure, path)
-        : DiagnosticRenderer.Render(failure, path, source, color));
+        ? DiagnosticRenderer.RenderShort(failure, shown)
+        : DiagnosticRenderer.Render(failure, shown, shownSource, color, files));
     }
 
     if (test.Output != "")

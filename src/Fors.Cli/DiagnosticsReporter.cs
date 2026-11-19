@@ -17,11 +17,11 @@ public static class DiagnosticsReporter
     ErrorFormat format)
   {
     var color = !Console.IsErrorRedirected;
-    var sources = new Dictionary<string, string?>();
+    var fileOf = Files(filepath, source);
     var first = true;
     foreach (var diagnostic in diagnostics)
     {
-      var (path, text) = FileOf(diagnostic.File);
+      var (path, text) = fileOf(diagnostic.File);
 
       if (format == ErrorFormat.Short)
       {
@@ -35,14 +35,18 @@ public static class DiagnosticsReporter
       }
 
       first = false;
-      Console.Error.Write(DiagnosticRenderer.Render(diagnostic, path, text, color, FileOf));
+      Console.Error.Write(DiagnosticRenderer.Render(diagnostic, path, text, color, fileOf));
     }
+  }
 
-    // A module's path and source, read once; null is the file given.
-    (string Path, string? Source) FileOf(string? file) =>
-      file is null
-        ? (filepath, source)
-        : (Shown(file), sources.TryGetValue(file, out var cached) ? cached : sources[file] = ReadOrNull(file));
+  // Where a diagnostic is shown: a module's path (from the folder fors runs
+  // in) and source, each read once; null is the file given.
+  public static Func<string?, (string Path, string? Source)> Files(string filepath, string? source)
+  {
+    var sources = new Dictionary<string, string?>();
+    return file => file is null
+      ? (filepath, source)
+      : (Shown(file), sources.TryGetValue(file, out var cached) ? cached : sources[file] = ReadOrNull(file));
   }
 
   // A module's path from the folder fors runs in, unless that climbs out.
