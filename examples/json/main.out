@@ -1,0 +1,19 @@
+Fors
+1200
+2
+{"authors":[{"commits":1200,"name":"Sebastian"}],"name":"Fors","tags":["pipes","flow"],"version":1.5}
+{
+  "authors": [
+    {
+      "commits": 1200,
+      "name": "Sebastian"
+    }
+  ],
+  "name": "Fors",
+  "tags": [
+    "pipes",
+    "flow"
+  ],
+  "version": 1.5
+}
+1:7: expected a value, found ']'

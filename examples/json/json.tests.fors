@@ -1,0 +1,267 @@
+use std.json.{Json, parse, stringify, pretty, field, item, as_bool, as_int, as_float, as_text, as_array, as_object}
+use std.lists
+
+# Note: `{` in a Fors string starts an interpolation, so JSON objects are
+# written `\{` here, and a JSON backslash is `\\`.
+
+# The value `text` parses to; a parse error fails the test and shows itself.
+fn ok(text: string): Json {
+  text >> parse >> match {
+    Ok(value) { value }
+    Err(error) {
+      "{error.line}:{error.column}: {error.message}" >> assert_eq("no error")
+      Null
+    }
+  }
+}
+
+# Where parsing `text` fails, or none when it doesn't.
+fn error_at(text: string): (int, int)? {
+  text >> parse >> match {
+    Ok(_) { none }
+    Err(error) { (error.line, error.column) }
+  }
+}
+
+fn fails(text: string): bool {
+  text >> error_at != none
+}
+
+# Parsing: literals
+
+test "null, true and false" {
+  "null" >> ok >> assert_eq(Null)
+  "true" >> ok >> assert_eq(Bool(true))
+  "false" >> ok >> assert_eq(Bool(false))
+}
+
+test "whitespace around a value" {
+  "  \n\t true \r\n" >> ok >> assert_eq(Bool(true))
+}
+
+# Parsing: numbers
+
+test "ints" {
+  "0" >> ok >> assert_eq(Int(0))
+  "42" >> ok >> assert_eq(Int(42))
+  "-7" >> ok >> assert_eq(Int(-7))
+  "9223372036854775807" >> ok >> assert_eq(Int(9223372036854775807))
+}
+
+test "floats" {
+  "4.5" >> ok >> assert_eq(Float(4.5))
+  "-0.25" >> ok >> assert_eq(Float(-0.25))
+  "1e3" >> ok >> assert_eq(Float(1000.0))
+  "2.5E-2" >> ok >> assert_eq(Float(0.025))
+  "1e+2" >> ok >> assert_eq(Float(100.0))
+  "0.0" >> ok >> assert_eq(Float(0.0))
+}
+
+test "numbers JSON doesn't allow" {
+  "01" >> fails >> assert
+  "+1" >> fails >> assert
+  ".5" >> fails >> assert
+  "1." >> fails >> assert
+  "1e" >> fails >> assert
+  "-" >> fails >> assert
+  "NaN" >> fails >> assert
+  "Infinity" >> fails >> assert
+}
+
+# Parsing: text
+
+test "plain text" {
+  "\"hello\"" >> ok >> assert_eq(Text("hello"))
+  "\"\"" >> ok >> assert_eq(Text(""))
+  "\"héllo 👋\"" >> ok >> assert_eq(Text("héllo 👋"))
+}
+
+test "escapes" {
+  "\"a\\\"b\"" >> ok >> assert_eq(Text("a\"b"))
+  "\"a\\\\b\"" >> ok >> assert_eq(Text("a\\b"))
+  "\"a\\/b\"" >> ok >> assert_eq(Text("a/b"))
+  "\"a\\nb\\tc\\rd\"" >> ok >> assert_eq(Text("a\nb\tc\rd"))
+  "\"\\b\\f\"" >> ok >> assert_eq(Text([8, 12] >> chars_of_codes))
+}
+
+test "unicode escapes" {
+  "\"\\u00e9\"" >> ok >> assert_eq(Text("é"))
+  "\"\\u00E9\"" >> ok >> assert_eq(Text("é"))
+  "\"\\u0041BC\"" >> ok >> assert_eq(Text("ABC"))
+  # a character past U+FFFF is two escapes, a surrogate pair
+  "\"\\ud83d\\udc4b\"" >> ok >> assert_eq(Text("👋"))
+}
+
+test "text JSON doesn't allow" {
+  "\"abc" >> fails >> assert
+  "'abc'" >> fails >> assert
+  "\"a\\qb\"" >> fails >> assert
+  "\"\\u12\"" >> fails >> assert
+  "\"\\u12G4\"" >> fails >> assert
+  # a line break must be written \n
+  "\"a\nb\"" >> fails >> assert
+}
+
+# Parsing: arrays and objects
+
+test "arrays" {
+  "[]" >> ok >> assert_eq(Array([]))
+  "[ ]" >> ok >> assert_eq(Array([]))
+  "[1, 2, 3]" >> ok >> assert_eq(Array([Int(1), Int(2), Int(3)]))
+  "[1,\"a\",null,true]" >> ok >> assert_eq(Array([Int(1), Text("a"), Null, Bool(true)]))
+  "[[1], [[]]]" >> ok >> assert_eq(Array([Array([Int(1)]), Array([Array([])])]))
+}
+
+test "objects" {
+  "\{}" >> ok >> assert_eq(Object([:]))
+  "\{ }" >> ok >> assert_eq(Object([:]))
+  "\{\"a\": 1, \"b\": \"x\"}" >> ok >> assert_eq(Object(["a": Int(1), "b": Text("x")]))
+  "\{\"outer\": \{\"inner\": [true]}}"
+    >> ok
+    >> assert_eq(Object(["outer": Object(["inner": Array([Bool(true)])])]))
+}
+
+test "a later key wins" {
+  "\{\"a\": 1, \"a\": 2}" >> ok >> assert_eq(Object(["a": Int(2)]))
+}
+
+test "a value over several lines" {
+  """
+  \{
+    "name": "Fors",
+    "tags": ["pipes", "flow"],
+    "version": 1.5,
+    "stable": false,
+    "parent": null
+  }
+  """
+    >> ok
+    >> assert_eq(Object([
+      "name": Text("Fors"),
+      "tags": Array([Text("pipes"), Text("flow")]),
+      "version": Float(1.5),
+      "stable": Bool(false),
+      "parent": Null,
+    ]))
+}
+
+test "arrays and objects JSON doesn't allow" {
+  "[1, 2" >> fails >> assert
+  "[1, 2,]" >> fails >> assert
+  "[1 2]" >> fails >> assert
+  "\{\"a\" 1}" >> fails >> assert
+  "\{\"a\": 1,}" >> fails >> assert
+  "\{a: 1}" >> fails >> assert
+  "\{1: 1}" >> fails >> assert
+}
+
+# Errors
+
+test "an error's place" {
+  "" >> error_at >> assert_eq((1, 1))
+  "[1 2]" >> error_at >> assert_eq((1, 4))
+  "[1, 2" >> error_at >> assert_eq((1, 6))
+  "[1,]" >> error_at >> assert_eq((1, 4))
+  "\{\"a\" 1}" >> error_at >> assert_eq((1, 6))
+  "\{\n  \"a\": ,\n}" >> error_at >> assert_eq((2, 8))
+}
+
+test "something after the value" {
+  "1 2" >> error_at >> assert_eq((1, 3))
+  "[] x" >> error_at >> assert_eq((1, 4))
+  "nullx" >> fails >> assert
+}
+
+test "an error has a message" {
+  "[1 2]" >> parse >> match {
+    Ok(_) { assert(false) }
+    Err(error) { (error.message != "") >> assert }
+  }
+}
+
+# Writing
+
+test "stringify writes compact JSON" {
+  Null >> stringify >> assert_eq("null")
+  Bool(true) >> stringify >> assert_eq("true")
+  Int(-42) >> stringify >> assert_eq("-42")
+  Float(1.5) >> stringify >> assert_eq("1.5")
+  Float(1.0) >> stringify >> assert_eq("1.0")
+  Text("hi") >> stringify >> assert_eq("\"hi\"")
+  Array([]) >> stringify >> assert_eq("[]")
+  Array([Int(1), Int(2)]) >> stringify >> assert_eq("[1,2]")
+  Object([:]) >> stringify >> assert_eq("\{}")
+  Object(["b": Int(2), "a": Array([Null])]) >> stringify >> assert_eq("\{\"a\":[null],\"b\":2}")
+}
+
+test "stringify escapes text" {
+  Text("a\"b\\c") >> stringify >> assert_eq("\"a\\\"b\\\\c\"")
+  Text("line\nnext\ttab\rret") >> stringify >> assert_eq("\"line\\nnext\\ttab\\rret\"")
+  Text("é 👋") >> stringify >> assert_eq("\"é 👋\"")
+  # other control characters as \u00XX
+  Text([1, 31] >> chars_of_codes) >> stringify >> assert_eq("\"\\u0001\\u001f\"")
+}
+
+test "pretty indents by two spaces" {
+  Int(1) >> pretty >> assert_eq("1")
+  Array([]) >> pretty >> assert_eq("[]")
+  Object([:]) >> pretty >> assert_eq("\{}")
+  Object(["a": Int(1), "b": Array([Int(1), Object(["c": Null])])])
+    >> pretty
+    >> assert_eq("""
+      \{
+        "a": 1,
+        "b": [
+          1,
+          \{
+            "c": null
+          }
+        ]
+      }
+      """)
+}
+
+test "parsing what stringify and pretty write gives the value back" {
+  [
+    Null,
+    Int(-3),
+    Float(2.5e-7),
+    Text("quote \" slash \\ line \n é 👋"),
+    Array([Int(1), Array([]), Object([:])]),
+    Object(["x": Array([Bool(true), Null]), "y": Object(["z": Float(0.5)])]),
+  ]
+    >> lists.all(fn(value) { (value >> stringify >> ok) == value && (value >> pretty >> ok) == value })
+    >> assert
+}
+
+# Reading
+
+test "fields and items" {
+  "\{\"users\": [\{\"name\": \"Ada\", \"age\": 36}]}" >> ok -> data
+  data >> field("users") ?>> item(0) ?>> field("name") ?>> as_text >> assert_eq("Ada")
+  data >> field("users") ?>> item(0) ?>> field("age") ?>> as_int >> assert_eq(36)
+  data >> field("nobody") >> assert_eq(none)
+  data >> field("users") ?>> item(5) >> assert_eq(none)
+  data >> item(0) >> assert_eq(none)
+  Int(1) >> field("a") >> assert_eq(none)
+}
+
+test "reading a value as a kind" {
+  Bool(true) >> as_bool >> assert_eq(true)
+  Int(3) >> as_int >> assert_eq(3)
+  Int(3) >> as_float >> assert_eq(3.0)
+  Float(2.5) >> as_float >> assert_eq(2.5)
+  Float(2.5) >> as_int >> assert_eq(none)
+  Text("x") >> as_text >> assert_eq("x")
+  Array([Null]) >> as_array >> assert_eq([Null])
+  Object(["a": Null]) >> as_object >> assert_eq(["a": Null])
+  Null >> as_bool >> assert_eq(none)
+  Int(1) >> as_text >> assert_eq(none)
+  Text("1") >> as_int >> assert_eq(none)
+}
+
+# Text made of the characters with these codes, for those Fors can't
+# write in a string literal.
+fn chars_of_codes(codes: [int]): string {
+  codes >> lists.map(std.strings.from_code) >> std.strings.join("")
+}

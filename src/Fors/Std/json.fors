@@ -1,0 +1,478 @@
+# Reading and writing JSON. `json.parse` turns text into a `Json` value
+# or a `JsonError` with its line and column, `json.stringify` and
+# `json.pretty` write one, and `field`, `item` and the `as_` functions read
+# one, each giving `none` for anything else so `?>>` chains them:
+#
+#     text >> json.parse ?>> json.field("name") ...
+#
+# Numbers with a fraction or an exponent are floats, the rest ints (one past
+# 64 bits is read as a float); an object is a map, so its keys come out in
+# sorted order.
+
+use std.floats
+use std.lists
+use std.maps
+use std.strings
+
+# A JSON value: `null`, `true` or `false`, a number, text, an array or an
+# object. `[1, "a"]` is `Array([Int(1), Text("a")])`.
+pub enum Json {
+  Null
+  Bool(bool)
+  Int(int)
+  Float(float)
+  Text(string)
+  Array([Json])
+  Object([string: Json])
+}
+
+# Why a text isn't JSON, and where: the line and column, counting from 1,
+# of the first character that can't be read, or just past the end when the
+# text stops too early.
+pub struct JsonError {
+  message: string
+  line: int
+  column: int
+}
+
+# Reads `text` as one JSON value, with only whitespace around it:
+# `"[1, 2]" >> json.parse` is `Ok(Array([Int(1), Int(2)]))`. JSON is read
+# strictly: no trailing commas, comments, single quotes or `NaN`.
+pub fn parse(text: string): Result[Json, JsonError] {
+  text >> strings.chars -> cs
+  cs >> parse_value(cs >> skip_space(0))? -> (value, after)
+  cs >> skip_space(after) -> end
+  if end < cs >> length {
+    return Err(cs >> expected(end, "the end of the text"))
+  }
+
+  Ok(value)
+}
+
+# Writes `value` as compact JSON, with no spaces and keys in sorted order:
+# `Array([Int(1), Null]) >> json.stringify` is `[1,null]`. A float that
+# isn't finite (inf, nan) is written `null`, as JavaScript does.
+pub fn stringify(value: Json): string {
+  value >> match {
+    Null { "null" }
+    Bool(b) { b >> string }
+    Int(n) { n >> string }
+    Float(f) { f >> float_text }
+    Text(t) { t >> quote }
+    Array(items) { "[" ++ (items >> lists.map(stringify) >> strings.join(",")) ++ "]" }
+    Object(entries) {
+      entries
+        >> maps.entries
+        >> for (key, x) { (key >> quote) ++ ":" ++ (x >> stringify) }
+        >> strings.join(",")
+        >> then body { "\{{body}}" }
+    }
+  }
+}
+
+# Writes `value` as JSON over several lines, each array item and object
+# entry on its own, indented by two spaces.
+pub fn pretty(value: Json): string {
+  value >> pretty_at(0)
+}
+
+# Gives the value under `name` in an object, or `none` when it isn't there
+# or `value` isn't an object: `data >> json.field("users") ?>> json.item(0)`.
+pub fn field(value: Json, name: string): Json? {
+  value >> match {
+    Object(entries) { entries >> get(name) }
+    _ { none }
+  }
+}
+
+# Gives the item at `index` in an array, counting from 0, or `none` when it
+# isn't there or `value` isn't an array.
+pub fn item(value: Json, index: int): Json? {
+  value >> match {
+    Array(items) { items >> get(index) }
+    _ { none }
+  }
+}
+
+# Gives the bool a `Bool` holds, or `none` for anything else.
+pub fn as_bool(value: Json): bool? {
+  value >> match {
+    Bool(b) { b }
+    _ { none }
+  }
+}
+
+# Gives the int an `Int` holds, or `none` for anything else (a `Float` too).
+pub fn as_int(value: Json): int? {
+  value >> match {
+    Int(n) { n }
+    _ { none }
+  }
+}
+
+# Gives the float a `Float` holds, or an `Int`'s as a float, or `none` for
+# anything else.
+pub fn as_float(value: Json): float? {
+  value >> match {
+    Float(f) { f }
+    Int(n) { n >> float }
+    _ { none }
+  }
+}
+
+# Gives the text a `Text` holds, or `none` for anything else.
+pub fn as_text(value: Json): string? {
+  value >> match {
+    Text(t) { t }
+    _ { none }
+  }
+}
+
+# Gives the items of an `Array`, or `none` for anything else.
+pub fn as_array(value: Json): [Json]? {
+  value >> match {
+    Array(items) { items }
+    _ { none }
+  }
+}
+
+# Gives the entries of an `Object`, or `none` for anything else.
+pub fn as_object(value: Json): [string: Json]? {
+  value >> match {
+    Object(entries) { entries }
+    _ { none }
+  }
+}
+
+# Reading. Each reader takes the text's characters and where to start, and
+# gives what it read and where it stopped.
+
+# The character at `i`, or "" past the end.
+fn at(cs: [string], i: int): string {
+  cs >> get(i) ?? ""
+}
+
+fn is_space(c: string): bool {
+  c == " " || c == "\n" || c == "\t" || c == "\r"
+}
+
+fn skip_space(cs: [string], from: int): int {
+  from -> mut i
+  while cs >> at(i) >> is_space {
+    i + 1 => i
+  }
+
+  i
+}
+
+fn digits(cs: [string], from: int): int {
+  from -> mut i
+  while cs >> at(i) >> strings.is_digit {
+    i + 1 => i
+  }
+
+  i
+}
+
+fn parse_value(cs: [string], i: int): Result[(Json, int), JsonError] {
+  cs >> at(i) -> c
+  if c == "\{" {
+    cs >> parse_object(i)
+  } else c == "[" {
+    cs >> parse_array(i)
+  } else c == "\"" {
+    cs >> parse_text(i) ?>> then (text, next) { (Text(text), next) }
+  } else c == "-" || c >> strings.is_digit {
+    cs >> parse_number(i)
+  } else c == "t" {
+    cs >> keyword(i, "true", Bool(true))
+  } else c == "f" {
+    cs >> keyword(i, "false", Bool(false))
+  } else c == "n" {
+    cs >> keyword(i, "null", Null)
+  } else {
+    Err(cs >> expected(i, "a value"))
+  }
+}
+
+fn keyword(cs: [string], i: int, word: string, value: Json): Result[(Json, int), JsonError] {
+  word >> length -> n
+  if (cs >> slice(i..i + n) >> strings.join("")) == word {
+    Ok((value, i + n))
+  } else {
+    Err(cs >> expected(i, "a value"))
+  }
+}
+
+# -?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?
+fn parse_number(cs: [string], i: int): Result[(Json, int), JsonError] {
+  i -> mut j
+  if cs >> at(j) == "-" {
+    j + 1 => j
+  }
+
+  if cs >> at(j) == "0" {
+    j + 1 => j
+  } else cs >> at(j) >> strings.is_digit {
+    cs >> digits(j) => j
+  } else {
+    return Err(cs >> expected(j, "a digit"))
+  }
+
+  false -> mut is_float
+  if cs >> at(j) == "." {
+    if !(cs >> at(j + 1) >> strings.is_digit) {
+      return Err(cs >> expected(j + 1, "a digit after '.'"))
+    }
+
+    cs >> digits(j + 1) => j
+    true => is_float
+  }
+
+  if cs >> at(j) == "e" || cs >> at(j) == "E" {
+    j + 1 => j
+    if cs >> at(j) == "+" || cs >> at(j) == "-" {
+      j + 1 => j
+    }
+
+    if !(cs >> at(j) >> strings.is_digit) {
+      return Err(cs >> expected(j, "a digit in the exponent"))
+    }
+
+    cs >> digits(j) => j
+    true => is_float
+  }
+
+  cs >> slice(i..j) >> strings.join("") -> text
+  if is_float {
+    cs >> float_number(text, i, j)
+  } else {
+    # an int too large for 64 bits is read as a float
+    text >> parse_int >> match {
+      Ok(n) { Ok((Int(n), j)) }
+      Err(_) { cs >> float_number(text, i, j) }
+    }
+  }
+}
+
+fn float_number(cs: [string], text: string, i: int, j: int): Result[(Json, int), JsonError] {
+  text >> parse_float >> match {
+    Ok(f) { Ok((Float(f), j)) }
+    Err(_) { Err(cs >> error_at(i, "this number is too large for a float")) }
+  }
+}
+
+# Text in double quotes, starting at the opening one.
+fn parse_text(cs: [string], i: int): Result[(string, int), JsonError] {
+  i + 1 -> mut j
+  [] -> mut out: [string]
+  while cs >> at(j) != "\"" {
+    cs >> at(j) -> c
+    if c == "" {
+      return Err(cs >> error_at(i, "this text has no closing '\"'"))
+    } else c == "\\" {
+      cs >> escape(j)? -> (character, next)
+      out >> push(character) => out
+      next => j
+    } else c >> strings.code < 32 {
+      return Err(cs >> error_at(j, "a control character in text must be escaped"))
+    } else {
+      out >> push(c) => out
+      j + 1 => j
+    }
+  }
+
+  Ok((out >> strings.join(""), j + 1))
+}
+
+# The escape starting with the `\` at `j`.
+fn escape(cs: [string], j: int): Result[(string, int), JsonError] {
+  cs >> at(j + 1) >> match {
+    "\"" { Ok(("\"", j + 2)) }
+    "\\" { Ok(("\\", j + 2)) }
+    "/" { Ok(("/", j + 2)) }
+    "b" { Ok((8 >> strings.from_code, j + 2)) }
+    "f" { Ok((12 >> strings.from_code, j + 2)) }
+    "n" { Ok(("\n", j + 2)) }
+    "r" { Ok(("\r", j + 2)) }
+    "t" { Ok(("\t", j + 2)) }
+    "u" { cs >> unicode(j) }
+    _ { Err(cs >> error_at(j, "unknown escape '\\{cs >> at(j + 1)}'")) }
+  }
+}
+
+# A `\uXXXX` escape at `j`; a character past U+FFFF is two of them, a high
+# surrogate (D800–DBFF) followed by a low one (DC00–DFFF).
+fn unicode(cs: [string], j: int): Result[(string, int), JsonError] {
+  cs >> hex4(j + 2)? -> code
+  if code >= 55296 && code <= 56319 {
+    if cs >> at(j + 6) == "\\" && cs >> at(j + 7) == "u" {
+      cs >> hex4(j + 8)? -> low
+      if low >= 56320 && low <= 57343 {
+        return Ok((((code - 55296) * 1024 + (low - 56320) + 65536) >> strings.from_code, j + 12))
+      }
+    }
+
+    return Err(cs >> error_at(j, "this \\u escape starts a surrogate pair, but no second half follows"))
+  }
+
+  if code >= 56320 && code <= 57343 {
+    return Err(cs >> error_at(j, "this \\u escape is the second half of a surrogate pair, without the first"))
+  }
+
+  Ok((code >> strings.from_code, j + 6))
+}
+
+fn hex4(cs: [string], from: int): Result[int, JsonError] {
+  0 -> mut value
+  from..from + 4 >> for k {
+    if cs >> at(k) >> hex_digit -> digit {
+      value * 16 + digit => value
+    } else {
+      return Err(cs >> expected(k, "a hex digit"))
+    }
+  }
+
+  Ok(value)
+}
+
+fn hex_digit(c: string): int? {
+  if c >> length != 1 {
+    none
+  } else {
+    "0123456789abcdef" >> strings.index_of(c >> strings.lower)
+  }
+}
+
+fn parse_array(cs: [string], i: int): Result[(Json, int), JsonError] {
+  cs >> skip_space(i + 1) -> j
+  if cs >> at(j) == "]" {
+    Ok((Array([]), j + 1))
+  } else {
+    cs >> array_items(j, [])
+  }
+}
+
+fn array_items(cs: [string], i: int, items: [Json]): Result[(Json, int), JsonError] {
+  cs >> parse_value(i)? -> (value, after)
+  items >> push(value) -> more
+  cs >> skip_space(after) -> j
+  cs >> at(j) >> match {
+    "," { cs >> array_items(cs >> skip_space(j + 1), more) }
+    "]" { Ok((Array(more), j + 1)) }
+    _ { Err(cs >> expected(j, "',' or ']'")) }
+  }
+}
+
+fn parse_object(cs: [string], i: int): Result[(Json, int), JsonError] {
+  cs >> skip_space(i + 1) -> j
+  if cs >> at(j) == "}" {
+    Ok((Object([:]), j + 1))
+  } else {
+    cs >> object_entries(j, [:])
+  }
+}
+
+fn object_entries(cs: [string], i: int, entries: [string: Json]): Result[(Json, int), JsonError] {
+  if cs >> at(i) != "\"" {
+    return Err(cs >> expected(i, "a key in double quotes"))
+  }
+
+  cs >> parse_text(i)? -> (key, after_key)
+  cs >> skip_space(after_key) -> colon
+  if cs >> at(colon) != ":" {
+    return Err(cs >> expected(colon, "':'"))
+  }
+
+  cs >> parse_value(cs >> skip_space(colon + 1))? -> (value, after)
+  entries >> set(key, value) -> more
+  cs >> skip_space(after) -> j
+  cs >> at(j) >> match {
+    "," { cs >> object_entries(cs >> skip_space(j + 1), more) }
+    "}" { Ok((Object(more), j + 1)) }
+    _ { Err(cs >> expected(j, "',' or '}'")) }
+  }
+}
+
+fn expected(cs: [string], i: int, what: string): JsonError {
+  cs >> at(i) -> c
+  if c == "" {
+    cs >> error_at(i, "expected {what}, found the end of the text")
+  } else {
+    cs >> error_at(i, "expected {what}, found '{c}'")
+  }
+}
+
+# The line and column of `at`, counting from 1.
+fn error_at(cs: [string], at: int, message: string): JsonError {
+  1 -> mut line
+  1 -> mut column
+  cs >> slice(0..at) >> for c {
+    if c == "\n" {
+      line + 1 => line
+      1 => column
+    } else {
+      column + 1 => column
+    }
+  }
+
+  JsonError(message: message, line: line, column: column)
+}
+
+# Writing
+
+fn float_text(f: float): string {
+  if f >> floats.is_finite { f >> string } else { "null" }
+}
+
+fn quote(text: string): string {
+  text >> strings.chars >> for c { c >> escape_char } >> strings.join("") -> inner
+  "\"{inner}\""
+}
+
+fn escape_char(c: string): string {
+  c >> match {
+    "\"" { "\\\"" }
+    "\\" { "\\\\" }
+    "\n" { "\\n" }
+    "\r" { "\\r" }
+    "\t" { "\\t" }
+    _ {
+      c >> strings.code -> code
+      if code < 32 { "\\u00" ++ (code >> hex2) } else { c }
+    }
+  }
+}
+
+fn hex2(n: int): string {
+  "0123456789abcdef" -> digits
+  (digits >> slice(n / 16..n / 16 + 1)) ++ (digits >> slice(n % 16..n % 16 + 1))
+}
+
+fn pretty_at(value: Json, depth: int): string {
+  "  " >> strings.repeat(depth) -> indent
+  "  " >> strings.repeat(depth + 1) -> inner
+  value >> match {
+    Array(items) {
+      if items >> length == 0 {
+        "[]"
+      } else {
+        items >> for x { inner ++ (x >> pretty_at(depth + 1)) } >> strings.join(",\n") -> body
+        "[\n{body}\n{indent}]"
+      }
+    }
+    Object(entries) {
+      if entries >> length == 0 {
+        "\{}"
+      } else {
+        entries
+          >> maps.entries
+          >> for (key, x) { inner ++ (key >> quote) ++ ": " ++ (x >> pretty_at(depth + 1)) }
+          >> strings.join(",\n")
+          -> body
+        "\{\n{body}\n{indent}}"
+      }
+    }
+    _ { value >> stringify }
+  }
+}

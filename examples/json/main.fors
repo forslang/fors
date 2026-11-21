@@ -1,0 +1,30 @@
+# Reading and writing JSON with std.json.
+
+use std.json
+
+"""
+\{
+  "name": "Fors",
+  "version": 1.5,
+  "tags": ["pipes", "flow"],
+  "authors": [\{"name": "Sebastian", "commits": 1200}]
+}
+""" -> text
+
+text >> json.parse -> parsed
+parsed >> match {
+  Ok(data) {
+    data >> json.field("name") ?>> json.as_text ?? "?" >> print
+    data >> json.field("authors") ?>> json.item(0) ?>> json.field("commits") ?>> json.as_int ?? 0 >> print
+    data >> json.field("tags") ?>> json.as_array ?? [] >> length >> print
+    data >> json.stringify >> print
+    data >> json.pretty >> print
+  }
+  Err(error) { "{error.line}:{error.column}: {error.message}" >> print }
+}
+
+# A text that isn't JSON gives where and why.
+"[1, 2,]" >> json.parse >> match {
+  Ok(_) { "parsed" >> print }
+  Err(error) { "{error.line}:{error.column}: {error.message}" >> print }
+}
