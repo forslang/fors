@@ -977,6 +977,7 @@ internal partial class TypeChecker(
                             && Lookup(e.Name) is { Function.TypeParameters.Count: > 0, Signature: not null } function =>
         CheckGenericFunctionValue(e, function, wanted),
       LambdaExpression e => CheckLambda(e, expected as FunctionTypeSymbol),
+      EndlessRangeExpression e when expected == TypeSymbol.Range => CheckOpenRange(e),
       MatchExpression e => CheckMatch(e, expected),
       CallExpression e when CaseCreatedBy(e) is { } info => CaseCreationStage(e, info, expected),
       NameExpression e when CaseNamed(e) is { } info => CheckCaseName(info, e.Span, expected),
@@ -1127,10 +1128,11 @@ internal partial class TypeChecker(
     foreach (var argument in e.Arguments)
     {
       // A lambda, a case or a built-in used as a function, or a tuple
-      // holding either takes its types from here.
+      // holding either takes its types from here, and `a..` is a range
+      // without an end where a range is wanted (`slice(2..)`).
       // (In parentheses too, which pass an expected type on.)
       var bare = Unparenthesized(argument);
-      var argumentExpected = bare is LambdaExpression or TupleExpression
+      var argumentExpected = bare is LambdaExpression or TupleExpression or EndlessRangeExpression
                              || CaseNamed(bare) is { Types.Count: > 0 }
                              || (bare is NameExpression n && Lookup(n.Name) is { TraitFunction: not null })
                              || (bare is NameExpression or FieldExpression
@@ -1530,6 +1532,19 @@ internal partial class TypeChecker(
   private readonly HashSet<ForExpression> _seqLoops = new(ReferenceEqualityComparer.Instance);
 
   internal IReadOnlySet<ForExpression> SeqLoops => _seqLoops;
+
+  // The `a..`s checked where a range is expected (`slice(2..)`), which are
+  // ranges without an end rather than the endless Seq `1..` is elsewhere.
+  private readonly HashSet<EndlessRangeExpression> _openRanges = new(ReferenceEqualityComparer.Instance);
+
+  internal IReadOnlySet<EndlessRangeExpression> OpenRanges => _openRanges;
+
+  private TypeSymbol CheckOpenRange(EndlessRangeExpression e)
+  {
+    Expect(TypeSymbol.Int, CheckExpression(e.Start), e.Start.Span);
+    _openRanges.Add(e);
+    return TypeSymbol.Range;
+  }
 
   private TypeSymbol ItemType(TypeSymbol iterable, Span span)
   {

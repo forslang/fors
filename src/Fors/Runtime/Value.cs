@@ -561,8 +561,13 @@ internal readonly struct Value : IEquatable<Value>
         PushItems(pending, value.AsTuple.AsSpan(), ")");
         break;
       case ValueKind.Range:
-        text.Append(value.AsRange.Start.ToString(CultureInfo.InvariantCulture)).Append("..")
-          .Append(value.AsRange.End.ToString(CultureInfo.InvariantCulture));
+        // a range without an end (`slice(2..)`) ends at the largest int
+        text.Append(value.AsRange.Start.ToString(CultureInfo.InvariantCulture)).Append("..");
+        if (value.AsRange.End != long.MaxValue)
+        {
+          text.Append(value.AsRange.End.ToString(CultureInfo.InvariantCulture));
+        }
+
         break;
       case ValueKind.Map when value.AsMap.IsEmpty:
         text.Append("[:]");

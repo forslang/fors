@@ -86,6 +86,8 @@ internal sealed partial class LlvmEmitter
         return CaseValue(enumType, caseInfo, caseType, expression.Span);
       case LambdaExpression e:
         return EmitLambda(e);
+      case EndlessRangeExpression e when TypeOf(e) == TypeSymbol.Range:
+        return EmitOpenRange(e);
       case EndlessRangeExpression e:
         return EmitEndlessRange(e);
       case TryExpression e:
@@ -690,6 +692,23 @@ internal sealed partial class LlvmEmitter
     Emit($"{first} = insertvalue {{ i64, i64 }} zeroinitializer, i64 {start.Ir}, 0");
     var range = Temp();
     Emit($"{range} = insertvalue {{ i64, i64 }} {first}, i64 {last}, 1");
+    return new V(range, TypeSymbol.Range);
+  }
+
+  // `a..` where a range is expected (`slice(2..)`): a range whose end is
+  // the largest int, as the VM makes it.
+  private V EmitOpenRange(EndlessRangeExpression e)
+  {
+    var start = EmitExpression(e.Start);
+    if (IsDead(start))
+    {
+      return V.Never;
+    }
+
+    var first = Temp();
+    Emit($"{first} = insertvalue {{ i64, i64 }} zeroinitializer, i64 {start.Ir}, 0");
+    var range = Temp();
+    Emit($"{range} = insertvalue {{ i64, i64 }} {first}, i64 {long.MaxValue}, 1");
     return new V(range, TypeSymbol.Range);
   }
 

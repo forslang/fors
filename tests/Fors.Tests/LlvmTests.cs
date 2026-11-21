@@ -1253,6 +1253,15 @@ public sealed class LlvmTests : IDisposable
     [xs: 1] >> length >> print
     "{xs}" >> slice(0..10) >> print
     """,
+    // `a..` where a range is wanted is a range without an end
+    """
+    "hello" >> slice(2..) >> print
+    [1, 2, 3, 4] >> slice(1..) >> print
+    (3..) -> r: range
+    r >> print
+    "{r} {1..=3}" >> print
+    r >> has(1000000) >> print
+    """,
   };
 
   // Recursion that isn't in tail position, past what the stack holds: a

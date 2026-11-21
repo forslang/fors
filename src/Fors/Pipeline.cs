@@ -960,6 +960,7 @@ public static partial class Pipeline
     var traitDictionaries = new Dictionary<string, IReadOnlyDictionary<CallExpression, IReadOnlyList<DictionarySource>>>();
     var defaultImplFunctions = new Dictionary<string, IReadOnlyList<FunctionDeclaration>>();
     var seqLoops = new Dictionary<string, IReadOnlySet<ForExpression>>();
+    var openRanges = new Dictionary<string, IReadOnlySet<EndlessRangeExpression>>();
     foreach (var module in loaded.Modules)
     {
       // A standard module is checked as the standard library, and its
@@ -977,6 +978,7 @@ public static partial class Pipeline
       traitDictionaries[module.Path] = moduleChecker.TraitDictionaries;
       defaultImplFunctions[module.Path] = moduleChecker.DefaultImplFunctions;
       seqLoops[module.Path] = moduleChecker.SeqLoops;
+      openRanges[module.Path] = moduleChecker.OpenRanges;
       types[module.Path] = moduleChecker.Exports();
       if (!standard)
       {
@@ -1015,6 +1017,7 @@ public static partial class Pipeline
         TraitDictionaries = traitDictionaries[module.Path],
         DefaultImplFunctions = defaultImplFunctions[module.Path],
         SeqLoops = seqLoops[module.Path],
+        OpenRanges = openRanges[module.Path],
       };
       moduleCompiler.Compile();
       modules[module.Path] = moduleCompiler.Exports();
@@ -1035,6 +1038,7 @@ public static partial class Pipeline
       TraitDictionaries = checker.TraitDictionaries,
       DefaultImplFunctions = checker.DefaultImplFunctions,
       SeqLoops = checker.SeqLoops,
+      OpenRanges = checker.OpenRanges,
     };
     var compiled = compiler.Compile();
     if (bag.Any())

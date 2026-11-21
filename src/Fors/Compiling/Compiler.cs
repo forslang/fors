@@ -901,6 +901,15 @@ internal partial class Compiler
         Emit(OpCode.MakeRange, e.Span, e.Inclusive ? 1 : 0);
         break;
       }
+      // Where a range is expected (`slice(2..)`), `a..` is a range whose end
+      // is the largest int, which reads as no end at all.
+      case EndlessRangeExpression e when OpenRanges.Contains(e):
+      {
+        CompileExpression(e.Start);
+        EmitConstant(Value.Int(long.MaxValue), e.Span);
+        Emit(OpCode.MakeRange, e.Span, 0);
+        break;
+      }
       // `1..` is std.seqs.count_from(1), which the loader loads for it.
       case EndlessRangeExpression e:
       {
@@ -1187,7 +1196,7 @@ internal partial class Compiler
       TraceSource = TraceSource, _cases = _cases, _caseFunctions = _caseFunctions, ResultOperators = ResultOperators,
       TraitTargets = TraitTargets, TraitDictionaries = TraitDictionaries, _implSlots = _implSlots,
       _traitFunctionNames = _traitFunctionNames, _standardImplFunctions = _standardImplFunctions,
-      _typeAliasNames = _typeAliasNames, SeqLoops = SeqLoops,
+      _typeAliasNames = _typeAliasNames, SeqLoops = SeqLoops, OpenRanges = OpenRanges,
     };
 
   // A generic function with traits takes their dictionaries after its own
@@ -1391,7 +1400,7 @@ internal partial class Compiler
       TraceSource = TraceSource, _cases = _cases, _caseFunctions = _caseFunctions, ResultOperators = ResultOperators,
       TraitTargets = TraitTargets, TraitDictionaries = TraitDictionaries, _implSlots = _implSlots,
       _traitFunctionNames = _traitFunctionNames, _standardImplFunctions = _standardImplFunctions,
-      _typeAliasNames = _typeAliasNames, SeqLoops = SeqLoops,
+      _typeAliasNames = _typeAliasNames, SeqLoops = SeqLoops, OpenRanges = OpenRanges,
     };
 
   // The compiled function as a value: a constant, or, when it copies values
@@ -1453,6 +1462,9 @@ internal partial class Compiler
 
   // The fors over a lazy sequence, as the checker found them.
   internal IReadOnlySet<ForExpression> SeqLoops { get; init; } = new HashSet<ForExpression>();
+
+  // The `a..`s that are ranges without an end, as the checker found them.
+  internal IReadOnlySet<EndlessRangeExpression> OpenRanges { get; init; } = new HashSet<EndlessRangeExpression>();
 
   private void CompileFor(ForExpression e)
   {

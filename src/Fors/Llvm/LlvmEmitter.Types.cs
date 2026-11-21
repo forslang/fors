@@ -945,10 +945,22 @@ internal sealed partial class LlvmEmitter
           WriteBytes("%builder", ")");
           break;
         case var _ when type == TypeSymbol.Range:
+        {
+          // `3..` for a range without an end (the largest int), as the VM writes it
           Emit($"call void @fors_write_int(ptr %builder, i64 {ExtractItem(v, 0).Ir})");
           WriteBytes("%builder", "..");
-          Emit($"call void @fors_write_int(ptr %builder, i64 {ExtractItem(v, 1).Ir})");
+          var rangeEnd = ExtractItem(v, 1);
+          var open = Temp();
+          Emit($"{open} = icmp eq i64 {rangeEnd.Ir}, {long.MaxValue}");
+          var bounded = NewLabel("bounded");
+          var written = NewLabel("written");
+          Terminate($"br i1 {open}, label %{written}, label %{bounded}");
+          StartBlock(bounded);
+          Emit($"call void @fors_write_int(ptr %builder, i64 {rangeEnd.Ir})");
+          Terminate($"br label %{written}");
+          StartBlock(written);
           break;
+        }
         case OptionalTypeSymbol:
         {
           var present = IsPresent(v);
