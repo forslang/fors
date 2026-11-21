@@ -1,0 +1,31 @@
+# Writing and reading JSON with std.json, written in Fors: 5,000 records
+# written as one compact text (about 750 KB), which is read back three
+# times. The shape of a web handler's input and output.
+
+use std.json
+use std.json.Json
+use std.lists
+
+fn record(i: int): Json {
+  Object([
+    "id": Int(i),
+    "name": Text("user {i}"),
+    "active": Bool(i % 3 == 0),
+    "score": Float((i % 40 >> float) / 4.0),
+    "tags": Array([Text("t{i % 7}"), Text("t{i % 11}")]),
+    "address": Object(["city": Text("city {i % 50}"), "zip": Int(10000 + i)]),
+    "note": if i % 5 == 0 { Text("line\n\"quoted\" é") } else { Null },
+  ])
+}
+
+0..5000 >> for i { record(i) } >> then records { Array(records) } >> json.stringify -> text
+
+0 -> mut total
+0..3 >> for _ {
+  text >> json.parse ?? Null >> json.as_array ?? [] -> parsed
+  parsed >> for r { r >> json.field("id") ?>> json.as_int ?? 0 } >> lists.sum -> ids
+  total + ids => total
+}
+
+text >> length >> print
+total >> print

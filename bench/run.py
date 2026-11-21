@@ -1,8 +1,9 @@
 """Times the Fors benchmarks against CPython, or one Fors build against another.
 
-Each program is run from source (.fors), from a built file (.istapp) and as
-its Python twin (.py), and the best and median whole-process times of a few
-runs are printed in milliseconds. A program is a file here (`fib.fors` next
+Each program is run on the VM from source (.fors) and from a built file
+(.istapp), as a native executable built in release, and as its Python twin
+(.py), and the best and median whole-process times of a few runs are printed
+in milliseconds; a program the native backend refuses shows "-" there. A program is a file here (`fib.fors` next
 to `fib.py`) or a project folder (`calculator/` with its fors.project,
 `main.fors` and `main.py`). `big` is generated into generated/ along with the
 built files.
@@ -81,6 +82,24 @@ def output(command):
     return result.stdout
 
 
+# A .istapp of `fors`; a build from before native builds were the default
+# has no --vm, and builds one without it.
+def build_vm(exe, fors, built):
+    command = [exe, "build", "--vm", fors, "-o", built]
+    if subprocess.run(command, capture_output=True).returncode != 0:
+        output([exe, "build", fors, "-o", built])
+    else:
+        output(command)
+
+
+# The program as a native executable built in release, or None when the
+# native backend refuses it or no toolchain is there.
+def build_native(fors, name):
+    executable = os.path.join(GENERATED, name + "-native" + EXE)
+    result = subprocess.run([AOT, "build", fors, "-c", "release", "-o", executable], capture_output=True, text=True)
+    return executable if result.returncode == 0 else None
+
+
 def check(commands, expected):
     for command in commands:
         if output(command) != expected:
@@ -105,7 +124,7 @@ def compare(programs, other, runs):
         commands = []
         for exe, suffix in ((other, ".other.istapp"), (AOT, ".istapp")):
             built = os.path.join(GENERATED, name + suffix)
-            output([exe, "build", fors, "-o", built])
+            build_vm(exe, fors, built)
             commands.append([exe, "run", built])
         check(commands, expected)
         times = ([], [])
@@ -144,19 +163,24 @@ def main():
         compare(programs, args.compare, args.runs)
         return
 
-    columns = [f"{name} {kind}" for name, _ in builds for kind in (".fors", ".istapp")] + ["Python"]
+    columns = [f"{name} {kind}" for name, _ in builds for kind in (".fors", ".istapp")] + ["native", "Python"]
     print(f"best (median) of {args.runs} runs, ms")
     print(f"{'program':14}" + "".join(f"{column:>15}" for column in columns))
     for name, (fors, python) in programs.items():
         built = os.path.join(GENERATED, name + ".istapp")
-        output([AOT, "build", fors, "-o", built])
+        build_vm(AOT, fors, built)
+        native = build_native(fors, name)
         expected = output([sys.executable, python])
         commands = []
         for _, exe in builds:
-            commands += [[exe, "run", fors], [exe, "run", built]]
+            commands += [[exe, "run", "--vm", fors], [exe, "run", built]]
+        if native:
+            commands.append([native])
         check(commands, expected)
         commands.append([sys.executable, python])
         cells = [summary([time_once(command) for _ in range(args.runs)]) for command in commands]
+        if not native:
+            cells.insert(len(cells) - 1, "-")
         print(f"{name:14}" + "".join(f"{cell:>15}" for cell in cells), flush=True)
 
 
