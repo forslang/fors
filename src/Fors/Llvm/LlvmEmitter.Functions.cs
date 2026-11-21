@@ -926,6 +926,14 @@ internal sealed partial class LlvmEmitter
       return Unsupported("passing on this error", span);
     }
 
+    // An Err whose error type nothing tells (`Ok(1)?`) holds no value, since
+    // no value has the type unknown, so it can't be here.
+    if (result.Type is EnumTypeSymbol { TypeArguments: [_, var from] } && from == TypeSymbol.Unknown)
+    {
+      Terminate("unreachable");
+      return V.Never;
+    }
+
     var error = CaseValue(result, 1);
     return MakeCase(target, target.Definition.Cases[1], [Coerce(error, target.ValueTypes(target.Definition.Cases[1])[0], span)]);
   }

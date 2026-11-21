@@ -79,6 +79,18 @@ public sealed class LlvmTests : IDisposable
     Assert.Single(System.Text.RegularExpressions.Regex.Matches(ir, "musttail"));
   }
 
+  // A built-in owns the list it is given, so push takes it over: it grows in
+  // place when nothing else holds it, as in `items >> push(x) -> more`,
+  // which copied the list on every push before (quadratic natively).
+  [Fact]
+  public void APush_TakesTheListOver()
+  {
+    var ir = Ir("fn grow(xs: [int], n: int): [int] { if n == 0 { xs } else { xs >> push(n) -> more\n grow(more, n - 1) } }\n"
+                + "grow([], 3) >> print");
+    Assert.Contains("@fors_list_push_owned(", ir);
+    Assert.DoesNotContain("call ptr @fors_list_push(", ir);
+  }
+
   [Fact]
   public void ALiteral_IsAConstantWithTheHeaderOfAnyText()
   {
@@ -1252,6 +1264,36 @@ public sealed class LlvmTests : IDisposable
     (xs == xs) >> print
     [xs: 1] >> length >> print
     "{xs}" >> slice(0..10) >> print
+    """,
+    // an Err whose error type nothing tells can't happen, so passing one on
+    // is unreachable (it wrote invalid IR)
+    """
+    fn h(i: int): Result[int, string] {
+      Ok(i)? -> v
+      Ok(v + 1)
+    }
+    fn g(i: int): Result[int, string] {
+      Ok(i) ?>> then x { x * 2 } ?>> then y { Ok(y + 1) }
+    }
+    h(2) >> print
+    g(2) >> print
+    """,
+    // push takes the list over: one still read afterwards is copied, one
+    // nothing reads again grows in place
+    """
+    [1] -> a
+    a >> push(2) -> b
+    b >> push(3) -> c
+    a >> print
+    b >> print
+    c >> print
+    fn grow(xs: [int], n: int): [int] {
+      if n == 0 { xs } else {
+        xs >> push(n) -> more
+        grow(more, n - 1)
+      }
+    }
+    grow([], 20000) >> length >> print
     """,
     // `a..` where a range is wanted is a range without an end
     """

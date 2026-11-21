@@ -1111,10 +1111,12 @@ internal sealed partial class LlvmEmitter
           return V.Never;
         }
 
+        // A built-in owns its arguments, so the list is taken over: it grows in
+        // place when nothing else holds it (a variable's last read handed it
+        // over, as in `items >> push(x) -> more`), and is copied otherwise.
         var slot = Spill(converted);
         var value = Temp();
-        Emit($"{value} = call ptr @fors_list_push(ptr {list.Ir}, ptr {slot}, ptr {Desc(pushedType.Element)})");
-        Release(list);
+        Emit($"{value} = call ptr @fors_list_push_owned(ptr {list.Ir}, ptr {slot}, ptr {Desc(pushedType.Element)})");
         Release(converted);
         return new V(value, pushedType);
       }

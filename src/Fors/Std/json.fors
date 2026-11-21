@@ -264,25 +264,34 @@ fn float_number(cs: [string], text: string, i: int, j: int): Result[(Json, int),
 
 # Text in double quotes, starting at the opening one.
 fn parse_text(cs: [string], i: int): Result[(string, int), JsonError] {
+  # runs of plain characters are cut out whole; escapes go between them
   i + 1 -> mut j
-  [] -> mut out: [string]
-  while cs >> at(j) != "\"" {
-    cs >> at(j) -> c
-    if c == "" {
-      return Err(cs >> error_at(i, "this text has no closing '\"'"))
-    } else c == "\\" {
+  j -> mut run
+  [] -> mut parts: [string]
+  cs >> at(j) -> mut c
+  while c != "\"" {
+    if c == "\\" {
+      parts >> push(cs >> slice(run..j) >> strings.join("")) => parts
       cs >> escape(j)? -> (character, next)
-      out >> push(character) => out
+      parts >> push(character) => parts
       next => j
-    } else c >> strings.code < 32 {
-      return Err(cs >> error_at(j, "a control character in text must be escaped"))
+      j => run
+    } else c < " " {
+      # "" is past the end; the rest are control characters
+      return Err(if c == "" {
+        cs >> error_at(i, "this text has no closing '\"'")
+      } else {
+        cs >> error_at(j, "a control character in text must be escaped")
+      })
     } else {
-      out >> push(c) => out
       j + 1 => j
     }
+
+    cs >> at(j) => c
   }
 
-  Ok((out >> strings.join(""), j + 1))
+  cs >> slice(run..j) >> strings.join("") -> last
+  Ok((if parts >> length == 0 { last } else { parts >> push(last) >> strings.join("") }, j + 1))
 }
 
 # The escape starting with the `\` at `j`.
