@@ -199,16 +199,6 @@ public class WarningTests
   }
 
   [Fact]
-  public void AProgramWithWarnings_StillBuilds()
-  {
-    var built = Pipeline.Build("1 -> unused", "prog.fors");
-
-    Assert.Empty(built.Diagnostics);
-    Assert.NotEmpty(built.Bytes);
-    Assert.Single(built.Warnings);
-  }
-
-  [Fact]
   public void WarningsAreNotErrors()
   {
     var compiled = Pipeline.Compile("1 -> unused");

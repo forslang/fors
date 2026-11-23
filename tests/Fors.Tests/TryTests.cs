@@ -185,22 +185,4 @@ public class TryTests
   {
     Assert.Empty(Errors("fn f(): int {\n  none -> mut v\n  v?\n}\nf -> g"));
   }
-
-  [Fact]
-  public void AQuestionMarkRunsFromABuiltFile()
-  {
-    const string source = Half + """
-      fn quarter(n: int): Result[int, string] { half(n)? >> half }
-      fn first(xs: [int]): int? { (xs >> get(0)?) + 1 }
-      [8, 3] >> for n { n >> quarter } >> print
-      [[1], []] >> for xs { xs >> first ?? 0 } >> print
-      """;
-    var built = Pipeline.Build(source, "try.fors");
-    Assert.Empty(built.Diagnostics);
-    var output = new StringWriter { NewLine = "\n" };
-
-    Pipeline.RunBytecode(built.Bytes, output);
-
-    Assert.Equal(Run(source), output.ToString());
-  }
 }

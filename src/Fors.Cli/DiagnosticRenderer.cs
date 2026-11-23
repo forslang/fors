@@ -15,7 +15,7 @@ namespace Fors.Cli;
 // The primary span is marked with ^ and the hint, related places with - and
 // their text, and notes follow as `= note:` lines. The location line keeps
 // `file:line:col`, so terminals can still open it. Without the source (a
-// built file whose source is gone), the places are listed as text instead.
+// module file that can't be read), the places are listed as text instead.
 public static class DiagnosticRenderer
 {
   private const int TabWidth = 4;

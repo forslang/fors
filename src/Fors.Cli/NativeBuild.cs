@@ -95,7 +95,7 @@ public static class NativeBuild
     var built = TryBuild(path, source, output, createFolder, format, configuration);
     if (built.Fallback is { } reason)
     {
-      return ConsoleWriter.Fail($"can't build natively: {reason} (build a {FileExtensions.Compiled} with --vm)");
+      return ConsoleWriter.Fail($"can't build natively: {reason}");
     }
 
     if (built.Executable is not { } executable)

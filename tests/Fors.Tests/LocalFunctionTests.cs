@@ -115,19 +115,6 @@ public class LocalFunctionTests
     Assert.Equal("fn twice(n: int): int", analysis.Symbols.Last(s => s.Name == "twice").Detail);
   }
 
-  [Fact]
-  public void LocalFunctions_SurviveABuiltFile()
-  {
-    var built = Pipeline.Build("fn f(): int {\n  fn fact(n: int): int { if n < 2 { 1 } else { n * fact(n - 1) } }\n  fact(5)\n}\nf() >> print", "prog.fors");
-    Assert.Empty(built.Diagnostics);
-    var output = new StringWriter { NewLine = "\n" };
-
-    var result = Pipeline.RunBytecode(built.Bytes, output);
-
-    Assert.Empty(result.Diagnostics);
-    Assert.Equal("120\n", output.ToString());
-  }
-
   // Local functions written one after another, with nothing between them,
   // are a group: each sees the others, so they can call each other.
 
@@ -180,26 +167,6 @@ public class LocalFunctionTests
       """;
 
     Assert.Equal("[1, 1, 1]\n", Run(code));
-  }
-
-  [Fact]
-  public void AGroup_WorksInATopLevelBlock_AndFromABuiltFile()
-  {
-    const string code = """
-      if true {
-        fn ping(n: int): int { if n == 0 { 0 } else { 1 + pong(n - 1) } }
-        fn pong(n: int): int { if n == 0 { 0 } else { 1 + ping(n - 1) } }
-        ping(9) >> print
-      }
-      """;
-    var built = Pipeline.Build(code, "group.fors");
-    var output = new StringWriter { NewLine = "\n" };
-    var result = Pipeline.RunBytecode(built.Bytes!, output);
-
-    Assert.Equal("9\n", Run(code));
-    Assert.Empty(result.Diagnostics);
-    Assert.Equal("9\n", output.ToString());
-    Assert.Contains("SetCapture", Pipeline.Compile(code).Disassembly);
   }
 
   // Something between them ends a group: the first can't see what comes

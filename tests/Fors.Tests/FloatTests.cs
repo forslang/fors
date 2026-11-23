@@ -249,19 +249,6 @@ public class FloatTests
   }
 
   [Fact]
-  public void AFloatConstant_SurvivesABuiltFile()
-  {
-    var built = Pipeline.Build("[2.5, -0.0, 1e21] >> print", "prog.fors");
-    Assert.Empty(built.Diagnostics);
-
-    var output = new StringWriter { NewLine = "\n" };
-    var result = Pipeline.RunBytecode(built.Bytes, output);
-
-    Assert.Empty(result.Diagnostics);
-    Assert.Equal("[2.5, -0.0, 1e21]\n", output.ToString());
-  }
-
-  [Fact]
   public void AStructField_CanBeAFloatWithAFloatDefault()
   {
     Assert.Equal(

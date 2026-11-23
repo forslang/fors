@@ -284,19 +284,4 @@ public class TypeParameterTests
 
     Assert.Equal("[[\"a\", \"a\"], [\"b\", \"b\"]]\n[[[1], [1]], [[2], [2]]]\n", Run(source));
   }
-
-  [Fact]
-  public void AGenericFunction_RunsFromABuiltFile()
-  {
-    const string source = "fn first[T](items: [T]): T { items >> get(0) ?? todo(\"empty\") }\n[7, 8] >> first >> print";
-    var built = Pipeline.Build(source, "prog.fors");
-    Assert.Empty(built.Diagnostics);
-    var output = new StringWriter { NewLine = "\n" };
-
-    var result = Pipeline.RunBytecode(built.Bytes!, output);
-
-    Assert.Null(result.FileError);
-    Assert.Empty(result.Diagnostics);
-    Assert.Equal("7\n", output.ToString());
-  }
 }

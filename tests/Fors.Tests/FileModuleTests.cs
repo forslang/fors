@@ -277,21 +277,6 @@ public sealed class FileModuleTests : IDisposable
   }
 
   [Fact]
-  public void ABuiltFile_CarriesItsModules()
-  {
-    var common = Write("common.fors", "pub fn f(): int { 10 / 0 }\npub fn g(): int { 4 }\n");
-    var main = Write("main.fors", "use common\ncommon.g() >> print\ncommon.f() >> print\n");
-    var build = Pipeline.Build(File.ReadAllText(main), main);
-    File.Delete(common);
-
-    var output = new StringWriter { NewLine = "\n" };
-    var result = Pipeline.RunBytecode(build.Bytes, output);
-
-    Assert.Equal("4\n", output.ToString());
-    Assert.Equal(common, Assert.Single(result.Diagnostics).File);
-  }
-
-  [Fact]
   public void TheRoot_IsTheProjectsFolder()
   {
     Write("fors.project", "Project(name: \"p\")\n");

@@ -191,19 +191,6 @@ public class SetTests
     Assert.Equal("'Set' is a struct, not a value", Assert.Single(diagnostics).Message);
   }
 
-  [Fact]
-  public void Sets_SurviveABuiltFile()
-  {
-    var built = Pipeline.Build("use std.sets\n[2, 1, 2] >> sets.from_list >> push(5) >> print", "prog.fors");
-    Assert.Empty(built.Diagnostics);
-    var output = new StringWriter { NewLine = "\n" };
-
-    var result = Pipeline.RunBytecode(built.Bytes, output);
-
-    Assert.Empty(result.Diagnostics);
-    Assert.Equal("Set([1, 2, 5])\n", output.ToString());
-  }
-
   // Set(items) makes one, as string and int convert, so a printed set reads
   // back as the same set.
   [Theory]

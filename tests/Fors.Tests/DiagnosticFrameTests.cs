@@ -163,7 +163,7 @@ public class DiagnosticFrameTests
       """, DiagnosticRenderer.Render(error, "prog.fors", source, color: false));
   }
 
-  // Without the source (a built file whose source is gone), the places are
+  // Without the source (a file that can't be read), the places are
   // listed as text.
   [Fact]
   public void WithoutTheSource_ThePlacesAreListed()

@@ -365,23 +365,4 @@ public class ModuleTests
 
     Assert.Equal("7\n", Run(source));
   }
-
-  // A use is resolved at compile time, so a built file runs the same.
-  [Fact]
-  public void BuiltFile_RunsWithUses()
-  {
-    const string source = """
-      use std.strings.{split -> cut}
-      use std.maps -> m
-      "a,b" >> cut(",") >> print
-      ["k": 1] >> m.keys >> print
-      """;
-    var bytes = Pipeline.Build(source, "test.fors").Bytes;
-    var output = new StringWriter { NewLine = "\n" };
-
-    var result = Pipeline.RunBytecode(bytes, output);
-
-    Assert.Empty(result.Diagnostics);
-    Assert.Equal("[\"a\", \"b\"]\n[\"k\"]\n", output.ToString());
-  }
 }

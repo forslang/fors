@@ -207,17 +207,6 @@ public class ReturnTests
     Assert.Equal("6765\n", Run(source));
   }
 
-  [Fact]
-  public void Return_WorksFromABuiltFile()
-  {
-    var built = Pipeline.Build("fn f(n: int): int { if n > 0 { return n } \n0 }\n5 >> f >> print", "prog.fors");
-    Assert.Empty(built.Diagnostics);
-    var output = new StringWriter { NewLine = "\n" };
-
-    Assert.Empty(Pipeline.RunBytecode(built.Bytes, output).Diagnostics);
-    Assert.Equal("5\n", output.ToString());
-  }
-
   // Errors
 
   [Theory]

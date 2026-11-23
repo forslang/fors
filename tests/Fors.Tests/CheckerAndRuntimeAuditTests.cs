@@ -112,20 +112,6 @@ public class CheckerAndRuntimeAuditTests
   }
 
   [Fact]
-  public void ACaseAsAFunction_IsOneFunction_InABuiltFileToo()
-  {
-    const string source = "enum E { A(int), B }\nA -> f\nA -> g\n(f == g) >> print\n([f] >> has(A)) >> print";
-    var built = Pipeline.Build(source, "prog.fors");
-    var output = new StringWriter { NewLine = "\n" };
-
-    var result = Pipeline.RunBytecode(built.Bytes, output);
-
-    Assert.Empty(result.Diagnostics);
-    Assert.Equal("true\ntrue\n", output.ToString());
-    Runs(source, "true\ntrue\n");
-  }
-
-  [Fact]
   public void DbgInsideAStandardFunction_GivesTheCallsPlace()
   {
     Runs("[1, 2] >> std.lists.map(dbg) >> print", "1:29: 1\n1:29: 2\n[1, 2]\n");

@@ -481,9 +481,6 @@ $RECYCLE.BIN/
 # Vim temporary swap files
 *.swp
 
-# Built Fors programs
-*.istapp
-
 # compiled vscode LSP client
 editors/vscode/out/
 

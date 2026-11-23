@@ -71,15 +71,4 @@ public class ExitTests
 
     Assert.Equal("int", analysis.Symbols.Last(s => s.Name == "value").Type);
   }
-
-  [Fact]
-  public void Exit_FromABuiltFile_GivesItsCode()
-  {
-    var built = Pipeline.Build("7 >> exit", "exit.fors");
-    int? code = null;
-
-    Pipeline.RunBytecode(built.Bytes, new StringWriter(), exited: c => code = c);
-
-    Assert.Equal(7, code);
-  }
 }

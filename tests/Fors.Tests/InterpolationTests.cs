@@ -195,17 +195,6 @@ public class InterpolationTests
     Assert.Contains("Interpolate     parts 3", disassembly);
   }
 
-  [Fact]
-  public void AnInterpolatedString_RunsFromABuiltFile()
-  {
-    var built = Pipeline.Build("2 -> n\n\"n = {n}\" >> print", "prog.fors");
-    Assert.Empty(built.Diagnostics);
-    var output = new StringWriter { NewLine = "\n" };
-
-    Assert.Empty(Pipeline.RunBytecode(built.Bytes, output).Diagnostics);
-    Assert.Equal("n = 2\n", output.ToString());
-  }
-
   // The editor sees the names inside an interpolation.
   [Fact]
   public void HoverSeesANameInsideAnInterpolation()

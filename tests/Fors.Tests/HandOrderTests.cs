@@ -114,17 +114,6 @@ public class HandOrderTests
     Assert.Equal("a.x / b.x", Text(source, error.Span));
   }
 
-  [Fact]
-  public void AHandWrittenOrder_RunsFromABuiltFile()
-  {
-    var built = Pipeline.Build(Cards + "hand >> std.lists.max >> print", "cards.fors");
-    var output = new StringWriter { NewLine = "\n" };
-    var result = Pipeline.RunBytecode(built.Bytes!, output);
-
-    Assert.Empty(result.Diagnostics);
-    Assert.Equal("Card(rank: 1, suit: Clubs)\n", output.ToString());
-  }
-
   [Theory]
   [InlineData("struct P { x: int }\nimpl Ordered for P { fn compare(a: P, b: P): bool { true } }",
     "'compare' must be fn(P, P): int here", "compare")]

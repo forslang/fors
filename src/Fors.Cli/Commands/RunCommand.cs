@@ -8,8 +8,7 @@ public class RunCommand : Command
 {
   private readonly Argument<string> _file = new("file")
   {
-    Description = $"the {FileExtensions.Source} or {FileExtensions.Compiled} file to run "
-                  + "(the project's main file if left out)",
+    Description = $"the {FileExtensions.Source} file to run (the project's main file if left out)",
     Arity = ArgumentArity.ZeroOrOne,
   };
 
@@ -60,7 +59,7 @@ public class RunCommand : Command
 
   private ErrorFormat _format;
 
-  public RunCommand() : base("run", $"runs a {FileExtensions.Source} or {FileExtensions.Compiled} file")
+  public RunCommand() : base("run", $"runs a {FileExtensions.Source} file")
   {
     Add(_file);
     Add(_arguments);
@@ -97,18 +96,7 @@ public class RunCommand : Command
       path = main.Path;
     }
 
-    var isCompiled = path.EndsWith(FileExtensions.Compiled, StringComparison.OrdinalIgnoreCase);
     var dumpKind = _dumps.SingleOrDefault(dump => result.GetValue(dump.Option)).Kind;
-
-    if (isCompiled)
-    {
-      if (_tracing)
-      {
-        return ConsoleWriter.Fail($"--trace is not supported for {FileExtensions.Compiled} files: run the source");
-      }
-
-      return RunCompiled(path);
-    }
 
     if (!Source.TryRead(path, out var source, out var error))
     {
@@ -130,21 +118,6 @@ public class RunCommand : Command
       DumpKind.Ast => DumpAst(Pipeline.Parse(source), path, source),
       _ => throw new UnreachableException($"unhandled dump kind: {dumpKind}")
     };
-  }
-
-  private int RunCompiled(string path)
-  {
-    if (!Source.TryReadBytes(path, out var bytes, out var error))
-    {
-      return ConsoleWriter.Fail(error);
-    }
-
-    var exitCode = ExitCode.Success;
-    var result = Pipeline.RunBytecode(bytes, Console.Out, Console.Error, code => exitCode = code, Console.In,
-      _programArguments);
-    return result is { FileError: null, SourceName: { } sourceName }
-      ? Exited(Finish(result.Diagnostics, sourceName, ReadSourceIfThere(sourceName)), exitCode)
-      : ConsoleWriter.Fail($"{path}: {result.FileError}");
   }
 
   // Warnings are shown before the program runs, and with its errors when it
@@ -181,7 +154,7 @@ public class RunCommand : Command
     var createFolder = true;
     if (project is { } found)
     {
-      output = BuildCommand.OutputFor(path, found, "", out var clash, configuration);
+      output = BuildCommand.OutputFor(path, found, configuration, out var clash);
       if (clash is not null)
       {
         output = null;
@@ -279,20 +252,6 @@ public class RunCommand : Command
     return diagnostics.Any(d => d.Severity == DiagnosticSeverity.Error) ? ExitCode.Failure : ExitCode.Success;
   }
 
-  // A built file only records its source's name; the frame shows the source
-  // if it is still there (it may have changed since the build).
-  private static string? ReadSourceIfThere(string path)
-  {
-    try
-    {
-      return File.Exists(path) ? File.ReadAllText(path) : null;
-    }
-    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-    {
-      return null;
-    }
-  }
-
   // The file and the program's arguments. Everything after `--` is for the
   // program, as with `cargo run -- …`, so `fors run -- input.txt` runs the
   // project's main file; System.CommandLine would bind the first value after
@@ -325,26 +284,6 @@ public class RunCommand : Command
     if (result.GetValue(_trace) && (result.GetValue(_tokens) || result.GetValue(_ast)))
     {
       result.AddError("--trace can't be used with --tokens or --ast");
-      return;
-    }
-
-    var path = result.GetValue(_file);
-    if (path is null)
-    {
-      return;
-    }
-
-    var isCompiled = path.EndsWith(FileExtensions.Compiled, StringComparison.OrdinalIgnoreCase);
-    var dump = _dumps.SingleOrDefault(dump => result.GetValue(dump.Option));
-    if (dump.Kind != DumpKind.None && isCompiled)
-    {
-      result.AddError($"{dump.Option.Name} is not supported for {FileExtensions.Compiled} files");
-      return;
-    }
-
-    if (result.GetValue(_trace) && isCompiled)
-    {
-      result.AddError($"--trace is not supported for {FileExtensions.Compiled} files");
       return;
     }
   }

@@ -140,19 +140,6 @@ public sealed class TraitDefaultTests : IDisposable
   }
 
   [Fact]
-  public void Defaults_SurviveABuiltFile()
-  {
-    var built = Pipeline.Build(Show + "Point(x: 9) >> twice >> print", "prog.fors");
-    Assert.Empty(built.Diagnostics);
-    var output = new StringWriter { NewLine = "\n" };
-
-    var result = Pipeline.RunBytecode(built.Bytes, output);
-
-    Assert.Empty(result.Diagnostics);
-    Assert.Equal("[\"P9!\", \"P9\"]\n", output.ToString());
-  }
-
-  [Fact]
   public void HoverAtACallToADefault_ShowsItForTheType()
   {
     var source = Show + "Point(x: 1) >> shout -> loud";

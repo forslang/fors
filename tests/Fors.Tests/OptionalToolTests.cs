@@ -225,17 +225,6 @@ public class OptionalToolTests
     Assert.Equal("5000\n", Run(source));
   }
 
-  [Fact]
-  public void ABindingIf_RunsFromABuiltFile()
-  {
-    var built = Pipeline.Build("if [5] >> get(0) -> v { v } else { 0 } >> print", "prog.fors");
-    Assert.Empty(built.Diagnostics);
-    var output = new StringWriter { NewLine = "\n" };
-
-    Assert.Empty(Pipeline.RunBytecode(built.Bytes, output).Diagnostics);
-    Assert.Equal("5\n", output.ToString());
-  }
-
   // expect
 
   [Fact]

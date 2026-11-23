@@ -409,19 +409,6 @@ public class TimeTests
   }
 
   [Fact]
-  public void ATimeProgram_RunsTheSame_FromABuiltFile()
-  {
-    const string source = Uses + "dates.Date(year: 2026, month: 12, day: 1) >> dates.add_days(24) >> dates.format >> print";
-    var built = Pipeline.Build(source, "time.fors");
-    Assert.Empty(built.Diagnostics);
-    var output = new StringWriter { NewLine = "\n" };
-
-    Pipeline.RunBytecode(built.Bytes, output);
-
-    Assert.Equal("2026-12-25\n", output.ToString());
-  }
-
-  [Fact]
   public void TheEditor_KnowsTheModulesNames()
   {
     var analysis = Pipeline.Analyze(Uses + "dates.today() >> dates.format -> today");

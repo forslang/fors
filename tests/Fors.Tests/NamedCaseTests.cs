@@ -184,21 +184,6 @@ public class NamedCaseTests
   }
 
   [Fact]
-  public void NamedCases_SurviveABuiltFile()
-  {
-    var built = Pipeline.Build(
-      Shapes + "Rect(height: 4, width: 3) >> match { Rect(width) { width } _ { 0 } } >> print\nRect(width: 1, height: 2) >> print",
-      "prog.fors");
-    Assert.Empty(built.Diagnostics);
-    var output = new StringWriter { NewLine = "\n" };
-
-    var result = Pipeline.RunBytecode(built.Bytes, output);
-
-    Assert.Empty(result.Diagnostics);
-    Assert.Equal("3\nRect(width: 1, height: 2)\n", output.ToString());
-  }
-
-  [Fact]
   public void Hover_ShowsTheValuesNames()
   {
     var analysis = Pipeline.Analyze(Shapes + "Rect(width: 1, height: 2) -> _r");

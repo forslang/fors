@@ -198,20 +198,6 @@ public class StandardFunctionTests
     Assert.DoesNotContain("<fn any>", disassembly);
   }
 
-  // A built file carries them, so it runs without reading the Std folder.
-  [Fact]
-  public void ABuiltFile_CarriesThem()
-  {
-    var built = Pipeline.Build(Helpers + "[1, 2] >> lists.filter(is_even) >> print", "prog.fors");
-    Assert.Empty(built.Diagnostics);
-
-    var output = new StringWriter { NewLine = "\n" };
-    var result = Pipeline.RunBytecode(built.Bytes, output);
-
-    Assert.Empty(result.Diagnostics);
-    Assert.Equal("[2]\n", output.ToString());
-  }
-
   // The editor sees them as built-ins: hover at a call shows the types.
   [Fact]
   public void HoverAtACall_ShowsTheTypes()

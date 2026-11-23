@@ -152,17 +152,6 @@ public class StructTests
     Assert.Equal("2\n", Run(source));
   }
 
-  [Fact]
-  public void AStruct_RunsFromABuiltFile()
-  {
-    var built = Pipeline.Build(Point + "Point(x: 1) with(y: 2) -> p\np.y >> print\np >> print", "prog.fors");
-    Assert.Empty(built.Diagnostics);
-    var output = new StringWriter { NewLine = "\n" };
-
-    Assert.Empty(Pipeline.RunBytecode(built.Bytes, output).Diagnostics);
-    Assert.Equal("2\nPoint(x: 1, y: 2)\n", output.ToString());
-  }
-
   // Types
 
   [Theory]

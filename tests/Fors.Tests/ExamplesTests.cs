@@ -82,23 +82,6 @@ public class ExamplesTests
     Assert.Equal(ReadExample(Path.ChangeExtension(name, ".out")), output.ToString());
   }
 
-  // Built into an .istapp file's bytes and run from those, an example
-  // must print the same.
-  [Theory]
-  [MemberData(nameof(RunnableExamples))]
-  public void Example_PrintsItsExpectedOutput_WhenBuiltFirst(string name)
-  {
-    var output = new StringWriter { NewLine = "\n" };
-    var build = Pipeline.Build(ReadExample(name), FullPath(name));
-    Assert.Empty(build.Diagnostics);
-
-    var result = Pipeline.RunBytecode(build.Bytes, output);
-
-    Assert.Null(result.FileError);
-    Assert.Empty(result.Diagnostics);
-    Assert.Equal(ReadExample(Path.ChangeExtension(name, ".out")), output.ToString());
-  }
-
   // A .out file without its program would silently test nothing.
   [Fact]
   public void EveryExpectedOutput_HasItsExample()

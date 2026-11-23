@@ -229,17 +229,6 @@ public class SeqTests
   }
 
   [Fact]
-  public void ABuiltFile_RunsSequences()
-  {
-    var built = Pipeline.Build("1.. >> for n { if n > 3 { break } else { n } } >> print", "seq.fors");
-    var output = new StringWriter { NewLine = "\n" };
-    var result = Pipeline.RunBytecode(built.Bytes!, output);
-
-    Assert.Empty(result.Diagnostics);
-    Assert.Equal("[1, 2, 3]\n", output.ToString());
-  }
-
-  [Fact]
   public void AForOverSomethingElse_SaysSequencesToo()
   {
     Assert.Equal("expected list, range, set or sequence, found int",

@@ -1474,8 +1474,8 @@ public sealed class LlvmTests : IDisposable
   private static string ExamplesDirectory([System.Runtime.CompilerServices.CallerFilePath] string thisFile = "") =>
     Path.GetFullPath(Path.Combine(Path.GetDirectoryName(thisFile)!, "..", "..", "examples"));
 
-  // Where `fors build` writes: as a .istapp would go,
-  // without the extension (.exe on Windows), with the .ll beside it.
+  // Where `fors build` writes: an executable (.exe on Windows) with the .ll
+  // beside it, in a project's build/debug or build/release.
 
   private string InFolder(params string[] parts) => Path.Combine([_folder, .. parts]);
 
@@ -1600,7 +1600,6 @@ public sealed class LlvmTests : IDisposable
   }
 
   [Theory]
-  [InlineData("build")]
   [InlineData("run")]
   [InlineData("test")]
   public void AConfiguration_WithTheVm_IsAUsageError(string command)
@@ -1608,6 +1607,13 @@ public sealed class LlvmTests : IDisposable
     var result = new Fors.Cli.Commands.ForsCommand().Parse([command, "--vm", "-c", "release", "x.fors"]);
 
     Assert.Contains(result.Errors, e => e.Message == "--configuration is for native builds, not with --vm");
+  }
+
+  // A build is always an executable: there is no build for the VM.
+  [Fact]
+  public void Build_HasNoVm()
+  {
+    Assert.NotEmpty(new Fors.Cli.Commands.ForsCommand().Parse(["build", "--vm", "x.fors"]).Errors);
   }
 
   // `fors run` builds first, then runs the executable:
@@ -1802,7 +1808,7 @@ public sealed class LlvmTests : IDisposable
     Assert.Equal(0, test.ExitCode);
     Assert.Contains("note: clang isn't installed, so its tests run on the VM", test.Errors);
     Assert.Equal(ExitCode.Failure, build.ExitCode);
-    Assert.Contains("can't build natively: clang isn't installed (build a .istapp with --vm)", build.Errors);
+    Assert.Contains("can't build natively: clang isn't installed", build.Errors);
   }
 
   // The folder of the .NET installation running the tests.

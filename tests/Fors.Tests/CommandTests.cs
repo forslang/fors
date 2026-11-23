@@ -25,7 +25,6 @@ public class CommandTests
 
   [Theory]
   [InlineData("a.fors")]
-  [InlineData("a.istapp")]
   [InlineData("notes.txt")]
   [InlineData("examples/fizz buzz.fors")]
   public void Run_TakesAFileAsGiven(string file)
@@ -71,17 +70,6 @@ public class CommandTests
     Assert.Single(Errors("run", "a.fors", "--tokens", "--ast", "--bytecode"));
   }
 
-  // A compiled file has no source text, so there is nothing to dump.
-  [Theory]
-  [InlineData("a.istapp", "--tokens")]
-  [InlineData("a.istapp", "--ast")]
-  [InlineData("a.istapp", "--bytecode")]
-  [InlineData("A.ISTAPP", "--ast")]
-  public void Run_ADumpOfACompiledFile_IsAnError(string file, string flag)
-  {
-    Assert.Equal([$"{flag} is not supported for .istapp files"], Errors("run", file, flag));
-  }
-
   [Theory]
   [InlineData("run", "a.fors", "--trace")]
   [InlineData("run", "a.fors", "--trace", "--bytecode")]
@@ -97,13 +85,6 @@ public class CommandTests
   public void Run_TraceWithATokenOrAstDump_IsAnError(string flag)
   {
     Assert.Equal(["--trace can't be used with --tokens or --ast"], Errors("run", "a.fors", "--trace", flag));
-  }
-
-  // A built file has no source to label the stages with.
-  [Fact]
-  public void Run_TraceOfACompiledFile_IsAnError()
-  {
-    Assert.Equal(["--trace is not supported for .istapp files"], Errors("run", "a.istapp", "--trace"));
   }
 
   [Fact]
@@ -183,7 +164,7 @@ public class CommandTests
   [InlineData("run")]
   [InlineData("run", "--tokens")]
   [InlineData("build")]
-  [InlineData("build", "-o", "out.istapp")]
+  [InlineData("build", "-o", "out/prog")]
   public void WithoutAFile_TheProjectsMainFileIsUsed(params string[] args)
   {
     Valid(args);
@@ -259,7 +240,7 @@ public class CommandTests
   [InlineData("-o")]
   public void Build_TakesAnOutputPath(string option)
   {
-    Assert.Equal("out/prog.istapp", Valid("build", "a.fors", option, "out/prog.istapp").GetValue<string>("--out"));
+    Assert.Equal("out/prog", Valid("build", "a.fors", option, "out/prog").GetValue<string>("--out"));
   }
 
   [Theory]

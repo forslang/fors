@@ -63,7 +63,7 @@ internal class Chunk
   // The program's tests, compiled as functions taking nothing, and where its
   // top-level statements start: `fors test` runs the code before that (the
   // modules', and the program's functions being set up), then each test.
-  // Only the top-level chunk has them; built files leave them out.
+  // Only the top-level chunk has them.
   public IReadOnlyList<CompiledTest> Tests { get; set; } = [];
 
   public int StatementsStart { get; set; }

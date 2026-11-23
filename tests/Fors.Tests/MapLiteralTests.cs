@@ -275,43 +275,4 @@ public class MapLiteralTests
 
     Assert.StartsWith("can't use [<native fn print>] as a map key", error.Message);
   }
-
-  [Fact]
-  public void MapLiteral_RunsTheSameFromABuiltFile()
-  {
-    const string source = "[\"b\": [\"y\": [2]], \"a\": [\"x\": []]] >> print\n1 -> k\n[k: 1, 2: 2] >> print";
-    var fromSource = new StringWriter { NewLine = "\n" };
-    var fromFile = new StringWriter { NewLine = "\n" };
-
-    Assert.Empty(Pipeline.Run(source, fromSource));
-    var build = Pipeline.Build(source, "maps.fors");
-    Assert.Empty(build.Diagnostics);
-    var result = Pipeline.RunBytecode(build.Bytes, fromFile);
-
-    Assert.Null(result.FileError);
-    Assert.Empty(result.Diagnostics);
-    Assert.Equal(fromSource.ToString(), fromFile.ToString());
-  }
-
-  [Fact]
-  public void ARuntimeKeyErrorFromABuiltFile_IsTheSame()
-  {
-    const string source = "\"a\" -> k\n[k: 1, \"a\": 2] >> print";
-
-    var expected = Pipeline.Run(source, new StringWriter());
-    var result = Pipeline.RunBytecode(Pipeline.Build(source, "maps.fors").Bytes, new StringWriter());
-
-    Assert.Equal(expected, result.Diagnostics);
-  }
-
-  [Theory]
-  [InlineData(-1)]
-  [InlineData(int.MinValue)]
-  public void ANegativeMakeMapCount_IsRefusedByTheVerifier(int count)
-  {
-    var chunk = new Chunk { GlobalCount = Builtins.Functions.Count };
-    chunk.Add(OpCode.MakeMap, new Span(new Position(0, 1, 1), new Position(1, 1, 2)), count);
-
-    Assert.Throws<BadFileException>(() => ChunkVerifier.Verify(chunk));
-  }
 }

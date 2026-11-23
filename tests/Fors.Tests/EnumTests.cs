@@ -453,26 +453,6 @@ public class EnumTests
   }
 
   [Fact]
-  public void ABuiltFile_RunsEnumsAndMatches()
-  {
-    const string source = Shapes + Results + """
-      [Ok(Circle(2)), Err("bad"), Ok(Empty)] >> for r {
-        r >> match { Ok(Circle(n)) { n } Ok(_) { 0 } Err(_) { -1 } }
-      } >> print
-      [Rect(1, 2): 1] >> print
-      """;
-    var built = Pipeline.Build(source, "enums.fors");
-    Assert.Empty(built.Diagnostics);
-    var output = new StringWriter { NewLine = "\n" };
-
-    var result = Pipeline.RunBytecode(built.Bytes, output);
-
-    Assert.Null(result.FileError);
-    Assert.Empty(result.Diagnostics);
-    Assert.Equal(Run(source), output.ToString());
-  }
-
-  [Fact]
   public void TheDisassembly_ShowsTheCases()
   {
     var disassembly = Pipeline.Compile(Shapes + "Circle(2) >> match { Circle(r) { r } _ { 0 } } -> x\nx >> print").Disassembly;
@@ -491,16 +471,5 @@ public class EnumTests
       trace: true);
 
     Assert.Matches(@"2:14 +>> match +2\n", trace.ToString());
-  }
-
-  [Fact]
-  public void TheVerifier_RefusesIsCaseOnAnythingButACase()
-  {
-    var chunk = new Chunk { GlobalCount = Builtins.Functions.Count };
-    chunk.AddConstant(Value.String("Circle"));
-    chunk.Add(OpCode.IsCase, new Span(new Position(0, 1, 1), new Position(0, 1, 1)));
-
-    Assert.False(ChunkReader.TryRead(ChunkWriter.Write(chunk, "x.fors"), out _, out _, out var error));
-    Assert.Equal("the file is damaged", error);
   }
 }

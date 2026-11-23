@@ -139,19 +139,6 @@ public sealed class EnumModuleTests : IDisposable
     Assert.Equal("'Color' is an enum, not a value (use one of its cases)", Assert.Single(errors).MessageWithHint);
   }
 
-  [Fact]
-  public void ABuiltFile_CarriesAModulesEnum()
-  {
-    Write("main.fors", "use shapes.{Shape, area}\n[Circle(1), Rect(2, 2)] >> for s { s >> area } >> print\n");
-    var path = Path.Combine(_folder, "main.fors");
-    var built = Pipeline.Build(File.ReadAllText(path), path);
-    var output = new StringWriter { NewLine = "\n" };
-
-    Pipeline.RunBytecode(built.Bytes, output);
-
-    Assert.Equal("[3, 4]\n", output.ToString());
-  }
-
   // The prelude's Result is one type in every file, so a Result from a
   // module fits one the program declares (each file's checker used to make
   // its own copy, giving "expected Result[int, string], found Result[int,

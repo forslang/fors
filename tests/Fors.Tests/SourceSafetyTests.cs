@@ -43,7 +43,7 @@ public sealed class SourceSafetyTests : IDisposable
 
     var before = File.ReadAllBytes(target);
 
-    Assert.Equal(ExitCode.Failure, Invoke("build", "--vm", path, "-o", target));
+    Assert.Equal(ExitCode.Failure, Invoke("build", path, "-o", target));
     Assert.Equal(before, File.ReadAllBytes(target));
   }
 
@@ -88,7 +88,7 @@ public sealed class SourceSafetyTests : IDisposable
     var main = Path.Combine(_folder, "main.fors");
     File.WriteAllText(main, "1 -> _x");
 
-    Assert.Equal(ExitCode.Failure, Invoke("build", "--vm", main));
+    Assert.Equal(ExitCode.Failure, Invoke("build", main));
     Assert.False(Directory.Exists(Path.Combine(_folder, "build")));
   }
 
@@ -150,9 +150,8 @@ public sealed class SourceSafetyTests : IDisposable
     var tools = Path.Combine(_folder, "tools.fors");
     File.WriteAllText(tools, "2 -> _y");
 
-    Assert.Equal(ExitCode.Success, Invoke("build", "--vm", Path.Combine(_folder, "main.fors")));
-    var built = File.ReadAllBytes(Path.Combine(_folder, "build", "tools.istapp"));
-    Assert.Equal(ExitCode.Failure, Invoke("build", "--vm", tools));
-    Assert.Equal(built, File.ReadAllBytes(Path.Combine(_folder, "build", "tools.istapp")));
+    // refused before anything is built, so this needs no clang
+    Assert.Equal(ExitCode.Failure, Invoke("build", tools));
+    Assert.False(Directory.Exists(Path.Combine(_folder, "build")));
   }
 }

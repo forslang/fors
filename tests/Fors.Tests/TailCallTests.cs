@@ -128,21 +128,6 @@ public class TailCallTests
   }
 
   [Fact]
-  public void TailCalls_SurviveABuiltFile()
-  {
-    var built = Pipeline.Build(
-      "fn count(n: int, acc: int): int { if n == 0 { acc } else { count(n - 1, acc + 1) } }\ncount(500000, 0) >> print",
-      "prog.fors");
-    Assert.Empty(built.Diagnostics);
-    var output = new StringWriter { NewLine = "\n" };
-
-    var result = Pipeline.RunBytecode(built.Bytes, output);
-
-    Assert.Empty(result.Diagnostics);
-    Assert.Equal("500000\n", output.ToString());
-  }
-
-  [Fact]
   public void ATailCall_IsListedWithItsArguments()
   {
     Assert.Contains("TailCall", Pipeline.Compile("fn f(n: int): int { f(n) }").Disassembly);

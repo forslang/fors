@@ -80,17 +80,6 @@ public sealed class ProjectPathTests : IDisposable
   }
 
   [Fact]
-  public void ABuiltFile_KeepsTheFolderItWasBuiltIn()
-  {
-    var main = Write("main.fors", PrintPath);
-    var build = Pipeline.Build(File.ReadAllText(main), main);
-    var output = new StringWriter { NewLine = "\n" };
-
-    Assert.Empty(Pipeline.RunBytecode(build.Bytes, output).Diagnostics);
-    Assert.Equal(Path.Combine(_folder, "day1.input") + "\n", output.ToString());
-  }
-
-  [Fact]
   public void WithoutAFile_PathsStartAtTheCurrentFolder()
   {
     var output = new StringWriter { NewLine = "\n" };

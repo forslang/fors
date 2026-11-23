@@ -294,19 +294,4 @@ public class FlowBindTests
     Assert.Equal("expected string, found int", error.Message);
     Assert.Equal("x >> std.strings.chars", Covered(source, error.Span));
   }
-
-  [Fact]
-  public void ABuiltFile_RunsTheSame()
-  {
-    const string source = """
-      5 -> x >> string -> s
-      s >> print
-      """;
-    var output = new StringWriter { NewLine = "\n" };
-
-    var result = Pipeline.RunBytecode(Pipeline.Build(source, "test.fors").Bytes, output);
-
-    Assert.Empty(result.Diagnostics);
-    Assert.Equal("5\n", output.ToString());
-  }
 }

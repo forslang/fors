@@ -195,18 +195,6 @@ public class LambdaTests
     Assert.Equal("[\"negative\", \"fine\"]\n", Run(source));
   }
 
-  [Fact]
-  public void ALambda_RunsFromABuiltFile()
-  {
-    const string source = "fn adder(n: int): fn(int): int { fn(x: int): int { x + n } }\nadder(2)(3) >> print";
-    var built = Pipeline.Build(source, "prog.fors");
-    Assert.Empty(built.Diagnostics);
-    var output = new StringWriter { NewLine = "\n" };
-
-    Assert.Empty(Pipeline.RunBytecode(built.Bytes, output).Diagnostics);
-    Assert.Equal("5\n", output.ToString());
-  }
-
   // Making many closures in a loop keeps the stack balanced.
   [Fact]
   public void ManyClosures_KeepTheStackBalanced()

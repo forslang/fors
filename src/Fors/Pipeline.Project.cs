@@ -67,7 +67,7 @@ public static partial class Pipeline
     var name = fields.GetValueOrDefault("name") as string;
     var main = fields.GetValueOrDefault("main") as string;
 
-    // The name names the built file (build/<name>.istapp), so it is a plain
+    // The name names the built executable (build/debug/<name>), so it is a plain
     // word, as `fors new` wants: `../x` would build outside the folder.
     if (name is not null && !IsProjectName(name))
     {

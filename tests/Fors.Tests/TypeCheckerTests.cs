@@ -1114,13 +1114,4 @@ public class TypeCheckerTests
     Assert.Equal("expected int, found string", Assert.Single(diagnostics).Message);
     Assert.Equal("", output.ToString());
   }
-
-  [Fact]
-  public void ATypeError_StopsABuild()
-  {
-    var result = Pipeline.Build("1 + \"a\"", "test.fors");
-
-    Assert.Single(result.Diagnostics);
-    Assert.Empty(result.Bytes);
-  }
 }

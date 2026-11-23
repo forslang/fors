@@ -120,22 +120,6 @@ public sealed class TraitModuleTests : IDisposable
     Assert.Contains(errors, e => e.Message == "unknown trait 'hidden.Secret'");
   }
 
-  [Fact]
-  public void Traits_AcrossFiles_SurviveABuiltFile()
-  {
-    var path = Path.Combine(_folder, "main.fors");
-    const string main = "use shapes\n[shapes.Point(x: 1, y: 1)] >> shapes.all >> print";
-    File.WriteAllText(path, main);
-    var built = Pipeline.Build(main, path);
-    Assert.Empty(built.Diagnostics);
-
-    var output = new StringWriter { NewLine = "\n" };
-    var result = Pipeline.RunBytecode(built.Bytes, output);
-
-    Assert.Empty(result.Diagnostics);
-    Assert.Equal("(1, 1)\n", output.ToString());
-  }
-
   // A trait shared by modules: each implements it for its own types, and
   // the program uses it for all of them.
   [Fact]

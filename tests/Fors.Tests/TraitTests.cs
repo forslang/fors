@@ -182,20 +182,6 @@ public class TraitTests
     Assert.Equal("<true>\n", Run(Show + code));
   }
 
-  [Fact]
-  public void Traits_SurviveABuiltFile()
-  {
-    var built = Pipeline.Build(Show + "fn all[T: Show](xs: [T]) { xs >> for x { x >> show >> print } }\n[1] >> all",
-      "prog.fors");
-    Assert.Empty(built.Diagnostics);
-
-    var output = new StringWriter { NewLine = "\n" };
-    var result = Pipeline.RunBytecode(built.Bytes, output);
-
-    Assert.Empty(result.Diagnostics);
-    Assert.Equal("#1\n", output.ToString());
-  }
-
   [Theory]
   [InlineData("\"a\" >> show", "string doesn't implement Show (write impl Show for string { … })", "show")]
   [InlineData("fn f[T](x: T): string { x >> show }",

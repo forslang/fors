@@ -262,25 +262,4 @@ public class TupleTests
   {
     Assert.Equal("(6, 1)\n", Run("fn sub(a: int, b: int): int { a - b }\n3 >> (sub(9, _), sub(_, 2)) >> print"));
   }
-
-  [Fact]
-  public void Tuples_RunTheSame_FromABuiltFile()
-  {
-    const string source = """
-      [(1, "a"), (2, "b")] >> for (n, s) { "{s}{n}" } -> xs
-      xs >> (length, then ys { ys }) -> (count, items)
-      (count, items >> get(0) ?? "") >> print
-      0 -> mut a
-      1 -> mut b
-      (b, a + b) => (a, b)
-      (a, b).1 >> print
-      """;
-    var built = Pipeline.Build(source, "tuples.fors");
-    Assert.Empty(built.Diagnostics);
-    var output = new StringWriter { NewLine = "\n" };
-
-    Pipeline.RunBytecode(built.Bytes, output);
-
-    Assert.Equal(Run(source), output.ToString());
-  }
 }

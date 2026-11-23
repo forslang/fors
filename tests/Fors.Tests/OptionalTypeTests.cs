@@ -340,18 +340,6 @@ public class OptionalTypeTests
   }
 
   [Fact]
-  public void OptionalCode_RunsFromABuiltFile()
-  {
-    var built = Pipeline.Build("none -> a: int?\n(a ?? 4) >> print\n3 -> b: int?\nb ?>> std.math.abs >> print",
-      "prog.fors");
-    Assert.Empty(built.Diagnostics);
-    var output = new StringWriter { NewLine = "\n" };
-
-    Assert.Empty(Pipeline.RunBytecode(built.Bytes, output).Diagnostics);
-    Assert.Equal("4\n3\n", output.ToString());
-  }
-
-  [Fact]
   public void TheNewJumps_AreInTheDisassembly()
   {
     var disassembly = Pipeline.Compile("none -> a: int?\na ?? 1 -> b\na ?>> std.math.abs -> c\n[b, c] >> print")

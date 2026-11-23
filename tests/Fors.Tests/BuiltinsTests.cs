@@ -73,18 +73,6 @@ public class BuiltinsTests
       f => Assert.StartsWith("std.", f.Module));
   }
 
-  // Bytecode files record each built-in by its full path, so a function
-  // moving between modules also refuses files built before.
-  [Fact]
-  public void BuiltFile_RecordsTheFullPaths()
-  {
-    var bytes = Pipeline.Build("1 >> print", "test.fors").Bytes;
-    var text = System.Text.Encoding.UTF8.GetString(bytes);
-
-    Assert.Contains("std.strings.lines", text);
-    Assert.Contains("std.system.read_text", text);
-  }
-
   [Theory]
   [InlineData("print")]
   [InlineData("length")]

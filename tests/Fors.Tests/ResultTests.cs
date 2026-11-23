@@ -114,18 +114,6 @@ public class ResultTests
     Assert.Equal("yes\nErr(1)\n", Run(source));
   }
 
-  [Fact]
-  public void ABuiltFile_RunsTheResultItUses()
-  {
-    const string source = Parse + "[\"\", \"2\"] >> for t { t >> parse } >> print";
-    var built = Pipeline.Build(source, "results.fors");
-    var output = new StringWriter { NewLine = "\n" };
-
-    Pipeline.RunBytecode(built.Bytes, output);
-
-    Assert.Equal("[Err(\"empty\"), Ok(2)]\n", output.ToString());
-  }
-
   // parse_int: int's twin that gives a Result instead of stopping the program.
 
   [Theory]
@@ -209,18 +197,6 @@ public class ResultTests
     const string source = "fn f(n: int): Result[int, int] { Ok(n) }\n\"1\" >> parse_int ?>> f -> r\nr >> print";
 
     Assert.Equal([("expected a Result whose error is string, found Result[int, int]", "f")], Errors(source));
-  }
-
-  [Fact]
-  public void AResultPipe_RunsFromABuiltFile()
-  {
-    const string source = Half + "[\"8\", \"x\"] >> for t { t >> parse_int ?>> half } >> print";
-    var built = Pipeline.Build(source, "pipes.fors");
-    var output = new StringWriter { NewLine = "\n" };
-
-    Pipeline.RunBytecode(built.Bytes, output);
-
-    Assert.Equal(Run(source), output.ToString());
   }
 
   // A case holding values is a function that makes one.
@@ -328,17 +304,5 @@ public class ResultTests
 
     Assert.Empty(compiled.Diagnostics);
     Assert.Empty(compiled.Warnings);
-  }
-
-  [Fact]
-  public void AResultFallback_RunsFromABuiltFile()
-  {
-    const string source = "[\"8\", \"x\"] >> for t { t >> parse_int ?? 0 } >> print";
-    var built = Pipeline.Build(source, "fallback.fors");
-    var output = new StringWriter { NewLine = "\n" };
-
-    Pipeline.RunBytecode(built.Bytes, output);
-
-    Assert.Equal("[8, 0]\n", output.ToString());
   }
 }

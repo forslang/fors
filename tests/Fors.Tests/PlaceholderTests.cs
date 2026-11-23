@@ -106,15 +106,4 @@ public class PlaceholderTests
   {
     Assert.Equal("[0, 0]\n", Run("[1, 2] >> for _ { 0 } >> print"));
   }
-
-  [Fact]
-  public void APlaceholder_RunsFromABuiltFile()
-  {
-    var built = Pipeline.Build("1 >> std.math.clamp(5, _, 9) >> print", "prog.fors");
-    Assert.Empty(built.Diagnostics);
-    var output = new StringWriter { NewLine = "\n" };
-
-    Assert.Empty(Pipeline.RunBytecode(built.Bytes, output).Diagnostics);
-    Assert.Equal("5\n", output.ToString());
-  }
 }

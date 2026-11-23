@@ -822,31 +822,6 @@ public static partial class Pipeline
     return compiled ? RunChunk(chunk!, output, debug, exited, input, arguments) : diagnostics!;
   }
 
-  public static BytecodeRunResult RunBytecode(byte[] bytecode, TextWriter output, TextWriter? debug = null,
-    Action<int>? exited = null, TextReader? input = null, IReadOnlyList<string>? arguments = null)
-  {
-    if (!ChunkReader.TryRead(bytecode, out var chunk, out var sourceName, out var error))
-    {
-      return new BytecodeRunResult(error, sourceName, []);
-    }
-
-    // The verifier checks what it can before running; what it can't (an
-    // instruction swapped for another valid one, a slot holding the wrong
-    // kind of value) the VM meets as an exception it never expects from
-    // compiled code, which from a file means the file is damaged.
-    try
-    {
-      var diagnostics = RunChunk(chunk, output, debug, exited, input, arguments);
-      return new BytecodeRunResult(null, sourceName, diagnostics);
-    }
-    catch (Exception e) when (e is UnreachableException or IndexOutOfRangeException or InvalidOperationException
-                                or InvalidCastException or NullReferenceException or ArgumentException
-                                or OutOfMemoryException)
-    {
-      return new BytecodeRunResult("the file is damaged", sourceName, []);
-    }
-  }
-
   // readFile may give a module's text instead of the disk's (an editor's
   // unsaved file), or null to read the disk.
   public static CompileResult Compile(string source, SourceKind kind = SourceKind.Program, string? path = null,
@@ -855,20 +830,6 @@ public static partial class Pipeline
     return TryCompile(source, kind, path, readFile, out var chunk, out var diagnostics, out var warnings, trace)
       ? new CompileResult(Disassembler.Disassemble(chunk), [], warnings)
       : new CompileResult("", diagnostics, warnings);
-  }
-
-  // sourceName is the source's path, as given, which is also where its own
-  // modules are found from.
-  public static BuildResult Build(string source, string sourceName)
-  {
-    if (!TryCompile(source, SourceKind.Program, sourceName, null, out var chunk, out var diagnostics,
-          out var warnings))
-    {
-      return new BuildResult([], diagnostics, warnings);
-    }
-
-    var bytes = ChunkWriter.Write(chunk, sourceName);
-    return new BuildResult(bytes, [], warnings);
   }
 
   // Warnings come from the type checker, so a file that doesn't parse has

@@ -53,7 +53,7 @@ public class NewCommand : Command
     [
       (Pipeline.ProjectFileName, $"Project(name: \"{name}\")\n"),
       ("main.fors", $"# {name}: run it with `fors run`.\n\n\"Hello from {name}!\" >> print\n"),
-      (".gitignore", $"# Built programs\n/{BuildCommand.BuildFolder}/\n*{FileExtensions.Compiled}\n"),
+      (".gitignore", $"# Built programs\n/{BuildCommand.BuildFolder}/\n"),
     ];
 
     var kept = new List<string>();

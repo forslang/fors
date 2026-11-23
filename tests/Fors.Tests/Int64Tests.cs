@@ -1,8 +1,8 @@
 namespace Fors.Tests;
 
 // An int is 64 bits: from -9223372036854775808 to 9223372036854775807,
-// in literals, arithmetic (still checked for overflow), parsing, ranges,
-// collections and built files.
+// in literals, arithmetic (still checked for overflow), parsing, ranges
+// and collections.
 public class Int64Tests
 {
   private static string Run(string source)
@@ -64,16 +64,5 @@ public class Int64Tests
   public void AnExitCodeMustFitIn32Bits()
   {
     Assert.Equal("an exit code must fit in 32 bits, found 5000000000", RunError("5000000000 >> exit"));
-  }
-
-  [Fact]
-  public void ABigConstant_SurvivesABuiltFile()
-  {
-    var built = Pipeline.Build("8000000000 * -1 >> print", "big.fors");
-    var output = new StringWriter { NewLine = "\n" };
-
-    Pipeline.RunBytecode(built.Bytes, output);
-
-    Assert.Equal("-8000000000\n", output.ToString());
   }
 }

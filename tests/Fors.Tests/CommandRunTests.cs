@@ -37,80 +37,11 @@ public sealed class CommandRunTests : IDisposable
     return result.Invoke();
   }
 
-  // Inside a project, built files go into its build folder: the main file
-  // as build/<project name>.istapp, any other at its path inside the project.
-
   private string WriteProject(string name)
   {
     File.WriteAllText(InFolder("fors.project"), $"Project(name: \"{name}\")");
     WriteSource("main.fors", "1 -> x");
     return InFolder("main.fors");
-  }
-
-  [Fact]
-  public void Build_InAProject_WritesTheMainFileAsTheProjectsName()
-  {
-    var main = WriteProject("demo");
-
-    Assert.Equal(ExitCode.Success, Invoke("build", "--vm", main));
-    Assert.True(File.Exists(InFolder(Path.Combine("build", "demo.istapp"))));
-    Assert.False(File.Exists(InFolder("main.istapp")));
-  }
-
-  [Fact]
-  public void Build_InAProject_WritesAnotherFileAtItsPathInsideTheBuildFolder()
-  {
-    WriteProject("demo");
-    Directory.CreateDirectory(InFolder("tools"));
-    var tool = WriteSource(Path.Combine("tools", "gen.fors"), "2 -> y");
-    var day = WriteSource("day1.fors", "3 -> z");
-
-    Assert.Equal(ExitCode.Success, Invoke("build", "--vm", tool));
-    Assert.Equal(ExitCode.Success, Invoke("build", "--vm", day));
-    Assert.True(File.Exists(InFolder(Path.Combine("build", "tools", "gen.istapp"))));
-    Assert.True(File.Exists(InFolder(Path.Combine("build", "day1.istapp"))));
-  }
-
-  [Fact]
-  public void Build_InAProject_WritesWhatPipelineBuildGives()
-  {
-    var main = WriteProject("demo");
-
-    Invoke("build", "--vm", main);
-
-    Assert.Equal(Pipeline.Build(File.ReadAllText(main), main).Bytes,
-      File.ReadAllBytes(InFolder(Path.Combine("build", "demo.istapp"))));
-  }
-
-  [Fact]
-  public void Build_InAProject_WithAnOutputPath_WritesThere()
-  {
-    var main = WriteProject("demo");
-
-    Assert.Equal(ExitCode.Success, Invoke("build", "--vm", main, "-o", InFolder("elsewhere.istapp")));
-    Assert.True(File.Exists(InFolder("elsewhere.istapp")));
-    Assert.False(Directory.Exists(InFolder("build")));
-  }
-
-  [Fact]
-  public void Build_InAProject_WithErrors_MakesNoBuildFolder()
-  {
-    WriteProject("demo");
-    var broken = WriteSource("broken.fors", "1 +");
-
-    Assert.Equal(ExitCode.Failure, Invoke("build", "--vm", broken));
-    Assert.False(Directory.Exists(InFolder("build")));
-  }
-
-  [Fact]
-  public void Build_InAProject_RunsFromTheBuildFolder()
-  {
-    var main = WriteProject("demo");
-    File.WriteAllText(main, "fn f(): int { 3 }\nf() >> exit");
-
-    Invoke("build", "--vm", main);
-
-    Assert.Equal(3, Invoke("run", InFolder(Path.Combine("build", "demo.istapp"))));
   }
 
   // `fors new`: a project file, a main file and a .gitignore, ready to run.
@@ -131,7 +62,7 @@ public sealed class CommandRunTests : IDisposable
     var main = Path.Combine(folder, "main.fors");
     Assert.Empty(Pipeline.Run(File.ReadAllText(main), output, path: main));
     Assert.Equal("Hello from demo!\n", output.ToString());
-    Assert.Equal("# Built programs\n/build/\n*.istapp\n", File.ReadAllText(Path.Combine(folder, ".gitignore")));
+    Assert.Equal("# Built programs\n/build/\n", File.ReadAllText(Path.Combine(folder, ".gitignore")));
   }
 
   [Fact]
@@ -197,87 +128,19 @@ public sealed class CommandRunTests : IDisposable
     Assert.Equal(ExitCode.Failure, Invoke("new", "taken", "-o", file));
   }
 
-  // A program that stops with `exit` makes run exit with its code, from
-  // source and from a built file alike.
+  // A program that stops with `exit` makes run exit with its code.
   [Fact]
   public void Run_ExitsWithTheCodeTheProgramGaveExit()
   {
     var source = WriteSource("prog.fors", "5 >> exit");
 
-    Assert.Equal(5, Invoke("run", source));
-    Assert.Equal(ExitCode.Success, Invoke("build", "--vm", source));
-    Assert.Equal(5, Invoke("run", InFolder("prog.istapp")));
-  }
-
-  [Fact]
-  public void Build_WritesTheCompiledFileNextToTheSource()
-  {
-    var source = WriteSource("prog.fors", "1 + 2 -> x");
-
-    Assert.Equal(ExitCode.Success, Invoke("build", "--vm", source));
-    Assert.True(File.Exists(InFolder("prog.istapp")));
-  }
-
-  [Fact]
-  public void Build_WritesWhatPipelineBuildGives()
-  {
-    var source = WriteSource("prog.fors", "fn f(n: int): int { n * 2 }\nf(21) -> x");
-
-    Invoke("build", "--vm", source);
-
-    Assert.Equal(
-      Pipeline.Build(File.ReadAllText(source), source).Bytes,
-      File.ReadAllBytes(InFolder("prog.istapp")));
-  }
-
-  [Theory]
-  [InlineData("--out")]
-  [InlineData("-o")]
-  public void Build_WritesToTheOutputPathGiven(string option)
-  {
-    var source = WriteSource("prog.fors", "1 -> x");
-    var output = InFolder("other.istapp");
-
-    Assert.Equal(ExitCode.Success, Invoke("build", "--vm", source, option, output));
-    Assert.True(File.Exists(output));
-    Assert.False(File.Exists(InFolder("prog.istapp")));
-  }
-
-  [Fact]
-  public void Build_ReplacesAnOlderCompiledFile()
-  {
-    var source = WriteSource("prog.fors", "1 -> x");
-    File.WriteAllText(InFolder("prog.istapp"), "old");
-
-    Assert.Equal(ExitCode.Success, Invoke("build", "--vm", source));
-    Assert.NotEqual("old", File.ReadAllText(InFolder("prog.istapp")));
-  }
-
-  [Theory]
-  [InlineData("1 +")]
-  [InlineData("x >> print")]
-  public void Build_WithErrors_WritesNothing(string program)
-  {
-    var source = WriteSource("broken.fors", program);
-
-    Assert.Equal(ExitCode.Failure, Invoke("build", "--vm", source));
-    Assert.False(File.Exists(InFolder("broken.istapp")));
-  }
-
-  [Fact]
-  public void Build_WithErrors_LeavesAnOlderCompiledFileAlone()
-  {
-    var source = WriteSource("prog.fors", "1 +");
-    File.WriteAllText(InFolder("prog.istapp"), "old");
-
-    Assert.Equal(ExitCode.Failure, Invoke("build", "--vm", source));
-    Assert.Equal("old", File.ReadAllText(InFolder("prog.istapp")));
+    Assert.Equal(5, Invoke("run", "--vm", source));
   }
 
   [Fact]
   public void Build_OfAMissingFile_Fails()
   {
-    Assert.Equal(ExitCode.Failure, Invoke("build", "--vm", InFolder("missing.fors")));
+    Assert.Equal(ExitCode.Failure, Invoke("build", InFolder("missing.fors")));
   }
 
   [Fact]
@@ -285,48 +148,7 @@ public sealed class CommandRunTests : IDisposable
   {
     var source = WriteSource("prog.fors", "1 -> x");
 
-    Assert.Equal(ExitCode.Failure, Invoke("build", "--vm", source, "-o", _folder));
-  }
-
-  [Fact]
-  public void Build_IntoAMissingFolder_FailsAndCreatesNoFolder()
-  {
-    var source = WriteSource("prog.fors", "1 -> x");
-
-    Assert.Equal(ExitCode.Failure, Invoke("build", "--vm", source, "-o", InFolder(Path.Combine("nope", "x.istapp"))));
-    Assert.False(Directory.Exists(InFolder("nope")));
-  }
-
-  [Fact]
-  public void Run_ABuiltFile_Succeeds()
-  {
-    var source = WriteSource("prog.fors", "fn f(n: int): int { n * 2 }\nf(21) -> x");
-    Invoke("build", "--vm", source);
-
-    Assert.Equal(ExitCode.Success, Invoke("run", InFolder("prog.istapp")));
-  }
-
-  [Fact]
-  public void Run_ABuiltFileWithARuntimeError_Fails()
-  {
-    var source = WriteSource("prog.fors", "1 / 0 -> x");
-    Invoke("build", "--vm", source);
-
-    Assert.Equal(ExitCode.Failure, Invoke("run", InFolder("prog.istapp")));
-  }
-
-  [Fact]
-  public void Run_AFileThatIsNotBytecode_Fails()
-  {
-    var path = WriteSource("fake.istapp", "1 -> x");
-
-    Assert.Equal(ExitCode.Failure, Invoke("run", path));
-  }
-
-  [Fact]
-  public void Run_AMissingCompiledFile_Fails()
-  {
-    Assert.Equal(ExitCode.Failure, Invoke("run", InFolder("missing.istapp")));
+    Assert.Equal(ExitCode.Failure, Invoke("build", source, "-o", _folder));
   }
 
   [Fact]

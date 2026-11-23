@@ -415,19 +415,4 @@ public class ThenTests
 
     Assert.Equal("'f' uses 'limit' before it is bound", error.Message);
   }
-
-  [Fact]
-  public void Then_RunsFromABuiltFile()
-  {
-    const string source = "2 >> then a { 3 >> then b { a * 10 + b } } >> print";
-    var built = Pipeline.Build(source, "then.fors");
-    Assert.Empty(built.Diagnostics);
-
-    var output = new StringWriter { NewLine = "\n" };
-    var result = Pipeline.RunBytecode(built.Bytes!, output);
-
-    Assert.Null(result.FileError);
-    Assert.Empty(result.Diagnostics);
-    Assert.Equal("23\n", output.ToString());
-  }
 }

@@ -1,12 +1,12 @@
 """Times the Fors benchmarks against CPython, or one Fors build against another.
 
-Each program is run on the VM from source (.fors) and from a built file
-(.istapp), as a native executable built in release, and as its Python twin
-(.py), and the best and median whole-process times of a few runs are printed
-in milliseconds; a program the native backend refuses shows "-" there. A program is a file here (`fib.fors` next
-to `fib.py`) or a project folder (`calculator/` with its fors.project,
+Each program is run on the VM from source (.fors), as a native executable
+built in release, and as its Python twin (.py), and the best and median
+whole-process times of a few runs are printed in milliseconds; a program the
+native backend refuses shows "-" there. A program is a file here (`fib.fors`
+next to `fib.py`) or a project folder (`calculator/` with its fors.project,
 `main.fors` and `main.py`). `big` is generated into generated/ along with the
-built files.
+executables.
 
     python bench/run.py                  every program, native AOT and Python
     python bench/run.py fib collect      only these programs
@@ -14,10 +14,11 @@ built files.
     python bench/run.py --compare old/Fors.Cli.exe
                                          this AOT build against another one
 
---compare runs both builds' .istapp files in turns, so a slower machine or a
-busy moment affects both alike, and prints how much this build changes each
-program; keep a copy of the old build (the executable and its Std folder)
-before publishing the new one.
+--compare builds each program natively (release) with both builds and runs
+the two executables in turns, so a slower machine or a busy moment affects
+both alike, and prints how much this build changes each program; keep a copy
+of the old build (the executable with its Std and runtime folders) before
+publishing the new one.
 
 Build first: `dotnet publish src/Fors.Cli -c Release` for native AOT, and
 `dotnet build src/Fors.Cli -c Release` for --jit.
@@ -82,21 +83,11 @@ def output(command):
     return result.stdout
 
 
-# A .istapp of `fors`; a build from before native builds were the default
-# has no --vm, and builds one without it.
-def build_vm(exe, fors, built):
-    command = [exe, "build", "--vm", fors, "-o", built]
-    if subprocess.run(command, capture_output=True).returncode != 0:
-        output([exe, "build", fors, "-o", built])
-    else:
-        output(command)
-
-
 # The program as a native executable built in release, or None when the
 # native backend refuses it or no toolchain is there.
-def build_native(fors, name):
+def build_native(fors, name, exe=AOT):
     executable = os.path.join(GENERATED, name + "-native" + EXE)
-    result = subprocess.run([AOT, "build", fors, "-c", "release", "-o", executable], capture_output=True, text=True)
+    result = subprocess.run([exe, "build", fors, "-c", "release", "-o", executable], capture_output=True, text=True)
     return executable if result.returncode == 0 else None
 
 
@@ -117,15 +108,19 @@ def summary(times):
 
 
 def compare(programs, other, runs):
-    print(f"best (median) of {runs} runs of each built file, ms; this build is {AOT}")
+    print(f"best (median) of {runs} runs of each native executable, ms; this build is {AOT}")
     print(f"{'program':14}{'other':>15}{'this':>15}{'change':>9}")
     for name, (fors, python) in programs.items():
         expected = output([sys.executable, python])
         commands = []
-        for exe, suffix in ((other, ".other.istapp"), (AOT, ".istapp")):
-            built = os.path.join(GENERATED, name + suffix)
-            build_vm(exe, fors, built)
-            commands.append([exe, "run", built])
+        for exe, suffix in ((other, "-other"), (AOT, "")):
+            executable = build_native(fors, name + suffix, exe)
+            if executable is None:
+                break
+            commands.append([executable])
+        if len(commands) < 2:
+            print(f"{name:14}{'-':>15}{'-':>15}", flush=True)
+            continue
         check(commands, expected)
         times = ([], [])
         for run in range(runs):
@@ -163,17 +158,13 @@ def main():
         compare(programs, args.compare, args.runs)
         return
 
-    columns = [f"{name} {kind}" for name, _ in builds for kind in (".fors", ".istapp")] + ["native", "Python"]
+    columns = [f"{name} vm" for name, _ in builds] + ["native", "Python"]
     print(f"best (median) of {args.runs} runs, ms")
     print(f"{'program':14}" + "".join(f"{column:>15}" for column in columns))
     for name, (fors, python) in programs.items():
-        built = os.path.join(GENERATED, name + ".istapp")
-        build_vm(AOT, fors, built)
         native = build_native(fors, name)
         expected = output([sys.executable, python])
-        commands = []
-        for _, exe in builds:
-            commands += [[exe, "run", "--vm", fors], [exe, "run", built]]
+        commands = [[exe, "run", "--vm", fors] for _, exe in builds]
         if native:
             commands.append([native])
         check(commands, expected)

@@ -158,24 +158,6 @@ public class DbgTests
     Assert.Equal("1:9: 1\n1\n2\n", output.ToString());
   }
 
-  // A built file keeps its spans, so dbg reports the same positions.
-  [Fact]
-  public void Dbg_FromABuiltFile()
-  {
-    const string source = "[1, 2]\n  >> dbg\n  >> std.lists.sum\n  >> print";
-    var built = Pipeline.Build(source, "prog.fors");
-    Assert.Empty(built.Diagnostics);
-    var output = new StringWriter { NewLine = "\n" };
-    var debug = new StringWriter { NewLine = "\n" };
-
-    var result = Pipeline.RunBytecode(built.Bytes!, output, debug);
-
-    Assert.Null(result.FileError);
-    Assert.Empty(result.Diagnostics);
-    Assert.Equal("3\n", output.ToString());
-    Assert.Equal("2:9: [1, 2]\n", debug.ToString());
-  }
-
   // What dbg printed before a runtime error stays, like printed output.
   [Fact]
   public void Dbg_BeforeARuntimeError_IsKept()

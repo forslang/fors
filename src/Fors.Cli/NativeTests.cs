@@ -44,7 +44,7 @@ public static class NativeTests
     }
 
     var output = project is { } found
-      ? Commands.BuildCommand.OutputFor(path, found, "", out _, configuration) + ".tests"
+      ? Commands.BuildCommand.OutputFor(path, found, configuration, out _) + ".tests"
       : Path.Combine(NativeBuild.CacheFolder(path, configuration), Path.GetFileNameWithoutExtension(path) + ".tests");
     if (NativeBuild.TryLinkProgram(emitted.Text, output, createFolder: true, configuration) is not { } executable)
     {
