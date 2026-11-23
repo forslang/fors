@@ -26,13 +26,15 @@ pub enum Json {
   Object([string: Json])
 }
 
-# Why a text isn't JSON, and where: the line and column, counting from 1,
-# of the first character that can't be read, or just past the end when the
-# text stops too early.
+# Why a text isn't JSON, or a value isn't what was wanted, and where. For
+# a text that can't be read, the line and column, counting from 1, of the
+# first character that can't be, or just past the end when the text stops
+# too early; for JSON that reads but doesn't fit the type `decode` wants,
+# both are none, and the message names where in the value it is.
 pub struct JsonError {
   message: string
-  line: int
-  column: int
+  line: int? = none
+  column: int? = none
 }
 
 # What can turn into JSON and back: derive it for a struct or an enum
@@ -100,7 +102,7 @@ pub fn encode[T: Jsonable](value: T): string { value >> to_json >> stringify }
 # isn't one: `text >> json.decode -> user: Result[User, json.JsonError]`. A
 # field left out takes its default, an optional one none; any other missing
 # field, or a value of the wrong kind, is an error naming where it is
-# (`users[2].id: expected an int, found text`), its line and column 0.
+# (`users[2].id: expected an int, found text`), its line and column none.
 pub fn decode[T: Jsonable](text: string): Result[T, JsonError] {
   text >> parse? -> value
   from_json(value, "")
@@ -211,7 +213,7 @@ pub fn all_ok[T](results: [Result[T, JsonError]]): Result[[T], JsonError] {
 }
 
 # For derived code: an error that isn't about the text's place.
-pub fn problem(message: string): JsonError { JsonError(message: message, line: 0, column: 0) }
+pub fn problem(message: string): JsonError { JsonError(message: message) }
 
 # For derived code: where a field of the value at `path` is.
 pub fn place(path: string, name: string): string { if path == "" { name } else { "{path}.{name}" } }

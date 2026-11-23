@@ -16,7 +16,7 @@ fn ok(text: string): Json {
 }
 
 # Where parsing `text` fails, or none when it doesn't.
-fn error_at(text: string): (int, int)? {
+fn error_at(text: string): (int?, int?)? {
   text >> parse >> match {
     Ok(_) { none }
     Err(error) { (error.line, error.column) }

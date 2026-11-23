@@ -102,7 +102,7 @@ public class JsonDeriveTests
       blue >> print
       """;
 
-    Assert.Equal("\"Green\"\nOk(Red)\nErr(JsonError(message: \"\\\"Blue\\\" isn't a Color\", line: 0, column: 0))\n",
+    Assert.Equal("\"Green\"\nOk(Red)\nErr(JsonError(message: \"\\\"Blue\\\" isn't a Color\", line: none, column: none))\n",
       Run(source));
   }
 
