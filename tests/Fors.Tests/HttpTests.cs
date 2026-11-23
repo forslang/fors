@@ -236,7 +236,7 @@ public class HttpTests : IDisposable
   [Theory]
   [InlineData(true)]
   [InlineData(false)]
-  public void AServerThatCantStart_SaysWhy(bool vm)
+  public async Task AServerThatCantStart_SaysWhy(bool vm)
   {
     using var taken = new TcpListener(System.Net.IPAddress.Loopback, 0);
     taken.Start();
@@ -258,10 +258,10 @@ public class HttpTests : IDisposable
 
     using var process = Process.Start(start)!;
     var output = process.StandardOutput.ReadToEndAsync();
-    var errors = process.StandardError.ReadToEnd();
-    process.WaitForExit();
+    var errors = await process.StandardError.ReadToEndAsync();
+    await process.WaitForExitAsync();
 
-    Assert.Equal($"Err(HttpError(message: \"port {port} is already in use\"))\n", output.Result.Replace("\r\n", "\n"));
+    Assert.Equal($"Err(HttpError(message: \"port {port} is already in use\"))\n", (await output).Replace("\r\n", "\n"));
     Assert.Contains($"can't serve: port {port} is already in use", errors);
   }
 
