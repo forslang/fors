@@ -447,14 +447,32 @@ internal sealed class DebugAdapter(MessageTransport transport, TextWriter logger
     Send(message);
   }
 
+  // Also called from the program's thread (output, stops, its end), which may
+  // still be going when the editor has gone: then there is no one to tell,
+  // and an exception there would end the whole process.
   private void Send(JsonObject message)
   {
     lock (_writing)
     {
+      if (_clientGone)
+      {
+        return;
+      }
+
       message["seq"] = ++_seq;
-      transport.Write(message.ToJsonString());
+      try
+      {
+        transport.Write(message.ToJsonString());
+      }
+      catch (Exception ex) when (ex is IOException or ObjectDisposedException)
+      {
+        _clientGone = true;
+        logger.WriteLine($"[debug] the editor has gone: {ex.Message}");
+      }
     }
   }
+
+  private bool _clientGone;
 
   // The program's output, as output events.
   private sealed class EventWriter(DebugAdapter adapter, string category) : TextWriter

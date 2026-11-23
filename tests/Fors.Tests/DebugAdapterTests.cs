@@ -265,4 +265,47 @@ public sealed class DebugAdapterTests : IDisposable
     Assert.Contains(skipped, m => (string?)m["event"] == "exited" && (int?)m["body"]!["exitCode"] == 1);
     Ask("disconnect");
   }
+
+  // An editor that has gone away while the program still runs: writing to
+  // it fails, which mustn't end the adapter's process from the program's
+  // thread or from its own.
+  [Fact]
+  public void AClientThatHasGone_DoesntCrashTheAdapter()
+  {
+    var program = Program("0 -> mut i\nwhile i < 1000 { i + 1 => i }\ni >> print\n");
+    var requests = new MemoryStream();
+    var transport = new MessageTransport(requests, requests);
+    var seq = 0;
+    foreach (var (command, arguments) in (List<(string, JsonObject)>)
+             [("initialize", []), ("launch", new JsonObject { ["program"] = program, ["noDebug"] = true }),
+              ("configurationDone", [])])
+    {
+      transport.Write(new JsonObject
+      {
+        ["seq"] = ++seq, ["type"] = "request", ["command"] = command, ["arguments"] = arguments,
+      }.ToJsonString());
+    }
+
+    requests.Position = 0;
+    var adapter = new DebugAdapter(new MessageTransport(requests, new GoneStream()), TextWriter.Null);
+
+    Assert.Equal(0, adapter.Run());
+    // the program's thread ends after the requests run out; give it time to
+    // send its events into the closed stream
+    Thread.Sleep(500);
+  }
+
+  private sealed class GoneStream : Stream
+  {
+    public override bool CanRead => false;
+    public override bool CanSeek => false;
+    public override bool CanWrite => true;
+    public override long Length => throw new NotSupportedException();
+    public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+    public override void Flush() => throw new IOException("Pipe is broken.");
+    public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+    public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+    public override void SetLength(long value) => throw new NotSupportedException();
+    public override void Write(byte[] buffer, int offset, int count) => throw new IOException("Pipe is broken.");
+  }
 }
