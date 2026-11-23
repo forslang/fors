@@ -39,7 +39,7 @@ public static class NativeBuild
     ["-lgcc_s", "-lutil", "-lrt", "-lpthread", "-lm", "-ldl", "-lc", "-Wl,--gc-sections"];
 
   private static readonly string[] WindowsLibraries =
-    ["-fms-runtime-lib=dll", "-lkernel32", "-lntdll", "-luserenv", "-lws2_32", "-ldbghelp", "-lbcrypt"];
+    ["-fms-runtime-lib=dll", "-lkernel32", "-lntdll", "-luserenv", "-lws2_32", "-ldbghelp", "-lbcrypt", "-ladvapi32"];
 
   public static bool IsSupported => OperatingSystem.IsLinux() || OperatingSystem.IsWindows();
 
