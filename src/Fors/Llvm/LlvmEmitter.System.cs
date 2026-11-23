@@ -41,6 +41,8 @@ internal sealed partial class LlvmEmitter
     var texts = new ListTypeSymbol(TypeSymbol.String);
     switch (name, arguments)
     {
+      case ("std.system.recover", [var work]):
+        return EmitRecover(work, resultType, e);
       // a list changed in place when nothing else holds it: the list and the
       // item are taken over, so neither is released here
       case ("std.system.list_insert" or "std.system.list_replace", [{ Type: ListTypeSymbol listType } list,
@@ -188,7 +190,8 @@ internal sealed partial class LlvmEmitter
         WriteBytes(builder, "assert_eq failed");
         var message = Temp();
         Emit($"{message} = call ptr @fors_builder_finish(ptr {builder})");
-        FailWith(message, span);
+        FailWith(message, span, actual, other, new V(shownExpected, TypeSymbol.String),
+          new V(shownActual, TypeSymbol.String));
         StartBlock(ok);
         Release(actual);
         Release(other);

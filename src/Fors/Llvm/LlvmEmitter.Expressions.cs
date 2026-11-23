@@ -1030,6 +1030,7 @@ internal sealed partial class LlvmEmitter
       }
 
       LeaveLibrary(saved);
+      CheckFailing();
 
       // the function owns them now, and releases them when it ends
 

@@ -11,8 +11,8 @@
 #     }
 
 # A runtime error that `recover` caught: its message and where it
-# happened, the file as error frames show it ("" for a program run
-# without a file).
+# happened, the file the main file's path as it was given ("" for a
+# program run without a file) or a module's in full.
 pub struct Panic { message: string, file: string, line: int, column: int }
 
 # Runs `work`, giving what it returns, or the runtime error that stopped

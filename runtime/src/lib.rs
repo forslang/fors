@@ -9,6 +9,9 @@
 //!
 //! - [`errors`]: `fors_set_file` (the source file's name, which `main` gives
 //!   first) and `fors_fail` (a runtime error, ending the program).
+//! - [`recover`]: `fors_recover_enter`, `fors_recover_leave` and the flag
+//!   `fors_failing`, with which `std.panics.recover` contains a runtime
+//!   error.
 //! - [`print`]: `fors_print_int`, `fors_print_bool` and `fors_print_text`,
 //!   each writing its value and `\n` to stdout, as `print` does.
 //! - [`builder`]: building text a piece at a time, for `print`, `string`
@@ -45,6 +48,7 @@ pub mod errors;
 pub mod list;
 pub mod memory;
 pub mod print;
+pub mod recover;
 pub mod stack;
 pub mod strings;
 pub mod system;

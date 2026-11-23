@@ -1327,6 +1327,50 @@ public sealed class LlvmTests : IDisposable
     [] >> get(0) -> nothing: [int]?
     nothing >> match { none { "none" } [] { "empty" } _ { "more" } } >> print
     """,
+    // std.panics.recover: a runtime error inside the work, at any depth,
+    // through standard functions, a hand-written order inside sort and a
+    // native that fails, is the Err, and everything the frames it left
+    // owned is freed
+    """
+    use std.panics
+    struct Card { rank: int }
+    impl Ordered for Card {
+      fn compare(a: Card, b: Card): int { 100 / (a.rank - b.rank) }
+    }
+    fn deep(xs: [string], n: int): int {
+      xs >> push("level {n}") -> more
+      if n == 0 { more >> length >> then l { l / 0 } } else { deep(more, n - 1) }
+    }
+    fn show(result: Result[int, panics.Panic]): string {
+      result >> match { Ok(v) { "ok {v}" } Err(p) { "err {p.message} at {p.line}:{p.column}" } }
+    }
+    0 -> mut count
+    fn bump(): int {
+      count + 1 => count
+      ["a", "b"] -> words
+      words >> std.strings.join(",") >> int
+    }
+    fn() { deep(["start"], 50) } >> panics.recover >> show >> print
+    fn(): int { ["1", "x", "3"] >> std.lists.map(int) >> std.lists.sum } >> panics.recover >> show >> print
+    fn(): int { [Card(rank: 1), Card(rank: 1)] >> std.lists.sort >> length } >> panics.recover >> show >> print
+    fn(): int {
+      fn() { 1 / 0 } >> panics.recover >> show >> print
+      7
+    } >> panics.recover >> show >> print
+    fn() { bump() } >> panics.recover >> show >> print
+    count >> print
+    [1, 0, 2] >> for n { fn() { 10 / n } >> panics.recover ?? -1 } >> print
+    fn(): string {
+      ["a": 1] -> m
+      m >> get("b") >> expect("no b") >> string
+    } >> panics.recover >> match { Ok(s) { s } Err(p) { p.message } } >> print
+    fn(): string { "a,b" >> std.strings.split("") >> std.strings.join("-") } >> panics.recover >> match {
+      Ok(s) { s }
+      Err(p) { p.message }
+    } >> print
+    fn() { [1] >> assert_eq([2]) } >> panics.recover >> match { Ok(_) { "same" } Err(p) { p.message } } >> print
+    "goes on" >> print
+    """,
   };
 
   // Recursion that isn't in tail position, past what the stack holds: a

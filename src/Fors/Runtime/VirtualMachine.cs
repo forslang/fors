@@ -197,9 +197,10 @@ internal class VirtualMachine
 
     Recovered Failed(string message)
     {
-      // the main file as it was given, a module's as error frames show it
+      // the main file as it was given, a module's in full, as native code
+      // gives them
       var at = ErrorSpan().Start;
-      var file = at.File is { } module ? TraceLayout.Shown(module) : _program.SourcePath ?? "";
+      var file = at.File ?? _program.SourcePath ?? "";
       return new Recovered(Value.None, message, file, at.Line, at.Column);
     }
   }

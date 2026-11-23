@@ -164,11 +164,19 @@ public class RecoverTests
       d => d.Message == "'std.system' is only for the standard library");
   }
 
+  // Natively a program using recover checks a flag after each call that
+  // can fail (see LlvmTests for running it); one that doesn't is compiled
+  // without the checks.
   [Fact]
-  public void NativeCode_RunsItOnTheVmForNow()
+  public void NativeCode_ChecksTheFlag_OnlyInAProgramUsingRecover()
   {
-    var result = Pipeline.EmitLlvm("use std.panics\nfn() { 1 } >> panics.recover >> print", "t.fors");
+    var using_ = Pipeline.EmitLlvm("use std.panics\nfn f(): int { 1 }\nfn() { f() + 1 } >> panics.recover >> print", "t.fors");
+    var not = Pipeline.EmitLlvm("fn f(): int { 1 }\nfn() { f() }() >> print", "t.fors");
 
-    Assert.True(result.Refused);
+    Assert.False(using_.Refused);
+    Assert.Empty(using_.Diagnostics);
+    Assert.Contains("@fors_failing monotonic", using_.Text);
+    Assert.DoesNotContain("@fors_failing monotonic", not.Text);
+    Assert.Contains("@fors_fail(ptr, i64, i64, i64, i64, i64, i64) noreturn", not.Text);
   }
 }

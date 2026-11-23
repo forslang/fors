@@ -1,5 +1,6 @@
 //! Runtime errors: the source files' names, kept for the errors, and
-//! `fors_fail`, which reports one in the VM's format and ends the program.
+//! `fors_fail`, which reports one in the VM's format and ends the program,
+//! or inside a `std.panics.recover` keeps it for the recover and returns.
 
 use std::sync::OnceLock;
 
@@ -85,7 +86,8 @@ fn file_name(file: i64) -> &'static str {
 /// `file:line:col: error: message` (or to the report `fors run` asked for,
 /// see the test module), and ends the program with exit code 1. Everything
 /// printed before it is on stdout already, since `print` ends every line and
-/// stdout is line-buffered.
+/// stdout is line-buffered. Inside a recover it keeps the error for the
+/// recover and returns instead (see the recover module).
 ///
 /// # Safety
 ///
@@ -100,10 +102,15 @@ pub unsafe extern "C" fn fors_fail(
     column: i64,
     end_line: i64,
     end_column: i64,
-) -> ! {
+) {
     // SAFETY: the caller guarantees what # Safety above asks
     let message = unsafe { utf8(message, length) };
     let name = file_name(file);
+    if crate::recover::recovering() {
+        crate::recover::keep(message, name, line, column);
+        return;
+    }
+
     // the program's own file is the one the report is about already
     let other = (file > 0 && name != file_name(0)).then_some(name);
     let place = crate::test::Place {
@@ -122,7 +129,8 @@ pub unsafe extern "C" fn fors_fail(
 }
 
 /// As [`fors_fail`], with a message the program made: a text (a
-/// `std.system.fail` call's).
+/// `std.system.fail` call's), whose reference it is given; inside a
+/// recover, where it returns, it releases it.
 ///
 /// # Safety
 ///
@@ -135,8 +143,9 @@ pub unsafe extern "C" fn fors_fail_text(
     column: i64,
     end_line: i64,
     end_column: i64,
-) -> ! {
-    // SAFETY: the caller guarantees a live text, whose bytes are UTF-8
+) {
+    // SAFETY: the caller guarantees a live text, whose bytes are UTF-8, and
+    // gives its reference up
     unsafe {
         let bytes = crate::text::bytes(message);
         fors_fail(
@@ -147,6 +156,7 @@ pub unsafe extern "C" fn fors_fail_text(
             column,
             end_line,
             end_column,
-        )
+        );
+        crate::text::fors_text_release(message.cast_mut());
     }
 }

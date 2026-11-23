@@ -209,7 +209,7 @@ internal sealed partial class LlvmEmitter
         var value = body(arguments);
         FinishBody(value, type.ReturnType, span);
         _lambdas.Append($"define internal {ReturnIr(type.ReturnType)} {code}({string.Join(", ", incoming)}) {{\n"
-                        + $"entry:\n{_f.Allocas}{_f.Code}}}\n\n");
+                        + $"entry:\n{BodyText()}}}\n\n");
         RestoreState(saved);
       }
 
@@ -486,7 +486,7 @@ internal sealed partial class LlvmEmitter
       var body = EmitBlock(function.Body, used: !IsVoid(type.ReturnType));
       FinishBody(body, type.ReturnType, function.Body.Span);
       _lambdas.Append($"define internal {ReturnIr(type.ReturnType)} {codes[function.Name].Code}"
-                      + $"({string.Join(", ", incoming)}) {{\nentry:\n{_f.Allocas}{_f.Code}}}\n\n");
+                      + $"({string.Join(", ", incoming)}) {{\nentry:\n{BodyText()}}}\n\n");
       RestoreState(saved);
     }
 
@@ -510,7 +510,7 @@ internal sealed partial class LlvmEmitter
 
       Emit($"call void @fors_free(ptr %o, i64 {size})");
       Terminate("ret void");
-      _lambdas.Append($"define internal void {release}(ptr %o) {{\nentry:\n{_f.Allocas}{_f.Code}}}\n\n");
+      _lambdas.Append($"define internal void {release}(ptr %o) {{\nentry:\n{BodyText()}}}\n\n");
       RestoreState(saved);
     }
 
@@ -594,9 +594,8 @@ internal sealed partial class LlvmEmitter
     StartBody(["ptr", .. type.Parameters.Select(Ir)], e.Body);
     var body = EmitBlock(e.Body, used: !IsVoid(type.ReturnType));
     FinishBody(body, type.ReturnType, e.Body.Span);
-    var functionText = _f;
     _lambdas.Append($"define internal {ReturnIr(type.ReturnType)} {code}({string.Join(", ", incoming)}) {{\n"
-                    + $"entry:\n{functionText.Allocas}{functionText.Code}}}\n\n");
+                    + $"entry:\n{BodyText()}}}\n\n");
 
     // releasing the block: what it captured, then the block
     StartFunction(inMain: false, TypeSymbol.None);
@@ -616,7 +615,7 @@ internal sealed partial class LlvmEmitter
 
     Emit($"call void @fors_free(ptr %o, i64 {size})");
     Terminate("ret void");
-    _lambdas.Append($"define internal void {code}.release(ptr %o) {{\nentry:\n{_f.Allocas}{_f.Code}}}\n\n");
+    _lambdas.Append($"define internal void {code}.release(ptr %o) {{\nentry:\n{BodyText()}}}\n\n");
     RestoreState(saved);
 
     // the block, made where the lambda stands
@@ -723,6 +722,7 @@ internal sealed partial class LlvmEmitter
       Release(block);
     }
 
+    CheckFailing();
     return result;
   }
 

@@ -86,6 +86,16 @@ internal sealed partial class LlvmEmitter(string file, NativeInputs inputs, Diag
     // An alloca whose address says where the function's frame is, made
     // when a call first checks the stack (see CheckStack).
     public string? StackMarker;
+
+    // In a program that uses std.panics.recover (see Recovering): whether
+    // calls here are followed by a check of the failing flag (not in main
+    // or a test, which no recover is ever around), whether one was, and so
+    // the function has its unwind block, the variables that block releases
+    // and what the function returns.
+    public bool Checks;
+    public bool Unwinds;
+    public readonly List<Variable> Owned = [];
+    public string ReturnIr = "void";
   }
 
   // A loop's targets, how many scopes were open around it (so a jump knows
@@ -173,7 +183,8 @@ internal sealed partial class LlvmEmitter(string file, NativeInputs inputs, Diag
     // before the string constants are written: it makes the files' names
     var files = FileTable();
     var output = new StringBuilder();
-    output.Append(Header);
+    // inside a recover a runtime error returns, so the call can't be noreturn
+    output.Append(Recovering ? Header.Replace(" noreturn\n", "\n") : Header);
     output.Append(TextHeader);
     output.Append(SystemHeader);
     output.Append(_typeDefinitions);
@@ -200,6 +211,7 @@ internal sealed partial class LlvmEmitter(string file, NativeInputs inputs, Diag
     @fors.at.end_column = internal global i64 0
     @fors.at.file = internal global i64 0
     @fors_stack_limit = external global i64
+    @fors_failing = external global i8
 
     declare i32 @fors_run_main(ptr, i32, ptr)
 
@@ -231,6 +243,8 @@ internal sealed partial class LlvmEmitter(string file, NativeInputs inputs, Diag
     declare ptr @fors_list_push_owned(ptr, ptr, ptr)
     declare ptr @fors_list_slice(ptr, i64, i64, ptr)
     declare void @fors_fail_text(ptr, i64, i64, i64, i64, i64) noreturn
+    declare void @fors_recover_enter()
+    declare zeroext i1 @fors_recover_leave(ptr, ptr, ptr, ptr)
     declare ptr @fors_list_append(ptr, ptr)
     declare zeroext i1 @fors_list_equal(ptr, ptr)
     declare i64 @fors_list_compare(ptr, ptr)
@@ -304,7 +318,7 @@ internal sealed partial class LlvmEmitter(string file, NativeInputs inputs, Diag
 
     Emit("call void @fors_check_leaks()");
     Terminate("ret i32 0");
-    return MainOf($"define internal i32 @fors.main(i32 %argc, ptr %argv) {{\nentry:\n{_f.Allocas}{_f.Code}}}\n");
+    return MainOf($"define internal i32 @fors.main(i32 %argc, ptr %argv) {{\nentry:\n{BodyText()}}}\n");
   }
 
   // The program's body, and the real main, which runs it on a stack of its
@@ -363,7 +377,7 @@ internal sealed partial class LlvmEmitter(string file, NativeInputs inputs, Diag
     }
 
     Terminate("ret void");
-    _lambdas.Append($"define internal void @fors.top() {{\nentry:\n{_f.Allocas}{_f.Code}}}\n\n");
+    _lambdas.Append($"define internal void @fors.top() {{\nentry:\n{BodyText()}}}\n\n");
     RestoreState(main);
 
     var which = Temp();
@@ -384,7 +398,7 @@ internal sealed partial class LlvmEmitter(string file, NativeInputs inputs, Diag
     StartBlock(done);
     Emit("call void @fors_test_passed()");
     Terminate("ret i32 0");
-    return MainOf($"define internal i32 @fors.main(i32 %argc, ptr %argv) {{\nentry:\n{_f.Allocas}{_f.Code}}}\n");
+    return MainOf($"define internal i32 @fors.main(i32 %argc, ptr %argv) {{\nentry:\n{BodyText()}}}\n");
   }
 
   // A test's body, as a function taking nothing and giving none.
@@ -394,7 +408,7 @@ internal sealed partial class LlvmEmitter(string file, NativeInputs inputs, Diag
     _lastUses = LastUses([test.Body]);
     var value = EmitBlock(test.Body, used: false);
     FinishBody(value, TypeSymbol.None, test.Body.Span);
-    return $"define internal void @fors.test.{index}() {{\nentry:\n{_f.Allocas}{_f.Code}}}\n\n";
+    return $"define internal void @fors.test.{index}() {{\nentry:\n{BodyText()}}}\n\n";
   }
 
   // Each module's values, in the order the modules load, into globals its
@@ -440,7 +454,7 @@ internal sealed partial class LlvmEmitter(string file, NativeInputs inputs, Diag
     var value = EmitBlock(declaration.Body, used: !IsVoid(returns));
     FinishBody(value, returns, declaration.Body.Span);
     return $"define internal {ReturnIr(returns)} {function.Symbol}({string.Join(", ", parameters)}) {{\n"
-           + $"entry:\n{_f.Allocas}{_f.Code}}}\n\n";
+           + $"entry:\n{BodyText()}}}\n\n";
   }
 
   // A function's end: its body's value returned, or dropped when it
@@ -675,7 +689,7 @@ internal sealed partial class LlvmEmitter(string file, NativeInputs inputs, Diag
 
   private void StartFunction(bool inMain, TypeSymbol returns)
   {
-    _f = new Body();
+    _f = new Body { Checks = Recovering && !inMain, ReturnIr = ReturnIr(returns) };
     _scopes.Clear();
     _owned.Clear();
     PushScope();
@@ -1264,7 +1278,15 @@ internal sealed partial class LlvmEmitter(string file, NativeInputs inputs, Diag
     }
   }
 
-  private void ReleaseVariable(Variable variable) => Release(Load(variable, retain: false));
+  private void ReleaseVariable(Variable variable)
+  {
+    Release(Load(variable, retain: false));
+    if (_f.Checks)
+    {
+      // empty again, so the unwind block never releases it twice
+      Emit($"store {Ir(variable.Type)} {Zero(variable.Type)}, ptr {variable.Pointer}");
+    }
+  }
 
   private void PushScope()
   {
@@ -1342,6 +1364,12 @@ internal sealed partial class LlvmEmitter(string file, NativeInputs inputs, Diag
     if (IsCounted(type) && owned)
     {
       _owned[^1].Add(variable);
+      if (_f.Checks)
+      {
+        // empty until it is given a value, for the unwind block
+        _f.Allocas.Append($"  store {Ir(type)} {Zero(type)}, ptr {variable.Pointer}\n");
+        _f.Owned.Add(variable);
+      }
     }
 
     return variable;

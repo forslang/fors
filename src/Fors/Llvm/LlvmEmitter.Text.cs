@@ -63,7 +63,7 @@ internal sealed partial class LlvmEmitter
           text);
       case ("std.strings.split", [var text, var separator]):
         FailIfEmpty(separator, "the separator can't be empty (use 'std.strings.chars' to split into characters)",
-          span);
+          span, text, separator);
         return Released(CallText("@fors_text_split", listOfText, text,
           $"ptr {separator.Ir}, ptr {Desc(TypeSymbol.String)}"), text, separator);
       case ("std.strings.starts_with" or "std.strings.ends_with" or "std.strings.contains", [var text, var part]):
@@ -81,7 +81,7 @@ internal sealed partial class LlvmEmitter
         return Released(CallText("@fors_text_join", TypeSymbol.String, items, $"ptr {separator.Ir}"), items,
           separator);
       case ("std.strings.replace", [var text, var old, var replacement]):
-        FailIfEmpty(old, "the text to replace can't be empty", span);
+        FailIfEmpty(old, "the text to replace can't be empty", span, text, old, replacement);
         return Released(CallText("@fors_text_replace", TypeSymbol.String, text,
           $"ptr {old.Ir}, ptr {replacement.Ir}"), text, old, replacement);
       case ("std.strings.upper" or "std.strings.lower", [var text]):
@@ -96,7 +96,7 @@ internal sealed partial class LlvmEmitter
         return Branch(found, type, () => at, () => new V(Zero(type), type), span);
       }
       case ("std.strings.count", [var text, var part]):
-        FailIfEmpty(part, "the text to count can't be empty", span);
+        FailIfEmpty(part, "the text to count can't be empty", span, text, part);
         return Released(CallText("@fors_text_count", TypeSymbol.Int, text, $"ptr {part.Ir}"), text, part);
       case ("std.strings.ints", [var text]):
       {
@@ -112,7 +112,7 @@ internal sealed partial class LlvmEmitter
         {
           Emit($"call void @fors_write_text(ptr {b}, ptr {number})");
           WriteBytes(b, " is too large for an int");
-        }, span);
+        }, span, numbers, text, new V(number, TypeSymbol.String));
         return Released(numbers, text);
       }
       case ("std.strings.is_digit" or "std.strings.is_letter" or "std.strings.is_space", [var text]):
@@ -129,7 +129,7 @@ internal sealed partial class LlvmEmitter
         {
           WriteBytes(b, "expected one character, found ");
           Emit($"call void @fors_write_quoted(ptr {b}, ptr {text.Ir})");
-        }, span);
+        }, span, text);
         return Released(code, text);
       }
       case ("std.strings.from_code", [var code]):
@@ -155,7 +155,7 @@ internal sealed partial class LlvmEmitter
           WriteBytes(b, "a slice can't start at ");
           Emit($"call void @fors_write_int(ptr {b}, i64 {start.Ir})");
           WriteBytes(b, " (positions count from 0)");
-        }, span);
+        }, span, text);
         return Released(CallText("@fors_text_slice", TypeSymbol.String, text,
           $"i64 {start.Ir}, i64 {ExtractItem(range, 1).Ir}"), text);
       }
@@ -353,18 +353,19 @@ internal sealed partial class LlvmEmitter
     return result;
   }
 
-  private void FailIfEmpty(V text, string message, Span span)
+  private void FailIfEmpty(V text, string message, Span span, params V[] holding)
   {
     var length = Temp();
     Emit($"{length} = call i64 @fors_text_length(ptr {text.Ir})");
     var empty = Temp();
     Emit($"{empty} = icmp eq i64 {length}, 0");
-    FailIf(empty, message, span);
+    FailIf(empty, message, span, holding);
   }
 
   // A runtime error, when the condition holds, with a message written by
-  // `write` into a builder.
-  private void FailWithIf(string condition, Action<string> write, Span span)
+  // `write` into a builder; `holding`, the values the code holds then, are
+  // released inside a recover, where the error returns.
+  private void FailWithIf(string condition, Action<string> write, Span span, params V[] holding)
   {
     var fail = NewLabel("fail");
     var ok = NewLabel("ok");
@@ -375,7 +376,7 @@ internal sealed partial class LlvmEmitter
     write(builder);
     var message = Temp();
     Emit($"{message} = call ptr @fors_builder_finish(ptr {builder})");
-    FailWith(message, span);
+    FailWith(message, span, holding);
     StartBlock(ok);
   }
 
@@ -419,7 +420,7 @@ internal sealed partial class LlvmEmitter
 
     if (!asResult || resultType is not EnumTypeSymbol result || !IsResult(result))
     {
-      FailWithIf(Not(ok), WriteMessage, span);
+      FailWithIf(Not(ok), WriteMessage, span, text);
       var number = Temp();
       Emit($"{number} = load {ir}, ptr {slot}");
       Release(text);

@@ -631,10 +631,12 @@ internal sealed partial class LlvmEmitter
         return result;
       case ListTypeSymbol:
         Emit($"{result} = call i64 @fors_list_compare(ptr {a.Ir}, ptr {b.Ir})");
+        CheckFailing();
         return result;
     }
 
     Emit($"{result} = call i64 {CompareFunction(type, Comparison.Order)}({Ir(type)} {a.Ir}, {Ir(type)} {b.Ir})");
+    CheckFailing();
     return result;
   }
 
@@ -657,6 +659,7 @@ internal sealed partial class LlvmEmitter
 
     var result = Temp();
     Emit($"{result} = call i64 {CompareFunction(type, Comparison.Key)}({Ir(type)} {a.Ir}, {Ir(type)} {b.Ir})");
+    CheckFailing();
     return result;
   }
 
@@ -1172,9 +1175,9 @@ internal sealed partial class LlvmEmitter
     }
 
     var saved = _f;
-    _f = new Body();
+    _f = new Body { Checks = Recovering, ReturnIr = returns };
     write();
-    _helpers.Append($"; {type}\ndefine internal {returns} {name}({parameters}) {{\nentry:\n{_f.Allocas}{_f.Code}}}\n\n");
+    _helpers.Append($"; {type}\ndefine internal {returns} {name}({parameters}) {{\nentry:\n{BodyText()}}}\n\n");
     _f = saved;
     return name;
   }
@@ -1337,22 +1340,22 @@ internal sealed partial class LlvmEmitter
     return value;
   }
 
-  private void FailIf(string condition, string message, Span span)
+  private void FailIf(string condition, string message, Span span, params V[] holding)
   {
     var fail = NewLabel("fail");
     var ok = NewLabel("ok");
     Terminate($"br i1 {condition}, label %{fail}, label %{ok}");
     StartBlock(fail);
-    Fail(message, span);
+    Fail(message, span, holding);
     StartBlock(ok);
   }
 
-  private void Fail(string message, Span span)
+  private void Fail(string message, Span span, params V[] holding)
   {
     var (name, length) = String(message);
     var (file, line, column, endLine, endColumn) = ErrorPosition(span);
     Emit($"call void @fors_fail(ptr {name}, i64 {length}, i64 {file}, i64 {line}, i64 {column}, " +
          $"i64 {endLine}, i64 {endColumn})");
-    Terminate("unreachable");
+    AfterFail(holding);
   }
 }

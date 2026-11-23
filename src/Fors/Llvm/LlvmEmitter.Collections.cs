@@ -104,6 +104,7 @@ internal sealed partial class LlvmEmitter
     var slot = Spill(converted);
     var found = Temp();
     Emit($"{found} = call i64 @fors_list_search(ptr {list.Ir}, ptr {slot}, ptr {SlotKeyCompare(keyType)})");
+    CheckFailing();
     Release(list);
     Release(converted);
     return new V(found, TypeSymbol.Int);
@@ -250,7 +251,7 @@ internal sealed partial class LlvmEmitter
         Emit($"call void @fors_write_int(ptr {builder}, i64 {start.Ir})");
         WriteBytes(builder, " (positions count from 0)");
         Emit($"{message} = call ptr @fors_builder_finish(ptr {builder})");
-        FailWith(message, span);
+        FailWith(message, span, list);
         StartBlock(ok);
         var sliced = Temp();
         Emit($"{sliced} = call ptr @fors_list_slice(ptr {list.Ir}, i64 {start.Ir}, i64 {end.Ir}, " +
@@ -277,6 +278,7 @@ internal sealed partial class LlvmEmitter
       {
         var sorted = Temp();
         Emit($"{sorted} = call ptr @fors_list_sort_owned(ptr {list.Ir}, ptr {Desc(type.Element)})");
+        CheckFailing(new V(sorted, type));
         return new V(sorted, type);
       }
       case ("std.lists.min" or "std.lists.max", [{ Type: ListTypeSymbol } list]):
@@ -308,7 +310,7 @@ internal sealed partial class LlvmEmitter
         Emit($"call void @fors_write_text(ptr {builder}, ptr {message.Ir})");
         var text = Temp();
         Emit($"{text} = call ptr @fors_builder_finish(ptr {builder})");
-        FailWith(text, span);
+        FailWith(text, span, message);
         return V.Never;
       }
       case ("expect", [{ Type: OptionalTypeSymbol } value, var message]):
@@ -352,11 +354,11 @@ internal sealed partial class LlvmEmitter
   }
 
   // A runtime error with a message the program made.
-  private void FailWith(string text, Span span)
+  private void FailWith(string text, Span span, params V[] holding)
   {
     var (file, line, column, endLine, endColumn) = ErrorPosition(span);
     Emit($"call void @fors_fail_text(ptr {text}, i64 {file}, i64 {line}, i64 {column}, i64 {endLine}, " +
          $"i64 {endColumn})");
-    Terminate("unreachable");
+    AfterFail(holding);
   }
 }

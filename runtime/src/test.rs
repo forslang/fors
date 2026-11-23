@@ -176,6 +176,13 @@ pub unsafe extern "C" fn fors_test_assertion(expected: *const Text, actual: *con
     }
 }
 
+/// Drops an `assert_eq`'s values when a recover has contained its failure.
+pub fn forget_assertion() {
+    if let Ok(mut kept) = ASSERTION.lock() {
+        *kept = None;
+    }
+}
+
 /// Where stderr's writes go: stdout while a test runs.
 pub fn error_output() -> Box<dyn Write> {
     if running() {

@@ -50,8 +50,8 @@ internal sealed class NativeContext(
 }
 
 // What a function called through Recover gave: its value, or (Message not
-// null) the runtime error it stopped with and where, the file as error
-// frames show it ("" for a program without a file).
+// null) the runtime error it stopped with and where: the main file's path
+// as given ("" for a program without a file), or a module's in full.
 internal readonly record struct Recovered(Value Value, string? Message, string File, int Line, int Column);
 
 internal delegate Value FunctionCaller(Value function, ReadOnlySpan<Value> arguments);
