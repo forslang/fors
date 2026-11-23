@@ -299,6 +299,7 @@ internal partial class TypeChecker(
     CheckTests();
     ResolveRecords();
 
+    CheckHandlersKeepNoState();
     WarnAboutUnusedNames();
     if (!library)
     {
@@ -1129,6 +1130,7 @@ internal partial class TypeChecker(
     var calleeType = CheckExpression(e.Callee);
     _callee = outerCallee;
     var callee = NativeOf(Unparenthesized(e.Callee));
+    RecordServed(e, callee);
 
     // In order, so a lambda argument knows what the ones before it decided.
     var argumentTypes = new List<TypeSymbol>();

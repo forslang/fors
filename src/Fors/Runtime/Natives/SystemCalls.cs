@@ -325,6 +325,9 @@ internal static class SystemCalls
     Native("seq_windows", 2, (_, arguments) => SeqStages.Windows(arguments[0], arguments[1].AsInt)),
     Native("seq_scan", 3, (_, arguments) => SeqStages.Scan(arguments[0], arguments[1], arguments[2])),
     Native("seq_to_list", 1, (context, arguments) => SeqStages.ToList(context, arguments[0])),
+
+    // TCP, for std.http
+    .. Sockets.Functions,
   ];
 
   // An index a list's item can go in before (up to its length), or one of

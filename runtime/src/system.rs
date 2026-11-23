@@ -38,7 +38,7 @@ pub unsafe extern "C" fn fors_set_arguments(argc: i32, argv: *const *const std::
 /// # Safety
 ///
 /// `text` must point to a live text.
-unsafe fn string<'a>(text: *const Text) -> &'a str {
+pub(crate) unsafe fn string<'a>(text: *const Text) -> &'a str {
     // SAFETY: the caller guarantees a live text, whose bytes are UTF-8
     unsafe { std::str::from_utf8_unchecked(text::bytes(text)) }
 }
@@ -48,7 +48,7 @@ unsafe fn string<'a>(text: *const Text) -> &'a str {
 /// # Safety
 ///
 /// Both pointers must be writable.
-unsafe fn fail(kind: *mut *mut Text, detail: *mut *mut Text, what: &str, about: &str) {
+pub(crate) unsafe fn fail(kind: *mut *mut Text, detail: *mut *mut Text, what: &str, about: &str) {
     // SAFETY: the caller guarantees both
     unsafe {
         *kind = text::make(what.as_bytes());

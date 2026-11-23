@@ -32,6 +32,14 @@ internal sealed partial class LlvmEmitter
     declare i64 @fors_sys_utc_offset()
     declare void @fors_sys_sleep(i64)
     declare ptr @fors_project_path(ptr, ptr)
+    declare i64 @fors_sys_tcp_listen(ptr, i64, ptr, ptr)
+    declare i64 @fors_sys_tcp_port(i64)
+    declare i64 @fors_sys_tcp_accept(i64, ptr, ptr)
+    declare ptr @fors_sys_tcp_read_until(i64, ptr, i64, ptr, ptr)
+    declare ptr @fors_sys_tcp_read_exact(i64, i64, ptr, ptr)
+    declare void @fors_sys_tcp_write(i64, ptr, ptr, ptr)
+    declare void @fors_sys_tcp_close(i64)
+    declare ptr @fors_sys_percent_decode(ptr)
 
     """;
 
@@ -43,6 +51,69 @@ internal sealed partial class LlvmEmitter
     {
       case ("std.system.recover", [var work]):
         return EmitRecover(work, resultType, e);
+      // TCP, for std.http (runtime/src/net.rs)
+      case ("std.system.tcp_listen", [var host, var port]):
+        return Fallible(resultType, span, [host], (kind, detail) =>
+        {
+          var id = Temp();
+          Emit($"{id} = call i64 @fors_sys_tcp_listen(ptr {host.Ir}, i64 {port.Ir}, ptr {kind}, ptr {detail})");
+          return new V(id, TypeSymbol.Int);
+        });
+      case ("std.system.tcp_port", [var listener]):
+      {
+        var port = Temp();
+        Emit($"{port} = call i64 @fors_sys_tcp_port(i64 {listener.Ir})");
+        return new V(port, TypeSymbol.Int);
+      }
+      case ("std.system.tcp_accept", [var listener]):
+        return Fallible(resultType, span, [], (kind, detail) =>
+        {
+          var id = Temp();
+          Emit($"{id} = call i64 @fors_sys_tcp_accept(i64 {listener.Ir}, ptr {kind}, ptr {detail})");
+          return new V(id, TypeSymbol.Int);
+        });
+      case ("std.system.tcp_read_until", [var connection, var delimiter, var limit]):
+        return Fallible(resultType, span, [delimiter], (kind, detail) =>
+        {
+          var read = Temp();
+          Emit($"{read} = call ptr @fors_sys_tcp_read_until(i64 {connection.Ir}, ptr {delimiter.Ir}, " +
+               $"i64 {limit.Ir}, ptr {kind}, ptr {detail})");
+          return new V(read, TypeSymbol.Optional(TypeSymbol.String));
+        });
+      case ("std.system.tcp_read_exact", [var connection, var count]):
+        return Fallible(resultType, span, [], (kind, detail) =>
+        {
+          var read = Temp();
+          Emit($"{read} = call ptr @fors_sys_tcp_read_exact(i64 {connection.Ir}, i64 {count.Ir}, ptr {kind}, " +
+               $"ptr {detail})");
+          return new V(read, TypeSymbol.Optional(TypeSymbol.String));
+        });
+      case ("std.system.tcp_write", [var connection, var content]):
+        return Fallible(resultType, span, [content], (kind, detail) =>
+        {
+          Emit($"call void @fors_sys_tcp_write(i64 {connection.Ir}, ptr {content.Ir}, ptr {kind}, ptr {detail})");
+          return V.None;
+        });
+      case ("std.system.tcp_close", [var connection]):
+        Emit($"call void @fors_sys_tcp_close(i64 {connection.Ir})");
+        return V.None;
+      // a text's length in bytes is in its block, after its count
+      case ("std.system.utf8_length", [var content]):
+      {
+        var address = Temp();
+        Emit($"{address} = getelementptr inbounds i8, ptr {content.Ir}, i64 8");
+        var length = Temp();
+        Emit($"{length} = load i64, ptr {address}");
+        Release(content);
+        return new V(length, TypeSymbol.Int);
+      }
+      case ("std.system.percent_decode", [var content]):
+      {
+        var decoded = Temp();
+        Emit($"{decoded} = call ptr @fors_sys_percent_decode(ptr {content.Ir})");
+        Release(content);
+        return new V(decoded, TypeSymbol.Optional(TypeSymbol.String));
+      }
       // a list changed in place when nothing else holds it: the list and the
       // item are taken over, so neither is released here
       case ("std.system.list_insert" or "std.system.list_replace", [{ Type: ListTypeSymbol listType } list,

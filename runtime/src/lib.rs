@@ -23,6 +23,8 @@
 //!   `join`, …) and parsing numbers out of text.
 //! - [`system`]: `std.system`'s files, console, environment, arguments
 //!   and clock, and `std.project.path`.
+//! - [`net`]: `std.system`'s TCP primitives and percent-decoding, which
+//!   `std.http` is written over.
 //! - [`desc`]: what a container knows about its items, which the compiler
 //!   writes once per type.
 //! - [`list`]: what a list is at the boundary, its reference counting, and
@@ -47,6 +49,7 @@ pub mod desc;
 pub mod errors;
 pub mod list;
 pub mod memory;
+pub mod net;
 pub mod print;
 pub mod recover;
 pub mod stack;

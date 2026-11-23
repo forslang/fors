@@ -1,0 +1,259 @@
+using System.Diagnostics;
+using System.Net.Sockets;
+using System.Text;
+
+namespace Fors.Tests;
+
+// std.http: requests and responses are plain data, so a handler is tested
+// by calling it; a server is started through the CLI (on the VM and
+// natively) and asked over a socket.
+public class HttpTests : IDisposable
+{
+  private readonly string _folder = Directory.CreateTempSubdirectory("fors-http-").FullName;
+
+  public void Dispose()
+  {
+    Directory.Delete(_folder, recursive: true);
+    GC.SuppressFinalize(this);
+  }
+
+  private const string Uses = "use std.http\nuse std.http.{Method, Request, Response}\n";
+
+  private static string Run(string source)
+  {
+    var output = new StringWriter { NewLine = "\n" };
+    var errors = Pipeline.Run(Uses + source, output);
+    Assert.Empty(errors);
+    return output.ToString();
+  }
+
+  private static string[] Errors(string source) =>
+    [.. Pipeline.Compile(Uses + source).Diagnostics.Select(d => d.MessageWithHint)];
+
+  // Handlers, with no server
+
+  [Fact]
+  public void ARequest_IsTakenApart()
+  {
+    const string source = """
+      http.request(Get, "/users/a%20b/?page=2&q=x+y&empty") -> r
+      r.path >> print
+      r.segments >> print
+      r.query >> print
+      http.request(Post, "/") >> then p { (p.segments, p.query, p.body) } >> print
+      http.request(Get, "/a%zz") >> then bad { (bad.path, bad.segments) } >> print
+      """;
+
+    Assert.Equal(
+      "/users/a b/\n[\"users\", \"a b\"]\n[\"empty\": \"\", \"page\": \"2\", \"q\": \"x y\"]\n([], [:], \"\")\n(\"/a%zz\", [])\n",
+      Run(source));
+  }
+
+  [Fact]
+  public void AHandler_IsCalledLikeAnyFunction()
+  {
+    const string source = """
+      fn route(request: Request): Response {
+        (request.method, request.segments) >> match {
+          (Get, []) { "home" >> http.text }
+          (Get, ["users", id]) { "user {id}" >> http.text }
+          (Post, ["echo"]) { request.body >> http.text >> http.with_status(201) }
+          _ { http.not_found() }
+        }
+      }
+      http.request(Get, "/") >> route >> then r { (r.status, r.body) } >> print
+      http.request(Get, "/users/7") >> route >> then r { r.body } >> print
+      http.request(Post, "/echo") with(body: "hi") >> route >> then r { (r.status, r.body) } >> print
+      http.request(Delete, "/users/7") >> route >> then r { r.status } >> print
+      """;
+
+    Assert.Equal("(200, \"home\")\nuser 7\n(201, \"hi\")\n404\n", Run(source));
+  }
+
+  [Fact]
+  public void AResponse_IsWrittenAsItIsSent()
+  {
+    const string source = """
+      "héllo" >> http.text >> http.with_header("X-Kind", "test") >> http.written >> print
+      """;
+
+    Assert.Equal(
+      "HTTP/1.1 200 OK\r\nconnection: close\r\ncontent-length: 6\r\ncontent-type: text/plain; charset=utf-8\r\n" +
+      "x-kind: test\r\n\r\nhéllo\n",
+      Run(source));
+  }
+
+  [Fact]
+  public void TheResponseHelpers_GiveTheirStatusAndHeaders()
+  {
+    const string source = """
+      use std.json
+      "<p>hi</p>" >> http.html >> then r { r.headers >> get("content-type") } >> print
+      [("a", json.Int(1))] >> std.maps.from_entries >> json.Object >> http.json >> then r { (r.body, r.headers) } >> print
+      "/home" >> http.redirect >> then r { (r.status, r.headers) } >> print
+      "no" >> http.bad_request >> then r { (r.status, r.body) } >> print
+      http.not_found() >> then r { r.status } >> print
+      """;
+
+    Assert.Equal(
+      "text/html; charset=utf-8\n(\"\\{\\\"a\\\":1}\", [\"content-type\": \"application/json\"])\n" +
+      "(303, [\"location\": \"/home\"])\n(400, \"no\")\n404\n",
+      Run(source));
+  }
+
+  [Fact]
+  public void StagesThatMayStopARequest_ChainWithTheResultPipe()
+  {
+    const string source = """
+      fn authenticate(request: Request): Result[Request, Response] {
+        if request.headers >> has("authorization") { Ok(request) } else { Err("who?" >> http.text >> http.with_status(401)) }
+      }
+      fn route(request: Request): Response { "hello" >> http.text }
+      http.request(Get, "/") >> authenticate ?>> route >> http.either >> then r { r.status } >> print
+      http.request(Get, "/") with(headers: ["authorization": "yes"]) >> authenticate ?>> route >> http.either
+        >> then r { r.status } >> print
+      """;
+
+    Assert.Equal("401\n200\n", Run(source));
+  }
+
+  [Theory]
+  [InlineData("GET", "Get")]
+  [InlineData("DELETE", "Delete")]
+  [InlineData("BREW", "Other(\"BREW\")")]
+  public void AMethod_IsReadFromItsName(string name, string expected)
+  {
+    Assert.Equal(expected + "\n", Run($"\"{name}\" >> http.method >> print"));
+  }
+
+  // Handlers keep no state in mut globals
+
+  [Fact]
+  public void AHandlerChangingAMutGlobal_IsAnError()
+  {
+    const string source = """
+      0 -> mut hits
+      fn bump() { hits + 1 => hits }
+      fn route(request: Request): Response {
+        bump()
+        request.path >> http.text
+      }
+      http.Server(port: 0) >> http.serve(route) -> _a
+      http.Server(port: 0) >> http.serve(fn(_r: Request): Response {
+        hits + 1 => hits
+        http.not_found()
+      }) -> _b
+      """;
+
+    var errors = Errors(source);
+    Assert.Equal(2, errors.Count(e => e == "a handler can't change the mut global 'hits': requests would share it " +
+      "(carry it from request to request with http.serve_state)"));
+  }
+
+  [Fact]
+  public void AHandlersOwnMutLocals_AreFine()
+  {
+    const string source = """
+      0 -> mut hits
+      fn route(request: Request): Response {
+        0 -> mut local
+        local + 1 => local
+        request.path >> http.text
+      }
+      hits + 1 => hits
+      http.Server(port: 0) >> http.serve(route) -> _a
+      """;
+
+    Assert.Empty(Errors(source));
+  }
+
+  // A real server
+
+  private const string Server = """
+    use std.http
+    use std.http.{Method, Request, Response}
+
+    fn route(visits: int, request: Request): (int, Response) {
+      (request.method, request.segments) >> match {
+        (Get, []) { (visits + 1, "visit {visits + 1}" >> http.text) }
+        (Get, ["users", id]) { (visits, "user {id}, page {request.query >> get("page") ?? "1"}" >> http.text) }
+        (Post, ["echo"]) { (visits, "you sent: {request.body}" >> http.text) }
+        (Get, ["boom"]) { (visits + 100, "{1 / 0}" >> http.text) }
+        _ { (visits, http.not_found()) }
+      }
+    }
+
+    http.Server(port: 0) >> http.serve_state(0, route) >> print
+    """;
+
+  [Theory]
+  [InlineData(true)]
+  [InlineData(false)]
+  public async Task AServer_AnswersOverASocket(bool vm)
+  {
+    var path = Path.Combine(_folder, "server.fors");
+    await File.WriteAllTextAsync(path, Server);
+    var cli = typeof(Fors.Cli.Commands.ForsCommand).Assembly.Location;
+    var start = new ProcessStartInfo("dotnet")
+    {
+      RedirectStandardOutput = true,
+      RedirectStandardError = true,
+      StandardErrorEncoding = Encoding.UTF8,
+    };
+    foreach (var argument in (string[])[cli, "run", .. vm ? ["--vm"] : Array.Empty<string>(), path])
+    {
+      start.ArgumentList.Add(argument);
+    }
+
+    using var process = Process.Start(start)!;
+    try
+    {
+      var port = await ListeningPort(process);
+      Assert.Equal("HTTP/1.1 200 OK|visit 1", await Ask(port, "GET / HTTP/1.1\r\nHost: x\r\n\r\n"));
+      Assert.Equal("HTTP/1.1 200 OK|user a b, page 3",
+        await Ask(port, "GET /users/a%20b?page=3 HTTP/1.1\r\n\r\n"));
+      Assert.Equal("HTTP/1.1 200 OK|you sent: héllo",
+        await Ask(port, "POST /echo HTTP/1.1\r\nContent-Length: 6\r\n\r\nhéllo"));
+      Assert.Equal("HTTP/1.1 404 Not Found|not found", await Ask(port, "GET /nope HTTP/1.1\r\n\r\n"));
+      Assert.Equal("HTTP/1.1 500 Internal Server Error|internal server error",
+        await Ask(port, "GET /boom HTTP/1.1\r\n\r\n"));
+      Assert.Equal("HTTP/1.1 400 Bad Request|a malformed request line", await Ask(port, "GARBAGE\r\n\r\n"));
+      // the failed request changed nothing
+      Assert.Equal("HTTP/1.1 200 OK|visit 2", await Ask(port, "GET / HTTP/1.1\r\n\r\n"));
+    }
+    finally
+    {
+      process.Kill(entireProcessTree: true);
+    }
+  }
+
+  // The port from the line the server writes once it listens.
+  private static async Task<int> ListeningPort(Process process)
+  {
+    using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(120));
+    while (await process.StandardError.ReadLineAsync(timeout.Token) is { } line)
+    {
+      const string listening = "listening on http://127.0.0.1:";
+      if (line.StartsWith(listening, StringComparison.Ordinal))
+      {
+        return int.Parse(line[listening.Length..]);
+      }
+    }
+
+    throw new InvalidOperationException("the server never listened");
+  }
+
+  // The response's status line and body, joined by `|`.
+  private static async Task<string> Ask(int port, string request)
+  {
+    using var client = new TcpClient();
+    await client.ConnectAsync("127.0.0.1", port);
+    var stream = client.GetStream();
+    await stream.WriteAsync(Encoding.UTF8.GetBytes(request));
+    using var reader = new StreamReader(stream, Encoding.UTF8);
+    var response = await reader.ReadToEndAsync();
+    var head = response[..response.IndexOf("\r\n\r\n", StringComparison.Ordinal)];
+    var body = response[(head.Length + 4)..];
+    return $"{head.Split("\r\n")[0]}|{body}";
+  }
+}

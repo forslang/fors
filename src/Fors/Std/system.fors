@@ -40,6 +40,40 @@ native fn write_error(text: string): none
 # std.panics.recover makes it a Panic.
 native fn recover[T](work: fn(): T): Result[T, (string, string, int, int)]
 
+# Listens for TCP connections on the host (an address, or a name such as
+# `localhost`) and port; the listener's number. A failure's error is
+# (kind, message), the kind one of `in_use`, `not_allowed`, `timed_out`,
+# `too_large` or `other`, as for every TCP primitive here.
+native fn tcp_listen(host: string, port: int): Result[int, (string, string)]
+
+# The port a listener listens on, which the system picks for port 0.
+native fn tcp_port(listener: int): int
+
+# The next connection to the listener, waiting for one; the connection's
+# number. A connection waits at most ten seconds for the other side.
+native fn tcp_accept(listener: int): Result[int, (string, string)]
+
+# What the connection sends, up to and including `delimiter`; none when it
+# ends before the delimiter, `too_large` past `limit` bytes.
+native fn tcp_read_until(connection: int, delimiter: string, limit: int): Result[string?, (string, string)]
+
+# Exactly `count` bytes of what the connection sends, as text; none when it
+# ends first.
+native fn tcp_read_exact(connection: int, count: int): Result[string?, (string, string)]
+
+# Sends the text, as UTF-8.
+native fn tcp_write(connection: int, text: string): Result[none, (string, string)]
+
+# Closes the connection; closing it again does nothing.
+native fn tcp_close(connection: int): none
+
+# How many bytes the text takes in UTF-8.
+native fn utf8_length(text: string): int
+
+# The text with each `%XX` as the byte it names, read as UTF-8; none when a
+# `%` isn't followed by two hex digits, or the bytes aren't UTF-8.
+native fn percent_decode(text: string): string?
+
 # The whole file as text. A failure's error is (kind, message), the kind
 # one of `not_found`, `not_allowed`, `is_a_directory`, `not_a_directory`,
 # `already_exists` or `other`, as for every file primitive here.

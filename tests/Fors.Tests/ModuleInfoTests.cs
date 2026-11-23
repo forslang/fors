@@ -25,7 +25,7 @@ public class ModuleInfoTests
   {
     Assert.Equal(
       [
-        "std", "std.env", "std.floats", "std.io", "std.io.console", "std.io.files", "std.json", "std.lists", "std.maps", "std.math", "std.panics", "std.paths",
+        "std", "std.env", "std.floats", "std.http", "std.io", "std.io.console", "std.io.files", "std.json", "std.lists", "std.maps", "std.math", "std.panics", "std.paths",
         "std.project", "std.seqs", "std.sets", "std.strings", "std.system",
         "std.time", "std.time.date_times", "std.time.dates", "std.time.durations", "std.time.times", "std.time.timestamps",
       ],
@@ -58,7 +58,7 @@ public class ModuleInfoTests
     // built-ins.
     string[] timeModules =
     [
-      "std.io.console", "std.io.files", "std.json", "std.panics", "std.paths", "std.seqs", "std.time.date_times", "std.time.dates", "std.time.durations",
+      "std.http", "std.io.console", "std.io.files", "std.json", "std.panics", "std.paths", "std.seqs", "std.time.date_times", "std.time.dates", "std.time.durations",
       "std.time.times", "std.time.timestamps",
     ];
     var fromBuiltins = Pipeline.Builtins.Select(b => b.Module).OfType<string>().Concat(timeModules).Distinct()

@@ -1,0 +1,269 @@
+# Serving HTTP: a handler is a function from a Request to a Response,
+# both plain data, so a test calls it with no server. A request's path is
+# taken apart into segments for a `match`, a stage that may stop a request
+# gives a `Result[Request, Response]` (its Err the response to send), and
+# a runtime error in a handler is a 500 while the server goes on. One
+# request at a time, HTTP/1.1, one request per connection, no TLS (serve
+# behind a proxy for that).
+#
+#     use std.http
+#     use std.http.{Method, Request, Response}
+#
+#     fn route(request: Request): Response {
+#       (request.method, request.segments) >> match {
+#         (Get, []) { "Hello from Fors" >> http.text }
+#         (Get, ["users", id]) { "user {id}" >> http.text }
+#         _ { http.not_found() }
+#       }
+#     }
+#
+#     http.Server(port: 8080) >> http.serve(route) -> _
+
+use std.io.console
+use std.maps
+use std.panics
+use std.strings
+
+# A request's method; one HTTP has that isn't among these is `Other`.
+pub enum Method { Get, Post, Put, Patch, Delete, Head, Options, Other(string) }
+
+# A request as data: its method, its path (`/users/42`, decoded) and the
+# path's segments (`["users", "42"]`, for a `match`), its query
+# (`?page=2&q=a+b` as `["page": "2", "q": "a b"]`), its headers (names in
+# lower case, a repeated one's values joined with ", ") and its body.
+pub struct Request {
+  method: Method
+  path: string
+  segments: [string] = []
+  query: [string: string] = [:]
+  headers: [string: string] = [:]
+  body: string = ""
+}
+
+# A response as data: its status, its headers (names in lower case) and its
+# body. Content-Length and Connection are written for it.
+pub struct Response { status: int = 200, headers: [string: string] = [:], body: string = "" }
+
+# Where to listen: the port, and the host, by default only this machine;
+# `0.0.0.0` listens on every network.
+pub struct Server { port: int, host: string = "127.0.0.1" }
+
+# Why a server couldn't start.
+pub struct HttpError { message: string }
+
+# Serves requests with the handler, one at a time, for ever; an Err only
+# when it can't start (the port is taken). It writes where it listens to
+# stderr. A runtime error in the handler answers 500 and is written to
+# stderr, and the server goes on.
+pub fn serve(server: Server, handler: fn(Request): Response): Result[none, HttpError] {
+  server >> serve_state(none, fn(state: none, request: Request): (none, Response) { (state, request >> handler) })
+}
+
+# Serves requests as `serve` does, carrying a state from one request to
+# the next: the handler gets the state and the request and gives the next
+# state with the response. A request whose handler fails changes nothing:
+# the next one gets the state from before it.
+pub fn serve_state[State](server: Server, initial: State, handler: fn(State, Request): (State, Response)): Result[none, HttpError] {
+  server.host >> std.system.tcp_listen(server.port) -> listening
+  listening >> match {
+    Ok(found) { found }
+    Err((_, message)) { return Err(HttpError(message: "can't listen on {server.host}:{server.port}: {message}")) }
+  } -> listener
+  "listening on http://{server.host}:{listener >> std.system.tcp_port}" >> console.eprint
+  initial -> mut state
+  while true {
+    listener >> std.system.tcp_accept >> match { Ok(connection) { connection } Err(_) { continue } } -> connection
+    connection >> answer(state, handler) => state
+    connection >> std.system.tcp_close
+  }
+
+  Ok(none)
+}
+
+# A request for a test, with the method and a target such as
+# `/users/42?page=2`, and no headers or body; `with` adds them.
+pub fn request(method: Method, target: string): Request {
+  target >> parse_target ?? (target, [], [:]) -> (path, segments, query)
+  Request(method: method, path: path, segments: segments, query: query)
+}
+
+# A plain text response.
+pub fn text(body: string): Response {
+  Response(headers: ["content-type": "text/plain; charset=utf-8"], body: body)
+}
+
+# An HTML response.
+pub fn html(body: string): Response {
+  Response(headers: ["content-type": "text/html; charset=utf-8"], body: body)
+}
+
+# A JSON response of the value.
+pub fn json(value: std.json.Json): Response {
+  Response(headers: ["content-type": "application/json"], body: value >> std.json.stringify)
+}
+
+# A 303 response sending the client to `location`.
+pub fn redirect(location: string): Response { Response(status: 303, headers: ["location": location]) }
+
+# A 404 response.
+pub fn not_found(): Response { "not found" >> text >> with_status(404) }
+
+# A 400 response saying why.
+pub fn bad_request(message: string): Response { message >> text >> with_status(400) }
+
+# The response with another status.
+pub fn with_status(response: Response, status: int): Response { response with(status: status) }
+
+# The response with a header set (its name in lower case).
+pub fn with_header(response: Response, name: string, value: string): Response {
+  response with(headers: response.headers >> set(name >> strings.lower, value))
+}
+
+# The response either way, for the end of stages that may stop a request
+# with one: `request >> authenticate ?>> route >> http.either`.
+pub fn either(result: Result[Response, Response]): Response {
+  result >> match { Ok(response) { response } Err(response) { response } }
+}
+
+# The method a request line names.
+pub fn method(name: string): Method {
+  name >> match {
+    "GET" { Get }
+    "POST" { Post }
+    "PUT" { Put }
+    "PATCH" { Patch }
+    "DELETE" { Delete }
+    "HEAD" { Head }
+    "OPTIONS" { Options }
+    other { Other(other) }
+  }
+}
+
+# A response as it is sent.
+pub fn written(response: Response): string {
+  response.headers
+    >> set("content-length", response.body >> std.system.utf8_length >> string)
+    >> set("connection", "close")
+    >> maps.entries
+    >> for (name, value) { "{name}: {value}\r\n" }
+    >> strings.join("") -> header_lines
+  "HTTP/1.1 {response.status} {response.status >> status_text}\r\n{header_lines}\r\n{response.body}"
+}
+
+# One connection: its request read and answered, the next state given.
+fn answer[State](connection: int, state: State, handler: fn(State, Request): (State, Response)): State {
+  connection >> read_request >> match {
+    Err(message) { (state, message >> bad_request) }
+    Ok(none) { return state }
+    Ok(found) {
+      found ?? return state -> request
+      fn() { handler(state, request) } >> panics.recover >> match {
+        Ok(answered) { answered }
+        Err(panic) {
+          "{panic.file}:{panic.line}:{panic.column}: error: {panic.message}" >> console.eprint
+          (state, "internal server error" >> text >> with_status(500))
+        }
+      }
+    }
+  } -> (next, response)
+  connection >> std.system.tcp_write(response >> written) -> _sent
+  next
+}
+
+# The connection's request, none when it closed without one, or why it
+# isn't one.
+fn read_request(connection: int): Result[Request?, string] {
+  connection >> std.system.tcp_read_until("\r\n\r\n", 65536) >> reason? -> head
+  none -> closed: Request?
+  if head == none { return Ok(closed) }
+  head >> parse_head? -> request
+  request.headers >> get("content-length") ?? "0" >> parse_int ?? return Err("a malformed Content-Length") -> length
+  if length < 0 || length > 10485760 { return Err("a body of {length} bytes is too large") }
+  if length == 0 { return Ok(request) }
+  connection >> std.system.tcp_read_exact(length) >> reason? -> body
+  if body == none { return Err("the body ended early") }
+  Ok(request with(body: body))
+}
+
+# A request line and its headers, up to the blank line.
+fn parse_head(head: string): Result[Request, string] {
+  head >> strings.lines >> match {
+    [line, ..header_lines] {
+      line >> strings.split(" ") >> match {
+        [name, target, _] {
+          target >> parse_target ?? return Err("a malformed path") -> (path, segments, query)
+          header_lines >> parse_headers? -> headers
+          Ok(Request(method: name >> method, path: path, segments: segments, query: query, headers: headers))
+        }
+        _ { Err("a malformed request line") }
+      }
+    }
+    [] { Err("an empty request") }
+  }
+}
+
+fn parse_headers(lines: [string]): Result[[string: string], string] {
+  [:] -> mut headers: [string: string]
+  lines >> for line {
+    if line == "" { continue }
+    line >> strings.split_once(":") ?? return Err("a malformed header") -> (name, value)
+    name >> strings.trim >> strings.lower -> key
+    value >> strings.trim -> trimmed
+    if headers >> get(key) -> earlier {
+      headers >> set(key, "{earlier}, {trimmed}") => headers
+    } else {
+      headers >> set(key, trimmed) => headers
+    }
+  }
+
+  Ok(headers)
+}
+
+# A target's path, its segments and its query, decoded; none when one of
+# them isn't valid percent-encoding.
+fn parse_target(target: string): (string, [string], [string: string])? {
+  target >> strings.split_once("?") ?? (target, "") -> (raw_path, raw_query)
+  raw_path >> std.system.percent_decode -> path
+  if path == none { return none }
+  raw_path >> strings.split("/") >> for part {
+    if part == "" { continue }
+    part >> std.system.percent_decode ?? return none
+  } -> segments
+  raw_query >> strings.split("&") >> for pair {
+    if pair == "" { continue }
+    pair >> strings.split_once("=") ?? (pair, "") -> (name, value)
+    (name >> query_decode ?? return none, value >> query_decode ?? return none)
+  } >> maps.from_entries -> query
+  (path, segments, query)
+}
+
+# A query's name or value: `+` is a space, then percent-encoding.
+fn query_decode(text: string): string? { text >> strings.replace("+", " ") >> std.system.percent_decode }
+
+# A primitive's Result with its error's message alone.
+fn reason[T](result: Result[T, (string, string)]): Result[T, string] {
+  result >> match { Ok(value) { Ok(value) } Err((_, message)) { Err(message) } }
+}
+
+fn status_text(status: int): string {
+  status >> match {
+    200 { "OK" }
+    201 { "Created" }
+    204 { "No Content" }
+    301 { "Moved Permanently" }
+    302 { "Found" }
+    303 { "See Other" }
+    304 { "Not Modified" }
+    400 { "Bad Request" }
+    401 { "Unauthorized" }
+    403 { "Forbidden" }
+    404 { "Not Found" }
+    405 { "Method Not Allowed" }
+    409 { "Conflict" }
+    413 { "Content Too Large" }
+    422 { "Unprocessable Content" }
+    500 { "Internal Server Error" }
+    503 { "Service Unavailable" }
+    _ { "Unknown" }
+  }
+}
