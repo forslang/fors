@@ -63,7 +63,7 @@ internal sealed class TraceLayout(int positionWidth, int labelWidth)
     return position.File is { } file ? $"{Shown(file)}:{place}" : place;
   }
 
-  private static string Shown(string file)
+  internal static string Shown(string file)
   {
     return Path.IsPathFullyQualified(file)
       ? Path.GetRelativePath(Environment.CurrentDirectory, file).Replace('\\', '/')

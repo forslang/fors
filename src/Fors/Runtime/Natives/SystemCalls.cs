@@ -73,6 +73,19 @@ internal static class SystemCalls
       return Value.None;
     }),
 
+    // Runs the function; a runtime error inside it is the Result's error,
+    // (message, file, line, column), instead of ending the program.
+    Native("recover", 1, (context, arguments) =>
+    {
+      var recovered = context.Recover(arguments[0]);
+      return recovered.Message is null
+        ? Results.Ok(recovered.Value)
+        : Results.Err(Value.Tuple([
+          Value.String(recovered.Message), Value.String(recovered.File), Value.Int(recovered.Line),
+          Value.Int(recovered.Column),
+        ]));
+    }),
+
     // Files and folders: each gives a Result whose error is (kind, message),
     // the kind one of not_found, not_allowed, is_a_directory,
     // not_a_directory, already_exists or other, which std.io.files turns

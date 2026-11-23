@@ -65,7 +65,7 @@ internal class VirtualMachine
     _debug = debug ?? writer;
     _globals = new Value[chunk.GlobalCount];
     _nativeContext = new NativeContext(_writer, _debug, ErrorSpan, _projectFolder, _input, _arguments,
-      CallFunction);
+      CallFunction, Recover);
 
     for (var i = 0; i < Builtins.Functions.Count; i++)
     {
@@ -151,6 +151,56 @@ internal class VirtualMachine
       _ip = ip;
       _frameCount = frameCount;
       _frames[_frameCount] = frame;
+    }
+  }
+
+  // std.panics.recover: calls the function as a native calls one, but a
+  // runtime error inside it comes back, with its place (worked out before
+  // the frames it happened in are dropped), instead of ending the program;
+  // the VM is put back as it was before the call either way. `exit` still
+  // exits, and running out of memory still ends the program.
+  private Recovered Recover(Value function)
+  {
+    var top = _top;
+    var frameBase = _base;
+    var ip = _ip;
+    var frameCount = _frameCount;
+    var frame = _frames[_frameCount];
+    try
+    {
+      return new Recovered(CallFunction(function, []), null, "", 0, 0);
+    }
+    catch (RuntimeError ex)
+    {
+      return Failed(ex.Message);
+    }
+    catch (OverflowException)
+    {
+      return Failed("integer overflow");
+    }
+    catch (DivideByZeroException)
+    {
+      return Failed("division by zero");
+    }
+    catch (InsufficientExecutionStackException)
+    {
+      return Failed("a value is nested too deeply for this thread's stack");
+    }
+    finally
+    {
+      _top = top;
+      _base = frameBase;
+      _ip = ip;
+      _frameCount = frameCount;
+      _frames[_frameCount] = frame;
+    }
+
+    Recovered Failed(string message)
+    {
+      // the main file as it was given, a module's as error frames show it
+      var at = ErrorSpan().Start;
+      var file = at.File is { } module ? TraceLayout.Shown(module) : _program.SourcePath ?? "";
+      return new Recovered(Value.None, message, file, at.Line, at.Column);
     }
   }
 

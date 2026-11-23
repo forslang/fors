@@ -58,6 +58,10 @@ internal class Chunk
   // project's folder, or the main file's); only the top-level chunk has one.
   public string? ProjectFolder { get; set; }
 
+  // The main file's path as it was given, for the place of an error a
+  // program contains with std.panics.recover; null without a file.
+  public string? SourcePath { get; set; }
+
   public int Count => _instructions.Count;
 
   // The program's tests, compiled as functions taking nothing, and where its

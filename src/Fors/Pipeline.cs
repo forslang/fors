@@ -1011,6 +1011,7 @@ public static partial class Pipeline
 
     diagnostics = null;
     compiled.ProjectFolder = path is null ? null : Path.GetFullPath(ModuleRoot(path));
+    compiled.SourcePath = path;
     chunk = compiled;
     onCompiled?.Invoke(checker, compiler);
     return true;

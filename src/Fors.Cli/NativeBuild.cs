@@ -162,7 +162,8 @@ public static class NativeBuild
 
   // What the native backend refused first, with its place.
   public static string Refusal(string path, Diagnostic refused) =>
-    $"{refused.Message} ({ConsoleWriter.FormatPath(path)}:{refused.Span.Start.Line}:{refused.Span.Start.Column})";
+    // the refused place may be in a module, or the standard library
+    $"{refused.Message} ({ConsoleWriter.FormatPath(refused.File ?? path)}:{refused.Span.Start.Line}:{refused.Span.Start.Column})";
 
   // Links a program's IR into the executable at output (with .exe added on
   // Windows), unless the one there is up to date, and gives its path; null

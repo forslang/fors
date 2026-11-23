@@ -1322,7 +1322,7 @@ public class LanguageServerTests
   private const int ModuleKind = 9;
   private const int KeywordKind = 14;
 
-  private static readonly string[] StdModules = ["env", "floats", "io", "json", "lists", "maps", "math", "paths", "project", "seqs", "sets", "strings", "time"];
+  private static readonly string[] StdModules = ["env", "floats", "io", "json", "lists", "maps", "math", "panics", "paths", "project", "seqs", "sets", "strings", "time"];
 
   [Fact]
   public void Initialize_AdvertisesCompletionAfterADotAndASpace()
@@ -2404,6 +2404,7 @@ public class LanguageServerTests
       + "- `std.lists`: Sorting, summing and transforming lists.\n"
       + "- `std.maps`: Views of a map's keys, values and entries.\n"
       + "- `std.math`: Arithmetic on numbers: ints, and floats where it says so.\n"
+      + "- `std.panics`: Containing a runtime error at a boundary, such as a request, a job or a test.\n"
       + "- `std.paths`: Taking paths apart and putting them together, as text.\n"
       + "- `std.project`: Projects: their file, and paths inside them.\n"
       + "- `std.seqs`: Lazy sequences: items worked out one at a time, only when they are asked for.\n"

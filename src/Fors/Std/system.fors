@@ -35,6 +35,11 @@ native fn read_all(): string
 # a line break.
 native fn write_error(text: string): none
 
+# Runs `work`; a runtime error inside it becomes the Result's error,
+# (message, file, line, column), instead of ending the program.
+# std.panics.recover makes it a Panic.
+native fn recover[T](work: fn(): T): Result[T, (string, string, int, int)]
+
 # The whole file as text. A failure's error is (kind, message), the kind
 # one of `not_found`, `not_allowed`, `is_a_directory`, `not_a_directory`,
 # `already_exists` or `other`, as for every file primitive here.

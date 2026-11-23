@@ -8,7 +8,8 @@ namespace Fors.Runtime;
 // The VM makes one context and passes it to every native call, so Call, the
 // place of the current call, is only worked out when a native asks for it.
 // Run calls a function value (a lambda, a Fors function or a native) and
-// gives what it returns.
+// gives what it returns; Recover does the same, but gives a runtime error
+// inside it back instead of ending the program.
 internal sealed class NativeContext(
   TextWriter output,
   TextWriter debug,
@@ -16,7 +17,8 @@ internal sealed class NativeContext(
   string? projectFolder = null,
   TextReader? input = null,
   IReadOnlyList<string>? arguments = null,
-  FunctionCaller? caller = null)
+  FunctionCaller? caller = null,
+  Func<Value, Recovered>? recoverer = null)
 {
   public NativeContext(TextWriter output, TextWriter debug, Span call, string? projectFolder = null,
     TextReader? input = null, IReadOnlyList<string>? arguments = null)
@@ -40,6 +42,16 @@ internal sealed class NativeContext(
     caller is not null
       ? caller(function, arguments)
       : throw new System.Diagnostics.UnreachableException("this context can't call functions");
+
+  public Recovered Recover(Value function) =>
+    recoverer is not null
+      ? recoverer(function)
+      : throw new System.Diagnostics.UnreachableException("this context can't call functions");
 }
+
+// What a function called through Recover gave: its value, or (Message not
+// null) the runtime error it stopped with and where, the file as error
+// frames show it ("" for a program without a file).
+internal readonly record struct Recovered(Value Value, string? Message, string File, int Line, int Column);
 
 internal delegate Value FunctionCaller(Value function, ReadOnlySpan<Value> arguments);

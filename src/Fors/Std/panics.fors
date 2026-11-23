@@ -1,0 +1,28 @@
+# Containing a runtime error at a boundary, such as a request, a job or a
+# test. A runtime error (integer overflow, division by zero, a failed
+# `expect`, `todo`, a stack overflow) is a bug or a broken assumption and
+# ends the program; `recover` keeps one piece of work's failure from
+# ending the rest. Failures a program expects are values, a `Result`, not
+# panics: `recover` is for the boundary, not for everyday errors.
+#
+#     fn() { job >> process } >> panics.recover >> match {
+#       Ok(result) { result >> save }
+#       Err(panic) { "job failed: {panic.message}" >> console.eprint }
+#     }
+
+# A runtime error that `recover` caught: its message and where it
+# happened, the file as error frames show it ("" for a program run
+# without a file).
+pub struct Panic { message: string, file: string, line: int, column: int }
+
+# Runs `work`, giving what it returns, or the runtime error that stopped
+# it as an `Err` instead of ending the program. A lambda can't change the
+# locals around it, so a failure leaves none of the caller's half-changed;
+# a mut global the work changed before failing stays changed. `exit`
+# still ends the program.
+pub fn recover[T](work: fn(): T): Result[T, Panic] {
+  work >> std.system.recover >> match {
+    Ok(value) { Ok(value) }
+    Err((message, file, line, column)) { Err(Panic(message: message, file: file, line: line, column: column)) }
+  }
+}
