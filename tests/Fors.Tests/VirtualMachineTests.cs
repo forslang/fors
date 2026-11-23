@@ -186,8 +186,8 @@ public class VirtualMachineTests
   [InlineData("\"a\" - 1", "expected int, found string")]
   [InlineData("true * 2", "expected int, found bool")]
   [InlineData("\"a\" ++ 1", "expected string, found int")]
-  [InlineData("1 ++ 2", "expected string or list, found int")]
-  [InlineData("true ++ [1]", "expected string or list, found bool")]
+  [InlineData("1 ++ 2", "expected string, list or bytes, found int")]
+  [InlineData("true ++ [1]", "expected string, list or bytes, found bool")]
   [InlineData("\"a\" ++ [1]", "expected string, found [int]")]
   [InlineData("[1] ++ \"a\"", "expected [int], found string")]
   [InlineData("[1] + 2", "expected int, found [int]")]
@@ -1124,7 +1124,7 @@ public class VirtualMachineTests
   [Theory]
   [InlineData("none + 1", "expected int, found none")]
   [InlineData("!none", "expected bool, found none")]
-  [InlineData("none ++ \"a\"", "expected string or list, found none")]
+  [InlineData("none ++ \"a\"", "expected string, list or bytes, found none")]
   [InlineData("if none { 1 }", "expected bool, found none")]
   public void None_IsNotAnIntBoolOrString(string source, string message)
   {
@@ -1320,9 +1320,9 @@ public class VirtualMachineTests
   }
 
   [Theory]
-  [InlineData("5 >> for n { n }", "5", "expected list, range, set or sequence, found int")]
-  [InlineData("\"abc\" >> for c { c }", "\"abc\"", "expected list, range, set or sequence, found string")]
-  [InlineData("none >> for n { n }", "none", "expected list, range, set or sequence, found none")]
+  [InlineData("5 >> for n { n }", "5", "expected list, range, set, sequence or bytes, found int")]
+  [InlineData("\"abc\" >> for c { c }", "\"abc\"", "expected list, range, set, sequence or bytes, found string")]
+  [InlineData("none >> for n { n }", "none", "expected list, range, set, sequence or bytes, found none")]
   public void ForOverANonList_IsARuntimeErrorAtTheIterable(string source, string iterable, string message)
   {
     var error = RunError(source);

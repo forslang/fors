@@ -45,7 +45,7 @@ public class HttpTests : IDisposable
       """;
 
     Assert.Equal(
-      "/users/a b/\n[\"users\", \"a b\"]\n[\"empty\": \"\", \"page\": \"2\", \"q\": \"x y\"]\n([], [:], \"\")\n(\"/a%zz\", [])\n",
+      "/users/a b/\n[\"users\", \"a b\"]\n[\"empty\": \"\", \"page\": \"2\", \"q\": \"x y\"]\n([], [:], bytes([]))\n(\"/a%zz\", [])\n",
       Run(source));
   }
 
@@ -57,13 +57,14 @@ public class HttpTests : IDisposable
         (request.method, request.segments) >> match {
           (Get, []) { "home" >> http.text }
           (Get, ["users", id]) { "user {id}" >> http.text }
-          (Post, ["echo"]) { request.body >> http.text >> http.with_status(201) }
+          (Post, ["echo"]) { request >> http.body_text ?? "" >> http.text >> http.with_status(201) }
           _ { http.not_found() }
         }
       }
-      http.request(Get, "/") >> route >> then r { (r.status, r.body) } >> print
-      http.request(Get, "/users/7") >> route >> then r { r.body } >> print
-      http.request(Post, "/echo") with(body: "hi") >> route >> then r { (r.status, r.body) } >> print
+      fn shown(r: Response): (int, string) { (r.status, r.body >> std.binary.to_text ?? "") }
+      http.request(Get, "/") >> route >> shown >> print
+      http.request(Get, "/users/7") >> route >> shown >> then (_, body) { body } >> print
+      http.request(Post, "/echo") with(body: "hi" >> bytes) >> route >> shown >> print
       http.request(Delete, "/users/7") >> route >> then r { r.status } >> print
       """;
 
@@ -74,7 +75,7 @@ public class HttpTests : IDisposable
   public void AResponse_IsWrittenAsItIsSent()
   {
     const string source = """
-      "héllo" >> http.text >> http.with_header("X-Kind", "test") >> http.written >> print
+      "héllo" >> http.text >> http.with_header("X-Kind", "test") >> http.written >> std.binary.to_text ?? "" >> print
       """;
 
     Assert.Equal(
@@ -89,15 +90,17 @@ public class HttpTests : IDisposable
     const string source = """
       use std.json
       "<p>hi</p>" >> http.html >> then r { r.headers >> get("content-type") } >> print
-      [("a", json.Int(1))] >> std.maps.from_entries >> json.Object >> http.json >> then r { (r.body, r.headers) } >> print
-      "/home" >> http.redirect >> then r { (r.status, r.headers) } >> print
-      "no" >> http.bad_request >> then r { (r.status, r.body) } >> print
+      [("a", json.Int(1))] >> std.maps.from_entries >> json.Object >> http.json
+        >> then r { (r.body >> std.binary.to_text ?? "", r.headers) } >> print
+      "/home" >> http.redirect >> then r { (r.status, r.headers, r.body) } >> print
+      "no" >> http.bad_request >> then r { (r.status, r.body >> std.binary.to_text ?? "") } >> print
+      [137, 80] >> bytes >> http.binary("image/png") >> then r { (r.body, r.headers) } >> print
       http.not_found() >> then r { r.status } >> print
       """;
 
     Assert.Equal(
       "text/html; charset=utf-8\n(\"\\{\\\"a\\\":1}\", [\"content-type\": \"application/json\"])\n" +
-      "(303, [\"location\": \"/home\"])\n(400, \"no\")\n404\n",
+      "(303, [\"location\": \"/home\"], bytes([]))\n(400, \"no\")\n(bytes([137, 80]), [\"content-type\": \"image/png\"])\n404\n",
       Run(source));
   }
 
@@ -177,7 +180,7 @@ public class HttpTests : IDisposable
       (request.method, request.segments) >> match {
         (Get, []) { (visits + 1, "visit {visits + 1}" >> http.text) }
         (Get, ["users", id]) { (visits, "user {id}, page {request.query >> get("page") ?? "1"}" >> http.text) }
-        (Post, ["echo"]) { (visits, "you sent: {request.body}" >> http.text) }
+        (Post, ["echo"]) { (visits, "you sent: {request >> http.body_text ?? "?"}" >> http.text) }
         (Get, ["boom"]) { (visits + 100, "{1 / 0}" >> http.text) }
         _ { (visits, http.not_found()) }
       }

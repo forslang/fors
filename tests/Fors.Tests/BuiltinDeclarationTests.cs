@@ -71,13 +71,14 @@ public class BuiltinDeclarationTests
         "fn get[T](items: [T], index: int): T?",
         "fn get(numbers: range, index: int): int?",
         "fn get[K, V](entries: [K: V], key: K): V?",
+        "fn get(data: bytes, index: int): int?",
       ],
       get);
   }
 
   [Theory]
-  [InlineData(null, "length", 5)]
-  [InlineData(null, "get", 3)]
+  [InlineData(null, "length", 6)]
+  [InlineData(null, "get", 4)]
   [InlineData(null, "get_or", 3)]
   [InlineData(null, "has", 4)]
   [InlineData(null, "set", 2)]

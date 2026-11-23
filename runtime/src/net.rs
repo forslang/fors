@@ -238,8 +238,9 @@ pub unsafe extern "C" fn fors_sys_tcp_read_until(
     }
 }
 
-/// `tcp_read_exact`: exactly `count` bytes the connection sends, null when
-/// it ends first (or failed, with `kind` set).
+/// `tcp_read_exact`: exactly `count` bytes the connection sends, as they are
+/// (bytes have text's layout), null when it ends first (or failed, with
+/// `kind` set).
 ///
 /// # Safety
 ///
@@ -260,16 +261,17 @@ pub unsafe extern "C" fn fors_sys_tcp_read_exact(
                     return Ok(Ok(std::ptr::null_mut()));
                 }
             }
-            Ok(Ok(take(found, count)))
+            let taken: Vec<u8> = found.buffer.drain(..count).collect();
+            Ok(Ok(text::make(&taken)))
         })
     }
 }
 
-/// `tcp_write`: sends the text.
+/// `tcp_write`: sends the bytes.
 ///
 /// # Safety
 ///
-/// `content` must point to a live text; `kind` and `detail` be writable.
+/// `content` must point to live bytes; `kind` and `detail` be writable.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn fors_sys_tcp_write(
     connection: i64,

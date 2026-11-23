@@ -187,6 +187,7 @@ internal sealed partial class LlvmEmitter(string file, NativeInputs inputs, Diag
     output.Append(Recovering ? Header.Replace(" noreturn\n", "\n") : Header);
     output.Append(TextHeader);
     output.Append(SystemHeader);
+    output.Append(BinaryHeader);
     output.Append(_typeDefinitions);
     output.Append(_stringDefinitions);
     output.Append(_globalDefinitions);
@@ -1039,6 +1040,13 @@ internal sealed partial class LlvmEmitter(string file, NativeInputs inputs, Diag
             CountedLoop(loop, start, end, index => new V(index, TypeSymbol.Int), buffer);
             break;
           }
+          case var t when t == TypeSymbol.Bytes:
+          {
+            var held = Local("for.bytes", value.Type);
+            Store(held, value);
+            CountedLoop(loop, "0", BytesLength(value.Ir), index => ByteAt(value.Ir, index), buffer);
+            break;
+          }
           case StructTypeSymbol seqType when IsSeq(seqType):
             SeqLoop(loop, value, seqType, buffer);
             break;
@@ -1440,11 +1448,23 @@ internal sealed partial class LlvmEmitter(string file, NativeInputs inputs, Diag
     return name;
   }
 
+  // Bytes as a constant with the header of any bytes (text's), its count -1
+  // so it is never changed or freed.
+  private string BytesConstant(byte[] data)
+  {
+    var (bytes, length) = Bytes(data);
+    var name = $"@bytes.{_next++}";
+    _stringDefinitions.Append($"{name} = private unnamed_addr constant {{ i64, i64, [{length} x i8] }} "
+                              + $"{{ i64 -1, i64 {length}, [{length} x i8] {bytes} }}, align 8\n");
+    return name;
+  }
+
   // Text's UTF-8 bytes as an LLVM constant, `c"…"` with anything but plain
   // printable ASCII written as \XX.
-  private static (string Constant, int Length) Bytes(string text)
+  private static (string Constant, int Length) Bytes(string text) => Bytes(Encoding.UTF8.GetBytes(text));
+
+  private static (string Constant, int Length) Bytes(byte[] bytes)
   {
-    var bytes = Encoding.UTF8.GetBytes(text);
     var escaped = new StringBuilder();
     foreach (var b in bytes)
     {

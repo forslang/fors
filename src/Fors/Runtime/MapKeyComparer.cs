@@ -70,6 +70,8 @@ internal sealed class MapKeyComparer : IComparer<Value>
         return Floats.Compare(x.AsFloat, y.AsFloat);
       case ValueKind.String:
         return TextOrder.Compare(x.AsString, y.AsString);
+      case ValueKind.Bytes:
+        return x.AsBytes.SequenceCompareTo(y.AsBytes);
       case ValueKind.Bool:
         return x.AsBool.CompareTo(y.AsBool);
       case ValueKind.None:
@@ -184,7 +186,7 @@ internal sealed class MapKeyComparer : IComparer<Value>
   }
 
   private static bool IsPlain(Value value) => value.Kind is ValueKind.Int or ValueKind.Float or ValueKind.String
-    or ValueKind.Bool or ValueKind.None;
+    or ValueKind.Bool or ValueKind.None or ValueKind.Bytes;
 
   private static int Rank(ValueKind kind)
   {
@@ -202,6 +204,7 @@ internal sealed class MapKeyComparer : IComparer<Value>
       ValueKind.Tuple => 9,
       ValueKind.Float => 10,
       ValueKind.Set => 11,
+      ValueKind.Bytes => 12,
       _ => throw new UnreachableException($"unhandled value kind {kind}")
     };
   }
@@ -217,7 +220,7 @@ internal sealed class MapKeyComparer : IComparer<Value>
       switch (value.Kind)
       {
         case ValueKind.Int or ValueKind.Float or ValueKind.Bool or ValueKind.String or ValueKind.Range
-          or ValueKind.None:
+          or ValueKind.None or ValueKind.Bytes:
           break;
         // Only what can be a key gets into a set.
         case ValueKind.Set:

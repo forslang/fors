@@ -30,7 +30,8 @@ internal static class Prelude
         ValueKind.String => Value.Int(Strings.CodePoints(value.AsString)),
         ValueKind.Map => Value.Int(value.AsMap.Count),
         ValueKind.Set => Value.Int(value.AsSet.Count),
-        _ => throw new RuntimeError($"expected string, list, map, range or set, found {value.Kind.Name()}")
+        ValueKind.Bytes => Value.Int(value.AsBytes.Length),
+        _ => throw new RuntimeError($"expected string, list, map, range, set or bytes, found {value.Kind.Name()}")
       };
     }),
 
@@ -39,6 +40,29 @@ internal static class Prelude
     // The type's name makes one, as string and int convert, and as a set
     // prints: Set([1, 2]).
     new("Set", 1, (_, arguments) => Sets.FromList(arguments[0])),
+
+    // Text's UTF-8, or a list of ints each from 0 to 255; bytes print as
+    // `bytes([104, 105])`.
+    new("bytes", 1, (_, arguments) =>
+    {
+      var value = arguments[0];
+      if (value.IsString)
+      {
+        return Value.Bytes(System.Text.Encoding.UTF8.GetBytes(value.AsString));
+      }
+
+      var items = value.AsList;
+      var data = new byte[items.Length];
+      for (var i = 0; i < items.Length; i++)
+      {
+        var number = items[i].AsInt;
+        data[i] = number is >= 0 and <= 255
+          ? (byte)number
+          : throw new RuntimeError($"{number} is not a byte (bytes are from 0 to 255)");
+      }
+
+      return Value.Bytes(data);
+    }),
 
     new("int", 1, (_, arguments) =>
     {
@@ -105,17 +129,23 @@ internal static class Prelude
       if (value.Kind is ValueKind.String)
       {
         throw new RuntimeError(
-          $"expected list, map or range, found {value.Kind.Name()} (use '{Modules.Strings}.chars' first)");
+          $"expected list, map, range or bytes, found {value.Kind.Name()} (use '{Modules.Strings}.chars' first)");
       }
 
-      if (value.Kind is not ValueKind.List and not ValueKind.Range and not ValueKind.Map)
+      if (value.Kind is not ValueKind.List and not ValueKind.Range and not ValueKind.Map and not ValueKind.Bytes)
       {
-        throw new RuntimeError($"expected list, map or range, found {value.Kind.Name()}");
+        throw new RuntimeError($"expected list, map, range or bytes, found {value.Kind.Name()}");
       }
 
       var indexer = arguments[1];
       switch (value.Kind)
       {
+        case ValueKind.Bytes:
+        {
+          var index = indexer.AsInt;
+          var bytes = value.AsBytes;
+          return index < 0 || index >= bytes.Length ? Value.None : Value.Int(bytes[(int)index]);
+        }
         case ValueKind.List:
         {
           // An index outside the list is none, not an error: get gives an
@@ -231,15 +261,21 @@ internal static class Prelude
     new("slice", 2, (_, arguments) =>
     {
       var collection = arguments[0];
-      if (collection.Kind is not ValueKind.String and not ValueKind.List)
+      if (collection.Kind is not ValueKind.String and not ValueKind.List and not ValueKind.Bytes)
       {
-        throw new RuntimeError($"expected string or list, found {collection.Kind.Name()}");
+        throw new RuntimeError($"expected string, list or bytes, found {collection.Kind.Name()}");
       }
 
       var range = arguments[1].AsRange;
       if (range.Start < 0)
       {
         throw new RuntimeError($"a slice can't start at {range.Start} (positions count from 0)");
+      }
+
+      if (collection.IsBytes)
+      {
+        var end = Math.Min(range.End, collection.AsBytes.Length);
+        return range.Start >= end ? Value.Bytes([]) : Value.BytesSlice(collection, (int)range.Start, (int)end);
       }
 
       if (collection.IsList)

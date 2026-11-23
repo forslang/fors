@@ -1809,9 +1809,13 @@ internal partial class Compiler
     foreach (var index in defaults)
     {
       var field = created.Declaration.Fields.FirstOrDefault(f => f.Name == shape.FieldNames[index]);
-      if (field?.Default is { } value)
+      if (field?.Default is { } value && BytesLiterals.ValueOf(value) is { } data)
       {
-        CompileExpression(value);
+        EmitConstant(Value.Bytes(data), value.Span);
+      }
+      else if (field?.Default is { } other)
+      {
+        CompileExpression(other);
       }
       else
       {

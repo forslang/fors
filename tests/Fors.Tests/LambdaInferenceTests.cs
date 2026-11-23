@@ -94,7 +94,7 @@ public class LambdaInferenceTests
   [Theory]
   [InlineData("fn(x: int) { if x < 0 { return 1 }\n\"a\" } -> f", "expected int, found string", "\"a\"")]
   [InlineData("fn(x: int) { if x < 0 { return 1 }\nreturn \"a\" } -> f", "expected int, found string", "\"a\"")]
-  [InlineData("(fn(x: int) { x * 2 }(1)) ++ \"a\"", "expected string or list, found int", "(fn(x: int) { x * 2 }(1))")]
+  [InlineData("(fn(x: int) { x * 2 }(1)) ++ \"a\"", "expected string, list or bytes, found int", "(fn(x: int) { x * 2 }(1))")]
   public void TheBodyAndItsReturns_MustAgree(string source, string message, string covered)
   {
     AssertError(source, message, covered);
@@ -166,7 +166,7 @@ public class LambdaInferenceTests
 
   // Errors inside an inferred lambda use the inferred types.
   [Theory]
-  [InlineData("[1] >> lists.map(fn(x) { x ++ \"a\" })", "expected string or list, found int", "x")]
+  [InlineData("[1] >> lists.map(fn(x) { x ++ \"a\" })", "expected string, list or bytes, found int", "x")]
   [InlineData("[\"a\"] >> lists.filter(fn(s) { s + 1 > 0 })", "expected int, found string", "s")]
   [InlineData("[1] >> lists.filter(fn(x) { x * 2 })", "expected fn(int): bool, found fn(int): int",
     "fn(x) { x * 2 }")]

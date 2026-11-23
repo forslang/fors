@@ -632,7 +632,7 @@ public class ListBuiltinsTests
   [InlineData("(1..3)", "std.lists.max", "expected list, found range")]
   [InlineData("[\"a\", \"b\"]", "std.lists.sum", "expected int, found string")]
   [InlineData("[[1], [2]]", "std.lists.sum", "expected int, found list")]
-  [InlineData("5", "std.lists.sum", "expected list, range or set, found int")]
+  [InlineData("5", "std.lists.sum", "expected list, range, set or bytes, found int")]
   public void ListNatives_OnKindsTheyCantHandle_AreARuntimeError(string value, string call, string message)
   {
     var source = $"{value} -> mut v: unknown\nv >> {call}";

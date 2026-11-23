@@ -25,6 +25,9 @@ internal enum ValueKind
   Float,
   // Each value at most once, in the order of map keys: Set[T].
   Set,
+  // Bytes, each an int from 0 to 255, shared by slices as a list's items
+  // are.
+  Bytes,
 }
 
 internal static class ValueKindExtensions
@@ -42,6 +45,7 @@ internal static class ValueKindExtensions
       ValueKind.Range => "range",
       ValueKind.Map => "map",
       ValueKind.Set => "set",
+      ValueKind.Bytes => "bytes",
       ValueKind.Function or ValueKind.NativeFunction => "function",
       ValueKind.Buffer => "buffer",
       ValueKind.Struct => "struct",

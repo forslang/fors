@@ -20,6 +20,12 @@ native fn write[T](value: T): none
 # `[] >> Set` an empty one. A set prints this way too.
 native fn Set[T](items: [T]): Set[T]
 
+# Gives the text's bytes, as UTF-8: `"hé" >> bytes` is `bytes([104, 195, 169])`, and
+# `"hé" >> bytes >> length` 3. Bytes print this way too.
+native fn bytes(text: string): bytes
+# Gives bytes of the list's ints, each from 0 to 255; anything else is an error.
+native fn bytes(items: [int]): bytes
+
 # Gives the number of characters. An emoji counts as one.
 native fn length(text: string): int
 # Gives the number of items.
@@ -30,6 +36,8 @@ native fn length(numbers: range): int
 native fn length[K, V](entries: [K: V]): int
 # Gives the number of items.
 native fn length[T](items: Set[T]): int
+# Gives the number of bytes.
+native fn length(data: bytes): int
 
 # Gives the value as text, as `print` would show it.
 # Inside a list, strings are quoted and escaped.
@@ -69,6 +77,9 @@ native fn get(numbers: range, index: int): int?
 # Gives the value stored under `key`, or `none` when the key is missing:
 # `counts >> get(word) ?? 0` gives a fallback.
 native fn get[K, V](entries: [K: V], key: K): V?
+# Gives byte `index`, counting from 0, as an int from 0 to 255, or `none` when the
+# index is outside the bytes.
+native fn get(data: bytes, index: int): int?
 
 # Gives the item at `index`, or `fallback` when the index is outside the list;
 # the same as `items >> get(index) ?? fallback`.
@@ -93,6 +104,9 @@ native fn slice(text: string, positions: range): string
 # Positions past the end are left out, and an empty or backwards range gives [].
 # A negative start is an error.
 native fn slice[T](items: [T], positions: range): [T]
+# Gives the bytes at `positions`, counting from 0, as for a list, sharing them
+# rather than copying.
+native fn slice(data: bytes, positions: range): bytes
 
 # Tells whether the list contains `item`.
 native fn has[T](items: [T], item: T): bool

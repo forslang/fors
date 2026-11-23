@@ -1391,6 +1391,31 @@ public sealed class LlvmTests : IDisposable
     [Ok(none), Ok(1)] -> mixed: [Result[int?, string]]
     mixed >> print
     """,
+    // bytes: made, counted, read, sliced, joined, looped over, compared,
+    // keys, printed, a struct's default, and std.binary
+    """
+    use std.binary
+    struct Packet { kind: int, data: bytes = bytes([1, 2]) }
+    "hé!" >> bytes -> b
+    b >> print
+    [b >> length, b >> get(1) ?? -1] >> print
+    b >> get(9) >> print
+    b >> slice(1..3) >> print
+    (b ++ ([0, 255] >> bytes)) >> print
+    b >> for x { x + 1 } >> print
+    [(b == ("hé!" >> bytes)), ([1] >> bytes) < ([1, 0] >> bytes)] >> print
+    [[2] >> bytes, [1] >> bytes] >> std.lists.sort >> print
+    [([1] >> bytes): "one"] >> get([1] >> bytes) >> print
+    Packet(kind: 3) >> print
+    b >> binary.to_text >> print
+    [255] >> bytes >> binary.to_text >> print
+    b >> binary.to_list >> print
+    b >> binary.to_hex >> binary.from_hex >> print
+    "zz" >> binary.from_hex >> print
+    b >> binary.index_of("!" >> bytes) >> print
+    [b >> binary.starts_with("h" >> bytes), b >> binary.ends_with("h" >> bytes)] >> print
+    "{[7] >> bytes}" >> print
+    """,
   };
 
   // Recursion that isn't in tail position, past what the stack holds: a

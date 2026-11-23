@@ -1,0 +1,28 @@
+# Bytes as text, as a list of ints and as hex, and searching them. Make
+# bytes with the prelude's `bytes` (`"hé" >> bytes`, `[0, 255] >> bytes`),
+# and count, read, slice and join them with `length`, `get`, `slice` and
+# `++`; a `for` gives each byte as an int.
+
+# Gives the bytes as text when they are UTF-8, or an `Err` saying where they
+# stop being: `"hé" >> bytes >> binary.to_text` is `Ok("hé")`.
+native fn to_text(data: bytes): Result[string, string]
+
+# Gives the bytes as a list of ints from 0 to 255.
+native fn to_list(data: bytes): [int]
+
+# Gives the bytes as hex, two lowercase digits a byte: `[0, 255] >> bytes >> binary.to_hex`
+# is "00ff".
+native fn to_hex(data: bytes): string
+
+# Gives the bytes hex names, two digits a byte, either case, or an `Err` for
+# anything else.
+native fn from_hex(text: string): Result[bytes, string]
+
+# Gives where `part` first starts, counting from 0, or `none` when it isn't there.
+native fn index_of(data: bytes, part: bytes): int?
+
+# Gives whether the bytes start with `part`.
+native fn starts_with(data: bytes, part: bytes): bool
+
+# Gives whether the bytes end with `part`.
+native fn ends_with(data: bytes, part: bytes): bool

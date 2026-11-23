@@ -1322,7 +1322,7 @@ public class LanguageServerTests
   private const int ModuleKind = 9;
   private const int KeywordKind = 14;
 
-  private static readonly string[] StdModules = ["env", "floats", "http", "io", "json", "lists", "maps", "math", "panics", "paths", "project", "seqs", "sets", "strings", "time"];
+  private static readonly string[] StdModules = ["binary", "env", "floats", "http", "io", "json", "lists", "maps", "math", "panics", "paths", "project", "seqs", "sets", "strings", "time"];
 
   [Fact]
   public void Initialize_AdvertisesCompletionAfterADotAndASpace()
@@ -2042,7 +2042,7 @@ public class LanguageServerTests
   [Fact]
   public void ANativeWithSeveralShapes_ShowsTheFirstAndCountsTheOthers()
   {
-    Assert.Equal("fn get[T](items: [T], index: int): T? (+2 overloads)", Detail(Item("ge", "get")));
+    Assert.Equal("fn get[T](items: [T], index: int): T? (+3 overloads)", Detail(Item("ge", "get")));
   }
 
   [Fact]
@@ -2397,6 +2397,7 @@ public class LanguageServerTests
     Assert.Equal(
       "```fors\nnamespace std\n```\n"
       + "\n"
+      + "- `std.binary`: Bytes as text, as a list of ints and as hex, and searching them.\n"
       + "- `std.env`: The program's environment: its environment variables and its arguments.\n"
       + "- `std.floats`: Numbers with a fraction.\n"
       + "- `std.http`: Serving HTTP: a handler is a function from a Request to a Response, both plain data, so a test calls it with no server.\n"
@@ -2805,7 +2806,7 @@ public class LanguageServerTests
   {
     var locations = Locations(DefinitionAt("[1] >> ge^t(0)"));
 
-    Assert.Equal(3, locations.Length);
+    Assert.Equal(4, locations.Length);
     Assert.Equal(ExpectedLocations(null, "get"), locations);
   }
 
@@ -3004,6 +3005,7 @@ public class LanguageServerTests
         "fn get[T](items: [T], index: int): T?",
         "fn get(numbers: range, index: int): int?",
         "fn get[K, V](entries: [K: V], key: K): V?",
+        "fn get(data: bytes, index: int): int?",
       ],
       SignatureLabels(help));
     Assert.Equal(["entries: [K: V]", "key: K"], ParameterTexts(signatures[2]));

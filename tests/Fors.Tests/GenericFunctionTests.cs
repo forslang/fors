@@ -46,7 +46,7 @@ public class GenericFunctionTests
 
   [Theory]
   [InlineData("fn first[T](xs: [T]): T { xs >> get(0) >> expect(\"empty\") }\n([1] >> first) ++ \"a\"",
-    "expected string or list, found int", "([1] >> first)")]
+    "expected string, list or bytes, found int", "([1] >> first)")]
   [InlineData("fn wrap[T](x: T): [T] { [x] }\n(5 >> wrap) ++ [\"a\"]", "expected [int], found [string]", "[\"a\"]")]
   [InlineData(Map + "fn double(n: int): int { n * 2 }\n([1, 2] >> map(double)) ++ [\"a\"]",
     "expected [int], found [string]", "[\"a\"]")]
@@ -100,10 +100,10 @@ public class GenericFunctionTests
 
   [Theory]
   [InlineData("fn f[T](x: T): int { x + 1 }", "expected int, found T", "x")]
-  [InlineData("fn f[T](x: T): T { x ++ x }", "expected string or list, found T", "x")]
+  [InlineData("fn f[T](x: T): T { x ++ x }", "expected string, list or bytes, found T", "x")]
   [InlineData("fn f[T](x: T): bool { x == 1 }", "expected T, found int", "1")]
   [InlineData("fn f[T](x: T): bool { !x }", "expected bool, found T", "x")]
-  [InlineData("fn f[T](x: T): none { x >> for y { y } }", "expected list, range, set or sequence, found T", "x")]
+  [InlineData("fn f[T](x: T): none { x >> for y { y } }", "expected list, range, set, sequence or bytes, found T", "x")]
   [InlineData("fn f[T, U](x: T, y: U): bool { x == y }", "expected T, found U", "y")]
   [InlineData("fn f[T](x: T): none { x >> std.strings.trim }", "expected string, found T", "x")]
   public void ABody_CanOnlyDoWhatWorksForEveryType(string source, string message, string covered)
@@ -158,7 +158,7 @@ public class GenericFunctionTests
   [Fact]
   public void AGenericFunctionAsAValue_IsOneFunction()
   {
-    AssertError("fn id[T](x: T): T { x }\nid -> f\nf(1) ++ \"a\"", "expected string or list, found int", "f(1)");
+    AssertError("fn id[T](x: T): T { x }\nid -> f\nf(1) ++ \"a\"", "expected string, list or bytes, found int", "f(1)");
   }
 
   // Where a function type is expected, it takes its type parameters from

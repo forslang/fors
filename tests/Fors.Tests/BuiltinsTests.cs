@@ -643,7 +643,7 @@ public class BuiltinsTests
   public void GetOfAString_SuggestsChars()
   {
     Assert.Equal(
-      "expected list, map or range, found string (use 'std.strings.chars' first)",
+      "expected list, map, range or bytes, found string (use 'std.strings.chars' first)",
       RunError("\"abc\" -> mut v: unknown\nv >> get(0)").Message);
   }
 
@@ -688,14 +688,14 @@ public class BuiltinsTests
   [InlineData("none >> int", "expected string, int or float, found none", "none")]
   [InlineData("(1..3) >> int", "expected string, int or float, found range", "(1..3)")]
   [InlineData("[1] >> int", "expected string, int or float, found [int]", "[1]")]
-  [InlineData("true >> length", "expected string, list, range, map or set, found bool", "true")]
-  [InlineData("print >> length", "expected string, list, range, map or set, found fn(unknown): none", "print")]
-  [InlineData("5 >> length", "expected string, list, range, map or set, found int", "5")]
-  [InlineData("none >> length", "expected string, list, range, map or set, found none", "none")]
-  [InlineData("none >> get(0)", "expected list, range or map, found none", "none")]
-  [InlineData("5 >> get(0)", "expected list, range or map, found int", "5")]
-  [InlineData("\"abc\" >> get(0)", "expected list, range or map, found string", "\"abc\"")]
-  [InlineData("fn f(x: int): int { x >> length }\n5 >> f", "expected string, list, range, map or set, found int", "x")]
+  [InlineData("true >> length", "expected string, list, range, map, set or bytes, found bool", "true")]
+  [InlineData("print >> length", "expected string, list, range, map, set or bytes, found fn(unknown): none", "print")]
+  [InlineData("5 >> length", "expected string, list, range, map, set or bytes, found int", "5")]
+  [InlineData("none >> length", "expected string, list, range, map, set or bytes, found none", "none")]
+  [InlineData("none >> get(0)", "expected list, range, map or bytes, found none", "none")]
+  [InlineData("5 >> get(0)", "expected list, range, map or bytes, found int", "5")]
+  [InlineData("\"abc\" >> get(0)", "expected list, range, map or bytes, found string", "\"abc\"")]
+  [InlineData("fn f(x: int): int { x >> length }\n5 >> f", "expected string, list, range, map, set or bytes, found int", "x")]
   public void Natives_OfTheWrongKinds_AreACompileError(string source, string message, string covered)
   {
     var output = new StringWriter { NewLine = "\n" };
@@ -710,9 +710,9 @@ public class BuiltinsTests
   [Theory]
   [InlineData("true", "int", "expected string, int or float, found bool")]
   [InlineData("[1]", "int", "expected string, int or float, found list")]
-  [InlineData("5", "length", "expected string, list, map, range or set, found int")]
-  [InlineData("none", "length", "expected string, list, map, range or set, found none")]
-  [InlineData("5", "get(0)", "expected list, map or range, found int")]
+  [InlineData("5", "length", "expected string, list, map, range, set or bytes, found int")]
+  [InlineData("none", "length", "expected string, list, map, range, set or bytes, found none")]
+  [InlineData("5", "get(0)", "expected list, map, range or bytes, found int")]
   public void Natives_OnTheWrongKinds_AreARuntimeError(string value, string call, string message)
   {
     var source = $"{value} -> mut v: unknown\nv >> {call}";

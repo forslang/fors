@@ -264,13 +264,14 @@ internal sealed partial class LlvmEmitter
     {
       case BinaryOperator.Equal or BinaryOperator.NotEqual:
         return EmitEquality(e, left, right);
-      case BinaryOperator.Concat when left.Type == TypeSymbol.String:
+      // bytes have text's block, which concat joins byte by byte
+      case BinaryOperator.Concat when left.Type == TypeSymbol.String || left.Type == TypeSymbol.Bytes:
       {
         var joined = Temp();
         Emit($"{joined} = call ptr @fors_text_concat(ptr {left.Ir}, ptr {right.Ir})");
         Release(left);
         Release(right);
-        return new V(joined, TypeSymbol.String);
+        return new V(joined, left.Type);
       }
       case BinaryOperator.Concat when TypeOf(e) is ListTypeSymbol listType:
       {
@@ -1054,7 +1055,8 @@ internal sealed partial class LlvmEmitter
     }
 
     if ((EmitCollectionBuiltin(name, arguments, e, resultType) ?? EmitTextBuiltin(name, arguments, e, resultType)
-         ?? EmitSystemBuiltin(name, arguments, e, resultType)) is { } handled)
+         ?? EmitSystemBuiltin(name, arguments, e, resultType) ?? EmitBinaryBuiltin(name, arguments, e, resultType))
+        is { } handled)
     {
       return handled;
     }

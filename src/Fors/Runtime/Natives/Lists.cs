@@ -143,6 +143,7 @@ internal static class Lists
       (ValueKind.Int, ValueKind.Int) => a.AsInt.CompareTo(b.AsInt),
       (ValueKind.Float, ValueKind.Float) => Floats.Compare(a.AsFloat, b.AsFloat),
       (ValueKind.String, ValueKind.String) => TextOrder.Compare(a.AsString, b.AsString),
+      (ValueKind.Bytes, ValueKind.Bytes) => Math.Sign(a.AsBytes.SequenceCompareTo(b.AsBytes)),
       (ValueKind.Bool, ValueKind.Bool) => a.AsBool.CompareTo(b.AsBool),
       (ValueKind.Tuple, ValueKind.Tuple) when a.AsTuple.Length != b.AsTuple.Length =>
         throw new RuntimeError($"can't compare a tuple of {a.AsTuple.Length} items with one of {b.AsTuple.Length}"),

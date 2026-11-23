@@ -88,9 +88,11 @@ internal partial class TypeChecker
   }
 
   // A literal, a negative number, or a list or map of them: what a default
-  // may be, since it is part of the type's description, not code to run.
+  // may be, since it is part of the type's description, not code to run;
+  // and `bytes` of a literal, since bytes have none of their own.
   private static bool IsLiteral(Expression expression) => expression switch
   {
+    CallExpression when BytesLiterals.ValueOf(expression) is not null => true,
     IntLiteralExpression or FloatLiteralExpression or StringLiteralExpression or BoolLiteralExpression
       or NoneLiteralExpression => true,
     UnaryExpression { Operator: UnaryOperator.Negate, Operand: IntLiteralExpression or FloatLiteralExpression } => true,

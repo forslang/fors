@@ -104,7 +104,8 @@ internal static class Sockets
       });
     }),
 
-    // Exactly `count` bytes, none when the connection ends first.
+    // Exactly `count` bytes, as they are, none when the connection ends
+    // first.
     Native("tcp_read_exact", 2, (_, arguments) =>
     {
       var connection = ConnectionOf(arguments[0]);
@@ -119,14 +120,16 @@ internal static class Sockets
           }
         }
 
-        return Results.Ok(Take(connection, (int)count));
+        var taken = System.Runtime.InteropServices.CollectionsMarshal.AsSpan(connection.Buffer)[..(int)count].ToArray();
+        connection.Buffer.RemoveRange(0, (int)count);
+        return Results.Ok(Value.Bytes(taken));
       });
     }),
 
     Native("tcp_write", 2, (_, arguments) =>
     {
       var connection = ConnectionOf(arguments[0]);
-      var bytes = Encoding.UTF8.GetBytes(arguments[1].AsString);
+      var bytes = arguments[1].AsBytes.ToArray();
       return Attempt(() =>
       {
         var sent = 0;
@@ -158,9 +161,6 @@ internal static class Sockets
 
       return Value.None;
     }),
-
-    // How many bytes the text takes in UTF-8, for a Content-Length.
-    Native("utf8_length", 1, (_, arguments) => Value.Int(Encoding.UTF8.GetByteCount(arguments[0].AsString))),
 
     // `%XX` as the byte it names, the bytes then read as UTF-8; none when a
     // `%` isn't followed by two hex digits or the bytes aren't UTF-8.

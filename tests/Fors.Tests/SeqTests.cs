@@ -231,7 +231,7 @@ public class SeqTests
   [Fact]
   public void AForOverSomethingElse_SaysSequencesToo()
   {
-    Assert.Equal("expected list, range, set or sequence, found int",
+    Assert.Equal("expected list, range, set, sequence or bytes, found int",
       Assert.Single(RunWithErrors("5 >> for n { n } -> _").Errors).Message);
   }
 

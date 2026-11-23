@@ -64,6 +64,7 @@ internal readonly struct Value : IEquatable<Value>
     VariantObject => ValueKind.Variant,
     ValueMap => ValueKind.Map,
     ValueSet => ValueKind.Set,
+    byte[] => ValueKind.Bytes,
     RangeBounds => ValueKind.Range,
     FunctionObject => ValueKind.Function,
     NativeFunctionObject => ValueKind.NativeFunction,
@@ -90,6 +91,8 @@ internal readonly struct Value : IEquatable<Value>
   public bool IsMap => _ref is ValueMap;
 
   public bool IsSet => _ref is ValueSet;
+
+  public bool IsBytes => _ref is byte[];
 
   public bool IsFunction => _ref is FunctionObject;
 
@@ -159,6 +162,18 @@ internal readonly struct Value : IEquatable<Value>
   public ReadOnlySpan<Value> AsList => IsList
     ? ((ListStorage)_ref!).Items.AsSpan(ListStart, ListLength)
     : throw new RuntimeError($"expected list, found {Kind.Name()}");
+
+  // The bytes, from their start in the array they share.
+  public ReadOnlySpan<byte> AsBytes => IsBytes
+    ? ((byte[])_ref!).AsSpan(ListStart, ListLength)
+    : throw new RuntimeError($"expected bytes, found {Kind.Name()}");
+
+  // Takes the array over: nothing may change it afterwards.
+  public static Value Bytes(byte[] data) => new((uint)data.Length, data);
+
+  // The bytes from start to end (exclusive, both inside), sharing the array.
+  public static Value BytesSlice(Value bytes, int start, int end) =>
+    start >= end ? Bytes([]) : new(((long)(bytes.ListStart + start) << 32) | (uint)(end - start), bytes._ref);
 
   // A list keeps where it starts in its storage and its length in the
   // number, the start in the high 32 bits, so a slice shares its storage
@@ -267,7 +282,7 @@ internal readonly struct Value : IEquatable<Value>
   // values (ints, floats, bools, text, none) never need the list.
 
   // A value with nothing inside it to walk.
-  private static bool IsPlain(object? reference) => reference is null or KindTag or string;
+  private static bool IsPlain(object? reference) => reference is null or KindTag or string or byte[];
 
   public bool Equals(Value other)
   {
@@ -285,6 +300,11 @@ internal readonly struct Value : IEquatable<Value>
     if (_ref is null)
     {
       return other._ref is null;
+    }
+
+    if (_ref is byte[])
+    {
+      return other._ref is byte[] && AsBytes.SequenceEqual(other.AsBytes);
     }
 
     // the same object (a list also the same part of its storage)
@@ -432,7 +452,7 @@ internal readonly struct Value : IEquatable<Value>
     {
       switch (value._ref)
       {
-        case null or KindTag or string:
+        case null or KindTag or string or byte[]:
           hash.Add(PlainHash(value));
           break;
         case ListStorage:
@@ -480,10 +500,19 @@ internal readonly struct Value : IEquatable<Value>
   {
     null => 0,
     string text => text.GetHashCode(),
+    byte[] => BytesHash(value.AsBytes),
     KindTag tag when tag == FloatTag => HashCode.Combine(ValueKind.Float, Floats.Hash(value.AsFloat)),
     KindTag tag => HashCode.Combine(tag.Kind, value._number),
     _ => throw new UnreachableException("not a plain value"),
   };
+
+  private static int BytesHash(ReadOnlySpan<byte> bytes)
+  {
+    var hash = new HashCode();
+    hash.Add(ValueKind.Bytes);
+    hash.AddBytes(bytes);
+    return hash.ToHashCode();
+  }
 
   private static void AddItems(ref HashCode hash, ValueKind kind, ReadOnlySpan<Value> items, Stack<Value> pending)
   {
@@ -594,6 +623,19 @@ internal readonly struct Value : IEquatable<Value>
         text.Append("Set([");
         PushItems(pending, [.. value.AsSet], "])");
         break;
+      // as code that makes them again
+      case ValueKind.Bytes:
+      {
+        text.Append("bytes([");
+        var bytes = value.AsBytes;
+        for (var i = 0; i < bytes.Length; i++)
+        {
+          text.Append(i == 0 ? "" : ", ").Append(bytes[i]);
+        }
+
+        text.Append("])");
+        break;
+      }
       case ValueKind.Function:
         text.Append("<fn ").Append(value.AsFunction.Name).Append('>');
         break;

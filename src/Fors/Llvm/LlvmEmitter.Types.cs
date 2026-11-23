@@ -37,7 +37,7 @@ internal sealed partial class LlvmEmitter
 
   // Held by a pointer to a block of their own.
   private static bool IsPointer(TypeSymbol type) =>
-    type == TypeSymbol.String
+    type == TypeSymbol.String || type == TypeSymbol.Bytes
     || type is ListTypeSymbol or StructTypeSymbol or EnumTypeSymbol or FunctionTypeSymbol or MapTypeSymbol
       or SetTypeSymbol;
 
@@ -467,7 +467,8 @@ internal sealed partial class LlvmEmitter
 
     switch (Underlying(Stripped(type)))
     {
-      case var t when t == TypeSymbol.String:
+      // bytes have text's block
+      case var t when t == TypeSymbol.String || t == TypeSymbol.Bytes:
         Emit($"call void @fors_text_retain(ptr {value.Ir})");
         return;
       case ListTypeSymbol:
@@ -497,7 +498,7 @@ internal sealed partial class LlvmEmitter
 
     switch (Underlying(Stripped(type)))
     {
-      case var t when t == TypeSymbol.String:
+      case var t when t == TypeSymbol.String || t == TypeSymbol.Bytes:
         Emit($"call void @fors_text_release(ptr {value.Ir})");
         return;
       case ListTypeSymbol:
@@ -617,7 +618,7 @@ internal sealed partial class LlvmEmitter
       case var _ when type == TypeSymbol.Int || type == TypeSymbol.Bool:
         Emit($"{result} = icmp eq {Ir(type)} {a.Ir}, {b.Ir}");
         return result;
-      case var _ when type == TypeSymbol.String:
+      case var _ when type == TypeSymbol.String || type == TypeSymbol.Bytes:
         Emit($"{result} = call zeroext i1 @fors_text_equal(ptr {a.Ir}, ptr {b.Ir})");
         return result;
       case ListTypeSymbol:
@@ -676,7 +677,8 @@ internal sealed partial class LlvmEmitter
         Emit($"{result} = sub i64 {up}, {down}");
         return result;
       }
-      case var _ when type == TypeSymbol.String:
+      // byte by byte, which for text is the order of its code points
+      case var _ when type == TypeSymbol.String || type == TypeSymbol.Bytes:
         Emit($"{result} = call i64 @fors_text_compare(ptr {a.Ir}, ptr {b.Ir})");
         return result;
       case ListTypeSymbol:
@@ -964,6 +966,9 @@ internal sealed partial class LlvmEmitter
         return;
       case var _ when type == TypeSymbol.String:
         Emit($"call void @fors_write_quoted(ptr {builder}, ptr {value.Ir})");
+        return;
+      case var _ when type == TypeSymbol.Bytes:
+        Emit($"call void @fors_write_byte_list(ptr {builder}, ptr {value.Ir})");
         return;
       case ListTypeSymbol:
         Emit($"call void @fors_list_write(ptr {builder}, ptr {value.Ir})");

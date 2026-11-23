@@ -79,6 +79,35 @@ unsafe fn io_failure(
     }
 }
 
+/// `read_bytes`: the file's bytes, as they are.
+///
+/// # Safety
+///
+/// `path` must point to a live text; `kind` and `detail` be writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn fors_sys_read_bytes(
+    path: *const Text,
+    kind: *mut *mut Text,
+    detail: *mut *mut Text,
+) -> *mut Text {
+    // SAFETY: the caller guarantees all three
+    unsafe {
+        let path = string(path);
+        if std::path::Path::new(path).is_dir() {
+            fail(kind, detail, "is_a_directory", path);
+            return std::ptr::null_mut();
+        }
+
+        match std::fs::read(path) {
+            Ok(bytes) => text::make(&bytes),
+            Err(error) => {
+                io_failure(kind, detail, &error, path);
+                std::ptr::null_mut()
+            }
+        }
+    }
+}
+
 /// `read_text`: the file's text, a byte order mark at its start left out.
 ///
 /// # Safety

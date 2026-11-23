@@ -241,7 +241,7 @@ internal partial class TypeChecker
   private bool IsOrdered(TypeSymbol type, HashSet<object> visiting)
   {
     if (type == TypeSymbol.Int || type == TypeSymbol.Float || type == TypeSymbol.String || type == TypeSymbol.Bool
-        || type == TypeSymbol.Unknown || type == TypeSymbol.Never)
+        || type == TypeSymbol.Bytes || type == TypeSymbol.Unknown || type == TypeSymbol.Never)
     {
       return true;
     }

@@ -1565,12 +1565,12 @@ internal partial class TypeChecker(
         return list.Element;
       case SetTypeSymbol set:
         return set.Element;
-      case PrimitiveTypeSymbol t when t == TypeSymbol.Range:
+      case PrimitiveTypeSymbol t when t == TypeSymbol.Range || t == TypeSymbol.Bytes:
         return TypeSymbol.Int;
       case PrimitiveTypeSymbol t when t == TypeSymbol.Unknown || t == TypeSymbol.Never:
         return TypeSymbol.Unknown;
       default:
-        _diagnostics.Report($"expected list, range, set or sequence, found {iterable}", span);
+        _diagnostics.Report($"expected list, range, set, sequence or bytes, found {iterable}", span);
         return TypeSymbol.Unknown;
     }
   }
@@ -1858,7 +1858,7 @@ internal partial class TypeChecker(
       return TypeSymbol.String;
     }
 
-    if (left is ListTypeSymbol)
+    if (left is ListTypeSymbol || left == TypeSymbol.Bytes)
     {
       Expect(left, right, e.Right.Span);
       return left;
@@ -1866,10 +1866,10 @@ internal partial class TypeChecker(
 
     if (left == TypeSymbol.Unknown)
     {
-      return right is ListTypeSymbol || right == TypeSymbol.String ? right : TypeSymbol.Unknown;
+      return right is ListTypeSymbol || right == TypeSymbol.String || right == TypeSymbol.Bytes ? right : TypeSymbol.Unknown;
     }
 
-    _diagnostics.Report($"expected string or list, found {left}", e.Left.Span);
+    _diagnostics.Report($"expected string, list or bytes, found {left}", e.Left.Span);
     return TypeSymbol.Unknown;
   }
 

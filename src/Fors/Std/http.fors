@@ -30,19 +30,21 @@ pub enum Method { Get, Post, Put, Patch, Delete, Head, Options, Other(string) }
 # A request as data: its method, its path (`/users/42`, decoded) and the
 # path's segments (`["users", "42"]`, for a `match`), its query
 # (`?page=2&q=a+b` as `["page": "2", "q": "a b"]`), its headers (names in
-# lower case, a repeated one's values joined with ", ") and its body.
+# lower case, a repeated one's values joined with ", ") and its body, as
+# bytes (`http.body_text` reads it as text).
 pub struct Request {
   method: Method
   path: string
   segments: [string] = []
   query: [string: string] = [:]
   headers: [string: string] = [:]
-  body: string = ""
+  body: bytes = bytes("")
 }
 
 # A response as data: its status, its headers (names in lower case) and its
-# body. Content-Length and Connection are written for it.
-pub struct Response { status: int = 200, headers: [string: string] = [:], body: string = "" }
+# body, as bytes (`text`, `html` and `json` make it from text).
+# Content-Length and Connection are written for it.
+pub struct Response { status: int = 200, headers: [string: string] = [:], body: bytes = bytes("") }
 
 # Where to listen: the port, and the host, by default only this machine;
 # `0.0.0.0` listens on every network.
@@ -99,18 +101,27 @@ pub fn request(method: Method, target: string): Request {
 
 # A plain text response.
 pub fn text(body: string): Response {
-  Response(headers: ["content-type": "text/plain; charset=utf-8"], body: body)
+  Response(headers: ["content-type": "text/plain; charset=utf-8"], body: body >> bytes)
 }
 
 # An HTML response.
 pub fn html(body: string): Response {
-  Response(headers: ["content-type": "text/html; charset=utf-8"], body: body)
+  Response(headers: ["content-type": "text/html; charset=utf-8"], body: body >> bytes)
 }
 
 # A JSON response of the value.
 pub fn json(value: std.json.Json): Response {
-  Response(headers: ["content-type": "application/json"], body: value >> std.json.stringify)
+  Response(headers: ["content-type": "application/json"], body: value >> std.json.stringify >> bytes)
 }
+
+# A response of bytes that aren't text, such as an image, with their
+# content type: `data >> http.binary("image/png")`.
+pub fn binary(data: bytes, content_type: string): Response {
+  Response(headers: ["content-type": content_type], body: data)
+}
+
+# The request's body as text, or an `Err` when it isn't UTF-8.
+pub fn body_text(request: Request): Result[string, string] { request.body >> std.binary.to_text }
 
 # A 303 response sending the client to `location`.
 pub fn redirect(location: string): Response { Response(status: 303, headers: ["location": location]) }
@@ -150,14 +161,14 @@ pub fn method(name: string): Method {
 }
 
 # A response as it is sent.
-pub fn written(response: Response): string {
+pub fn written(response: Response): bytes {
   response.headers
-    >> set("content-length", response.body >> std.system.utf8_length >> string)
+    >> set("content-length", response.body >> length >> string)
     >> set("connection", "close")
     >> maps.entries
     >> for (name, value) { "{name}: {value}\r\n" }
     >> strings.join("") -> header_lines
-  "HTTP/1.1 {response.status} {response.status >> status_text}\r\n{header_lines}\r\n{response.body}"
+  ("HTTP/1.1 {response.status} {response.status >> status_text}\r\n{header_lines}\r\n" >> bytes) ++ response.body
 }
 
 # One connection: its request read and answered, the next state given.

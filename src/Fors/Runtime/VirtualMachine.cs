@@ -854,9 +854,13 @@ internal class VirtualMachine
         {
           Push(Value.Append(a, b.AsList));
         }
+        else if (a.IsBytes)
+        {
+          Push(Value.Bytes([.. a.AsBytes, .. b.AsBytes]));
+        }
         else
         {
-          throw new RuntimeError($"expected string or list, found {a.Kind.Name()}");
+          throw new RuntimeError($"expected string, list or bytes, found {a.Kind.Name()}");
         }
 
         break;
@@ -1088,9 +1092,20 @@ internal class VirtualMachine
 
           item = Value.Int(r.Start + index);
         }
+        else if (iterable.IsBytes)
+        {
+          var bytes = iterable.AsBytes;
+          if (index >= bytes.Length)
+          {
+            next = instruction.Operand;
+            break;
+          }
+
+          item = Value.Int(bytes[(int)index]);
+        }
         else
         {
-          throw new RuntimeError($"expected list, range or set, found {iterable.Kind.Name()}");
+          throw new RuntimeError($"expected list, range, set or bytes, found {iterable.Kind.Name()}");
         }
 
         _stack[_top - 2] = Value.Int(index + 1);

@@ -14,6 +14,8 @@
 //!   error.
 //! - [`print`]: `fors_print_int`, `fors_print_bool` and `fors_print_text`,
 //!   each writing its value and `\n` to stdout, as `print` does.
+//! - [`binary`]: bytes, which have text's block: made from a list of ints,
+//!   sliced, read as text, a list or hex, searched and written.
 //! - [`builder`]: building text a piece at a time, for `print`, `string`
 //!   and interpolation, and writing values as the VM shows them.
 //! - [`text`]: what text is at the boundary, `fors_text_retain` and
@@ -44,6 +46,7 @@
 //! clang must link besides it:
 //! `cargo rustc --release -- --print native-static-libs`.
 
+pub mod binary;
 pub mod builder;
 pub mod desc;
 pub mod errors;

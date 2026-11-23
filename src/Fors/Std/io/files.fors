@@ -71,6 +71,23 @@ pub fn append(text: string, path: string): Result[none, FileError] {
   checked(path, std.system.write_text(path, text, true))
 }
 
+# The whole file's bytes, as they are: for files that aren't text, such as
+# images.
+pub fn read_bytes(path: string): Result[bytes, FileError] {
+  checked(path, std.system.read_bytes(path))
+}
+
+# Writes the bytes to the file, replacing what it held; the file is made
+# when it isn't there, but not the folder it goes in.
+pub fn write_bytes(data: bytes, path: string): Result[none, FileError] {
+  checked(path, std.system.write_bytes(path, data, false))
+}
+
+# Adds the bytes at the end of the file, which is made when it isn't there.
+pub fn append_bytes(data: bytes, path: string): Result[none, FileError] {
+  checked(path, std.system.write_bytes(path, data, true))
+}
+
 # Whether anything, a file or a folder, is at the path.
 pub fn exists(path: string): bool { std.system.path_kind(path) != "none" }
 

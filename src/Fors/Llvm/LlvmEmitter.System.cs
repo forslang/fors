@@ -86,7 +86,7 @@ internal sealed partial class LlvmEmitter
           var read = Temp();
           Emit($"{read} = call ptr @fors_sys_tcp_read_exact(i64 {connection.Ir}, i64 {count.Ir}, ptr {kind}, " +
                $"ptr {detail})");
-          return new V(read, TypeSymbol.Optional(TypeSymbol.String));
+          return new V(read, TypeSymbol.Optional(TypeSymbol.Bytes));
         });
       case ("std.system.tcp_write", [var connection, var content]):
         return Fallible(resultType, span, [content], (kind, detail) =>
@@ -97,16 +97,6 @@ internal sealed partial class LlvmEmitter
       case ("std.system.tcp_close", [var connection]):
         Emit($"call void @fors_sys_tcp_close(i64 {connection.Ir})");
         return V.None;
-      // a text's length in bytes is in its block, after its count
-      case ("std.system.utf8_length", [var content]):
-      {
-        var address = Temp();
-        Emit($"{address} = getelementptr inbounds i8, ptr {content.Ir}, i64 8");
-        var length = Temp();
-        Emit($"{length} = load i64, ptr {address}");
-        Release(content);
-        return new V(length, TypeSymbol.Int);
-      }
       case ("std.system.percent_decode", [var content]):
       {
         var decoded = Temp();

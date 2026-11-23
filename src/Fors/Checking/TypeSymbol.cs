@@ -17,6 +17,8 @@ internal abstract record TypeSymbol
 
   public static readonly TypeSymbol Range = new PrimitiveTypeSymbol("range");
 
+  public static readonly TypeSymbol Bytes = new PrimitiveTypeSymbol("bytes");
+
   // What the checker can't tell yet; it never causes an error.
   public static readonly TypeSymbol Unknown = new PrimitiveTypeSymbol("unknown");
 
@@ -221,6 +223,8 @@ internal abstract record TypeSymbol
         return None;
       case "range":
         return Range;
+      case "bytes":
+        return Bytes;
       case "unknown":
         return Unknown;
       case "never":

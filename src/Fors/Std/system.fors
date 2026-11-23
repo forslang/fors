@@ -57,18 +57,15 @@ native fn tcp_accept(listener: int): Result[int, (string, string)]
 # ends before the delimiter, `too_large` past `limit` bytes.
 native fn tcp_read_until(connection: int, delimiter: string, limit: int): Result[string?, (string, string)]
 
-# Exactly `count` bytes of what the connection sends, as text; none when it
-# ends first.
-native fn tcp_read_exact(connection: int, count: int): Result[string?, (string, string)]
+# Exactly `count` bytes of what the connection sends; none when it ends
+# first.
+native fn tcp_read_exact(connection: int, count: int): Result[bytes?, (string, string)]
 
-# Sends the text, as UTF-8.
-native fn tcp_write(connection: int, text: string): Result[none, (string, string)]
+# Sends the bytes.
+native fn tcp_write(connection: int, data: bytes): Result[none, (string, string)]
 
 # Closes the connection; closing it again does nothing.
 native fn tcp_close(connection: int): none
-
-# How many bytes the text takes in UTF-8.
-native fn utf8_length(text: string): int
 
 # The text with each `%XX` as the byte it names, read as UTF-8; none when a
 # `%` isn't followed by two hex digits, or the bytes aren't UTF-8.
@@ -82,6 +79,13 @@ native fn read_text(path: string): Result[string, (string, string)]
 # Writes the text to the file, replacing what it held, or adding it at the
 # end when `append` is true; the file is made when it isn't there.
 native fn write_text(path: string, text: string, append: bool): Result[none, (string, string)]
+
+# The whole file's bytes, as they are.
+native fn read_bytes(path: string): Result[bytes, (string, string)]
+
+# Writes the bytes to the file, replacing what it held, or adding them at
+# the end when `append` is true; the file is made when it isn't there.
+native fn write_bytes(path: string, data: bytes, append: bool): Result[none, (string, string)]
 
 # The lines of a block of the file from a byte position (about 64 KB, cut
 # after its last line break), and where the next block starts, -1 at the

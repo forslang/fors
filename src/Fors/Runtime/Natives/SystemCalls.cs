@@ -124,6 +124,32 @@ internal static class SystemCalls
       });
     }),
 
+    Native("read_bytes", 1, (_, arguments) =>
+    {
+      var path = arguments[0].AsString;
+      return Files.Attempt(path, () => Directory.Exists(path)
+        ? Files.Failure("is_a_directory", path)
+        : Results.Ok(Value.Bytes(File.ReadAllBytes(path))));
+    }),
+
+    Native("write_bytes", 3, (_, arguments) =>
+    {
+      var path = arguments[0].AsString;
+      var data = arguments[1].AsBytes.ToArray();
+      var append = arguments[2].AsBool;
+      return Files.Attempt(path, () =>
+      {
+        if (Directory.Exists(path))
+        {
+          return Files.Failure("is_a_directory", path);
+        }
+
+        using var stream = new FileStream(path, append ? FileMode.Append : FileMode.Create, FileAccess.Write);
+        stream.Write(data);
+        return Results.Ok(Value.None);
+      });
+    }),
+
     // The lines of a block of the file from a byte position: about 64 KB, cut
     // after its last line break (a byte no UTF-8 character holds, so no
     // character or \r\n is split), and where the next block starts, -1 at the

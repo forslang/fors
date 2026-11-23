@@ -260,6 +260,6 @@ public class ReturnTests
   {
     var error = Assert.Single(Check("fn f(n: int): int { (if n < 0 { return 0 } else { n }) ++ \"a\" }"));
 
-    Assert.Equal("expected string or list, found int", error.Message);
+    Assert.Equal("expected string, list or bytes, found int", error.Message);
   }
 }

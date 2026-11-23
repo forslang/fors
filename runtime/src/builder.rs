@@ -73,7 +73,7 @@ pub unsafe extern "C" fn fors_builder_finish(builder: *mut Builder) -> *mut Text
 /// # Safety
 ///
 /// `builder` must come from [`fors_builder_new`] and not be finished yet.
-unsafe fn bytes<'a>(builder: *mut Builder) -> &'a mut Vec<u8> {
+pub(crate) unsafe fn bytes<'a>(builder: *mut Builder) -> &'a mut Vec<u8> {
     // SAFETY: the caller guarantees a live builder
     unsafe { &mut (*builder).bytes }
 }

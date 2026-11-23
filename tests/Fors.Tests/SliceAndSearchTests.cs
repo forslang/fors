@@ -198,10 +198,10 @@ public class SliceAndSearchTests
   [Theory]
   [InlineData("(\"ab\" >> slice(0..1)) + 1", "expected int, found string", "(\"ab\" >> slice(0..1))")]
   [InlineData("([1] >> slice(0..1)) ++ [\"a\"]", "expected [int], found [string]", "[\"a\"]")]
-  [InlineData("5 >> slice(0..1)", "expected string or list, found int", "5")]
-  [InlineData("[1: 2] >> slice(0..1)", "expected string or list, found [int: int]", "[1: 2]")]
+  [InlineData("5 >> slice(0..1)", "expected string, list or bytes, found int", "5")]
+  [InlineData("[1: 2] >> slice(0..1)", "expected string, list or bytes, found [int: int]", "[1: 2]")]
   [InlineData("\"ab\" >> slice(0)", "expected range, found int", "0")]
-  [InlineData("(1..5) >> slice(0..1)", "expected string or list, found range", "(1..5)")]
+  [InlineData("(1..5) >> slice(0..1)", "expected string, list or bytes, found range", "(1..5)")]
   public void SlicingTheWrongThing_IsACompileError(string source, string message, string covered)
   {
     Assert.Equal((message, covered), Error(source));
@@ -222,7 +222,7 @@ public class SliceAndSearchTests
 
   // Values the checker can't type still meet the native's own checks.
   [Theory]
-  [InlineData("5 -> mut v: unknown\nv >> slice(0..1)", "expected string or list, found int")]
+  [InlineData("5 -> mut v: unknown\nv >> slice(0..1)", "expected string, list or bytes, found int")]
   [InlineData("5 -> mut v: unknown\n\"ab\" >> slice(v)", "expected range, found int")]
   [InlineData("5 -> mut v: unknown\nv >> std.strings.contains(\"a\")", "expected string, found int")]
   public void UntypedValues_AreCheckedWhenTheProgramRuns(string source, string message)

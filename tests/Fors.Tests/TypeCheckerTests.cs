@@ -108,7 +108,7 @@ public class TypeCheckerTests
 
   // What each operator gives, seen through a second operator.
   [Theory]
-  [InlineData("(1 + 2) ++ \"a\"", "expected string or list, found int", "(1 + 2)")]
+  [InlineData("(1 + 2) ++ \"a\"", "expected string, list or bytes, found int", "(1 + 2)")]
   [InlineData("(1 < 2) + 1", "expected int, found bool", "(1 < 2)")]
   [InlineData("(1 == 1) + 1", "expected int, found bool", "(1 == 1)")]
   [InlineData("(true && false) + 1", "expected int, found bool", "(true && false)")]
@@ -123,9 +123,9 @@ public class TypeCheckerTests
   [Theory]
   [InlineData("\"a\" ++ 1", "expected string, found int", "1")]
   [InlineData("\"a\" ++ none", "expected string, found none", "none")]
-  [InlineData("1 ++ \"a\"", "expected string or list, found int", "1")]
-  [InlineData("true ++ true", "expected string or list, found bool", "true")]
-  [InlineData("none ++ \"a\"", "expected string or list, found none", "none")]
+  [InlineData("1 ++ \"a\"", "expected string, list or bytes, found int", "1")]
+  [InlineData("true ++ true", "expected string, list or bytes, found bool", "true")]
+  [InlineData("none ++ \"a\"", "expected string, list or bytes, found none", "none")]
   public void Concat_NeedsTwoStringsOrTwoLists(string source, string message, string covered)
   {
     AssertError(source, message, covered);
@@ -285,7 +285,7 @@ public class TypeCheckerTests
   }
 
   [Theory]
-  [InlineData("(-5) ++ \"a\"", "expected string or list, found int", "(-5)")]
+  [InlineData("(-5) ++ \"a\"", "expected string, list or bytes, found int", "(-5)")]
   [InlineData("(!true) + 1", "expected int, found bool", "(!true)")]
   public void UnaryOperators_GiveTheirResultType(string source, string message, string covered)
   {
@@ -321,9 +321,9 @@ public class TypeCheckerTests
   // The type an if gives, seen through what it is bound to.
 
   [Theory]
-  [InlineData("if true { 1 } else { 2 } -> n\nn ++ \"x\"", "expected string or list, found int", "n")]
+  [InlineData("if true { 1 } else { 2 } -> n\nn ++ \"x\"", "expected string, list or bytes, found int", "n")]
   [InlineData("if true { \"a\" } else { \"b\" } -> s\ns + 1", "expected int, found string", "s")]
-  [InlineData("if true { 1 } else false { 2 } else { 3 } -> n\nn ++ \"x\"", "expected string or list, found int", "n")]
+  [InlineData("if true { 1 } else false { 2 } else { 3 } -> n\nn ++ \"x\"", "expected string, list or bytes, found int", "n")]
   [InlineData("if true { { } } -> n\nn + 1", "expected int, found none", "n")]
   public void AnIfWithBranchesOfOneType_HasThatType(string source, string message, string covered)
   {
@@ -335,7 +335,7 @@ public class TypeCheckerTests
   // can't stand in for.
   [Theory]
   [InlineData("if false { 1 } -> n\nn + 1", "expected int, found int?", "n")]
-  [InlineData("(if false { \"a\" }) ++ \"b\"", "expected string or list, found string?", "(if false { \"a\" })")]
+  [InlineData("(if false { \"a\" }) ++ \"b\"", "expected string, list or bytes, found string?", "(if false { \"a\" })")]
   public void AnIfWithoutAnElse_IsOptional(string source, string message, string covered)
   {
     AssertError(source, message, covered);
@@ -395,8 +395,8 @@ public class TypeCheckerTests
   // Unknown on one side, or a list against [], still fits, and the known
   // side gives the type.
   [Theory]
-  [InlineData("if true { 1 } else { unknown_name } -> v\nv ++ \"x\"", "expected string or list, found int")]
-  [InlineData("if true { unknown_name } else { 1 } -> v\nv ++ \"x\"", "expected string or list, found int")]
+  [InlineData("if true { 1 } else { unknown_name } -> v\nv ++ \"x\"", "expected string, list or bytes, found int")]
+  [InlineData("if true { unknown_name } else { 1 } -> v\nv ++ \"x\"", "expected string, list or bytes, found int")]
   public void UnknownInABranch_TakesTheOthersType(string source, string message)
   {
     Assert.Equal(message, Assert.Single(Check(source)).Message);
@@ -430,7 +430,7 @@ public class TypeCheckerTests
   {
     var error = Assert.Single(Check("[1] >> for x { if x < 0 { continue } else { x * 2 } -> y\ny ++ \"z\" }"));
 
-    Assert.Equal("expected string or list, found int", error.Message);
+    Assert.Equal("expected string, list or bytes, found int", error.Message);
   }
 
   // Only the last statement decides: a break followed by more code is just
@@ -466,7 +466,7 @@ public class TypeCheckerTests
   [InlineData("5 -> x\nx + \"a\"", "expected int, found string", "\"a\"")]
   [InlineData("\"a\" -> s\ns * 2", "expected int, found string", "s")]
   [InlineData("1 < 2 -> b\nb + 1", "expected int, found bool", "b")]
-  [InlineData("5 -> mut x\n-x ++ \"a\"", "expected string or list, found int", "-x")]
+  [InlineData("5 -> mut x\n-x ++ \"a\"", "expected string, list or bytes, found int", "-x")]
   public void Binds_KeepTheirValuesType(string source, string message, string covered)
   {
     AssertError(source, message, covered);
@@ -560,12 +560,12 @@ public class TypeCheckerTests
   // body's values.
 
   [Theory]
-  [InlineData("1..=3 >> for i { i ++ \"x\" }", "expected string or list, found int", "i")]
+  [InlineData("1..=3 >> for i { i ++ \"x\" }", "expected string, list or bytes, found int", "i")]
   [InlineData("0..5 >> for i { !i }", "expected bool, found int", "i")]
   [InlineData("fn f(xs: [string]): none { xs >> for s { s + 1 } }", "expected int, found string", "s")]
   [InlineData("fn f(flags: [bool]): none { flags >> for b { b * 2 } }", "expected int, found bool", "b")]
   [InlineData("fn f(grid: [[int]]): none { grid >> for row { row >> for cell { cell ++ \"x\" } } }",
-    "expected string or list, found int", "cell")]
+    "expected string, list or bytes, found int", "cell")]
   [InlineData("fn f(grid: [[int]]): none { grid >> for row { row + 1 } }", "expected int, found [int]", "row")]
   public void ForVariable_HasTheItemType(string source, string message, string covered)
   {
@@ -583,12 +583,12 @@ public class TypeCheckerTests
 
   // Only lists and ranges can be looped over, as at runtime.
   [Theory]
-  [InlineData("\"abc\" >> for c { c }", "expected list, range, set or sequence, found string", "\"abc\"")]
-  [InlineData("5 >> for n { n }", "expected list, range, set or sequence, found int", "5")]
-  [InlineData("true >> for b { b }", "expected list, range, set or sequence, found bool", "true")]
-  [InlineData("none >> for x { x }", "expected list, range, set or sequence, found none", "none")]
-  [InlineData("fn f(m: [string: int]): none { m >> for e { e } }", "expected list, range, set or sequence, found [string: int]", "m")]
-  [InlineData("fn g(): none { }\ng >> for x { x }", "expected list, range, set or sequence, found fn(): none", "g")]
+  [InlineData("\"abc\" >> for c { c }", "expected list, range, set, sequence or bytes, found string", "\"abc\"")]
+  [InlineData("5 >> for n { n }", "expected list, range, set, sequence or bytes, found int", "5")]
+  [InlineData("true >> for b { b }", "expected list, range, set, sequence or bytes, found bool", "true")]
+  [InlineData("none >> for x { x }", "expected list, range, set, sequence or bytes, found none", "none")]
+  [InlineData("fn f(m: [string: int]): none { m >> for e { e } }", "expected list, range, set, sequence or bytes, found [string: int]", "m")]
+  [InlineData("fn g(): none { }\ng >> for x { x }", "expected list, range, set, sequence or bytes, found fn(): none", "g")]
   public void ForOverSomethingElse_IsAnError(string source, string message, string covered)
   {
     AssertError(source, message, covered);
@@ -619,7 +619,7 @@ public class TypeCheckerTests
   [InlineData("1..=3 >> for i { i * 2 } -> squares\nsquares ++ \"a\"", "expected [int], found string", "\"a\"")]
   [InlineData("1..=5 >> for i { if i % 2 == 0 { continue } else { i } } -> odds\nodds ++ \"x\"",
     "expected [int], found string", "\"x\"")]
-  [InlineData("1..3 >> for i { i } >> for j { j ++ \"x\" }", "expected string or list, found int", "j")]
+  [InlineData("1..3 >> for i { i } >> for j { j ++ \"x\" }", "expected string, list or bytes, found int", "j")]
   [InlineData("fn f(xs: [string]): none { xs >> for s { s ++ \"!\" } -> loud\nloud >> for t { t + 1 } }",
     "expected int, found string", "t")]
   public void ForsListType_FlowsOn(string source, string message, string covered)
@@ -629,10 +629,10 @@ public class TypeCheckerTests
 
   // then: the variable has the value's type, and the then has the body's.
   [Theory]
-  [InlineData("(5 >> then n { n * 2 }) ++ \"x\"", "expected string or list, found int", "(5 >> then n { n * 2 })")]
+  [InlineData("(5 >> then n { n * 2 }) ++ \"x\"", "expected string, list or bytes, found int", "(5 >> then n { n * 2 })")]
   [InlineData("\"a\" >> then s { s ++ \"!\" } -> t\nt + 1", "expected int, found string", "t")]
   [InlineData("(5 >> then n { }) + 1", "expected int, found none", "(5 >> then n { })")]
-  [InlineData("5 >> then n { n * 2 } >> then m { m ++ \"x\" }", "expected string or list, found int", "m")]
+  [InlineData("5 >> then n { n * 2 } >> then m { m ++ \"x\" }", "expected string, list or bytes, found int", "m")]
   public void ThenHasItsBodysType(string source, string message, string covered)
   {
     AssertError(source, message, covered);
@@ -653,7 +653,7 @@ public class TypeCheckerTests
 
   [Theory]
   [InlineData("(1..3) + 1", "expected int, found range")]
-  [InlineData("(1..3) ++ \"a\"", "expected string or list, found range")]
+  [InlineData("(1..3) ++ \"a\"", "expected string, list or bytes, found range")]
   [InlineData("(1..3) == [1, 2]", "expected range, found [int]")]
   [InlineData("1..3 -> r\nr == 1", "expected range, found int")]
   public void ARange_HasTheRangeType(string source, string message)
@@ -756,7 +756,7 @@ public class TypeCheckerTests
   [InlineData("[:] + 1", "expected int, found [unknown: unknown]")]
   [InlineData("[[1]: [\"k\": true]] + 1", "expected int, found [[int]: [string: bool]]")]
   [InlineData("[\"a\": 1] == [1: \"a\"]", "expected [string: int], found [int: string]")]
-  [InlineData("[\"a\": 1] >> for e { e }", "expected list, range, set or sequence, found [string: int]")]
+  [InlineData("[\"a\": 1] >> for e { e }", "expected list, range, set, sequence or bytes, found [string: int]")]
   public void AMapLiteral_HasItsKeyAndValueTypes(string source, string message)
   {
     Assert.Equal(message, Assert.Single(Check(source)).Message);
@@ -828,13 +828,13 @@ public class TypeCheckerTests
   }
 
   [Theory]
-  [InlineData(Double + "(5 >> double) ++ \"x\"", "expected string or list, found int")]
+  [InlineData(Double + "(5 >> double) ++ \"x\"", "expected string, list or bytes, found int")]
   [InlineData("fn greet(): string { \"hi\" }\ngreet() + 1", "expected int, found string")]
   [InlineData("fn nothing() { }\nnothing() + 1", "expected int, found none")]
   [InlineData("fn pair(): [int] { [] }\npair() + 1", "expected int, found [int]")]
   [InlineData(Double + "fn show(s: string): none { }\n5 >> double >> show", "expected string, found int")]
   [InlineData(Double + "[1, 2] >> for n { n >> double } -> xs\nxs ++ \"a\"", "expected [int], found string")]
-  [InlineData(Double + "5 >> double -> d\nd ++ \"x\"", "expected string or list, found int")]
+  [InlineData(Double + "5 >> double -> d\nd ++ \"x\"", "expected string, list or bytes, found int")]
   public void ACall_HasTheReturnType(string source, string message)
   {
     Assert.Equal(message, Assert.Single(Check(source)).Message);
@@ -891,8 +891,8 @@ public class TypeCheckerTests
   [InlineData("\"a\" -> name\nname == \"a\" >> print", "expected string, found none", "\"a\" >> print")]
   [InlineData("(1 >> print) + 1", "expected int, found none", "(1 >> print)")]
   [InlineData("(\"x\" >> write >> string) ++ 1", "expected string, found int", "1")]
-  [InlineData("([1, 2] >> length) ++ \"a\"", "expected string or list, found int", "([1, 2] >> length)")]
-  [InlineData("(\"5\" >> int) ++ \"a\"", "expected string or list, found int", "(\"5\" >> int)")]
+  [InlineData("([1, 2] >> length) ++ \"a\"", "expected string, list or bytes, found int", "([1, 2] >> length)")]
+  [InlineData("(\"5\" >> int) ++ \"a\"", "expected string, list or bytes, found int", "(\"5\" >> int)")]
   [InlineData("([1] >> has(1)) + 1", "expected int, found bool", "([1] >> has(1))")]
   [InlineData("([1] >> push(2)) + 1", "expected int, found [int]", "([1] >> push(2))")]
   public void PreludeNatives_HaveTypes(string source, string message, string covered)
@@ -940,14 +940,14 @@ public class TypeCheckerTests
   [Fact]
   public void AVariableWithANativesName_ReplacesIt()
   {
-    AssertError("5 -> length\nlength ++ \"a\"", "expected string or list, found int", "length");
+    AssertError("5 -> length\nlength ++ \"a\"", "expected string, list or bytes, found int", "length");
   }
 
   // Module natives are found by their full path.
 
   [Theory]
   [InlineData("(\"a,b\" >> std.strings.split(\",\")) + 1", "expected int, found [string]", "(\"a,b\" >> std.strings.split(\",\"))")]
-  [InlineData("(-5 >> std.math.abs) ++ \"a\"", "expected string or list, found int", "(-5 >> std.math.abs)")]
+  [InlineData("(-5 >> std.math.abs) ++ \"a\"", "expected string, list or bytes, found int", "(-5 >> std.math.abs)")]
   [InlineData("5 >> std.strings.trim", "expected string, found int", "5")]
   [InlineData("\"a\" >> std.strings.split(1)", "expected string, found int", "1")]
   [InlineData("\"a\" >> std.strings.split", "'std.strings.split' takes 2 arguments, got 1", "\"a\" >> std.strings.split")]
@@ -979,7 +979,7 @@ public class TypeCheckerTests
   [InlineData("use std.strings.split -> cut\n\"a\" >> cut(1)", "expected string, found int", "1")]
   [InlineData("use std.strings.{split, trim}\n5 >> trim", "expected string, found int", "5")]
   [InlineData("use std.strings.{split -> cut, trim}\n(\"a\" >> cut(\",\")) + 1", "expected int, found [string]", "(\"a\" >> cut(\",\"))")]
-  [InlineData("use std.math\n(-1 >> math.abs) ++ \"a\"", "expected string or list, found int", "(-1 >> math.abs)")]
+  [InlineData("use std.math\n(-1 >> math.abs) ++ \"a\"", "expected string, list or bytes, found int", "(-1 >> math.abs)")]
   [InlineData("use std.strings.lines -> print\n5 >> print", "expected string, found int", "5")]
   public void UsedNames_HaveTheNativesTypes(string source, string message, string covered)
   {
@@ -1012,13 +1012,13 @@ public class TypeCheckerTests
   // what that gives and has the return type it gives.
 
   [Theory]
-  [InlineData("([1, 2] >> get(0)) ++ \"a\"", "expected string or list, found int?", "([1, 2] >> get(0))")]
+  [InlineData("([1, 2] >> get(0)) ++ \"a\"", "expected string, list or bytes, found int?", "([1, 2] >> get(0))")]
   [InlineData("([\"a\"] >> get(0)) + 1", "expected int, found string?", "([\"a\"] >> get(0))")]
   [InlineData("([\"a\": [1]] >> get(\"a\")) + 1", "expected int, found [int]?", "([\"a\": [1]] >> get(\"a\"))")]
-  [InlineData("((1..3) >> get(0)) ++ \"a\"", "expected string or list, found int?", "((1..3) >> get(0))")]
-  [InlineData("([1] >> get_or(5, 0)) ++ \"a\"", "expected string or list, found int", "([1] >> get_or(5, 0))")]
-  [InlineData("(5 >> dbg) ++ \"a\"", "expected string or list, found int", "(5 >> dbg)")]
-  [InlineData("([1, 2] >> std.lists.max) ++ \"a\"", "expected string or list, found int?", "([1, 2] >> std.lists.max)")]
+  [InlineData("((1..3) >> get(0)) ++ \"a\"", "expected string, list or bytes, found int?", "((1..3) >> get(0))")]
+  [InlineData("([1] >> get_or(5, 0)) ++ \"a\"", "expected string, list or bytes, found int", "([1] >> get_or(5, 0))")]
+  [InlineData("(5 >> dbg) ++ \"a\"", "expected string, list or bytes, found int", "(5 >> dbg)")]
+  [InlineData("([1, 2] >> std.lists.max) ++ \"a\"", "expected string, list or bytes, found int?", "([1, 2] >> std.lists.max)")]
   [InlineData("([\"b\", \"a\"] >> std.lists.sort) + 1", "expected int, found [string]", "([\"b\", \"a\"] >> std.lists.sort)")]
   [InlineData("([] >> push(1)) + 1", "expected int, found [int]", "([] >> push(1))")]
   [InlineData("([\"a\": 1] >> set(\"b\", 2)) + 1", "expected int, found [string: int]", "([\"a\": 1] >> set(\"b\", 2))")]
@@ -1045,10 +1045,10 @@ public class TypeCheckerTests
   // When no shape takes the first argument, the error lists what would fit,
   // by kind for shapes that take any list or map.
   [Theory]
-  [InlineData("5 >> get(0)", "expected list, range or map, found int", "5")]
+  [InlineData("5 >> get(0)", "expected list, range, map or bytes, found int", "5")]
   [InlineData("5 >> push(1)", "expected list or set, found int", "5")]
   [InlineData("[1] >> remove(0)", "expected map or set, found [int]", "[1]")]
-  [InlineData("true >> length", "expected string, list, range, map or set, found bool", "true")]
+  [InlineData("true >> length", "expected string, list, range, map, set or bytes, found bool", "true")]
   [InlineData("true >> std.lists.sort", "expected list, found bool", "true")]
   [InlineData("5 >> std.lists.sum", "expected list, found int", "5")]
   [InlineData("true >> int", "expected string, int or float, found bool", "true")]

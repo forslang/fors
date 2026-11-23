@@ -99,7 +99,9 @@ internal sealed partial class LlvmEmitter
         return Unsupported("a struct missing a field", span);
       }
 
-      var value = Coerce(EmitExpression(fallback), fields[i].Type, span);
+      var value = BytesLiterals.ValueOf(fallback) is { } data
+        ? new V(BytesConstant(data), TypeSymbol.Bytes)
+        : Coerce(EmitExpression(fallback), fields[i].Type, span);
       if (IsDead(value))
       {
         return V.Never;

@@ -16,6 +16,10 @@ internal static class Modules
 
   public const string Sets = $"{Root}.sets";
 
+  // Bytes: `binary`, since a module named like the prelude's `bytes`
+  // couldn't be used whole.
+  public const string Binary = $"{Root}.binary";
+
   public const string Project = $"{Root}.project";
 
   // The operating system's primitives, only for the standard library.
