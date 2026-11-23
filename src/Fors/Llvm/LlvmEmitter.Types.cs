@@ -199,6 +199,18 @@ internal sealed partial class LlvmEmitter
       return ConvertFunction(value, fromFunction, toFunction, span);
     }
 
+    // an enum value as one of the same enum with other type arguments
+    // (`Ok(none)` where a `Result[Request?, string]` goes): the same case,
+    // each of its values converted
+    if (from is EnumTypeSymbol fromEnum && to is EnumTypeSymbol toEnum
+        && ReferenceEquals(fromEnum.Definition, toEnum.Definition) && !HasUnknown(to))
+    {
+      var converted = Temp();
+      Emit($"{converted} = call ptr {ConvertEnum(fromEnum, toEnum, span)}(ptr {value.Ir})");
+      Release(value);
+      return new V(converted, to);
+    }
+
     // a list, map or set of one type as one of another (`[1]` as an `[int?]`
     // beside `[1, none]`): a new one, each item converted; maps and sets
     // are held as lists, their order unchanged by converting
@@ -220,6 +232,44 @@ internal sealed partial class LlvmEmitter
   // unknown as unknown itself.
   private static bool IsUnknownOptional(TypeSymbol type) =>
     type is OptionalTypeSymbol optional && optional.Inner == TypeSymbol.Unknown;
+
+  // A function making the same case of the other enum type, each value
+  // converted; a case whose values' types nothing tells holds none, so
+  // never comes.
+  private string ConvertEnum(EnumTypeSymbol from, EnumTypeSymbol to, Span span) =>
+    Helper($"convert.{TypeId(from)}", to, "ptr", "ptr %a", () =>
+    {
+      var value = new V("%a", from);
+      var tag = CaseOf(value);
+      var cases = from.Definition.Cases;
+      var labels = cases.Select(c => NewLabel($"case.{c.Index}")).ToList();
+      var other = NewLabel("other");
+      Terminate($"switch i64 {tag}, label %{other} [{string.Join(" ", cases.Select((c, i) => $"i64 {c.Index}, label %{labels[i]}"))}]");
+      for (var i = 0; i < cases.Count; i++)
+      {
+        StartBlock(labels[i]);
+        var info = cases[i];
+        var fromTypes = from.ValueTypes(info);
+        if (fromTypes.Any(HasUnknown))
+        {
+          Terminate("unreachable");
+          continue;
+        }
+
+        if (fromTypes.Count == 0)
+        {
+          Terminate($"ret ptr {CaseConstant(to, info).Ir}");
+          continue;
+        }
+
+        var toTypes = to.ValueTypes(info);
+        var values = fromTypes.Select((_, at) => Coerce(LoadCaseValue(value, from, info, at), toTypes[at], span)).ToList();
+        Terminate($"ret ptr {MakeCase(to, info, values).Ir}");
+      }
+
+      StartBlock(other);
+      Terminate("unreachable");
+    });
 
   // A function making a new list of each item of one converted.
   private string ConvertList(ListTypeSymbol from, ListTypeSymbol to, Span span) =>

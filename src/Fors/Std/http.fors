@@ -52,9 +52,9 @@ pub struct Server { port: int, host: string = "127.0.0.1" }
 pub struct HttpError { message: string }
 
 # Serves requests with the handler, one at a time, for ever; an Err only
-# when it can't start (the port is taken). It writes where it listens to
-# stderr. A runtime error in the handler answers 500 and is written to
-# stderr, and the server goes on.
+# when it can't start (the port is taken), which it also writes to stderr,
+# as it writes where it listens. A runtime error in the handler answers 500
+# and is written to stderr, and the server goes on.
 pub fn serve(server: Server, handler: fn(Request): Response): Result[none, HttpError] {
   server >> serve_state(none, fn(state: none, request: Request): (none, Response) { (state, request >> handler) })
 }
@@ -67,7 +67,17 @@ pub fn serve_state[State](server: Server, initial: State, handler: fn(State, Req
   server.host >> std.system.tcp_listen(server.port) -> listening
   listening >> match {
     Ok(found) { found }
-    Err((_, message)) { return Err(HttpError(message: "can't listen on {server.host}:{server.port}: {message}")) }
+    Err((kind, _)) {
+      # in words of its own: the system's own text is in its language,
+      # and the two backends word it differently
+      kind >> match {
+        "in_use" { "port {server.port} is already in use" }
+        "not_allowed" { "not allowed to listen on {server.host}:{server.port}" }
+        _ { "can't listen on {server.host}:{server.port}" }
+      } -> message
+      "can't serve: {message}" >> console.eprint
+      return Err(HttpError(message: message))
+    }
   } -> listener
   "listening on http://{server.host}:{listener >> std.system.tcp_port}" >> console.eprint
   initial -> mut state
@@ -174,8 +184,7 @@ fn answer[State](connection: int, state: State, handler: fn(State, Request): (St
 # isn't one.
 fn read_request(connection: int): Result[Request?, string] {
   connection >> std.system.tcp_read_until("\r\n\r\n", 65536) >> reason? -> head
-  none -> closed: Request?
-  if head == none { return Ok(closed) }
+  if head == none { return Ok(none) }
   head >> parse_head? -> request
   request.headers >> get("content-length") ?? "0" >> parse_int ?? return Err("a malformed Content-Length") -> length
   if length < 0 || length > 10485760 { return Err("a body of {length} bytes is too large") }

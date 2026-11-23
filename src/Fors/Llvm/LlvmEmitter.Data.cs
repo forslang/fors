@@ -202,13 +202,7 @@ internal sealed partial class LlvmEmitter
     var valueTypes = type.ValueTypes(info);
     if (valueTypes.Count == 0)
     {
-      var name = $"@case.{TypeId(type)}.{info.Index}";
-      if (_made.Add(name))
-      {
-        _globalDefinitions.Append($"{name} = internal global {{ i64, i64 }} {{ i64 -1, i64 {info.Index} }}\n");
-      }
-
-      return new V(name, type);
+      return CaseConstant(type, info);
     }
 
     var values = new V?[valueTypes.Count];
@@ -237,6 +231,18 @@ internal sealed partial class LlvmEmitter
     }
 
     return MakeCase(type, info, [.. values.Select(v => v!.Value)]);
+  }
+
+  // A case without values: a constant, never freed (its count is -1).
+  private V CaseConstant(EnumTypeSymbol type, EnumCaseInfo info)
+  {
+    var name = $"@case.{TypeId(type)}.{info.Index}";
+    if (_made.Add(name))
+    {
+      _globalDefinitions.Append($"{name} = internal global {{ i64, i64 }} {{ i64 -1, i64 {info.Index} }}\n");
+    }
+
+    return new V(name, type);
   }
 
   // A new block for a case with values.

@@ -1371,6 +1371,26 @@ public sealed class LlvmTests : IDisposable
     fn() { [1] >> assert_eq([2]) } >> panics.recover >> match { Ok(_) { "same" } Err(p) { p.message } } >> print
     "goes on" >> print
     """,
+    // an enum value as one of the same enum with other type arguments
+    """
+    enum Holder[T] { Has(T), Nothing }
+    fn first(flag: bool): Result[int?, string] {
+      if flag { return Ok(none) }
+      Ok(3)
+    }
+    fn holder(flag: bool): Holder[[int]?] {
+      if flag { return Has(none) }
+      Has([1, 2])
+    }
+    fn empty(): Holder[int?] { Nothing }
+    first(true) >> print
+    first(false) >> print
+    holder(true) >> print
+    holder(false) >> print
+    empty() >> print
+    [Ok(none), Ok(1)] -> mixed: [Result[int?, string]]
+    mixed >> print
+    """,
   };
 
   // Recursion that isn't in tail position, past what the stack holds: a

@@ -227,6 +227,41 @@ public class HttpTests : IDisposable
     }
   }
 
+  // A port taken already: serve gives the Err and writes it to stderr, in
+  // words of its own rather than the system's (localized) text, the same
+  // on both backends.
+  [Theory]
+  [InlineData(true)]
+  [InlineData(false)]
+  public void AServerThatCantStart_SaysWhy(bool vm)
+  {
+    using var taken = new TcpListener(System.Net.IPAddress.Loopback, 0);
+    taken.Start();
+    var port = ((System.Net.IPEndPoint)taken.LocalEndpoint).Port;
+    var path = Path.Combine(_folder, "taken.fors");
+    File.WriteAllText(path, Uses + $"http.Server(port: {port}) >> http.serve(fn(_r: Request): Response {{ http.not_found() }}) >> print\n");
+    var cli = typeof(Fors.Cli.Commands.ForsCommand).Assembly.Location;
+    var start = new ProcessStartInfo("dotnet")
+    {
+      RedirectStandardOutput = true,
+      RedirectStandardError = true,
+      StandardErrorEncoding = Encoding.UTF8,
+      StandardOutputEncoding = Encoding.UTF8,
+    };
+    foreach (var argument in (string[])[cli, "run", .. vm ? ["--vm"] : Array.Empty<string>(), path])
+    {
+      start.ArgumentList.Add(argument);
+    }
+
+    using var process = Process.Start(start)!;
+    var output = process.StandardOutput.ReadToEndAsync();
+    var errors = process.StandardError.ReadToEnd();
+    process.WaitForExit();
+
+    Assert.Equal($"Err(HttpError(message: \"port {port} is already in use\"))\n", output.Result.Replace("\r\n", "\n"));
+    Assert.Contains($"can't serve: port {port} is already in use", errors);
+  }
+
   // The port from the line the server writes once it listens.
   private static async Task<int> ListeningPort(Process process)
   {
