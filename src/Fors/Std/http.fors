@@ -20,6 +20,7 @@
 #     http.Server(port: 8080) >> http.serve(route) -> _
 
 use std.io.console
+use std.lists
 use std.maps
 use std.panics
 use std.strings
@@ -50,8 +51,18 @@ pub struct Response { status: int = 200, headers: [string: string] = [:], body: 
 # `0.0.0.0` listens on every network.
 pub struct Server { port: int, host: string = "127.0.0.1" }
 
-# Why a server couldn't start.
+# Why a server couldn't start, or a client got no response.
 pub struct HttpError { message: string }
+
+# A request a client sends: its method, its URL (`https://api.example.com/users?page=2`),
+# its headers and its body, which may be left out (none and nothing).
+# `get` and `post` make the usual ones.
+pub struct Call {
+  method: Method
+  url: string
+  headers: [string: string] = [:]
+  body: bytes = bytes("")
+}
 
 # Serves requests with the handler, one at a time, for ever; an Err only
 # when it can't start (the port is taken), which it also writes to stderr,
@@ -171,6 +182,204 @@ pub fn written(response: Response): bytes {
   ("HTTP/1.1 {response.status} {response.status >> status_text}\r\n{header_lines}\r\n" >> bytes) ++ response.body
 }
 
+# Gets the URL, http or https: `"https://example.com" >> http.get`. A 404 or
+# a 500 is a response (its status says so); the Err is for getting none, as
+# `send` says.
+pub fn get(url: string): Result[Response, HttpError] { Call(method: Get, url: url) >> send }
+
+# Posts the bytes to the URL with their content type:
+# `body >> http.post("https://example.com/notes", "application/json")`.
+pub fn post(body: bytes, url: string, content_type: string): Result[Response, HttpError] {
+  Call(method: Post, url: url, headers: ["content-type": content_type], body: body) >> send
+}
+
+# Sends the call and gives the response, following redirects (at most 10):
+# a 303, or a 301 or 302 after anything but a GET, goes on as a GET without
+# the body; a 307 or 308 keeps the method and body. A 404 or 500 is a
+# response, not an error: the Err is for getting no response (a host that
+# isn't found, a refused connection, a certificate that isn't trusted, no
+# answer within 30 seconds). Each call is a connection of its own, closed
+# after it.
+pub fn send(call: Call): Result[Response, HttpError] { call >> send_following(10) }
+
+# The name a request line gives the method.
+pub fn method_name(method: Method): string {
+  method >> match {
+    Get { "GET" }
+    Post { "POST" }
+    Put { "PUT" }
+    Patch { "PATCH" }
+    Delete { "DELETE" }
+    Head { "HEAD" }
+    Options { "OPTIONS" }
+    Other(name) { name }
+  }
+}
+
+fn send_following(call: Call, redirects: int): Result[Response, HttpError] {
+  call.url >> parse_url ?? return Err(HttpError(message: "\"{call.url}\" isn't an http or https URL"))
+    -> (secure, host, port, target)
+  call >> exchange(secure, host, port, target)? -> response
+  if redirects == 0 || !([301, 302, 303, 307, 308] >> has(response.status)) { return Ok(response) }
+  if !(response.headers >> has("location")) { return Ok(response) }
+  response.headers >> get_or("location", "") >> resolve(secure, host, port) -> next
+  if response.status == 303 || (response.status < 303 && call.method != Get && call.method != Head) {
+    return Call(method: Get, url: next, headers: call.headers >> remove("content-type")) >> send_following(redirects - 1)
+  }
+
+  call with(url: next) >> send_following(redirects - 1)
+}
+
+# Whether it is https, the host, the port and the target (the path and the
+# query, `/` when there is none); none for anything but an http or https
+# URL.
+fn parse_url(url: string): (bool, string, int, string)? {
+  url >> strings.split_once("://") ?? return none -> (scheme, after)
+  scheme >> strings.lower -> lowered
+  if lowered != "http" && lowered != "https" { return none }
+  lowered == "https" -> secure
+  after >> strings.split_once("#") ?? (after, "") -> (rest, _)
+  [rest >> strings.index_of("/"), rest >> strings.index_of("?")] >> for at { at } >> lists.min -> start
+  if start -> at { (rest >> slice(0..at), rest >> slice(at..)) } else { (rest, "/") } -> (authority, path)
+  if path >> strings.starts_with("?") { "/" ++ path } else { path } -> target
+  if authority >> strings.split_once(":") -> pair {
+    pair -> (named, port_text)
+    (named, port_text >> parse_int ?? return none)
+  } else {
+    (authority, if secure { 443 } else { 80 })
+  } -> (host, port)
+  if host == "" { return none }
+  (secure, host, port, target)
+}
+
+# Where a redirect's location goes: a URL as it is, a path on the same host.
+fn resolve(location: string, secure: bool, host: string, port: int): string {
+  if location >> strings.contains("://") { return location }
+  if secure { "https" } else { "http" } -> scheme
+  if location >> strings.starts_with("//") { return "{scheme}:{location}" }
+  if location >> strings.starts_with("/") { "" } else { "/" } -> slash
+  "{scheme}://{host}:{port}{slash}{location}"
+}
+
+# One request and its response on a connection of their own.
+fn exchange(call: Call, secure: bool, host: string, port: int, target: string): Result[Response, HttpError] {
+  if secure { std.system.tls_connect(host, port) } else { std.system.tcp_connect(host, port) } -> connected
+  connected >> match {
+    Ok(found) { found }
+    Err((kind, detail)) { return Err(HttpError(message: kind >> connect_failure(host, port, detail))) }
+  } -> connection
+  connection >> exchange_on(call, secure, host, port, target) -> result
+  connection >> std.system.tcp_close
+  result
+}
+
+fn exchange_on(connection: int, call: Call, secure: bool, host: string, port: int, target: string): Result[Response, HttpError] {
+  if (secure && port == 443) || (!secure && port == 80) { host } else { "{host}:{port}" } -> host_header
+  call.headers >> maps.entries >> for (name, value) { (name >> strings.lower, value) } >> maps.from_entries
+    >> set("host", host_header)
+    >> set("connection", "close")
+    >> set("user-agent", "fors") -> base
+  if call.body >> length > 0 || [Post, Put, Patch] >> has(call.method) {
+    base >> set("content-length", call.body >> length >> string)
+  } else {
+    base
+  } -> headers
+  headers >> maps.entries >> for (name, value) { "{name}: {value}\r\n" } >> strings.join("") -> header_lines
+  ("{call.method >> method_name} {target} HTTP/1.1\r\n{header_lines}\r\n" >> bytes) ++ call.body -> request
+  connection >> std.system.tcp_write(request) >> failed(host)? -> _written
+
+  connection >> std.system.tcp_read_until("\r\n\r\n", 65536) >> failed(host)? -> head
+  if head == none { return Err(HttpError(message: "{host} closed the connection without answering")) }
+  head >> strings.lines -> lines
+  lines >> get_or(0, "") >> strings.split(" ") >> match {
+    [_, code, ..] { code >> parse_int ?? return Err(malformed(host)) }
+    _ { return Err(malformed(host)) }
+  } -> status
+  lines >> slice(1..) >> parse_headers >> match {
+    Ok(found) { found }
+    Err(_) { return Err(malformed(host)) }
+  } -> response_headers
+
+  if call.method == Head || status == 204 || status == 304 || (status >= 100 && status < 200) {
+    bytes("")
+  } else {
+    response_headers >> get_or("transfer-encoding", "") >> strings.lower >> strings.contains("chunked") -> chunked
+    if chunked {
+      connection >> read_chunked(host)?
+    } else response_headers >> has("content-length") {
+      response_headers >> get_or("content-length", "") >> parse_int ?? return Err(malformed(host)) -> length
+      connection >> std.system.tcp_read_exact(length) >> failed(host)? ?? return Err(ended(host))
+    } else {
+      connection >> std.system.tcp_read_all >> failed(host)?
+    }
+  } -> body
+  Ok(Response(status: status, headers: response_headers, body: body))
+}
+
+# A chunked body: chunks of a hex size and its bytes, up to one of size 0
+# and the trailer lines after it.
+fn read_chunked(connection: int, host: string): Result[bytes, HttpError] {
+  bytes("") -> mut body
+  while true {
+    connection >> std.system.tcp_read_until("\r\n", 4096) >> failed(host)? -> line
+    if line == none { return Err(ended(host)) }
+    line >> strings.split_once(";") ?? (line, "") -> (size_text, _)
+    size_text >> strings.trim >> hex_number ?? return Err(malformed(host)) -> size
+    if size == 0 {
+      while true {
+        connection >> std.system.tcp_read_until("\r\n", 4096) >> failed(host)? -> trailer
+        if trailer == none || trailer == "\r\n" { break }
+      }
+
+      return Ok(body)
+    }
+
+    connection >> std.system.tcp_read_exact(size) >> failed(host)? ?? return Err(ended(host)) -> chunk
+    body ++ chunk => body
+    connection >> std.system.tcp_read_until("\r\n", 16) >> failed(host)? -> _end
+  }
+
+  Ok(body)
+}
+
+# A hexadecimal number, as a chunk's size is written; none for anything else.
+fn hex_number(text: string): int? {
+  if text == "" { return none }
+  0 -> mut value
+  text >> strings.lower >> strings.chars >> for c {
+    "0123456789abcdef" >> strings.index_of(c) ?? return none -> digit
+    value * 16 + digit => value
+  }
+
+  value
+}
+
+# Why a connection couldn't be made, in words of its own: the system's text
+# is in its language, and the backends word it differently (a TLS failure
+# keeps its detail, which says what was wrong with the certificate).
+fn connect_failure(kind: string, host: string, port: int, detail: string): string {
+  kind >> match {
+    "not_found" { "can't find the host {host}" }
+    "refused" { "{host}:{port} refused the connection" }
+    "timed_out" { "{host}:{port} didn't answer in time" }
+    "tls" { "a secure connection to {host} failed: {detail}" }
+    _ { "can't connect to {host}:{port}" }
+  }
+}
+
+# A primitive's Result as the client's.
+fn failed[T](result: Result[T, (string, string)], host: string): Result[T, HttpError] {
+  result >> match {
+    Ok(value) { Ok(value) }
+    Err(("timed_out", _)) { Err(HttpError(message: "{host} didn't answer in time")) }
+    Err(_) { Err(HttpError(message: "the connection to {host} failed")) }
+  }
+}
+
+fn malformed(host: string): HttpError { HttpError(message: "{host} answered with something that isn't HTTP") }
+
+fn ended(host: string): HttpError { HttpError(message: "{host} closed the connection before the body ended") }
+
 # One connection: its request read and answered, the next state given.
 fn answer[State](connection: int, state: State, handler: fn(State, Request): (State, Response)): State {
   connection >> read_request >> match {
@@ -197,7 +406,7 @@ fn read_request(connection: int): Result[Request?, string] {
   connection >> std.system.tcp_read_until("\r\n\r\n", 65536) >> reason? -> head
   if head == none { return Ok(none) }
   head >> parse_head? -> request
-  request.headers >> get("content-length") ?? "0" >> parse_int ?? return Err("a malformed Content-Length") -> length
+  request.headers >> get_or("content-length", "0") >> parse_int ?? return Err("a malformed Content-Length") -> length
   if length < 0 || length > 10485760 { return Err("a body of {length} bytes is too large") }
   if length == 0 { return Ok(request) }
   connection >> std.system.tcp_read_exact(length) >> reason? -> body
@@ -229,8 +438,9 @@ fn parse_headers(lines: [string]): Result[[string: string], string] {
     line >> strings.split_once(":") ?? return Err("a malformed header") -> (name, value)
     name >> strings.trim >> strings.lower -> key
     value >> strings.trim -> trimmed
-    if headers >> get(key) -> earlier {
-      headers >> set(key, "{earlier}, {trimmed}") => headers
+    # (the prelude's `get` is this module's own `get` here, the client's)
+    if headers >> has(key) {
+      headers >> set(key, "{headers >> get_or(key, "")}, {trimmed}") => headers
     } else {
       headers >> set(key, trimmed) => headers
     }

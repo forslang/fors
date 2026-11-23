@@ -35,6 +35,8 @@ internal sealed partial class LlvmEmitter
     declare i64 @fors_sys_tcp_listen(ptr, i64, ptr, ptr)
     declare i64 @fors_sys_tcp_port(i64)
     declare i64 @fors_sys_tcp_accept(i64, ptr, ptr)
+    declare i64 @fors_sys_connect(ptr, i64, i1 zeroext, ptr, ptr)
+    declare ptr @fors_sys_tcp_read_all(i64, ptr, ptr)
     declare ptr @fors_sys_tcp_read_until(i64, ptr, i64, ptr, ptr)
     declare ptr @fors_sys_tcp_read_exact(i64, i64, ptr, ptr)
     declare void @fors_sys_tcp_write(i64, ptr, ptr, ptr)
@@ -71,6 +73,21 @@ internal sealed partial class LlvmEmitter
           var id = Temp();
           Emit($"{id} = call i64 @fors_sys_tcp_accept(i64 {listener.Ir}, ptr {kind}, ptr {detail})");
           return new V(id, TypeSymbol.Int);
+        });
+      case ("std.system.tcp_connect" or "std.system.tls_connect", [var host, var port]):
+        return Fallible(resultType, span, [host], (kind, detail) =>
+        {
+          var id = Temp();
+          Emit($"{id} = call i64 @fors_sys_connect(ptr {host.Ir}, i64 {port.Ir}, " +
+               $"i1 zeroext {(name == "std.system.tls_connect" ? "true" : "false")}, ptr {kind}, ptr {detail})");
+          return new V(id, TypeSymbol.Int);
+        });
+      case ("std.system.tcp_read_all", [var connection]):
+        return Fallible(resultType, span, [], (kind, detail) =>
+        {
+          var read = Temp();
+          Emit($"{read} = call ptr @fors_sys_tcp_read_all(i64 {connection.Ir}, ptr {kind}, ptr {detail})");
+          return new V(read, TypeSymbol.Bytes);
         });
       case ("std.system.tcp_read_until", [var connection, var delimiter, var limit]):
         return Fallible(resultType, span, [delimiter], (kind, detail) =>

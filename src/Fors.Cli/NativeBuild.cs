@@ -32,10 +32,14 @@ public static class NativeBuild
   // `cargo rustc --release -- --print native-static-libs` lists. On Windows
   // it also names msvcrt, the C runtime as a DLL, which
   // -fms-runtime-lib=dll links instead of clang's default, the static one.
-  private static readonly string[] LinuxLibraries = ["-lgcc_s", "-lutil", "-lrt", "-lpthread", "-lm", "-ldl", "-lc"];
+  // --gc-sections drops the runtime's code a program never calls (TLS for a
+  // program that makes no HTTPS call): a stripped hello world is about
+  // 350 KB rather than 3 MB. lld-link does the same on Windows by default.
+  private static readonly string[] LinuxLibraries =
+    ["-lgcc_s", "-lutil", "-lrt", "-lpthread", "-lm", "-ldl", "-lc", "-Wl,--gc-sections"];
 
   private static readonly string[] WindowsLibraries =
-    ["-fms-runtime-lib=dll", "-lkernel32", "-lntdll", "-luserenv", "-lws2_32", "-ldbghelp"];
+    ["-fms-runtime-lib=dll", "-lkernel32", "-lntdll", "-luserenv", "-lws2_32", "-ldbghelp", "-lbcrypt"];
 
   public static bool IsSupported => OperatingSystem.IsLinux() || OperatingSystem.IsWindows();
 

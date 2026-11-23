@@ -1,28 +1,68 @@
 //! `std.system`'s TCP primitives, which `std.http` is written over in Fors,
 //! as the VM's `Sockets` gives them: listeners and connections are numbers
 //! that never leave the standard library, a connection keeps what it read
-//! past a delimiter for the next read, and each one waits at most ten
-//! seconds for the other side, so a client that stops sending can't hold up
-//! a server that handles one request at a time. A failure is a kind
-//! (`in_use`, `not_allowed`, `timed_out`, `too_large` or `other`) and a
-//! detail, written through two out pointers as for the file primitives.
+//! past a delimiter for the next read, and each one a server accepts waits
+//! at most ten seconds for the other side, so a client that stops sending
+//! can't hold up a server that handles one request at a time; one the
+//! client opens waits thirty. A client's connection may be TLS (rustls, with
+//! Mozilla's root certificates), read and written as any other. A failure
+//! is a kind (`in_use`, `not_allowed`, `not_found`, `refused`, `timed_out`,
+//! `tls`, `too_large` or `other`) and a detail, written through two out
+//! pointers as for the file primitives.
 
 use std::collections::HashMap;
 use std::io::{ErrorKind, Read, Write};
 use std::net::{TcpListener, TcpStream, ToSocketAddrs};
 use std::sync::atomic::{AtomicI64, Ordering};
-use std::sync::{LazyLock, Mutex};
+use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Duration;
+
+use rustls::pki_types::ServerName;
+use rustls::{ClientConfig, ClientConnection, RootCertStore, StreamOwned};
 
 use crate::system::{fail, string};
 use crate::text::{self, Text};
 
 const TIMEOUT: Duration = Duration::from_secs(10);
 
+const CLIENT_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// What a connection reads and writes through: the socket, or TLS over it.
+trait Stream: Read + Write + Send {}
+
+impl<T: Read + Write + Send> Stream for T {}
+
 struct Connection {
-    stream: TcpStream,
+    stream: Box<dyn Stream>,
+    /// The socket itself, to shut down when closing.
+    socket: TcpStream,
     buffer: Vec<u8>,
 }
+
+impl Connection {
+    fn new(stream: Box<dyn Stream>, socket: TcpStream) -> Connection {
+        Connection {
+            stream,
+            socket,
+            buffer: Vec::new(),
+        }
+    }
+}
+
+/// How a client's TLS connections check the server: Mozilla's root
+/// certificates, ring's cryptography.
+static CLIENT_CONFIG: LazyLock<Arc<ClientConfig>> = LazyLock::new(|| {
+    let roots = RootCertStore {
+        roots: webpki_roots::TLS_SERVER_ROOTS.to_vec(),
+    };
+    let config =
+        ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
+            .with_safe_default_protocol_versions()
+            .expect("ring supports the default protocol versions")
+            .with_root_certificates(roots)
+            .with_no_client_auth();
+    Arc::new(config)
+});
 
 static LISTENERS: LazyLock<Mutex<HashMap<i64, TcpListener>>> = LazyLock::new(Mutex::default);
 
@@ -39,6 +79,7 @@ unsafe fn io_failure(kind: *mut *mut Text, detail: *mut *mut Text, error: &std::
     let what = match error.kind() {
         ErrorKind::AddrInUse => "in_use",
         ErrorKind::PermissionDenied => "not_allowed",
+        ErrorKind::ConnectionRefused => "refused",
         ErrorKind::TimedOut | ErrorKind::WouldBlock => "timed_out",
         _ => "other",
     };
@@ -125,20 +166,11 @@ pub unsafe extern "C" fn fors_sys_tcp_accept(
         stream.set_read_timeout(Some(TIMEOUT))?;
         stream.set_write_timeout(Some(TIMEOUT))?;
         stream.set_nodelay(true)?;
-        Ok(stream)
+        let socket = stream.try_clone()?;
+        Ok(Connection::new(Box::new(stream), socket))
     });
     match accepted {
-        Ok(stream) => {
-            let id = NEXT.fetch_add(1, Ordering::Relaxed);
-            CONNECTIONS.lock().expect("not poisoned").insert(
-                id,
-                Connection {
-                    stream,
-                    buffer: Vec::new(),
-                },
-            );
-            id
-        }
+        Ok(connection) => keep(connection),
         Err(error) => {
             // SAFETY: the caller guarantees both
             unsafe { io_failure(kind, detail, &error) };
@@ -147,10 +179,109 @@ pub unsafe extern "C" fn fors_sys_tcp_accept(
     }
 }
 
-/// Reads more into the connection's buffer: false when it has ended.
+/// Keeps a connection, giving its number.
+fn keep(connection: Connection) -> i64 {
+    let id = NEXT.fetch_add(1, Ordering::Relaxed);
+    CONNECTIONS
+        .lock()
+        .expect("not poisoned")
+        .insert(id, connection);
+    id
+}
+
+/// A client's socket to the host and port, trying each address it names,
+/// or the kind and detail of why not.
+fn connect(host: &str, port: i64) -> Result<TcpStream, (&'static str, String)> {
+    let Ok(port) = u16::try_from(port) else {
+        return Err(("other", format!("{port} is not a port")));
+    };
+    let Ok(addresses) = (host, port).to_socket_addrs() else {
+        return Err(("not_found", host.to_owned()));
+    };
+    let mut last = None;
+    for address in addresses {
+        match TcpStream::connect_timeout(&address, CLIENT_TIMEOUT) {
+            Ok(stream) => {
+                let ready = stream
+                    .set_read_timeout(Some(CLIENT_TIMEOUT))
+                    .and_then(|()| stream.set_write_timeout(Some(CLIENT_TIMEOUT)))
+                    .and_then(|()| stream.set_nodelay(true));
+                return match ready {
+                    Ok(()) => Ok(stream),
+                    Err(error) => Err(("other", error.to_string())),
+                };
+            }
+            Err(error) => last = Some(error),
+        }
+    }
+    Err(match last {
+        Some(error) if error.kind() == ErrorKind::ConnectionRefused => {
+            ("refused", error.to_string())
+        }
+        Some(error) if matches!(error.kind(), ErrorKind::TimedOut | ErrorKind::WouldBlock) => {
+            ("timed_out", error.to_string())
+        }
+        Some(error) => ("other", error.to_string()),
+        None => ("not_found", host.to_owned()),
+    })
+}
+
+/// A client's connection, TLS when `secure`, its handshake done before it
+/// is kept, so a certificate that isn't trusted fails here.
+fn open(host: &str, port: i64, secure: bool) -> Result<i64, (&'static str, String)> {
+    let socket = connect(host, port)?;
+    let shut = socket
+        .try_clone()
+        .map_err(|error| ("other", error.to_string()))?;
+    if !secure {
+        return Ok(keep(Connection::new(Box::new(socket), shut)));
+    }
+    let name = ServerName::try_from(host.to_owned()).map_err(|error| ("tls", error.to_string()))?;
+    let client = ClientConnection::new(CLIENT_CONFIG.clone(), name)
+        .map_err(|error| ("tls", error.to_string()))?;
+    let mut tls = StreamOwned::new(client, socket);
+    while tls.conn.is_handshaking() {
+        tls.conn
+            .complete_io(&mut tls.sock)
+            .map_err(|error| ("tls", error.to_string()))?;
+    }
+    Ok(keep(Connection::new(Box::new(tls), shut)))
+}
+
+/// `tcp_connect` (`secure` false) and `tls_connect` (true): a connection to
+/// the host and port, its number (0 when it failed).
+///
+/// # Safety
+///
+/// `host` must point to a live text; `kind` and `detail` be writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn fors_sys_connect(
+    host: *const Text,
+    port: i64,
+    secure: bool,
+    kind: *mut *mut Text,
+    detail: *mut *mut Text,
+) -> i64 {
+    // SAFETY: the caller guarantees all three
+    unsafe {
+        match open(string(host), port, secure) {
+            Ok(id) => id,
+            Err((what, about)) => {
+                fail(kind, detail, what, &about);
+                0
+            }
+        }
+    }
+}
+
+/// Reads more into the connection's buffer: false when it has ended (a TLS
+/// server closing without saying so ends it too, as browsers take it).
 fn receive(connection: &mut Connection) -> std::io::Result<bool> {
     let mut chunk = [0u8; 8192];
-    let read = connection.stream.read(&mut chunk)?;
+    let read = match connection.stream.read(&mut chunk) {
+        Err(error) if error.kind() == ErrorKind::UnexpectedEof => 0,
+        other => other?,
+    };
     connection.buffer.extend_from_slice(&chunk[..read]);
     Ok(read > 0)
 }
@@ -267,6 +398,27 @@ pub unsafe extern "C" fn fors_sys_tcp_read_exact(
     }
 }
 
+/// `tcp_read_all`: everything the connection sends until it ends.
+///
+/// # Safety
+///
+/// `kind` and `detail` must be writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn fors_sys_tcp_read_all(
+    connection: i64,
+    kind: *mut *mut Text,
+    detail: *mut *mut Text,
+) -> *mut Text {
+    // SAFETY: the caller guarantees both
+    unsafe {
+        with_connection(connection, kind, detail, |found| {
+            while receive(found)? {}
+            let taken = std::mem::take(&mut found.buffer);
+            Ok(Ok(text::make(&taken)))
+        })
+    }
+}
+
 /// `tcp_write`: sends the bytes.
 ///
 /// # Safety
@@ -284,6 +436,7 @@ pub unsafe extern "C" fn fors_sys_tcp_write(
         let bytes = text::bytes(content);
         with_connection(connection, kind, detail, |found| {
             found.stream.write_all(bytes)?;
+            found.stream.flush()?;
             Ok(Ok(std::ptr::null_mut()))
         });
     }
@@ -298,7 +451,7 @@ pub extern "C" fn fors_sys_tcp_close(connection: i64) {
         .expect("not poisoned")
         .remove(&connection)
     {
-        let _ = found.stream.shutdown(std::net::Shutdown::Both);
+        let _ = found.socket.shutdown(std::net::Shutdown::Both);
     }
 }
 

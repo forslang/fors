@@ -53,6 +53,19 @@ native fn tcp_port(listener: int): int
 # number. A connection waits at most ten seconds for the other side.
 native fn tcp_accept(listener: int): Result[int, (string, string)]
 
+# A connection to the host and port, for a client; it waits at most thirty
+# seconds for the other side. Its errors' kinds add `not_found` (no such
+# host) and `refused`.
+native fn tcp_connect(host: string, port: int): Result[int, (string, string)]
+
+# A TLS connection to the host and port, the server's certificate checked
+# against the usual root certificates; read and written as any other. A
+# certificate or handshake that fails is the kind `tls`.
+native fn tls_connect(host: string, port: int): Result[int, (string, string)]
+
+# Everything the connection sends until it ends.
+native fn tcp_read_all(connection: int): Result[bytes, (string, string)]
+
 # What the connection sends, up to and including `delimiter`; none when it
 # ends before the delimiter, `too_large` past `limit` bytes.
 native fn tcp_read_until(connection: int, delimiter: string, limit: int): Result[string?, (string, string)]

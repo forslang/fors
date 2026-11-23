@@ -1,5 +1,7 @@
 using System.Net;
+using System.Net.Security;
 using System.Net.Sockets;
+using System.Security.Authentication;
 using System.Text;
 
 namespace Fors.Runtime.Natives;
@@ -7,17 +9,23 @@ namespace Fors.Runtime.Natives;
 // std.system's TCP primitives, which std.http is written over in Fors:
 // listeners and connections are numbers that never leave the standard
 // library. A connection keeps what it read past a delimiter for the next
-// read. Each one waits at most Timeout for the other side, so a client that
-// stops sending can't hold up a server that handles one request at a time.
-// Errors are a Result's (kind, message): in_use, not_allowed, timed_out,
+// read. One a server accepts waits at most Timeout for the other side, so a
+// client that stops sending can't hold up a server that handles one request
+// at a time; one a client opens waits ClientTimeout, and may be TLS (an
+// SslStream), read and written as any other. Errors are a Result's (kind,
+// message): in_use, not_allowed, not_found, refused, timed_out, tls,
 // too_large or other.
 internal static class Sockets
 {
   private const int Timeout = 10_000;
 
-  private sealed class Connection(Socket socket)
+  private const int ClientTimeout = 30_000;
+
+  // Read and written through its stream: the socket's, or TLS over it.
+  private sealed class Connection(Socket socket, Stream stream)
   {
     public readonly Socket Socket = socket;
+    public readonly Stream Stream = stream;
     public readonly List<byte> Buffer = [];
   }
 
@@ -67,8 +75,30 @@ internal static class Sockets
         socket.SendTimeout = Timeout;
         socket.NoDelay = true;
         var id = _next++;
-        Connections[id] = new Connection(socket);
+        Connections[id] = new Connection(socket, new NetworkStream(socket, ownsSocket: false));
         return Results.Ok(Value.Int(id));
+      });
+    }),
+
+    // A client's connection, plain or TLS (its handshake done here, so a
+    // certificate that isn't trusted fails now).
+    Native("tcp_connect", 2, (_, arguments) => Connect(arguments[0].AsString, arguments[1].AsInt, secure: false)),
+
+    Native("tls_connect", 2, (_, arguments) => Connect(arguments[0].AsString, arguments[1].AsInt, secure: true)),
+
+    // Everything the connection sends until it ends.
+    Native("tcp_read_all", 1, (_, arguments) =>
+    {
+      var connection = ConnectionOf(arguments[0]);
+      return Attempt(() =>
+      {
+        while (Receive(connection))
+        {
+        }
+
+        var taken = connection.Buffer.ToArray();
+        connection.Buffer.Clear();
+        return Results.Ok(Value.Bytes(taken));
       });
     }),
 
@@ -132,12 +162,8 @@ internal static class Sockets
       var bytes = arguments[1].AsBytes.ToArray();
       return Attempt(() =>
       {
-        var sent = 0;
-        while (sent < bytes.Length)
-        {
-          sent += connection.Socket.Send(bytes, sent, bytes.Length - sent, SocketFlags.None);
-        }
-
+        connection.Stream.Write(bytes);
+        connection.Stream.Flush();
         return Results.Ok(Value.None);
       });
     }),
@@ -156,6 +182,7 @@ internal static class Sockets
           // the other side is gone already
         }
 
+        connection.Stream.Dispose();
         connection.Socket.Close();
       }
 
@@ -214,11 +241,66 @@ internal static class Sockets
       ? connection
       : throw new RuntimeError("this connection is closed");
 
+  private static Value Connect(string host, long port, bool secure)
+  {
+    if (port is < 0 or > 65535)
+    {
+      return Files.Failure("other", $"{port} is not a port");
+    }
+
+    return Attempt(() =>
+    {
+      IPAddress[] addresses;
+      try
+      {
+        addresses = Dns.GetHostAddresses(host);
+      }
+      catch (SocketException)
+      {
+        return Files.Failure("not_found", host);
+      }
+
+      var client = new TcpClient();
+      var connecting = client.ConnectAsync(addresses, (int)port);
+      if (!connecting.Wait(ClientTimeout))
+      {
+        client.Dispose();
+        return Files.Failure("timed_out", $"{host}:{port}");
+      }
+
+      var socket = client.Client;
+      socket.ReceiveTimeout = ClientTimeout;
+      socket.SendTimeout = ClientTimeout;
+      socket.NoDelay = true;
+      Stream stream = client.GetStream();
+      if (secure)
+      {
+        var tls = new SslStream(stream, leaveInnerStreamOpen: false);
+        try
+        {
+          tls.AuthenticateAsClient(host);
+        }
+        catch (Exception ex) when (ex is AuthenticationException or IOException)
+        {
+          // a handshake the server ends is a TLS failure too, as natively
+          tls.Dispose();
+          return Files.Failure("tls", ex.Message);
+        }
+
+        stream = tls;
+      }
+
+      var id = _next++;
+      Connections[id] = new Connection(socket, stream);
+      return Results.Ok(Value.Int(id));
+    });
+  }
+
   // Reads more into the connection's buffer; false when it has ended.
   private static bool Receive(Connection connection)
   {
     var chunk = new byte[8192];
-    var read = connection.Socket.Receive(chunk);
+    var read = connection.Stream.Read(chunk);
     connection.Buffer.AddRange(chunk.AsSpan(0, read));
     return read > 0;
   }
@@ -244,21 +326,40 @@ internal static class Sockets
     {
       return action();
     }
+    catch (AggregateException ex) when (ex.InnerException is SocketException socket)
+    {
+      return SocketFailure(socket);
+    }
     catch (SocketException ex)
     {
-      var kind = ex.SocketErrorCode switch
-      {
-        SocketError.AddressAlreadyInUse => "in_use",
-        SocketError.AccessDenied => "not_allowed",
-        SocketError.TimedOut or SocketError.WouldBlock => "timed_out",
-        _ => "other",
-      };
-      return Files.Failure(kind, ex.Message);
+      return SocketFailure(ex);
+    }
+    catch (AuthenticationException ex)
+    {
+      return Files.Failure("tls", ex.Message);
+    }
+    catch (IOException ex) when (ex.InnerException is SocketException socket)
+    {
+      return SocketFailure(socket);
     }
     catch (IOException ex)
     {
       return Files.Failure("other", ex.Message);
     }
+  }
+
+  private static Value SocketFailure(SocketException ex)
+  {
+    var kind = ex.SocketErrorCode switch
+    {
+      SocketError.AddressAlreadyInUse => "in_use",
+      SocketError.AccessDenied => "not_allowed",
+      SocketError.ConnectionRefused => "refused",
+      SocketError.HostNotFound or SocketError.NoData => "not_found",
+      SocketError.TimedOut or SocketError.WouldBlock => "timed_out",
+      _ => "other",
+    };
+    return Files.Failure(kind, ex.Message);
   }
 
   private static NativeFunctionObject Native(string name, int arity, NativeBody implementation) =>

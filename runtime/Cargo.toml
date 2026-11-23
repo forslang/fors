@@ -10,6 +10,11 @@ description = "The runtime library linked into Fors programs compiled through LL
 crate-type = ["staticlib"]
 
 [dependencies]
+# HTTPS for std.http's client: pure Rust, with Mozilla's root certificates,
+# so nothing needs installing on the system; the ring backend needs only a
+# C compiler (clang is needed anyway), where the default aws-lc needs cmake.
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+webpki-roots = "1"
 
 # A panic must never unwind into the compiled Fors code, which knows nothing
 # about Rust's unwinding: it stops the process instead.
