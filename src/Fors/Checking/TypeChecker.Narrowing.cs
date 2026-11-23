@@ -13,8 +13,35 @@ namespace Fors.Checking;
 // narrowing from there on; a loop that assigns it sees it un-narrowed, since
 // a later round could find it none; and a mut global that any function or
 // lambda assigns is never narrowed, since a call could change it.
+//
+// A condition bound to a name narrows where the name is tested, as in
+// TypeScript 4.4: after `x != none && x > 0 -> ok`, `if ok { … }` sees x
+// narrowed. Only an immutable bind of a bool is such an alias, and only
+// the immutable names its condition narrows (parameters, `->` binds, and
+// the fields under them) are narrowed through it, since nothing can change
+// those between the bind and the test; a name bound again since then is
+// another variable and isn't narrowed.
 internal partial class TypeChecker
 {
+  // What each bool alias's condition narrows when it is true and when it is
+  // false, worked out where it was bound.
+  private readonly Dictionary<Variable, (List<(string Name, Variable Narrowed)> WhenTrue,
+    List<(string Name, Variable Narrowed)> WhenFalse)> _conditionAliases = new(ReferenceEqualityComparer.Instance);
+
+  // What an immutable bool bind's value narrows, worked out before its name
+  // is declared (`ok && x != none -> ok` reads the ok before it), or null
+  // when it narrows nothing.
+  private (List<(string Name, Variable Narrowed)> WhenTrue, List<(string Name, Variable Narrowed)> WhenFalse)?
+    ConditionNarrowings(Expression condition)
+  {
+    var whenTrue = Immutable(Narrowings(condition, whenTrue: true));
+    var whenFalse = Immutable(Narrowings(condition, whenTrue: false));
+    return whenTrue.Count > 0 || whenFalse.Count > 0 ? (whenTrue, whenFalse) : null;
+
+    static List<(string Name, Variable Narrowed)> Immutable(List<(string Name, Variable Narrowed)> narrowings) =>
+      [.. narrowings.Where(n => n.Narrowed.NarrowedFrom is { Mutable: false })];
+  }
+
   // Names assigned with `=>` inside any function's or lambda's body.
   private HashSet<string>? _assignedInFunctions;
 
@@ -46,6 +73,19 @@ internal partial class TypeChecker
         break;
       case UnaryExpression { Operator: UnaryOperator.Not } e:
         CollectNarrowings(e.Operand, !whenTrue, result);
+        break;
+      case NameExpression e when Lookup(e.Name) is { } alias
+                                 && _conditionAliases.TryGetValue(alias, out var narrows):
+        // Each name its condition narrows, while it is still that variable.
+        foreach (var (name, narrowed) in whenTrue ? narrows.WhenTrue : narrows.WhenFalse)
+        {
+          if (Lookup(Root(name)) is { } current
+              && ReferenceEquals(current.NarrowedFrom ?? current, narrowed.NarrowedFrom))
+          {
+            result.Add((name, narrowed));
+          }
+        }
+
         break;
       case BinaryExpression { Operator: BinaryOperator.And } when whenTrue:
       case BinaryExpression { Operator: BinaryOperator.Or } when !whenTrue:

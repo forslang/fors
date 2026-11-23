@@ -473,7 +473,14 @@ internal partial class TypeChecker(
 
         var declared = annotated
                        ?? (s.Mutable && valueType == TypeSymbol.None ? NewOptionalHole() : valueType);
+        // An immutable bool remembers what its condition narrows.
+        var narrows = !s.Mutable && declared == TypeSymbol.Bool ? ConditionNarrowings(s.Value) : null;
         Declare(s.Name, s.NameSpan, declared, s.Mutable);
+        if (narrows is { } condition && _scopes[^1].TryGetValue(s.Name, out var alias))
+        {
+          _conditionAliases[alias] = condition;
+        }
+
         if (annotated is null)
         {
           _binds.Add(new CheckedBind(s.NameSpan.End, declared, s.Value.Span.End, IsObvious(s.Value)));
