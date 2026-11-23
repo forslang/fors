@@ -377,7 +377,7 @@ internal partial class Compiler
         fitsAnything |= fails.Count == 0;
       }
 
-      var bindings = new List<(string Name, Span Span, int[]? Path)>();
+      var bindings = new List<(string Name, Span Span, Step[]? Path)>();
       CollectBindings(arm.Pattern, [], bindings);
       var localStart = _locals.Count;
       foreach (var (name, span, path) in bindings)
@@ -472,30 +472,42 @@ internal partial class Compiler
     _ => false,
   };
 
-  // Pushes the matched value, or the value at `path` inside it: each step
-  // a case value's place, or a tuple item's written as its complement
-  // (`~i`, negative), see TupleStep.
-  private void EmitAccess(int subject, int[] path, Span span)
+  // A step into a matched value: a case's value, a tuple's item, a list's
+  // item (counted from the end when negative, -1 the last), or a list's
+  // items between the first Index and the last Back, as a list.
+  private enum StepKind { CaseValue, TupleItem, ListItem, ListRest }
+
+  private readonly record struct Step(StepKind Kind, int Index, int Back = 0);
+
+  private static Step TupleStep(int i) => new(StepKind.TupleItem, i);
+
+  // Pushes the matched value, or the value at `path` inside it.
+  private void EmitAccess(int subject, Step[] path, Span span)
   {
     Emit(OpCode.GetLocal, span, subject);
-    foreach (var index in path)
+    foreach (var step in path)
     {
-      if (index >= 0)
+      switch (step.Kind)
       {
-        Emit(OpCode.GetCaseValue, span, index);
-      }
-      else
-      {
-        Emit(OpCode.GetTupleItem, span, ~index);
+        case StepKind.CaseValue:
+          Emit(OpCode.GetCaseValue, span, step.Index);
+          break;
+        case StepKind.TupleItem:
+          Emit(OpCode.GetTupleItem, span, step.Index);
+          break;
+        case StepKind.ListItem:
+          Emit(OpCode.ListItem, span, step.Index);
+          break;
+        case StepKind.ListRest:
+          EmitConstant(Value.Int(step.Back), span);
+          Emit(OpCode.ListRest, span, step.Index);
+          break;
       }
     }
   }
 
-  // A step into a tuple's item i in a path, told apart from a case value's.
-  private static int TupleStep(int i) => ~i;
-
   // Leaves the stack as it found it; each check that fails jumps away.
-  private void CompileTest(Pattern pattern, int subject, int[] path, List<int> fails)
+  private void CompileTest(Pattern pattern, int subject, Step[] path, List<int> fails)
   {
     switch (pattern)
     {
@@ -521,7 +533,7 @@ internal partial class Compiler
         var arguments = CasePatterns.ByPosition(p, compiled.Declaration) ?? p.Arguments ?? [];
         for (var i = 0; i < Math.Min(arguments.Count, compiled.Shape.Arity); i++)
         {
-          CompileTest(arguments[i], subject, [.. path, i], fails);
+          CompileTest(arguments[i], subject, [.. path, new Step(StepKind.CaseValue, i)], fails);
         }
 
         break;
@@ -539,6 +551,26 @@ internal partial class Compiler
         }
 
         break;
+      case ListPattern p:
+      {
+        // none, for an optional list, has no items; then the length: exactly
+        // the patterns' count, or at least it with a `..`.
+        EmitAccess(subject, path, p.Span);
+        EmitConstant(Value.None, p.Span);
+        Emit(OpCode.NotEqual, p.Span);
+        fails.Add(Emit(OpCode.JumpIfFalse, p.Span));
+        EmitAccess(subject, path, p.Span);
+        Emit(OpCode.Length, p.Span);
+        EmitConstant(Value.Int(p.Prefix.Count + p.Suffix.Count), p.Span);
+        Emit(p.Rest is null ? OpCode.Equal : OpCode.GreaterEqual, p.Span);
+        fails.Add(Emit(OpCode.JumpIfFalse, p.Span));
+        foreach (var (item, step) in ListSteps(p))
+        {
+          CompileTest(item, subject, [.. path, step], fails);
+        }
+
+        break;
+      }
       case NamedPattern p:
         // In a case taking its values by position, which the checker reports.
         CompileTest(p.Pattern, subject, path, fails);
@@ -550,7 +582,7 @@ internal partial class Compiler
   // is: null for a name in a pattern the type checker rejected (an unknown
   // case, or more values than the case holds), bound to none so the arm's
   // body adds no errors of its own.
-  private void CollectBindings(Pattern pattern, int[]? path, List<(string Name, Span Span, int[]? Path)> bindings)
+  private void CollectBindings(Pattern pattern, Step[]? path, List<(string Name, Span Span, Step[]? Path)> bindings)
   {
     switch (pattern)
     {
@@ -573,7 +605,7 @@ internal partial class Compiler
           };
           var place = name is null ? -1 : valueNames.ToList().FindIndex(n => n.Text == name);
           var valid = path is not null && place >= 0 && taken.Add(name!);
-          CollectBindings(inner, valid ? [.. path!, place] : null, bindings);
+          CollectBindings(inner, valid ? [.. path!, new Step(StepKind.CaseValue, place)] : null, bindings);
         }
 
         break;
@@ -584,7 +616,7 @@ internal partial class Compiler
         var arguments = p.Arguments ?? [];
         for (var i = 0; i < arguments.Count; i++)
         {
-          CollectBindings(arguments[i], path is not null && i < arity ? [.. path, i] : null, bindings);
+          CollectBindings(arguments[i], path is not null && i < arity ? [.. path, new Step(StepKind.CaseValue, i)] : null, bindings);
         }
 
         break;
@@ -599,8 +631,36 @@ internal partial class Compiler
         }
 
         break;
+      case ListPattern p:
+        // in the order written: the items before the `..`, its name, the
+        // items after
+        foreach (var (item, step) in ListSteps(p).Take(p.Prefix.Count))
+        {
+          CollectBindings(item, path is null ? null : [.. path, step], bindings);
+        }
+
+        if (p.Rest is { Name: { } restName } rest)
+        {
+          bindings.Add((restName, rest.NameSpan,
+            path is null ? null : [.. path, new Step(StepKind.ListRest, p.Prefix.Count, p.Suffix.Count)]));
+        }
+
+        foreach (var (item, step) in ListSteps(p).Skip(p.Prefix.Count))
+        {
+          CollectBindings(item, path is null ? null : [.. path, step], bindings);
+        }
+
+        break;
     }
   }
+
+  // Each item pattern of a list pattern with its step: the items before a
+  // `..` from the start, those after it from the end.
+  private static IEnumerable<(Pattern Item, Step Step)> ListSteps(ListPattern p) =>
+  [
+    .. p.Prefix.Select((item, i) => (item, new Step(StepKind.ListItem, i))),
+    .. p.Suffix.Select((item, i) => (item, new Step(StepKind.ListItem, i - p.Suffix.Count))),
+  ];
 
   private void ReportNotACase(CasePattern p)
   {

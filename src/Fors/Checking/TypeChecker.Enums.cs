@@ -683,6 +683,40 @@ internal partial class TypeChecker
 
         break;
       }
+      case ListPattern p:
+      {
+        // As a tuple pattern, it may match an optional list: none fits no
+        // list pattern.
+        var inner = type is OptionalTypeSymbol optional ? optional.Inner : type;
+        var element = TypeSymbol.Unknown;
+        if (inner is ListTypeSymbol list)
+        {
+          element = list.Element;
+        }
+        else if (inner != TypeSymbol.Unknown && inner != TypeSymbol.Never)
+        {
+          _diagnostics.Report($"expected {type}, found a list", p.Span);
+        }
+
+        foreach (var item in p.Prefix)
+        {
+          CheckPattern(item, element, names);
+        }
+
+        // the items between, as a list of the same type
+        if (p.Rest is { Name: { } restName } rest)
+        {
+          CheckPattern(new BindingPattern(restName, rest.NameSpan), inner is ListTypeSymbol ? inner : TypeSymbol.Unknown,
+            names);
+        }
+
+        foreach (var item in p.Suffix)
+        {
+          CheckPattern(item, element, names);
+        }
+
+        break;
+      }
       case CasePattern p:
       {
         var arguments = p.Arguments ?? [];

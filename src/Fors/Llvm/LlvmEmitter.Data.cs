@@ -357,6 +357,20 @@ internal sealed partial class LlvmEmitter
         }
 
         return;
+      case ListPattern list when value.Type is ListTypeSymbol listType:
+      {
+        // exactly as many items as patterns, or at least as many with a `..`
+        var length = LengthOf(value.Ir);
+        var fits = Temp();
+        Emit($"{fits} = icmp {(list.Rest is null ? "eq" : "sge")} i64 {length}, {list.Prefix.Count + list.Suffix.Count}");
+        Expect(fits, fail);
+        foreach (var (item, index) in ListItemPlaces(list, length))
+        {
+          Test(PeekItem(value.Ir, index, listType.Element), item, fail);
+        }
+
+        return;
+      }
       case CasePattern casePattern when value.Type is EnumTypeSymbol enumType
                                         && FindCase(enumType, casePattern.Name) is { } info:
       {
@@ -376,6 +390,31 @@ internal sealed partial class LlvmEmitter
         Unsupported("this pattern", pattern.Span);
         return;
     }
+  }
+
+  // Each item pattern of a list pattern with the index it looks at: those
+  // before a `..` from the start, those after it from the end.
+  private IEnumerable<(Pattern Item, string Index)> ListItemPlaces(ListPattern list, string length)
+  {
+    for (var i = 0; i < list.Prefix.Count; i++)
+    {
+      yield return (list.Prefix[i], i.ToString(System.Globalization.CultureInfo.InvariantCulture));
+    }
+
+    for (var i = 0; i < list.Suffix.Count; i++)
+    {
+      var index = Temp();
+      Emit($"{index} = sub i64 {length}, {list.Suffix.Count - i}");
+      yield return (list.Suffix[i], index);
+    }
+  }
+
+  // An item read where it is, not a reference of its own.
+  private V PeekItem(string list, string index, TypeSymbol element)
+  {
+    var value = Temp();
+    Emit($"{value} = load {Ir(element)}, ptr {ItemAddress(list, index, element)}");
+    return new V(value, element);
   }
 
   // A case pattern's patterns, one per value in the case's order.
@@ -414,6 +453,28 @@ internal sealed partial class LlvmEmitter
         }
 
         return;
+      case ListPattern list when value.Type is ListTypeSymbol listType:
+      {
+        var length = LengthOf(value.Ir);
+        foreach (var (item, index) in ListItemPlaces(list, length).ToList())
+        {
+          Bind(PeekItem(value.Ir, index, listType.Element), item);
+        }
+
+        // `..rest`: a new list of the items between
+        if (list.Rest is { Name: { } name } rest)
+        {
+          var end = Temp();
+          Emit($"{end} = sub i64 {length}, {list.Suffix.Count}");
+          var sliced = Temp();
+          Emit($"{sliced} = call ptr @fors_list_slice(ptr {value.Ir}, i64 {list.Prefix.Count}, i64 {end}, " +
+               $"ptr {Desc(listType.Element)})");
+          var type = Declared(rest.NameSpan) ?? value.Type;
+          Store(Local(name, type), Coerce(new V(sliced, listType), type, rest.NameSpan));
+        }
+
+        return;
+      }
       case CasePattern casePattern when value.Type is EnumTypeSymbol enumType
                                         && FindCase(enumType, casePattern.Name) is { } info:
       {

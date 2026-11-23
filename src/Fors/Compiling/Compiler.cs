@@ -580,7 +580,7 @@ internal partial class Compiler
   {
     CompileExpression(s.Value);
     var subject = _stackHeight - 1;
-    var bindings = new List<(string Name, Span Span, int[]? Path)>();
+    var bindings = new List<(string Name, Span Span, Step[]? Path)>();
     CollectBindings(s.Pattern, [], bindings);
     if (_blockDepth > 0)
     {
@@ -605,7 +605,7 @@ internal partial class Compiler
   {
     CompileExpression(s.Value);
     var subject = _stackHeight - 1;
-    var targets = new List<(string Name, Span Span, int[]? Path)>();
+    var targets = new List<(string Name, Span Span, Step[]? Path)>();
     CollectBindings(s.Targets, [], targets);
     foreach (var (name, span, path) in targets)
     {
@@ -622,7 +622,7 @@ internal partial class Compiler
   private int DestructureIntoLocals(TuplePattern pattern, int subject, string what)
   {
     _locals.Add(new Local("", subject, false, _blockDepth, pattern.Span, "bound"));
-    var bindings = new List<(string Name, Span Span, int[]? Path)>();
+    var bindings = new List<(string Name, Span Span, Step[]? Path)>();
     CollectBindings(pattern, [], bindings);
     foreach (var (name, span, path) in bindings)
     {
@@ -2739,6 +2739,8 @@ internal partial class Compiler
     OpCode.FinishList => 0,
     OpCode.Length => 0,
     OpCode.GetItem => -1,
+    OpCode.ListItem => 0,
+    OpCode.ListRest => -1,
     OpCode.Return => -1,
     OpCode.Call or OpCode.TailCall => -operand,
     OpCode.MakeMap => 1 - 2 * operand,

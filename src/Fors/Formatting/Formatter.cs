@@ -471,6 +471,10 @@ internal sealed class Formatter(string source, IReadOnlyList<Token> tokens, IRea
       case (TokenKind.DotDot, TokenKind.Pipe or TokenKind.QuestionPipe or TokenKind.QuestionQuestion
         or TokenKind.Arrow or TokenKind.FatArrow):
         return true;
+      // `[first, ..rest]`: after a comma, `..` starts a list pattern's rest
+      // (no range starts with one)
+      case (TokenKind.Comma, TokenKind.DotDot):
+        return true;
       case (TokenKind.DotDot or TokenKind.DotDotEqual, _):
       case (_, TokenKind.DotDot or TokenKind.DotDotEqual):
         return false;

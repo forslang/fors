@@ -129,8 +129,7 @@ public class EnumParserTests
   [InlineData("x >> match _ { 1 }", "expected '{' after 'match'", "_")]
   [InlineData("x >> match { 1 + 2 }", "expected '{'", "+")]
   [InlineData("x >> match { _ { 1 }", "expected '}' to end the match", "")]
-  [InlineData("x >> match { [1] { 1 } }", "expected a pattern: a case, a literal, a name or '_'", "[")]
-  [InlineData("x >> match { \"a{x}\" { 1 } }", "expected a pattern: a case, a literal, a name or '_'", "\"a{")]
+  [InlineData("x >> match { \"a{x}\" { 1 } }", "expected a pattern: a case, a literal, a list, a name or '_'", "\"a{")]
   [InlineData("x >> match { a.b { 1 } }", "'b' isn't a case: cases start with a capital letter", "a.b")]
   public void BrokenMatches_AreReportedOnce(string source, string message, string covered)
   {

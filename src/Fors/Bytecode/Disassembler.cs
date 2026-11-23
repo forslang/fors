@@ -50,7 +50,7 @@ internal static class Disassembler
         case OpCode.GetCaseValue:
           builder.Append($"value {instruction.Operand}");
           break;
-        case OpCode.GetTupleItem:
+        case OpCode.GetTupleItem or OpCode.ListItem or OpCode.ListRest:
           builder.Append($"item {instruction.Operand}");
           break;
         case OpCode.GetField or OpCode.SetField or OpCode.Trace or OpCode.IsCase:

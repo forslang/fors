@@ -1304,6 +1304,29 @@ public sealed class LlvmTests : IDisposable
     "{r} {1..=3}" >> print
     r >> has(1000000) >> print
     """,
+    // list patterns: lengths, items from the end, `..rest`, nesting and an
+    // optional list
+    """
+    fn describe(xs: [string]): string {
+      xs >> match {
+        [] { "empty" }
+        [x] { "one: {x}" }
+        ["users", id] { "user {id}" }
+        [first, ..middle, last] { "{first}..{last} with {middle}" }
+      }
+    }
+    [] >> describe >> print
+    ["a"] >> describe >> print
+    ["users", "42"] >> describe >> print
+    ["a", "b", "c", "d"] >> describe >> print
+    fn sum(xs: [int]): int { xs >> match { [] { 0 } [head, ..tail] { head + sum(tail) } } }
+    [1, 2, 3, 4] >> sum >> print
+    fn last_pair(xs: [[int]]): int { xs >> match { [.., [a, b]] { a * b } _ { 0 } } }
+    [[1], [3, 4]] >> last_pair >> print
+    [[[1, 2]]] >> get(0) >> match { none { -1 } [[a, ..]] { a } _ { 0 } } >> print
+    [] >> get(0) -> nothing: [int]?
+    nothing >> match { none { "none" } [] { "empty" } _ { "more" } } >> print
+    """,
   };
 
   // Recursion that isn't in tail position, past what the stack holds: a

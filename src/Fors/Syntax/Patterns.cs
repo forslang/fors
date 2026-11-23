@@ -27,3 +27,14 @@ public sealed record NamedPattern(string Name, Span NameSpan, Pattern Pattern, S
 
 // `(a, _)`, `(0, y)`: a tuple of as many values, each matching its pattern.
 public sealed record TuplePattern(IReadOnlyList<Pattern> Elements, Span Span) : Pattern(Span);
+
+// `[]`, `[a, b]`, `[first, ..rest]`, `[..init, last]`, `["files", ..]`: a
+// list of exactly as many items as it has patterns, or with a `..` (Rest)
+// at least as many as the patterns before and after it, each item matching
+// its pattern.
+public sealed record ListPattern(IReadOnlyList<Pattern> Prefix, RestPattern? Rest, IReadOnlyList<Pattern> Suffix,
+  Span Span) : Pattern(Span);
+
+// `..rest` or `..` in a list pattern: the items between the patterns before
+// and after it, bound as a list to Name (null for a bare `..`).
+public sealed record RestPattern(string? Name, Span NameSpan, Span Span);

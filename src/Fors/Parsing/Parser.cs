@@ -1061,6 +1061,11 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
       return new TuplePattern(elements, span);
     }
 
+    if (Match(TokenKind.LeftBracket))
+    {
+      return ParseListPattern(t);
+    }
+
     if (Match(TokenKind.Int))
     {
       if ((long)t.Value! == long.MinValue)
@@ -1108,8 +1113,51 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
       return new LiteralPattern(new NoneLiteralExpression(t.Span), t.Span);
     }
 
-    ReportError("expected a pattern: a case, a literal, a name or '_'", MissingSpan(t.Span));
+    ReportError("expected a pattern: a case, a literal, a list, a name or '_'", MissingSpan(t.Span));
     return null;
+  }
+
+  // `[a, b]`, `[first, ..rest]`, `[..init, last]`, `[]`: patterns for the
+  // items, with at most one `..` (binding the items between, as a list, when
+  // a name follows it).
+  private ListPattern ParseListPattern(Token open)
+  {
+    _openBrackets++;
+    var prefix = new List<Pattern>();
+    var suffix = new List<Pattern>();
+    RestPattern? rest = null;
+    _ = ParseCommaList<object?>(TokenKind.RightBracket, () =>
+    {
+      if (Check(TokenKind.DotDot))
+      {
+        var dots = Advance();
+        var restName = Check(TokenKind.Identifier) ? Advance() : null;
+        var restSpan = restName is null ? dots.Span : Span.Join(dots.Span, restName.Span);
+        if (rest is not null)
+        {
+          ReportError("a list pattern has one '..' at most", restSpan);
+        }
+        else if (restName is not null && char.IsAsciiLetterUpper(restName.Text[0]))
+        {
+          ReportError($"'..{restName.Text}' binds the items between as a list, so it takes a name, not a case",
+            restName.Span);
+        }
+        else
+        {
+          var name = restName is null || restName.Text == "_" ? null : restName.Text;
+          rest = new RestPattern(name, restName?.Span ?? dots.Span, restSpan);
+        }
+
+        return null;
+      }
+
+      var item = ParsePattern() ?? new WildcardPattern(Span.Empty(Previous().Span.End));
+      (rest is null ? prefix : suffix).Add(item);
+      return null;
+    });
+    var close = Expect(TokenKind.RightBracket, "expected ']'");
+    _openBrackets--;
+    return new ListPattern(prefix, rest, suffix, Span.Join(open.Span, close.Span));
   }
 
   // `(a, b)`, `(k, _)`, `(a, (b, c))`, where a tuple is taken apart without
@@ -1176,7 +1224,7 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
           CheckTupleTarget(inner);
           break;
         case BindingPattern { Name: var name } when name.Contains('.'):
-        case CasePattern or LiteralPattern:
+        case CasePattern or LiteralPattern or ListPattern:
           ReportError("only names, '_' and tuples of them take a tuple apart here; use a match for anything else",
             element.Span);
           break;

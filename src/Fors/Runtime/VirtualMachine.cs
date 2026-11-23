@@ -1320,6 +1320,21 @@ internal class VirtualMachine
         Pop().AsFunction.SetCapture(instruction.Operand, value);
         break;
       }
+      case OpCode.ListItem:
+      {
+        var items = Pop().AsList;
+        var at = instruction.Operand;
+        Push(items[at >= 0 ? at : items.Length + at]);
+        break;
+      }
+      case OpCode.ListRest:
+      {
+        var fromEnd = (int)Pop().AsInt;
+        var list = Pop();
+        var end = list.AsList.Length - fromEnd;
+        Push(instruction.Operand >= end ? Value.List([]) : Value.Slice(list, instruction.Operand, end));
+        break;
+      }
       case OpCode.RegisterOrder:
       {
         var name = Pop().AsString;

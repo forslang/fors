@@ -97,4 +97,14 @@ internal enum OpCode
   // which may pause before it. The operand is the statement's entry in its
   // chunk's debug info (the locals visible there, ChunkDebug.Scopes).
   Statement,
+
+  // A list pattern's item: replaces the list on top with its item at the
+  // operand's place, counted from the end when negative (-1 the last). The
+  // list pattern has checked the length first.
+  ListItem,
+
+  // A list pattern's `..rest`: pops a count n and a list, and pushes the
+  // list's items between the first operand ones and the last n, sharing its
+  // storage.
+  ListRest,
 }

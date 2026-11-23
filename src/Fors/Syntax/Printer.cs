@@ -151,6 +151,9 @@ public static class Printer
       CasePattern p => Node(p.Name, p.Arguments.Select(Print)),
       NamedPattern p => $"{p.Name}: {Print(p.Pattern)}",
       TuplePattern p => $"({string.Join(" ", p.Elements.Select(Print))})",
+      ListPattern p => $"[{string.Join(" ", [
+        .. p.Prefix.Select(Print), .. p.Rest is { } rest ? [".." + rest.Name] : Array.Empty<string>(),
+        .. p.Suffix.Select(Print)])}]",
       _ => throw new Exception($"unknown pattern: {pattern.GetType().Name}")
     };
   }
