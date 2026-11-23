@@ -1416,6 +1416,48 @@ public sealed class LlvmTests : IDisposable
     [b >> binary.starts_with("h" >> bytes), b >> binary.ends_with("h" >> bytes)] >> print
     "{[7] >> bytes}" >> print
     """,
+    // JSON derived for structs and enums, through every kind of field, and
+    // the URL helpers.
+    """
+    use std.http
+    use std.json
+    use std.json.Jsonable
+
+    enum Color: Jsonable { Red, Green }
+    enum Shape: json.Jsonable { Circle(radius: float), Pair(int, string?), Empty }
+    struct Inner: Jsonable { tag: string }
+    struct User: Jsonable {
+      id: int
+      name: string
+      email: string? = none
+      nick: string?
+      tags: [string] = []
+      scores: [string: int] = [:]
+      color: Color
+      shapes: [Shape] = []
+      point: (int, bool)?
+      inner: [Inner?] = []
+      seen: Set[int]?
+    }
+
+    User(id: 1, name: "Ada", nick: none, color: Green, point: (3, true), tags: ["x"], scores: ["a": 2],
+      shapes: [Circle(radius: 1.5), Pair(2, none), Empty], inner: [Inner(tag: "t"), none], seen: Set([2, 1])) -> ada
+    ada >> json.encode -> text
+    text >> print
+    text >> json.decode -> back: Result[User, json.JsonError]
+    (back == Ok(ada)) >> print
+    [ada, ada with(id: 2)] >> json.encode_list >> json.decode_list -> both: Result[[User], json.JsonError]
+    (both ?>> length) >> print
+    "\{\"id\": 2, \"name\": \"Bo\", \"color\": \"Red\"}" >> json.decode -> bo: Result[User, json.JsonError]
+    bo >> print
+    "\{\"id\": 2, \"name\": \"Bo\", \"color\": \"Blue\"}" >> json.decode -> blue: Result[User, json.JsonError]
+    blue >> print
+    "[\{\"id\": 1, \"name\": 5}]" >> json.decode_list -> wrong: Result[[User], json.JsonError]
+    wrong >> print
+    "\{\"type\": \"Pair\", \"values\": [1]}" >> json.decode -> short: Result[Shape, json.JsonError]
+    short >> print
+    ["q": "a b", "x": "é&="] >> http.query >> print
+    """,
   };
 
   // Recursion that isn't in tail position, past what the stack holds: a

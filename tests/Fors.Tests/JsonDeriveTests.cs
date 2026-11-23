@@ -1,0 +1,274 @@
+namespace Fors.Tests;
+
+// `struct User: json.Jsonable` and `enum Shape: json.Jsonable`: the derive
+// is written out as an impl in Fors before checking, and json.encode,
+// json.decode and their list forms work on the type.
+public class JsonDeriveTests
+{
+  private static string Run(string source)
+  {
+    var output = new StringWriter { NewLine = "\n" };
+    var diagnostics = Pipeline.Run(source, output);
+    Assert.True(diagnostics.Count == 0, string.Join("\n", diagnostics.Select(d => d.Message)));
+    return output.ToString();
+  }
+
+  private static IReadOnlyList<Diagnostic> Errors(string source) => Pipeline.Run(source, new StringWriter());
+
+  [Fact]
+  public void AStruct_IsAnObjectOfItsFields()
+  {
+    const string source = """
+      use std.json
+      struct User: json.Jsonable { id: int, name: string, ok: bool, score: float }
+      User(id: 1, name: "Ada", ok: true, score: 2.5) >> json.encode >> print
+      """;
+
+    Assert.Equal("{\"id\":1,\"name\":\"Ada\",\"ok\":true,\"score\":2.5}\n", Run(source));
+  }
+
+  [Fact]
+  public void Decoding_GivesTheValueBack()
+  {
+    const string source = """
+      use std.json
+      struct P: json.Jsonable { x: int, ys: [int], m: [string: [string]], o: int?, t: (int, string) }
+      P(x: 1, ys: [2, 3], m: ["a": ["b"]], o: none, t: (4, "c")) -> p
+      p >> json.encode -> text
+      text >> print
+      text >> json.decode -> back: Result[P, json.JsonError]
+      (back == Ok(p)) >> print
+      """;
+
+    Assert.Equal("{\"m\":{\"a\":[\"b\"]},\"o\":null,\"t\":[4,\"c\"],\"x\":1,\"ys\":[2,3]}\ntrue\n", Run(source));
+  }
+
+  [Fact]
+  public void MissingFields_TakeTheirDefault_OrNoneWhenOptional()
+  {
+    const string source = """
+      use std.json
+      struct P: json.Jsonable { x: int, tags: [string] = ["t"], n: int = 7, o: string? }
+      "\{\"x\": 1}" >> json.decode -> p: Result[P, json.JsonError]
+      p >> print
+      """;
+
+    Assert.Equal("Ok(P(x: 1, tags: [\"t\"], n: 7, o: none))\n", Run(source));
+  }
+
+  [Fact]
+  public void UnknownFields_AreIgnored()
+  {
+    const string source = """
+      use std.json
+      struct P: json.Jsonable { x: int }
+      "\{\"x\": 1, \"y\": 2}" >> json.decode -> p: Result[P, json.JsonError]
+      p >> print
+      """;
+
+    Assert.Equal("Ok(P(x: 1))\n", Run(source));
+  }
+
+  [Theory]
+  [InlineData("{\"x\": \"1\"}", "x: expected an int, found text")]
+  [InlineData("{}", "x is missing")]
+  [InlineData("[1]", "expected an object, found an array")]
+  [InlineData("{\"x\": 1, \"inner\": {\"ys\": [1, \"a\"]}}", "inner.ys[1]: expected an int, found text")]
+  [InlineData("{\"x\": 1, \"inner\": {\"ys\": []}, \"t\": [1]}", "t: expected an array of 2 items, found an array")]
+  [InlineData("{\"x\": 1,", "expected a key in double quotes")]
+  public void AnError_SaysWhereItIs(string json, string message)
+  {
+    var source = $$"""
+      use std.json
+      struct Inner: json.Jsonable { ys: [int] }
+      struct P: json.Jsonable { x: int, inner: Inner?, t: (int, int)? }
+      "{{json.Replace("\\", "\\\\").Replace("\"", "\\\"").Replace("{", "\\{")}}" >> json.decode -> p: Result[P, json.JsonError]
+      p >> match { Ok(_) { "ok" } Err(e) { e.message } } >> print
+      """;
+
+    Assert.StartsWith(message, Run(source));
+  }
+
+  [Fact]
+  public void AnEnumWithoutValues_IsItsCasesName()
+  {
+    const string source = """
+      use std.json
+      enum Color: json.Jsonable { Red, Green }
+      Green >> json.encode >> print
+      "\"Red\"" >> json.decode -> red: Result[Color, json.JsonError]
+      red >> print
+      "\"Blue\"" >> json.decode -> blue: Result[Color, json.JsonError]
+      blue >> print
+      """;
+
+    Assert.Equal("\"Green\"\nOk(Red)\nErr(JsonError(message: \"\\\"Blue\\\" isn't a Color\", line: 0, column: 0))\n",
+      Run(source));
+  }
+
+  [Fact]
+  public void AnEnumWithValues_IsAnObjectWithItsType()
+  {
+    const string source = """
+      use std.json
+      enum Shape: json.Jsonable { Circle(radius: float), Pair(int, string), Empty }
+      [Circle(radius: 1.5), Pair(2, "b"), Empty] >> json.encode_list -> text
+      text >> print
+      text >> json.decode_list -> back: Result[[Shape], json.JsonError]
+      back >> print
+      """;
+
+    Assert.Equal("[{\"radius\":1.5,\"type\":\"Circle\"},{\"type\":\"Pair\",\"values\":[2,\"b\"]},{\"type\":\"Empty\"}]\n"
+                 + "Ok([Circle(radius: 1.5), Pair(2, \"b\"), Empty])\n", Run(source));
+  }
+
+  // A recursive enum refers to its own impl.
+  [Fact]
+  public void ARecursiveType_Works()
+  {
+    const string source = """
+      use std.json
+      enum Expr: json.Jsonable { Num(int), Add(left: Expr, right: Expr) }
+      Add(left: Num(1), right: Add(left: Num(2), right: Num(3))) -> e
+      e >> json.encode >> print
+      e >> json.encode >> json.decode -> back: Result[Expr, json.JsonError]
+      (back == Ok(e)) >> print
+      """;
+
+    Assert.Equal("{\"left\":{\"type\":\"Num\",\"values\":[1]},\"right\":{\"left\":{\"type\":\"Num\",\"values\":[2]},"
+                 + "\"right\":{\"type\":\"Num\",\"values\":[3]},\"type\":\"Add\"},\"type\":\"Add\"}\ntrue\n", Run(source));
+  }
+
+  // The trait may be named any way the file reaches it.
+  [Theory]
+  [InlineData("use std.json", "json.Jsonable", "json")]
+  [InlineData("use std.json -> j", "j.Jsonable", "j")]
+  [InlineData("use std.json.Jsonable\nuse std.json", "Jsonable", "json")]
+  [InlineData("use std.json.{Jsonable -> J}\nuse std.json", "J", "json")]
+  [InlineData("", "std.json.Jsonable", "std.json")]
+  public void TheTrait_MayBeNamedAnyWay(string use, string trait, string module)
+  {
+    var source = $$"""
+      {{use}}
+      struct P: {{trait}} { x: int }
+      P(x: 1) >> {{module}}.encode >> print
+      """;
+
+    Assert.Equal("{\"x\":1}\n", Run(source));
+  }
+
+  // Another derive next to it stays.
+  [Fact]
+  public void OtherDerives_Stay()
+  {
+    const string source = """
+      use std.json
+      struct P: Ordered + json.Jsonable { x: int }
+      [P(x: 2), P(x: 1)] >> std.lists.sort >> json.encode_list >> print
+      """;
+
+    Assert.Equal("[{\"x\":1},{\"x\":2}]\n", Run(source));
+  }
+
+  // A type that isn't Jsonable (a struct written by hand counts) is said
+  // once, at the field's type.
+  [Fact]
+  public void AFieldOfAStructThatIsntJsonable_IsReportedAtItsType()
+  {
+    const string source = """
+      use std.json
+      struct Point { x: int }
+      struct P: json.Jsonable { p: [Point] }
+      """;
+
+    var error = Assert.Single(Errors(source));
+    Assert.Equal("Point isn't Jsonable", error.Message);
+    Assert.Equal((3, 31), (error.Span.Start.Line, error.Span.Start.Column));
+  }
+
+  [Fact]
+  public void AnImplWrittenByHand_Counts()
+  {
+    const string source = """
+      use std.json
+      struct Point { x: int }
+      impl json.Jsonable for Point {
+        fn to_json(p: Point): json.Json { json.Int(p.x) }
+        fn from_json(j: json.Json, path: string): Result[Point, json.JsonError] {
+          j >> json.from_json(path) -> x: Result[int, json.JsonError]
+          x ?>> then n { Point(x: n) }
+        }
+      }
+      struct P: json.Jsonable { p: Point }
+      P(p: Point(x: 3)) >> json.encode >> print
+      """;
+
+    Assert.Equal("{\"p\":3}\n", Run(source));
+  }
+
+  [Theory]
+  [InlineData("fn(int): int", "fn(int): int can't be turned into JSON")]
+  [InlineData("range", "range can't be turned into JSON")]
+  [InlineData("[int: string]", "a Jsonable map's keys must be text, since JSON's object keys are")]
+  public void ATypeThatCantBeJson_IsReported(string type, string message)
+  {
+    var error = Assert.Single(Errors($"use std.json\nstruct P: json.Jsonable {{ f: {type} }}\n"));
+    Assert.Equal(message, error.Message);
+  }
+
+  [Fact]
+  public void AGenericType_CantDeriveIt()
+  {
+    var error = Assert.Single(Errors("use std.json\nstruct Box[T]: json.Jsonable { value: T }\n"));
+    Assert.Equal("Jsonable can't be derived for 'Box', which takes type parameters (yet)", error.Message);
+  }
+
+  // The `use` the derive names counts as used.
+  [Fact]
+  public void TheUse_IsntUnused()
+  {
+    var compiled = Pipeline.Compile("use std.json\nstruct P: json.Jsonable { x: int }\nP(x: 1) >> print\n");
+    Assert.Empty(compiled.Diagnostics);
+    Assert.Empty(compiled.Warnings);
+  }
+
+  // A generic function's type parameter that nothing among its arguments
+  // tells is told by the type wanted where the call stands.
+  [Fact]
+  public void AGenericCall_TakesItsTypeFromWhereItStands()
+  {
+    const string source = """
+      fn empty[T](): [T] { [] }
+      empty() -> xs: [string]
+      xs >> push("a") >> print
+      """;
+
+    Assert.Equal("[\"a\"]\n", Run(source));
+  }
+
+  // The derived impl isn't in the outline and nothing of it is highlighted
+  // or hovered.
+  [Fact]
+  public void TheEditor_DoesntSeeTheDerivedImpl()
+  {
+    const string source = "use std.json\nstruct P: json.Jsonable { x: int, ys: [int] }\n";
+    var analysis = Pipeline.Analyze(source);
+
+    Assert.DoesNotContain(analysis.Outline, i => i.Name.StartsWith("impl"));
+    Assert.All(analysis.Highlights, h => Assert.True(h.Span.End.Index > h.Span.Start.Index, h.ToString()));
+    Assert.All(analysis.Symbols, s => Assert.True(s.Span.End.Index > s.Span.Start.Index, s.Name));
+  }
+
+  [Fact]
+  public void Query_EncodesKeysAndValues()
+  {
+    const string source = """
+      use std.http
+      ["q": "a b", "page": "2", "x": "é&=/"] >> http.query >> print
+      "a-b_c.d~e f" >> http.url_encode >> print
+      [:] >> http.query >> print
+      """;
+
+    Assert.Equal("page=2&q=a%20b&x=%C3%A9%26%3D%2F\na-b_c.d~e%20f\n\n", Run(source));
+  }
+}

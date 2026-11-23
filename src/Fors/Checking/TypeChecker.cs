@@ -42,44 +42,45 @@ internal partial class TypeChecker(
   // resolved, for hover (and later go-to-definition).
   private readonly List<CheckedSymbol> _symbols = [];
 
-  internal IReadOnlyList<CheckedSymbol> Symbols => _symbols;
+  internal IReadOnlyList<CheckedSymbol> Symbols => [.. _symbols.Where(s => !s.Span.IsDerived && !s.Definition.IsDerived)];
 
   // Every call to a native that picked a shape, for hover.
   private readonly List<CheckedNativeCall> _nativeCalls = [];
 
   private readonly List<Span> _nativeNames = [];
 
-  internal IReadOnlyList<CheckedNativeCall> NativeCalls => _nativeCalls;
+  internal IReadOnlyList<CheckedNativeCall> NativeCalls => [.. _nativeCalls.Where(c => !c.Span.IsDerived)];
 
   // Every bare name that is a native or a standard library function, called
   // or not (`print`, `xs >> map(print)`, a `use`d `split`), for highlighting.
-  internal IReadOnlyList<Span> NativeNames => _nativeNames;
+  internal IReadOnlyList<Span> NativeNames => [.. _nativeNames.Where(s => !s.IsDerived)];
 
   // Every call to a native, whatever its arguments, for signature help.
   private readonly List<CheckedNativeCallSite> _nativeCallSites = [];
 
-  internal IReadOnlyList<CheckedNativeCallSite> NativeCallSites => _nativeCallSites;
+  internal IReadOnlyList<CheckedNativeCallSite> NativeCallSites => [.. _nativeCallSites.Where(c => !c.Span.IsDerived)];
 
   // Every call to one of the program's own functions, finished or not, for
   // signature help.
   private readonly List<CheckedFunctionCallSite> _functionCallSites = [];
 
-  internal IReadOnlyList<CheckedFunctionCallSite> FunctionCallSites => _functionCallSites;
+  internal IReadOnlyList<CheckedFunctionCallSite> FunctionCallSites =>
+    [.. _functionCallSites.Where(c => !c.Span.IsDerived)];
 
   // Every call to one of the program's own functions with the right number
   // of arguments, with what its type parameters turned out to be, for hover.
   private readonly List<CheckedFunctionCall> _functionCalls = [];
 
-  internal IReadOnlyList<CheckedFunctionCall> FunctionCalls => _functionCalls;
+  internal IReadOnlyList<CheckedFunctionCall> FunctionCalls => [.. _functionCalls.Where(c => !c.Span.IsDerived)];
 
   // Every pipe stage with the type it gives, for the editor's type hints.
   private readonly List<CheckedStage> _stages = [];
 
-  internal IReadOnlyList<CheckedStage> Stages => _stages;
+  internal IReadOnlyList<CheckedStage> Stages => [.. _stages.Where(s => s.End.Derived == 0)];
 
   private readonly List<CheckedBind> _binds = [];
 
-  internal IReadOnlyList<CheckedBind> Binds => _binds;
+  internal IReadOnlyList<CheckedBind> Binds => [.. _binds.Where(b => b.NameEnd.Derived == 0)];
 
   private readonly ProgramNode _program = program;
 
@@ -117,7 +118,7 @@ internal partial class TypeChecker(
   // variable) with the span in which it is visible, for completion.
   private readonly List<CheckedLocal> _locals = [];
 
-  internal IReadOnlyList<CheckedLocal> Locals => _locals;
+  internal IReadOnlyList<CheckedLocal> Locals => [.. _locals.Where(l => !l.Definition.IsDerived)];
 
   // The return type of the function whose body is being checked, for
   // `return x`; null at the top level, where the compiler reports it.
@@ -215,6 +216,11 @@ internal partial class TypeChecker(
         foreach (var (name, definition) in module.TypeAliases)
         {
           _typeAliases.TryAdd($"{path}.{name}", definition);
+        }
+
+        foreach (var (name, trait) in module.Traits)
+        {
+          _traits.TryAdd($"{path}.{name}", trait);
         }
       }
     }
@@ -1243,7 +1249,7 @@ internal partial class TypeChecker(
 
     if (callee is { Function: { } declaration, Signature: { } signature })
     {
-      return CheckFunctionCall(e, declaration, signature, argumentTypes);
+      return CheckFunctionCall(e, declaration, signature, argumentTypes, expected);
     }
 
     if (calleeType is FunctionTypeSymbol c)
@@ -1279,7 +1285,7 @@ internal partial class TypeChecker(
   // worked out from the arguments, as for a native with one shape, and one
   // nothing pins down is unknown in the result.
   private TypeSymbol CheckFunctionCall(CallExpression e, FunctionDeclaration function, FunctionTypeSymbol signature,
-    List<TypeSymbol> argumentTypes)
+    List<TypeSymbol> argumentTypes, TypeSymbol? expected = null)
   {
     _functionTargets[e] = function;
     if (e.Arguments.Count != signature.Parameters.Count)
@@ -1305,6 +1311,14 @@ internal partial class TypeChecker(
     for (var i = 0; i < argumentTypes.Count; i++)
     {
       Unify(signature.Parameters[i], argumentTypes[i], bindings);
+    }
+
+    // What the arguments leave open, the type wanted where the call stands
+    // may tell (`text >> json.decode -> user: Result[User, JsonError]`), as
+    // it does for a trait's function such as zero().
+    if (expected is not null)
+    {
+      Unify(signature.ReturnType, expected, bindings);
     }
 
     var withHoles = WithHoles(bindings, signature);

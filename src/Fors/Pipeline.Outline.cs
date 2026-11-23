@@ -46,7 +46,7 @@ public static partial class Pipeline
             f.Span, f.NameSpan, []))
         ])),
       // `impl Show for Point`, its functions inside.
-      .. program.Impls.Select(i => Item($"impl {Text(source, i.Trait.Span)} for {Text(source, i.Type.Span)}",
+      .. program.Impls.Where(i => !i.IsDerived).Select(i => Item($"impl {Text(source, i.Trait.Span)} for {Text(source, i.Type.Span)}",
         SymbolKind.Trait, "", i.Span, i.Trait.Span,
         [
           .. i.Functions.Select(f => Item(f.Name, SymbolKind.Function, Between(source, f.NameSpan.End, f.Body.Span.Start),

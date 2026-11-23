@@ -17,4 +17,7 @@ public record Span(Position Start, Position End)
   internal static Span Hidden { get; } = Empty(new Position(0, 0, 0));
 
   internal bool IsHidden => Start.Line == 0;
+
+  // Written by the compiler for a derive, not by hand (Position.Derived).
+  internal bool IsDerived => Start.Derived != 0;
 }

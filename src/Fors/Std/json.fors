@@ -35,6 +35,205 @@ pub struct JsonError {
   column: int
 }
 
+# What can turn into JSON and back: derive it for a struct or an enum
+# (`struct User: json.Jsonable { id: int, name: string }`), and `encode` and
+# `decode` work on it. A struct is an object with its fields' names as keys;
+# an enum whose cases hold no values is its case's name, any other enum an
+# object whose `"type"` is the case's name, beside its values by name (or
+# under `"values"`, an array, when they have none). Ints, floats, text,
+# bools, `Json` itself, lists, optionals (`null` for none) and maps with
+# text keys of them are Jsonable too.
+pub trait Jsonable {
+  # The value as JSON.
+  fn to_json(value: Self): Json
+
+  # The value the JSON holds, or why it doesn't hold one; `path` says where
+  # it is (`users[2].id`), for the error, "" at the top.
+  fn from_json(json: Json, path: string): Result[Self, JsonError]
+}
+
+impl Jsonable for int {
+  fn to_json(value: int): Json { Int(value) }
+
+  fn from_json(json: Json, path: string): Result[int, JsonError] {
+    json >> match { Int(number) { Ok(number) } _ { Err(json >> mismatch(path, "an int")) } }
+  }
+}
+
+impl Jsonable for float {
+  fn to_json(value: float): Json { Float(value) }
+
+  fn from_json(json: Json, path: string): Result[float, JsonError] {
+    json >> match {
+      Float(number) { Ok(number) }
+      Int(number) { Ok(number >> float) }
+      _ { Err(json >> mismatch(path, "a number")) }
+    }
+  }
+}
+
+impl Jsonable for string {
+  fn to_json(value: string): Json { Text(value) }
+
+  fn from_json(json: Json, path: string): Result[string, JsonError] { json >> text_of(path) }
+}
+
+impl Jsonable for bool {
+  fn to_json(value: bool): Json { Bool(value) }
+
+  fn from_json(json: Json, path: string): Result[bool, JsonError] {
+    json >> match { Bool(truth) { Ok(truth) } _ { Err(json >> mismatch(path, "a bool")) } }
+  }
+}
+
+impl Jsonable for Json {
+  fn to_json(value: Json): Json { value }
+
+  fn from_json(json: Json, _path: string): Result[Json, JsonError] { Ok(json) }
+}
+
+# Writes the value as JSON text: `User(id: 1, name: "Ada") >> json.encode` is
+# `{"id":1,"name":"Ada"}`.
+pub fn encode[T: Jsonable](value: T): string { value >> to_json >> stringify }
+
+# Reads JSON text as a value of the type wanted where it is used, or why it
+# isn't one: `text >> json.decode -> user: Result[User, json.JsonError]`. A
+# field left out takes its default, an optional one none; any other missing
+# field, or a value of the wrong kind, is an error naming where it is
+# (`users[2].id: expected an int, found text`), its line and column 0.
+pub fn decode[T: Jsonable](text: string): Result[T, JsonError] {
+  text >> parse? -> value
+  from_json(value, "")
+}
+
+# Writes a list as a JSON array: `[ada, bo] >> json.encode_list`. (A list
+# itself isn't Jsonable yet, since an impl can't be for every [T].)
+pub fn encode_list[T: Jsonable](values: [T]): string {
+  Array(values >> for value { value >> to_json }) >> stringify
+}
+
+# Reads a JSON array as a list of the type wanted where it is used:
+# `text >> json.decode_list -> users: Result[[User], json.JsonError]`.
+pub fn decode_list[T: Jsonable](text: string): Result[[T], JsonError] {
+  text >> parse? -> value
+  value >> items_of("")? -> items
+  all_ok(items >> for (item, at) { from_json(item, at) -> result: Result[T, JsonError]
+    result })
+}
+
+# For derived code: an array's items, each with where it is.
+pub fn items_of(json: Json, path: string): Result[[(Json, string)], JsonError] {
+  json >> match {
+    Array(items) { Ok(items >> lists.enumerate >> for (at, item) { (item, "{path}[{at}]") }) }
+    _ { Err(json >> mismatch(path, "an array")) }
+  }
+}
+
+# For derived code: an object's fields by name, each with where it is.
+pub fn fields_of(json: Json, path: string): Result[[string: (Json, string)], JsonError] {
+  json >> match {
+    Object(entries) {
+      Ok(entries >> maps.entries >> for (key, value) { (key, (value, path >> place(key))) } >> maps.from_entries)
+    }
+    _ { Err(json >> mismatch(path, "an object")) }
+  }
+}
+
+# For derived code: whether the object has a field of that name.
+pub fn has_field(fields: [string: (Json, string)], name: string): bool { fields >> has(name) }
+
+# For derived code: an object's fields as (name, value, where) in name order.
+pub fn entries_of(json: Json, path: string): Result[[(string, Json, string)], JsonError] {
+  json >> fields_of(path)? -> fields
+  Ok(fields >> maps.entries >> for (key, (value, at)) { (key, value, at) })
+}
+
+# For derived code: an array of exactly `count` items, each with where it is.
+pub fn items_exactly(json: Json, path: string, count: int): Result[[(Json, string)], JsonError] {
+  json >> items_of(path)? -> items
+  if items >> length != count {
+    return Err(json >> mismatch(path, "an array of {count} items"))
+  }
+
+  Ok(items)
+}
+
+# For derived code: the item at `index`, which the caller knows is there.
+pub fn nth(items: [(Json, string)], index: int): (Json, string) { items >> get(index) ?? (Null, "") }
+
+# For derived code: whether the JSON is null.
+pub fn is_null(json: Json): bool { json == Null }
+
+# For derived code: an object of these fields.
+pub fn object_of(entries: [(string, Json)]): Json { Object(entries >> maps.from_entries) }
+
+# For derived code: that the text at `path` names none of the enum's cases.
+pub fn unknown_case(path: string, name: string, type_name: string): JsonError {
+  if path == "" { "" } else { "{path}: " } -> at
+  problem("{at}{quote(name)} isn't a {type_name}")
+}
+
+# For derived code: every value by its key, or the first error.
+pub fn all_ok_entries[T](results: [(string, Result[T, JsonError])]): Result[[string: T], JsonError] {
+  [:] -> mut values: [string: T]
+  results >> for (key, result) {
+    result? -> value
+    values >> set(key, value) => values
+  }
+
+  Ok(values)
+}
+
+# For derived code: the field of that name with where it is, or that it is
+# missing.
+pub fn field_of(fields: [string: (Json, string)], name: string, path: string): Result[(Json, string), JsonError] {
+  if fields >> has(name) {
+    Ok(fields >> get_or(name, (Null, "")))
+  } else {
+    Err(problem("{path >> place(name)} is missing"))
+  }
+}
+
+# For derived code: text, or an error saying what it was instead.
+pub fn text_of(json: Json, path: string): Result[string, JsonError] {
+  json >> match { Text(text) { Ok(text) } _ { Err(json >> mismatch(path, "text")) } }
+}
+
+# For derived code: every value, or the first error.
+pub fn all_ok[T](results: [Result[T, JsonError]]): Result[[T], JsonError] {
+  [] -> mut values: [T]
+  results >> for result {
+    result? -> value
+    values >> push(value) => values
+  }
+
+  Ok(values)
+}
+
+# For derived code: an error that isn't about the text's place.
+pub fn problem(message: string): JsonError { JsonError(message: message, line: 0, column: 0) }
+
+# For derived code: where a field of the value at `path` is.
+pub fn place(path: string, name: string): string { if path == "" { name } else { "{path}.{name}" } }
+
+# For derived code: that the JSON at `path` isn't what was expected.
+pub fn mismatch(json: Json, path: string, expected: string): JsonError {
+  if path == "" { "" } else { "{path}: " } -> at
+  problem("{at}expected {expected}, found {json >> kind_name}")
+}
+
+fn kind_name(json: Json): string {
+  json >> match {
+    Null { "null" }
+    Bool(_) { "a bool" }
+    Int(_) { "an int" }
+    Float(_) { "a float" }
+    Text(_) { "text" }
+    Array(_) { "an array" }
+    Object(_) { "an object" }
+  }
+}
+
 # Reads `text` as one JSON value, with only whitespace around it:
 # `"[1, 2]" >> json.parse` is `Ok(Array([Int(1), Int(2)]))`. JSON is read
 # strictly: no trailing commas, comments, single quotes or `NaN`.

@@ -202,6 +202,32 @@ pub fn post(body: bytes, url: string, content_type: string): Result[Response, Ht
 # after it.
 pub fn send(call: Call): Result[Response, HttpError] { call >> send_following(10) }
 
+# A query string of these parameters, in key order, each key and value
+# percent-encoded: `["q": "a b", "page": "2"] >> http.query` is
+# `page=2&q=a%20b`, to put after a `?`.
+pub fn query(parameters: [string: string]): string {
+  parameters >> maps.entries >> for (key, value) { "{key >> url_encode}={value >> url_encode}" } >> strings.join("&")
+}
+
+# The text percent-encoded, to stand in a URL's path or query: letters,
+# digits and `-`, `_`, `.`, `~` stay, every other byte of its UTF-8 is
+# `%XX`: `"a b/é" >> http.url_encode` is `a%20b%2F%C3%A9`.
+pub fn url_encode(text: string): string {
+  text >> bytes >> for byte {
+    if unreserved(byte) { byte >> strings.from_code } else { "%" ++ hex_byte(byte) }
+  } >> strings.join("")
+}
+
+fn unreserved(byte: int): bool {
+  (byte >= 65 && byte <= 90) || (byte >= 97 && byte <= 122) || (byte >= 48 && byte <= 57) ||
+  byte == 45 || byte == 95 || byte == 46 || byte == 126
+}
+
+fn hex_byte(byte: int): string {
+  "0123456789ABCDEF" >> strings.chars -> digits
+  (digits >> get_or(byte / 16, "0")) ++ (digits >> get_or(byte % 16, "0"))
+}
+
 # The name a request line gives the method.
 pub fn method_name(method: Method): string {
   method >> match {

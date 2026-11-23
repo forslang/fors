@@ -130,7 +130,12 @@ public sealed record ImplDeclaration(
   NamedType Trait,
   TypeNode Type,
   IReadOnlyList<FunctionDeclaration> Functions,
-  Span Span);
+  Span Span)
+{
+  // Written by the compiler for a derive (`struct User: json.Jsonable`),
+  // not by hand, so the outline leaves it out.
+  public bool IsDerived { get; init; }
+}
 
 // `enum Shape { Circle(int), Rect(int, int) }`: a value that is one of its
 // cases, each holding values of its own types (or none: `Red`). Cases are

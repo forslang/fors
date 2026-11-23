@@ -13,7 +13,12 @@ internal sealed record ImplTarget(FunctionDeclaration Function) : TraitTarget;
 
 // Inside a generic function, the function at Index of the dictionary its
 // hidden parameter for `TypeParameter: Trait` holds (Trait as written there).
-internal sealed record DictionaryTarget(string TypeParameter, string Trait, int Index) : TraitTarget;
+internal sealed record DictionaryTarget(string TypeParameter, string Trait, int Index) : TraitTarget
+{
+  // The trait itself, for the native backend, which may compile a module's
+  // generic function where its name means nothing.
+  public Checking.TraitDefinition? Definition { get; init; }
+}
 
 // A dictionary a call to a generic function passes for one of its
 // constraints: an impl's functions in the trait's order, or the caller's

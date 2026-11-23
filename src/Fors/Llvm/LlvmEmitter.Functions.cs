@@ -871,7 +871,8 @@ internal sealed partial class LlvmEmitter
     {
       ImplTarget impl => impl.Function,
       DictionaryTarget dictionary when _bindings.TryGetValue(dictionary.TypeParameter, out var type)
-                                       && inputs.Traits.TryGetValue(dictionary.Trait, out var trait)
+                                       && (dictionary.Definition ?? inputs.Traits.GetValueOrDefault(dictionary.Trait))
+                                         is { } trait
                                        && TypeChecker.FindImpl(trait, type) is { } found =>
         found.Functions[dictionary.Index],
       _ => null,

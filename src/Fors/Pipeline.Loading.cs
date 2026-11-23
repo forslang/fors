@@ -165,12 +165,13 @@ public static partial class Pipeline
   // of its name), uses each module in it, as `use std.time.dates` and `use
   // std.time.times -> t` on lines of their own would. The program is
   // rewritten so, before the checker and the compiler see it; the parse
-  // tree as written stays for the formatter and highlighting.
+  // tree as written stays for the formatter and highlighting. Derives of
+  // std.json.Jsonable are written out as impls here too (DeriveJsonable).
   internal static ParseResult ExpandNamespaceUses(ParseResult parsed, string? root)
   {
     if (!parsed.Program.Uses.Any(u => u.Items is not null && IsNamespacePath(u.Path, root)))
     {
-      return parsed;
+      return DeriveJsonable(parsed);
     }
 
     var uses = parsed.Program.Uses.SelectMany(u =>
@@ -181,7 +182,7 @@ public static partial class Pipeline
           // theirs, so errors still point at the name.
           new UseDeclaration([.. u.Path, i.Name], i.Alias, null, u.Span) { IsPublic = u.IsPublic })
         : [u]);
-    return parsed with { Program = parsed.Program with { Uses = [.. uses] } };
+    return DeriveJsonable(parsed with { Program = parsed.Program with { Uses = [.. uses] } });
   }
 
   private static bool IsNamespacePath(IReadOnlyList<UseName> path, string? root)

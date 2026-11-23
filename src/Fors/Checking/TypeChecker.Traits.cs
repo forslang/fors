@@ -75,7 +75,7 @@ internal partial class TypeChecker
 
   // Every call to a trait's function, finished or not, for hover and
   // signature help: what it is for this call.
-  internal IReadOnlyList<CheckedTraitCall> TraitCalls => _traitCalls;
+  internal IReadOnlyList<CheckedTraitCall> TraitCalls => [.. _traitCalls.Where(c => !c.Span.IsDerived)];
 
   // The traits the file can name bare, and its trait functions, for
   // completion.
@@ -385,6 +385,10 @@ internal partial class TypeChecker
     {
       Record(name.Span, name.Name, new Variable(TypeSymbol.Unknown, false, SymbolKind.Trait,
         trait.Declaration.NameSpan));
+
+      // the `use` that brought the trait, or its module, in is used
+      var dot = name.Name.IndexOf('.');
+      _usedUseNames.Add(dot < 0 ? name.Name : name.Name[..dot]);
       return trait;
     }
 
@@ -833,7 +837,7 @@ internal partial class TypeChecker
   internal IReadOnlyDictionary<object, FunctionDeclaration> HandOrderFunctions => _handOrderFunctions;
 
   // The file's own impls, registered.
-  internal IReadOnlyList<ImplInfo> FileImpls => _fileImpls;
+  internal IReadOnlyList<ImplInfo> FileImpls => [.. _fileImpls.Where(i => !i.Declaration.IsDerived)];
 
   // The function an impl's name goes to: the impl's own, or its trait's
   // default body; null when it has neither.
@@ -981,7 +985,7 @@ internal partial class TypeChecker
       if (_constraints.TryGetValue(parameter.Name, out var traits)
           && traits.FirstOrDefault(t => ReferenceEquals(t.Trait, trait)) is { Trait: not null } found)
       {
-        return new DictionaryTarget(parameter.Name, found.Written, info.Index);
+        return new DictionaryTarget(parameter.Name, found.Written, info.Index) { Definition = trait };
       }
 
       _diagnostics.Report($"'{parameter.Name}' doesn't have {trait.Name}", span,
