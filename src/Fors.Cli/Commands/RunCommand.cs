@@ -4,7 +4,7 @@ using System.Diagnostics;
 
 namespace Fors.Cli.Commands;
 
-public class RunCommand : Command
+public partial class RunCommand : Command
 {
   private readonly Argument<string> _file = new("file")
   {
@@ -51,6 +51,11 @@ public class RunCommand : Command
 
   private readonly Option<string> _configuration = ConfigurationOption.Create(NativeConfiguration.Debug);
 
+  private readonly Option<bool> _watch = new("--watch", "-w")
+  {
+    Description = "run it again whenever a file of the project (or the file's folder) changes",
+  };
+
   private bool _tracing;
 
   private string[] _programArguments = [];
@@ -70,6 +75,7 @@ public class RunCommand : Command
     Add(_errorFormat);
     Add(_vm);
     Add(_configuration);
+    Add(_watch);
     SetAction(Run);
 
     _dumps = [(_tokens, DumpKind.Tokens), (_ast, DumpKind.Ast), (_bytecode, DumpKind.Bytecode)];
@@ -106,6 +112,12 @@ public class RunCommand : Command
     if (!ProjectCheck.IsValid(path, _format))
     {
       return ExitCode.Failure;
+    }
+
+    if (result.GetValue(_watch))
+    {
+      return new Watcher(this, path, result.GetValue(_vm), ConfigurationOption.Parse(result.GetValue(_configuration)))
+        .Run();
     }
 
     return dumpKind switch
@@ -145,25 +157,7 @@ public class RunCommand : Command
   // a note saying why.
   private int RunNative(string source, string path, NativeConfiguration configuration)
   {
-    if (!ProjectCheck.TryRead(path, _format, out var project))
-    {
-      return ExitCode.Failure;
-    }
-
-    string? output = null;
-    var createFolder = true;
-    if (project is { } found)
-    {
-      output = BuildCommand.OutputFor(path, found, configuration, out var clash);
-      if (clash is not null)
-      {
-        output = null;
-      }
-    }
-
-    output ??= Path.Combine(NativeBuild.CacheFolder(path, configuration), Path.GetFileNameWithoutExtension(path));
-    var built = NativeBuild.TryBuild(path, source, output, createFolder, _format, configuration,
-      warningsFirst: true);
+    var built = BuildNative(source, path, configuration);
     if (built.Fallback is { } reason)
     {
       ConsoleWriter.WriteNote($"{reason}, so it runs on the VM");
@@ -175,39 +169,17 @@ public class RunCommand : Command
       return ExitCode.Failure;
     }
 
-    var report = Path.Combine(Path.GetTempPath(), $"fors-run-{Guid.NewGuid():N}");
-    var start = new ProcessStartInfo(Path.GetFullPath(executable))
-    {
-      Environment = { ["FORS_ERROR_REPORT"] = report },
-    };
-    foreach (var argument in _programArguments)
-    {
-      start.ArgumentList.Add(argument);
-    }
-
+    var report = ReportPath();
     try
     {
       int exitCode;
-      using (var process = Process.Start(start)!)
+      using (var process = Process.Start(NativeStart(executable, report))!)
       {
         process.WaitForExit();
         exitCode = process.ExitCode;
       }
 
-      if (NativeTests.ReadReport(report) is
-          ["failed", var line, var column, { } message, var expected, var actual, var file, var endLine,
-            var endColumn])
-      {
-        var notes = expected is not null && actual is not null
-          ? new[] { $"expected: {expected}", $"actual:   {actual}" }
-          : null;
-        return Finish(
-          [new Diagnostic(message, NativeTests.At(source, path, line, column, file, endLine, endColumn), Notes: notes)],
-          path,
-          source);
-      }
-
-      return exitCode;
+      return ShowReport(report, source, path) ?? exitCode;
     }
     catch (System.ComponentModel.Win32Exception ex)
     {
@@ -217,6 +189,65 @@ public class RunCommand : Command
     {
       File.Delete(report);
     }
+  }
+
+  // The executable, built (inside a project where `build` puts it, so the
+  // two share it; otherwise in a cache folder of its own), or why it runs
+  // on the VM instead, or neither when it doesn't build (said already).
+  private NativeBuildResult BuildNative(string source, string path, NativeConfiguration configuration)
+  {
+    if (!ProjectCheck.TryRead(path, _format, out var project))
+    {
+      return new NativeBuildResult(null, null);
+    }
+
+    string? output = null;
+    if (project is { } found)
+    {
+      output = BuildCommand.OutputFor(path, found, configuration, out var clash);
+      if (clash is not null)
+      {
+        output = null;
+      }
+    }
+
+    output ??= Path.Combine(NativeBuild.CacheFolder(path, configuration), Path.GetFileNameWithoutExtension(path));
+    return NativeBuild.TryBuild(path, source, output, true, _format, configuration, warningsFirst: true);
+  }
+
+  private static string ReportPath() => Path.Combine(Path.GetTempPath(), $"fors-run-{Guid.NewGuid():N}");
+
+  private ProcessStartInfo NativeStart(string executable, string report)
+  {
+    var start = new ProcessStartInfo(Path.GetFullPath(executable))
+    {
+      Environment = { ["FORS_ERROR_REPORT"] = report },
+    };
+    foreach (var argument in _programArguments)
+    {
+      start.ArgumentList.Add(argument);
+    }
+
+    return start;
+  }
+
+  // A runtime error the executable reported, shown as the VM's are: its
+  // exit code then; null when there was none.
+  private int? ShowReport(string report, string source, string path)
+  {
+    if (NativeTests.ReadReport(report) is
+        ["failed", var line, var column, { } message, var expected, var actual, var file, var endLine, var endColumn])
+    {
+      var notes = expected is not null && actual is not null
+        ? new[] { $"expected: {expected}", $"actual:   {actual}" }
+        : null;
+      return Finish(
+        [new Diagnostic(message, NativeTests.At(source, path, line, column, file, endLine, endColumn), Notes: notes)],
+        path,
+        source);
+    }
+
+    return null;
   }
 
   // A program that ran without errors exits with the code it gave `exit`.
@@ -285,6 +316,11 @@ public class RunCommand : Command
     {
       result.AddError("--trace can't be used with --tokens or --ast");
       return;
+    }
+
+    if (result.GetValue(_watch) && (result.GetValue(_trace) || _dumps.Any(dump => result.GetValue(dump.Option))))
+    {
+      result.AddError("--watch runs the program; it can't be used with --trace, --tokens, --ast or --bytecode");
     }
   }
 }

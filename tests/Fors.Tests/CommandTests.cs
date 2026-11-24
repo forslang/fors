@@ -87,6 +87,16 @@ public class CommandTests
     Assert.Equal(["--trace can't be used with --tokens or --ast"], Errors("run", "a.fors", "--trace", flag));
   }
 
+  [Theory]
+  [InlineData("--trace")]
+  [InlineData("--tokens")]
+  [InlineData("--bytecode")]
+  public void Run_WatchWithADumpOrTrace_IsAnError(string flag)
+  {
+    Assert.Equal(["--watch runs the program; it can't be used with --trace, --tokens, --ast or --bytecode"],
+      Errors("run", "a.fors", "--watch", flag));
+  }
+
   [Fact]
   public void Build_HasNoTrace()
   {
