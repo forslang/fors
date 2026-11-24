@@ -1488,6 +1488,26 @@ public sealed class LlvmTests : IDisposable
     "[1, \"x\"]" >> json.decode -> bad: Result[[int], json.JsonError]
     bad >> print
     """,
+    // Self in an impl's body, and lambdas in a list typed from where it goes
+    """
+    use std.lists
+    trait Includes { fn relations(): [(string, fn(Self): Self)] }
+    struct Post { title: string, likes: int? = none }
+    impl Includes for Post {
+      fn relations(): [(string, fn(Self): Self)] {
+        fn bump(p: Self): Self { p with(likes: (p.likes ?? 0) + 1) }
+        [("likes", fn(p) { p with(likes: 3) }), ("bump", bump)]
+      }
+    }
+    fn apply[V: Includes](view: V, name: string): V {
+      relations() -> known: [(string, fn(V): V)]
+      known >> lists.find(fn(r) { r.0 == name }) ?>> then r { view >> r.1 } ?? view
+    }
+    Post(title: "a") >> apply("likes") >> apply("bump") >> print
+    [1: fn(n) { n + 1 }] -> table: [int: fn(int): int]
+    table >> get(1) ?? fn(n: int): int { n } -> step
+    5 >> step >> print
+    """,
     // tasks: results copied back, globals frozen, channels, failures,
     // cancelling, timeouts and deadlocks
     """

@@ -38,6 +38,32 @@ internal partial class TypeChecker(
   // bind's annotation or a lambda inside it can name them.
   private IReadOnlySet<string> _typeParameters = NoTypeParameters;
 
+  // While an impl's bodies are checked: its type, which `Self` written in
+  // them (a lambda's types, a bind's, a local function's) stands for, as in
+  // its signatures.
+  private TypeSymbol? _selfType;
+
+  // A type written in a body: with the type parameters in scope, and
+  // `Self` as the impl's type inside an impl.
+  private TypeSymbol BodyType(TypeNode node) =>
+    WithSelf(TypeSymbol.FromNode(node, TypeParametersWithSelf(_typeParameters), _diagnostics, _structs, _enumTypes,
+      _typeAliases));
+
+  private IReadOnlySet<string> TypeParametersWithSelf(IReadOnlySet<string> names) =>
+    _selfType is null || names.Contains("Self") ? names : new HashSet<string>(names) { "Self" };
+
+  private T WithSelf<T>(T type) where T : TypeSymbol
+  {
+    if (_selfType is null)
+    {
+      return type;
+    }
+
+    var bindings = TypeParametersIn(type).Distinct().ToDictionary(n => n, TypeSymbol (n) => new TypeParameterSymbol(n));
+    bindings["Self"] = _selfType;
+    return (T)TypeSymbol.Substitute(type, bindings);
+  }
+
   // Every declaration of a program's own name and every use the checker
   // resolved, for hover (and later go-to-definition).
   private readonly List<CheckedSymbol> _symbols = [];
@@ -472,7 +498,7 @@ internal partial class TypeChecker(
         // With an annotation, the value must fit it and the name has its type;
         // without one, a mut variable starting as none is meant to be filled
         // in later, so it is unknown rather than none.
-        var annotated = s.Type is null ? null : TypeSymbol.FromNode(s.Type, _typeParameters, _diagnostics, _structs, _enumTypes, _typeAliases);
+        var annotated = s.Type is null ? null : BodyType(s.Type);
         var valueType = CheckExpression(s.Value, annotated);
         if (annotated is not null)
         {
@@ -1002,6 +1028,10 @@ internal partial class TypeChecker(
       ParenthesizedExpression e => CheckExpression(e.Inner, expected),
       BlockExpression e => CheckBlock(e, expected),
       // Each item gets its own expected type, so a lambda in a tuple is inferred.
+      // a list's or map's items get the item type expected, so a lambda
+      // among them takes its types from it
+      ListLiteralExpression e when Unwrapped(expected) is ListTypeSymbol list => CheckList(e, list.Element),
+      MapLiteralExpression e when Unwrapped(expected) is MapTypeSymbol map => CheckMap(e, map),
       TupleExpression e when expected is TupleTypeSymbol t && t.Elements.Count == e.Elements.Count =>
         new TupleTypeSymbol([.. e.Elements.Select((element, i) => CheckExpression(element, t.Elements[i]))]),
       _ => CheckExpression(expression),
@@ -1025,7 +1055,7 @@ internal partial class TypeChecker(
       if (parameter.Type is not InferredType)
       {
         MarkTypeNames(parameter.Type);
-        parameterTypes.Add(TypeSymbol.FromNode(parameter.Type, _typeParameters, _diagnostics, _structs, _enumTypes, _typeAliases));
+        parameterTypes.Add(BodyType(parameter.Type));
         continue;
       }
 
@@ -1043,7 +1073,7 @@ internal partial class TypeChecker(
     MarkTypeNames(e.ReturnType);
     var declared = e.ReturnType is null
       ? null
-      : TypeSymbol.FromNode(e.ReturnType, _typeParameters, _diagnostics, _structs, _enumTypes, _typeAliases);
+      : BodyType(e.ReturnType);
     var returnType = CheckFunctionBody(e.Parameters, parameterTypes, declared, e.Body, e.ReturnType, "the lambda");
     return new FunctionTypeSymbol(parameterTypes, returnType);
   }
@@ -1484,7 +1514,9 @@ internal partial class TypeChecker(
     return sofar;
   }
 
-  private TypeSymbol CheckMap(MapLiteralExpression e)
+  private static TypeSymbol Unwrapped(TypeSymbol type) => type is OptionalTypeSymbol optional ? optional.Inner : type;
+
+  private TypeSymbol CheckMap(MapLiteralExpression e, MapTypeSymbol? expected = null)
   {
     if (e.Entries.Count == 0)
     {
@@ -1495,8 +1527,8 @@ internal partial class TypeChecker(
     var valueType = TypeSymbol.Unknown;
     foreach (var entry in e.Entries)
     {
-      var k = CheckExpression(entry.Key);
-      var v = CheckExpression(entry.Value);
+      var k = expected is null ? CheckExpression(entry.Key) : CheckExpression(entry.Key, expected.Key);
+      var v = expected is null ? CheckExpression(entry.Value) : CheckExpression(entry.Value, expected.Value);
 
       keyType = JoinOrReport(keyType, k, entry.Key.Span);
       valueType = JoinOrReport(valueType, v, entry.Value.Span);
@@ -1505,7 +1537,7 @@ internal partial class TypeChecker(
     return new MapTypeSymbol(keyType, valueType);
   }
 
-  private TypeSymbol CheckList(ListLiteralExpression e)
+  private TypeSymbol CheckList(ListLiteralExpression e, TypeSymbol? expectedElement = null)
   {
     if (e.Elements.Count == 0)
     {
@@ -1515,7 +1547,7 @@ internal partial class TypeChecker(
     var elementType = TypeSymbol.Unknown;
     foreach (var element in e.Elements)
     {
-      var t = CheckExpression(element);
+      var t = expectedElement is null ? CheckExpression(element) : CheckExpression(element, expectedElement);
       elementType = JoinOrReport(elementType, t, element.Span);
     }
 
@@ -2720,8 +2752,8 @@ internal partial class TypeChecker(
   {
     var typeParameters = new HashSet<string>(_typeParameters);
     typeParameters.UnionWith(TypeParameterNames(function.TypeParameters));
-    var signature = FunctionType(function.Parameters, function.ReturnType, typeParameters, _diagnostics, _structs,
-      _enumTypes, _typeAliases);
+    var signature = WithSelf(FunctionType(function.Parameters, function.ReturnType,
+      TypeParametersWithSelf(typeParameters), _diagnostics, _structs, _enumTypes, _typeAliases));
     // used as a value it keeps the outer type parameters, and erases its own
     var outer = _typeParameters.ToDictionary(n => n, TypeSymbol (n) => new TypeParameterSymbol(n));
     var type = (FunctionTypeSymbol)TypeSymbol.Substitute(signature, outer);

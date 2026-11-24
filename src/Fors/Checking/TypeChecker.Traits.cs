@@ -766,6 +766,7 @@ internal partial class TypeChecker
       }
 
       _implConditions[impl] = (typeParameters, conditions);
+      _implSelfTypes[impl] = type;
       foreach (var parameter in impl.TypeParameters.Where(p => !TypeParametersIn(type).Contains(p.Name)))
       {
         _diagnostics.Report($"'{parameter.Name}' isn't in the impl's type, so nothing tells what it is", parameter.Span,
@@ -895,6 +896,9 @@ internal partial class TypeChecker
   private readonly Dictionary<ImplDeclaration, (IReadOnlySet<string> Names,
       List<(string TypeParameter, TraitDefinition Trait, string Written)> Conditions)> _implConditions =
     new(ReferenceEqualityComparer.Instance);
+
+  // Each impl's type, which Self in its bodies stands for.
+  private readonly Dictionary<ImplDeclaration, TypeSymbol> _implSelfTypes = new(ReferenceEqualityComparer.Instance);
 
   // `impl Ordered for Card { fn compare(a: Card, b: Card): int { … } }`: an
   // order written by hand for a struct or enum of this file without type
@@ -1039,7 +1043,9 @@ internal partial class TypeChecker
       var variable = new Variable(signature, false, SymbolKind.Function, function.NameSpan, function,
         Signature: signature);
       Record(function.NameSpan, function.Name, variable);
+      _selfType = _implSelfTypes.GetValueOrDefault(impl);
       CheckFunctionBody(function.Parameters, signature, function.Body, function.ReturnType, $"'{function.Name}'");
+      _selfType = null;
       _functionSignatures[function] = signature;
       _constraints = [];
       _typeParameters = NoTypeParameters;
