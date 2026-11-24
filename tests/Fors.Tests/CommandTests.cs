@@ -98,6 +98,15 @@ public class CommandTests
   }
 
   [Fact]
+  public void Run_HotWithADumpOrAConfiguration_IsAnError()
+  {
+    Assert.Equal(["--hot runs the program; it can't be used with --trace, --tokens, --ast or --bytecode"],
+      Errors("run", "a.fors", "--hot", "--ast"));
+    Assert.Equal(["--configuration is for native builds, not with --hot"],
+      Errors("run", "a.fors", "--hot", "-c", "release"));
+  }
+
+  [Fact]
   public void Build_HasNoTrace()
   {
     Assert.NotEmpty(Errors("build", "a.fors", "--trace"));

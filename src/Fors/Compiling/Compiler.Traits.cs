@@ -64,6 +64,7 @@ internal partial class Compiler
     // from them, which call them.
     var defaults = _program.Traits.SelectMany(t => t.Functions).Select(f => f.Default)
       .OfType<FunctionDeclaration>();
+    var index = 0;
     foreach (var function in _program.Impls.SelectMany(i => i.Functions).Concat(defaults).Concat(DefaultImplFunctions))
     {
       {
@@ -72,6 +73,9 @@ internal partial class Compiler
           new Chunk());
         var slot = _globalCount;
         _globalCount++;
+        // the impls themselves don't change in a hot reload, so their order
+        // doesn't either
+        _chunk.GlobalKeys[slot] = $"{HotKeyPrefix}impl#{index++}:{function.Name}";
         _implSlots[function] = new Global(slot, false, true, false, function.NameSpan, "declared");
         EmitConstant(Value.Function(fnObj), function.Span);
         Emit(OpCode.SetGlobal, function.Span, slot);

@@ -4,22 +4,44 @@ namespace Fors.Runtime;
 
 internal sealed class FunctionObject
 {
-  public FunctionObject(string name, int arity, Chunk chunk)
+  public FunctionObject(string name, int arity, Chunk chunk) : this(name, new Code(chunk, arity))
   {
-    Name = name;
-    Arity = arity;
-    Chunk = chunk;
     if (chunk.Debug is { Name: "" } debug)
     {
       debug.Name = name;
     }
   }
 
+  private FunctionObject(string name, Code code)
+  {
+    Name = name;
+    _code = code;
+  }
+
+  // Its code, shared with the closures made from it, so a hot reload
+  // reaches them too.
+  private sealed class Code(Chunk chunk, int arity)
+  {
+    public Chunk Chunk = chunk;
+    public int Arity = arity;
+  }
+
+  private readonly Code _code;
+
   public string Name { get; }
 
-  public int Arity { get; }
+  public int Arity => _code.Arity;
 
-  public Chunk Chunk { get; }
+  public Chunk Chunk => _code.Chunk;
+
+  // Hot reload: the function, and every closure made from it, runs the
+  // newer one's code from its next call on; calls running finish on the
+  // old code. Only done while no Fors code runs.
+  public void Replace(FunctionObject newer)
+  {
+    _code.Chunk = newer.Chunk;
+    _code.Arity = newer.Arity;
+  }
 
   // The values a lambda copied from around it when it was created, read with
   // GetCapture. Empty for a function in a chunk's constants: captures only
@@ -28,7 +50,7 @@ internal sealed class FunctionObject
 
   // The same function with its captured values: a new object, so two
   // lambdas created from one expression are two different functions.
-  public FunctionObject WithCaptures(Value[] captures) => new(Name, Arity, Chunk) { Captures = captures };
+  public FunctionObject WithCaptures(Value[] captures) => new(Name, _code) { Captures = captures };
 
   // Fills in a copied value left open when the function was made: a local
   // function made before another of its group, that it calls.

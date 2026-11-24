@@ -106,6 +106,9 @@ internal class VirtualMachine
 
   private readonly Span? _started;
 
+  // For hot reload, which sets the globals of functions a reload adds.
+  internal Value[] Globals => _globals;
+
   private TaskRuntime? _tasks;
 
   // std.tasks' side of this VM: made when the program first uses it.

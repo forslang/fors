@@ -14,8 +14,16 @@ public partial class RunCommand
   // restart itself for ever), and none under the build folder, bin, obj,
   // node_modules or hidden folders. A run on the VM is `fors run --vm` as
   // the process.
-  private sealed class Watcher(RunCommand command, string path, bool vm, NativeConfiguration configuration)
+  //
+  // With `--hot` the process is `fors run --hot-reload`, which takes a
+  // change to its functions itself while it runs (see RunHot), so the
+  // watcher only starts it again when it ends for a change it can't take,
+  // which it says by writing the file RestartVariable names.
+  private sealed class Watcher(RunCommand command, string path, bool vm, NativeConfiguration configuration,
+    bool hot = false)
   {
+    public const string RestartVariable = "FORS_HOT_RESTART";
+
     private readonly string _root = Path.GetFullPath(Pipeline.ModuleRoot(path));
 
     private readonly SemaphoreSlim _changed = new(0);
@@ -26,19 +34,37 @@ public partial class RunCommand
 
     private static readonly HashSet<string> Skipped = ["build", "bin", "obj", "node_modules"];
 
-    public int Run()
+    // Releases `changes` when one of the program's source files under the
+    // root changes, `changed` getting its path first.
+    public static FileSystemWatcher Watch(string root, SemaphoreSlim changes, Action<string> changed)
     {
-      using var watcher = new FileSystemWatcher(_root)
+      var watcher = new FileSystemWatcher(root)
       {
         IncludeSubdirectories = true,
         NotifyFilter = NotifyFilters.FileName | NotifyFilters.DirectoryName | NotifyFilters.LastWrite
                        | NotifyFilters.Size,
       };
+
+      void Changed(string file)
+      {
+        if (IsSource(root, file))
+        {
+          changed(file);
+          changes.Release();
+        }
+      }
+
       watcher.Changed += (_, e) => Changed(e.FullPath);
       watcher.Created += (_, e) => Changed(e.FullPath);
       watcher.Deleted += (_, e) => Changed(e.FullPath);
       watcher.Renamed += (_, e) => Changed(e.FullPath);
       watcher.EnableRaisingEvents = true;
+      return watcher;
+    }
+
+    public int Run()
+    {
+      using var watcher = Watch(_root, _changed, file => _lastChange = file);
       // Ctrl+C, or being ended (a closed terminal, a kill): the program
       // goes too
       Console.CancelKeyPress += (_, e) =>
@@ -59,10 +85,16 @@ public partial class RunCommand
           StopWatching();
         });
 
-      Note($"watching {ConsoleWriter.FormatPath(_root)} for changes (Ctrl+C to stop)");
+      WatchNote($"watching {ConsoleWriter.FormatPath(_root)} for changes (Ctrl+C to stop)");
       while (!_stop.IsCancellationRequested)
       {
-        RunOnce();
+        if (RunOnce())
+        {
+          // the hot program asked for it, and said why
+          Drain();
+          continue;
+        }
+
         if (_stop.IsCancellationRequested)
         {
           break;
@@ -70,29 +102,34 @@ public partial class RunCommand
 
         // a save is often several writes: settle, then take them as one
         Thread.Sleep(150);
-        while (_changed.Wait(0))
-        {
-        }
-
+        Drain();
         if (_stop.IsCancellationRequested)
         {
           break;
         }
 
-        Note($"{ConsoleWriter.FormatPath(_lastChange ?? path)} changed, restarting");
+        WatchNote($"{ConsoleWriter.FormatPath(_lastChange ?? path)} changed, restarting");
       }
 
       return ExitCode.Success;
     }
 
-    // Builds and runs the program, until it ends or a file changes.
-    private void RunOnce()
+    private void Drain()
+    {
+      while (_changed.Wait(0))
+      {
+      }
+    }
+
+    // Builds and runs the program, until it ends or a file changes; whether
+    // the hot program ended to be started again.
+    private bool RunOnce()
     {
       if (!Source.TryRead(path, out var source, out var error))
       {
         ConsoleWriter.Fail(error);
         WaitForChange();
-        return;
+        return false;
       }
 
       string? report = null;
@@ -112,18 +149,38 @@ public partial class RunCommand
         else
         {
           WaitForChange();
-          return;
+          return false;
         }
       }
 
-      start ??= VmStart();
+      string? restart = null;
+      if (start is null)
+      {
+        start = VmStart();
+        if (hot)
+        {
+          restart = Path.Combine(Path.GetTempPath(), $"fors-hot-{Guid.NewGuid():N}");
+          start.Environment[RestartVariable] = restart;
+        }
+      }
+
       try
       {
         using var process = Process.Start(start)!;
         var changed = false;
         while (!process.HasExited)
         {
-          if (_changed.Wait(100))
+          if (hot)
+          {
+            // it takes changes itself, so it only needs stopping
+            if (_stop.IsCancellationRequested)
+            {
+              break;
+            }
+
+            process.WaitForExit(100);
+          }
+          else if (_changed.Wait(100))
           {
             changed = true;
             break;
@@ -138,25 +195,43 @@ public partial class RunCommand
             _changed.Release();
           }
 
-          return;
+          return false;
+        }
+
+        if (restart is not null && File.Exists(restart))
+        {
+          return true;
+        }
+
+        if (hot)
+        {
+          // changes it took while running aren't news
+          Drain();
         }
 
         var exitCode = report is null ? null : command.ShowReport(report, source, path);
-        Note(exitCode is null && process.ExitCode == 0
+        WatchNote(exitCode is null && process.ExitCode == 0
           ? "the program ended; waiting for a change"
           : $"the program ended with exit code {exitCode ?? process.ExitCode}; waiting for a change");
         WaitForChange();
+        return false;
       }
       catch (System.ComponentModel.Win32Exception ex)
       {
         ConsoleWriter.Fail($"can't run the program: {ex.Message}");
         WaitForChange();
+        return false;
       }
       finally
       {
         if (report is not null)
         {
           File.Delete(report);
+        }
+
+        if (restart is not null)
+        {
+          File.Delete(restart);
         }
       }
     }
@@ -184,7 +259,7 @@ public partial class RunCommand
         start.ArgumentList.Add(typeof(RunCommand).Assembly.Location);
       }
 
-      foreach (var argument in (string[])["run", "--vm", path, "--", .. command._programArguments])
+      foreach (var argument in (string[])["run", hot ? "--hot-reload" : "--vm", path, "--", .. command._programArguments])
       {
         start.ArgumentList.Add(argument);
       }
@@ -205,26 +280,12 @@ public partial class RunCommand
       }
     }
 
-    private void Changed(string changed)
+    private static bool IsSource(string root, string changed)
     {
-      var relative = Path.GetRelativePath(_root, changed);
-      var parts = relative.Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+      var parts = Path.GetRelativePath(root, changed).Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
       var name = parts[^1];
-      var source = name.EndsWith(FileExtensions.Source, StringComparison.Ordinal) || name == "fors.project";
-      if (!source || parts.Any(part => part.StartsWith('.') && part.Length > 1) || parts.SkipLast(1).Any(Skipped.Contains))
-      {
-        return;
-      }
-
-      _lastChange = changed;
-      _changed.Release();
-    }
-
-    private static void Note(string message)
-    {
-      Console.ForegroundColor = ConsoleColor.DarkGray;
-      Console.Error.WriteLine($"watch: {message}");
-      Console.ResetColor();
+      return (name.EndsWith(FileExtensions.Source, StringComparison.Ordinal) || name == "fors.project")
+             && !parts.Any(part => part.StartsWith('.') && part.Length > 1) && !parts.SkipLast(1).Any(Skipped.Contains);
     }
   }
 }

@@ -56,6 +56,15 @@ public partial class RunCommand : Command
     Description = "run it again whenever a file of the project (or the file's folder) changes",
   };
 
+  private readonly Option<bool> _hot = new("--hot")
+  {
+    Description = "run on the VM and take changed functions while it runs, restarting for other changes",
+  };
+
+  // `--hot`'s program: runs on the VM, taking compatible changes itself and
+  // exiting for the watcher to restart it otherwise.
+  private readonly Option<bool> _hotReload = new("--hot-reload") { Hidden = true };
+
   private bool _tracing;
 
   private string[] _programArguments = [];
@@ -76,6 +85,8 @@ public partial class RunCommand : Command
     Add(_vm);
     Add(_configuration);
     Add(_watch);
+    Add(_hot);
+    Add(_hotReload);
     SetAction(Run);
 
     _dumps = [(_tokens, DumpKind.Tokens), (_ast, DumpKind.Ast), (_bytecode, DumpKind.Bytecode)];
@@ -114,10 +125,15 @@ public partial class RunCommand : Command
       return ExitCode.Failure;
     }
 
-    if (result.GetValue(_watch))
+    if (result.GetValue(_hotReload))
     {
-      return new Watcher(this, path, result.GetValue(_vm), ConfigurationOption.Parse(result.GetValue(_configuration)))
-        .Run();
+      return Source.TryRead(path, out var hotSource, out var hotError) ? RunHot(hotSource, path) : ConsoleWriter.Fail(hotError);
+    }
+
+    if (result.GetValue(_watch) || result.GetValue(_hot))
+    {
+      return new Watcher(this, path, result.GetValue(_vm) || result.GetValue(_hot),
+        ConfigurationOption.Parse(result.GetValue(_configuration)), result.GetValue(_hot)).Run();
     }
 
     return dumpKind switch
@@ -134,6 +150,107 @@ public partial class RunCommand : Command
 
   // Warnings are shown before the program runs, and with its errors when it
   // doesn't compile; they never make it fail.
+  // `--hot`'s program (see Watcher): runs on the VM, and when a source
+  // file changes, reloads what it can while it runs; a change it can't take
+  // ends it with the restart file written, for the watcher to start it
+  // again.
+  private int RunHot(string source, string path)
+  {
+    var program = HotProgram.Compile(source, path, out var diagnostics, out var warnings);
+    ReportWarnings(warnings, path, source);
+    if (program is null)
+    {
+      return Finish(diagnostics, path, source);
+    }
+
+    var latest = source;
+    // warnings are shown again only when they change
+    string Said(IReadOnlyList<Diagnostic> found) =>
+      string.Join("\n", found.Select(w => $"{w.Span.Start.File}:{w.Span.Start.Line}:{w.Span.Start.Column}:{w.Message}"));
+    var warned = Said(warnings);
+    var root = Path.GetFullPath(Pipeline.ModuleRoot(path));
+    var changes = new SemaphoreSlim(0);
+    var watcher = Watcher.Watch(root, changes, _ => { });
+    var reloader = new Thread(() =>
+    {
+      while (true)
+      {
+        changes.Wait();
+        Thread.Sleep(150);
+        while (changes.Wait(0))
+        {
+        }
+
+        if (!Source.TryRead(path, out var text, out var error))
+        {
+          ConsoleWriter.Fail(error);
+          continue;
+        }
+
+        var reloaded = program.Reload(text);
+        if (Said(reloaded.Warnings) is var said && said != warned)
+        {
+          warned = said;
+          ReportWarnings(reloaded.Warnings, path, text);
+        }
+
+        if (reloaded.Restart is { } restart)
+        {
+          WatchNote($"{restart}, so it restarts");
+          if (Environment.GetEnvironmentVariable(Watcher.RestartVariable) is { } marker)
+          {
+            File.WriteAllText(marker, "");
+          }
+
+          Console.Out.Flush();
+          Environment.Exit(ExitCode.Failure);
+        }
+
+        if (reloaded.Diagnostics.Count > 0)
+        {
+          Finish(reloaded.Diagnostics, path, text);
+          WatchNote("it doesn't compile, so the version before goes on running");
+          continue;
+        }
+
+        latest = text;
+        WatchNote(reloaded.Changed switch
+        {
+          0 => "nothing to reload",
+          1 => "reloaded 1 function",
+          var n => $"reloaded {n} functions",
+        });
+      }
+    }) { IsBackground = true };
+    reloader.Start();
+
+    var exitCode = ExitCode.Success;
+    var errors = program.Run(Console.Out, Console.Error, code => exitCode = code, Console.In, _programArguments);
+    watcher.Dispose();
+    return Exited(Finish(errors, path, latest), exitCode);
+  }
+
+  private void ReportWarnings(IReadOnlyList<Diagnostic> warnings, string path, string source)
+  {
+    if (warnings.Count == 0)
+    {
+      return;
+    }
+
+    DiagnosticsReporter.Report(warnings, path, source, _format);
+    if (_format == ErrorFormat.Frame)
+    {
+      Console.Error.Write('\n');
+    }
+  }
+
+  private static void WatchNote(string message)
+  {
+    Console.ForegroundColor = ConsoleColor.DarkGray;
+    Console.Error.WriteLine($"watch: {message}");
+    Console.ResetColor();
+  }
+
   private int RunSource(string source, string path)
   {
     var exitCode = ExitCode.Success;
@@ -318,9 +435,18 @@ public partial class RunCommand : Command
       return;
     }
 
-    if (result.GetValue(_watch) && (result.GetValue(_trace) || _dumps.Any(dump => result.GetValue(dump.Option))))
+    if ((result.GetValue(_watch) || result.GetValue(_hot))
+        && (result.GetValue(_trace) || _dumps.Any(dump => result.GetValue(dump.Option))))
     {
-      result.AddError("--watch runs the program; it can't be used with --trace, --tokens, --ast or --bytecode");
+      result.AddError(
+        $"{(result.GetValue(_hot) ? "--hot" : "--watch")} runs the program; it can't be used with --trace, --tokens, --ast or --bytecode");
+      return;
+    }
+
+    if (result.GetValue(_hot) && result.GetResult(_configuration) is { Implicit: false })
+    {
+      result.AddError("--configuration is for native builds, not with --hot");
+      return;
     }
   }
 }

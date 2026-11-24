@@ -60,6 +60,68 @@ public sealed class WatchTests : IDisposable
     }
   }
 
+  // --hot: a changed function runs in the same run (the count goes on);
+  // a change to the top-level code starts it again (the count starts over).
+  [Fact]
+  public async Task Hot_ReloadsAFunction_AndRestartsForTheRest()
+  {
+    var main = Path.Combine(_folder, "main.fors");
+    await File.WriteAllTextAsync(Path.Combine(_folder, "fors.project"), "Project(name: \"w\")");
+    const string program = """
+      use std.time.durations
+      fn line(n: int): string { "a{n}" }
+      0 -> mut i
+      while i < 100000 {
+        i >> line >> print
+        durations.milliseconds(50) >> durations.sleep
+        i + 1 => i
+      }
+
+      """;
+    await File.WriteAllTextAsync(main, program);
+    var start = new ProcessStartInfo("dotnet")
+    {
+      RedirectStandardOutput = true,
+      RedirectStandardError = true,
+      StandardOutputEncoding = Encoding.UTF8,
+      WorkingDirectory = _folder,
+    };
+    foreach (var argument in (string[])[typeof(Fors.Cli.Commands.ForsCommand).Assembly.Location, "run", "--hot"])
+    {
+      start.ArgumentList.Add(argument);
+    }
+
+    using var process = Process.Start(start)!;
+    process.ErrorDataReceived += (_, _) => { };
+    process.BeginErrorReadLine();
+    try
+    {
+      Assert.Equal("a0", await NextLine(process));
+      Assert.Equal("a1", await NextLine(process));
+
+      await File.WriteAllTextAsync(main, program.Replace("\"a{n}\"", "\"b{n}\""));
+      var line = await NextLine(process);
+      while (line!.StartsWith('a'))
+      {
+        line = await NextLine(process);
+      }
+
+      Assert.Matches("^b[1-9][0-9]*$", line);
+
+      await File.WriteAllTextAsync(main, program.Replace("\"a{n}\"", "\"b{n}\"").Replace("0 -> mut i", "1000 -> mut i"));
+      while (line!.StartsWith('b') && line != "b1000")
+      {
+        line = await NextLine(process);
+      }
+
+      Assert.Equal("b1000", line);
+    }
+    finally
+    {
+      process.Kill(entireProcessTree: true);
+    }
+  }
+
   private static async Task<string?> NextLine(Process process)
   {
     using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(120));

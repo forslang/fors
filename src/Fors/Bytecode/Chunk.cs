@@ -54,6 +54,13 @@ internal class Chunk
 
   public int GlobalCount { get; set; }
 
+  // For hot reload, in the top-level chunk: a key per global slot that
+  // stays the same from one compile of a program to the next (a function's
+  // file and name, a value's name and how many times it was bound before),
+  // so a newer compile's slots can be matched to the running program's.
+  // The built-ins' slots have none: they never move.
+  public Dictionary<int, string> GlobalKeys { get; } = [];
+
   // The folder std.project.path starts from, decided when compiling (the
   // project's folder, or the main file's); only the top-level chunk has one.
   public string? ProjectFolder { get; set; }
@@ -96,6 +103,20 @@ internal class Chunk
     _constants.Add(value);
     _constantArray = null;
     return index;
+  }
+
+  // Hot reload: a lambda constant becomes the running program's own.
+  public void SetConstant(int index, Value value)
+  {
+    _constants[index] = value;
+    _constantArray = null;
+  }
+
+  // Hot reload: the instruction's operand changed (a global's slot moved).
+  public void SetOperand(int index, int operand)
+  {
+    _instructions[index] = _instructions[index] with { Operand = operand };
+    _code = null;
   }
 
   public void Patch(int index, int target)

@@ -92,6 +92,13 @@ internal partial class Compiler
   // `return x` gives none, as the end of the body does.
   private bool _returnsNone;
 
+  // For hot reload's keys (see Chunk.GlobalKeys): the module's path and a
+  // dot, empty for the program's own file; and how often each name has
+  // been bound at the top level so far.
+  internal string HotKeyPrefix { get; init; } = "";
+
+  private readonly Dictionary<string, int> _valueBinds = [];
+
   // The compiler of the function or top-level code around a lambda, whose
   // locals the lambda can copy, and the names it copied, in capture order.
   private readonly Compiler? _enclosing;
@@ -272,6 +279,7 @@ internal partial class Compiler
         new Chunk());
       var slot = _globalCount;
       _globalCount++;
+      _chunk.GlobalKeys[slot] = $"std:{standard.Module}.{declaration.Name}";
       EmitConstant(Value.Function(fnObj), Span.Hidden);
       Emit(OpCode.SetGlobal, Span.Hidden, slot);
       var global = new Global(slot, false, true, true);
@@ -310,6 +318,7 @@ internal partial class Compiler
         var fnObj = new FunctionObject(func.Name, func.Parameters.Count + DictionaryCount(func), chunk);
         var slot = _globalCount;
         _globalCount++;
+        _chunk.GlobalKeys[slot] = $"{HotKeyPrefix}fn:{func.Name}";
         _globals[func.Name] = new Global(slot, false, true, false, func.NameSpan, "declared");
         EmitConstant(Value.Function(fnObj), func.Span);
         Emit(OpCode.SetGlobal, func.Span, slot);
@@ -523,6 +532,8 @@ internal partial class Compiler
     var slot = _globalCount;
     _bindings[slot] = new Binding(name, _statementIndex, nameSpan);
     _globalCount++;
+    _valueBinds[name] = _valueBinds.GetValueOrDefault(name) + 1;
+    _chunk.GlobalKeys[slot] = $"{HotKeyPrefix}value:{name}#{_valueBinds[name]}";
     _globals[name] = new Global(slot, mutable, false, false, nameSpan, what);
     Emit(OpCode.SetGlobal, span, slot);
   }

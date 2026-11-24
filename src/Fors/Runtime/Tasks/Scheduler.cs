@@ -202,6 +202,30 @@ internal sealed class Scheduler
     }
   }
 
+  // Runs `work` holding the turn, as a task would, so no Fors code runs
+  // meanwhile: hot reload's swap. It waits for the task running to wait.
+  public void WithTurn(Action work)
+  {
+    var waiter = new TaskState(this, null, new CancellationTokenSource());
+    lock (Lock)
+    {
+      MakeReady(waiter);
+    }
+
+    waiter.Turn.Wait();
+    try
+    {
+      work();
+    }
+    finally
+    {
+      lock (Lock)
+      {
+        HandOff();
+      }
+    }
+  }
+
   private void MakeReady(TaskState task)
   {
     if (_running is null)

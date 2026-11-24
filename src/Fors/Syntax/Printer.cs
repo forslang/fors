@@ -42,7 +42,7 @@ public static class Printer
         "lambda",
         $"({string.Join(" ", ex.Parameters.Select(Print))})",
         ex.ReturnType is { } returnType ? Print(returnType) : "_",
-        Print(ex.Body)
+        Body(ex.Body)
       ),
       ThenExpression ex => Node("then", ex.Pattern is { } thenPattern ? Print(thenPattern) : NameOrMissing(ex.Variable),
         Print(ex.Value), Print(ex.Body)),
@@ -121,7 +121,7 @@ public static class Printer
     return Node(declaration.IsPublic ? "pub trait" : "trait", NameOrMissing(declaration.Name),
       $"({string.Join(" ", declaration.Functions.Select(f => f.Default is { } body
         ? Node("fn", NameOrMissing(f.Name), $"({string.Join(" ", f.Parameters.Select(Print))})",
-          ReturnTypeOrNone(f.ReturnType), Print(body.Body))
+          ReturnTypeOrNone(f.ReturnType), Body(body.Body))
         : Node("fn", NameOrMissing(f.Name), $"({string.Join(" ", f.Parameters.Select(Print))})",
           ReturnTypeOrNone(f.ReturnType))))})");
   }
@@ -191,7 +191,7 @@ public static class Printer
         $"[{string.Join(" ", fn.TypeParameters.Select(Print))}]",
         $"({string.Join(" ", fn.Parameters.Select(Print))})",
         ReturnTypeOrNone(fn.ReturnType),
-        Print(fn.Body)
+        Body(fn.Body)
       );
     }
 
@@ -200,9 +200,16 @@ public static class Printer
       NameOrMissing(fn.Name),
       $"({string.Join(" ", fn.Parameters.Select(Print))})",
       ReturnTypeOrNone(fn.ReturnType),
-      Print(fn.Body)
+      Body(fn.Body)
     );
   }
+
+  // For hot reload: functions' and lambdas' bodies printed as `…`, so what
+  // is left is what a running program can't take a change to (see
+  // Pipeline.HotReload).
+  [ThreadStatic] internal static bool SkipBodies;
+
+  private static string Body(Expression body) => SkipBodies ? "…" : Print(body);
 
   public static string Print(NativeFunctionDeclaration fn)
   {

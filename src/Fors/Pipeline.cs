@@ -842,12 +842,13 @@ public static partial class Pipeline
   private static bool TryCompile(string source, SourceKind kind, string? path, Func<string, string?>? readFile,
     [NotNullWhen(true)] out Chunk? chunk, [NotNullWhen(false)] out IReadOnlyList<Diagnostic>? diagnostics,
     out IReadOnlyList<Diagnostic> warnings, bool trace = false, Action<ProgramNode, TypeChecker>? onChecked = null,
-    Action<TypeChecker>? onModuleChecked = null, Action<TypeChecker, Compiler>? onCompiled = null)
+    Action<TypeChecker>? onModuleChecked = null, Action<TypeChecker, Compiler>? onCompiled = null,
+    Action<IReadOnlyList<LoadedModule>, ProgramNode>? onLoaded = null)
   {
     try
     {
       return TryCompileInner(source, kind, path, readFile, out chunk, out diagnostics, out warnings, trace,
-        onChecked, onModuleChecked, onCompiled);
+        onChecked, onModuleChecked, onCompiled, onLoaded);
     }
     catch (InsufficientExecutionStackException)
     {
@@ -857,6 +858,13 @@ public static partial class Pipeline
       return false;
     }
   }
+
+  // A program compiled for hot reload: the files it was made of come to
+  // `loaded`, so what changed can be told.
+  internal static bool TryCompileForHotReload(string source, string path,
+    [NotNullWhen(true)] out Chunk? chunk, [NotNullWhen(false)] out IReadOnlyList<Diagnostic>? diagnostics,
+    out IReadOnlyList<Diagnostic> warnings, Action<IReadOnlyList<LoadedModule>, ProgramNode> loaded) =>
+    TryCompile(source, SourceKind.Program, path, null, out chunk, out diagnostics, out warnings, onLoaded: loaded);
 
   // A program compiled for the debugger: with a Statement instruction at
   // each statement's start and what the debugger needs to know of its
@@ -898,7 +906,8 @@ public static partial class Pipeline
   private static bool TryCompileInner(string source, SourceKind kind, string? path, Func<string, string?>? readFile,
     [NotNullWhen(true)] out Chunk? chunk, [NotNullWhen(false)] out IReadOnlyList<Diagnostic>? diagnostics,
     out IReadOnlyList<Diagnostic> warnings, bool trace, Action<ProgramNode, TypeChecker>? onChecked,
-    Action<TypeChecker>? onModuleChecked, Action<TypeChecker, Compiler>? onCompiled)
+    Action<TypeChecker>? onModuleChecked, Action<TypeChecker, Compiler>? onCompiled,
+    Action<IReadOnlyList<LoadedModule>, ProgramNode>? onLoaded = null)
   {
     // A standard library file may use other standard modules
     // (std.time.date_times uses std.time.dates), never a file of its own.
@@ -968,6 +977,7 @@ public static partial class Pipeline
       {
         TraceSource = trace && moduleKind != SourceKind.StandardLibrary ? module.Source : null,
         HideSpans = moduleKind == SourceKind.StandardLibrary,
+        HotKeyPrefix = module.Path + ".",
         PreludeEnums = PreludeEnums,
         PreludeTraitFunctions = PreludeTraitFunctions,
         StandardModules = StandardModulePaths,
@@ -1014,6 +1024,7 @@ public static partial class Pipeline
     compiled.SourcePath = path;
     chunk = compiled;
     onCompiled?.Invoke(checker, compiler);
+    onLoaded?.Invoke(loaded.Modules, parsed.Program);
     return true;
   }
 
