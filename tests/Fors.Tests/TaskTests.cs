@@ -1,0 +1,350 @@
+namespace Fors.Tests;
+
+// std.tasks on the VM: scopes, tasks, channels, failures and cancelling.
+// Tasks take turns (see Scheduler), so a program that doesn't wait on the
+// outside world prints the same every time.
+public class TaskTests
+{
+  private static string Run(string source)
+  {
+    var output = new StringWriter { NewLine = "\n" };
+    var errors = Pipeline.Run("use std.tasks\nuse std.time.durations\nuse std.panics\n" + source, output);
+    Assert.Empty(errors);
+    return output.ToString();
+  }
+
+  private static Diagnostic Fails(string source)
+  {
+    var output = new StringWriter { NewLine = "\n" };
+    var errors = Pipeline.Run("use std.tasks\nuse std.time.durations\n" + source, output);
+    return Assert.Single(errors);
+  }
+
+  // Running side by side
+
+  [Fact]
+  public void Map_GivesTheResultsInOrder()
+  {
+    Assert.Equal("[1, 4, 9, 16]\n", Run("[1, 2, 3, 4] >> tasks.map(fn(n: int): int { n * n }) >> print"));
+  }
+
+  [Fact]
+  public void Map_OfNothing_IsEmpty()
+  {
+    Assert.Equal("[]\n", Run("[] -> xs: [int]\nxs >> tasks.map(fn(n: int): int { n }) >> print"));
+  }
+
+  [Fact]
+  public void Both_GivesBothResults()
+  {
+    Assert.Equal("2 two\n", Run("""
+      tasks.both(fn() { 1 + 1 }, fn() { "two" }) -> (a, b)
+      "{a} {b}" >> print
+      """));
+  }
+
+  [Fact]
+  public void ASpawnedTask_IsWaitedFor()
+  {
+    Assert.Equal("30\n", Run("""
+      tasks.scope(fn(s) {
+        s >> tasks.spawn(fn() { 10 }) -> a
+        s >> tasks.spawn(fn() { 20 }) -> b
+        (a >> tasks.wait) + (b >> tasks.wait)
+      }) >> print
+      """));
+  }
+
+  [Fact]
+  public void AScope_WaitsForTasksNobodyWaitedFor()
+  {
+    Assert.Equal("ending\nfrom the task\nafter\n", Run("""
+      tasks.scope(fn(s) {
+        s >> tasks.spawn(fn() {
+          durations.milliseconds(20) >> durations.sleep
+          "from the task" >> print
+        }) -> _
+        "ending" >> print
+      })
+      "after" >> print
+      """));
+  }
+
+  [Fact]
+  public void TasksTakeTurns_AtWaitingPoints()
+  {
+    // the main task sends everything before it waits, then the tasks run in
+    // the order they were started
+    Assert.Equal("a 1\na 2\nb 1\nb 2\n", Run("""
+      tasks.channel() -> (to_a, from_main_a)
+      tasks.channel() -> (to_b, from_main_b)
+      tasks.scope(fn(s) {
+        s >> tasks.spawn(fn() { from_main_a >> tasks.messages >> for n { "a {n}" >> print } }) -> _
+        s >> tasks.spawn(fn() { from_main_b >> tasks.messages >> for n { "b {n}" >> print } }) -> _
+        to_a >> tasks.send(1)
+        to_b >> tasks.send(1)
+        to_a >> tasks.send(2)
+        to_b >> tasks.send(2)
+        to_a >> tasks.close
+        to_b >> tasks.close
+      })
+      """));
+  }
+
+  [Fact]
+  public void TasksInsideTasks_Work()
+  {
+    Assert.Equal("[[1, 2], [2, 4], [3, 6]]\n", Run("""
+      [1, 2, 3] >> tasks.map(fn(n: int): [int] { [1, 2] >> tasks.map(fn(m: int): int { n * m }) }) >> print
+      """));
+  }
+
+  [Fact]
+  public void ATaskReadsTheProgramsImmutableGlobals()
+  {
+    Assert.Equal("[11, 12]\n", Run("""
+      10 -> base
+      fn add(n: int): int { base + n }
+      [1, 2] >> tasks.map(add) >> print
+      """));
+  }
+
+  // Channels
+
+  [Fact]
+  public void Messages_ComeOutInTheOrderSent()
+  {
+    Assert.Equal("10\n20\n30\n", Run("""
+      tasks.channel() -> (tx, rx)
+      tasks.scope(fn(s) {
+        s >> tasks.spawn(fn() {
+          1..=3 >> for i { tx >> tasks.send(i * 10) }
+          tx >> tasks.close
+        }) -> _
+        rx >> tasks.messages >> for m { m >> print }
+      })
+      """));
+  }
+
+  [Fact]
+  public void Receive_GivesNone_OnceClosedAndEmpty()
+  {
+    Assert.Equal("1\nnone\n", Run("""
+      tasks.channel() -> (tx, rx)
+      tx >> tasks.send(1)
+      tx >> tasks.close
+      rx >> tasks.receive >> print
+      rx >> tasks.receive >> print
+      """));
+  }
+
+  [Fact]
+  public void SendingOnAClosedChannel_IsAnError()
+  {
+    var error = Fails("""
+      tasks.channel() -> (tx, rx)
+      tx >> tasks.close
+      tx >> tasks.send(1)
+      """);
+
+    Assert.Equal("can't send on a closed channel", error.Message);
+  }
+
+  [Fact]
+  public void ATaskOwningState_AnswersRequests()
+  {
+    Assert.Equal("visits: 3\n", Run("""
+      enum Counter { Hit, Count(reply: tasks.Sender[int]) }
+
+      fn counter(inbox: tasks.Receiver[Counter]) {
+        0 -> mut hits
+        inbox >> tasks.messages >> for message {
+          message >> match {
+            Hit { hits + 1 => hits }
+            Count(reply) { reply >> tasks.send(hits) }
+          }
+        }
+      }
+
+      tasks.channel() -> (to_counter, inbox)
+      tasks.scope(fn(s) {
+        s >> tasks.spawn(fn() { inbox >> counter }) -> _
+        1..=3 >> for _ { to_counter >> tasks.send(Hit) }
+        to_counter >> tasks.ask(fn(reply) { Count(reply: reply) }) -> hits
+        "visits: {hits}" >> print
+        to_counter >> tasks.close
+      })
+      """));
+  }
+
+  [Fact]
+  public void WorkersShareAQueue()
+  {
+    Assert.Equal("10\n", Run("""
+      tasks.channel() -> (jobs, queue)
+      tasks.channel() -> (results, done)
+      tasks.scope(fn(s) {
+        1..=3 >> for _ {
+          s >> tasks.spawn(fn() { queue >> tasks.messages >> for job { results >> tasks.send(job) } }) -> _
+        }
+        1..=4 >> for n { jobs >> tasks.send(n) }
+        jobs >> tasks.close
+        1..=4 >> for _ { done >> tasks.receive ?? 0 } >> std.lists.sum >> print
+      })
+      """));
+  }
+
+  // Failures
+
+  [Fact]
+  public void AFailingTask_FailsTheScope_WithItsError()
+  {
+    Assert.Equal("Err(Panic(message: \"division by zero\", file: \"\", line: 4, column: 24))\n", Run("""
+      fn boom(n: int): int { 10 / n }
+      panics.recover(fn() { [1, 0, 2] >> tasks.map(boom) }) >> print
+      """));
+  }
+
+  [Fact]
+  public void AFailingTask_EndsTheProgram_AtItsPlace()
+  {
+    var error = Fails("""
+      fn boom(n: int): int { 10 / n }
+      [1, 0] >> tasks.map(boom) >> print
+      """);
+
+    Assert.Equal("division by zero", error.Message);
+    Assert.Equal((3, 24), (error.Span.Start.Line, error.Span.Start.Column));
+  }
+
+  [Fact]
+  public void AFailingTask_CancelsItsSiblings()
+  {
+    Assert.Equal("Err(division by zero)\nthe waiting task never printed\n", Run("""
+      tasks.channel() -> (tx, rx)
+      panics.recover(fn() {
+        tasks.both(fn() {
+          rx >> tasks.receive
+          "received" >> print
+        }, fn() { 1 / 0 })
+      }) >> match { Ok(_) { "ok" } Err(p) { "Err({p.message})" } } >> print
+      "the waiting task never printed" >> print
+      """));
+  }
+
+  [Fact]
+  public void AFailureInTheScopesBody_CancelsItsTasks()
+  {
+    Assert.Equal("Err(division by zero)\n", Run("""
+      panics.recover(fn() {
+        tasks.scope(fn(s) {
+          s >> tasks.spawn(fn() {
+            durations.seconds(30) >> durations.sleep
+            "never" >> print
+          }) -> _
+          1 / 0
+        })
+      }) >> match { Ok(_) { "ok" } Err(p) { "Err({p.message})" } } >> print
+      """));
+  }
+
+  [Fact]
+  public void AFailedAssert_InATask_KeepsItsValues()
+  {
+    var output = new StringWriter { NewLine = "\n" };
+    var result = Pipeline.Test("""
+      use std.tasks
+      test "in a task" {
+        [1] >> tasks.map(fn(n: int) { n >> assert_eq(2) }) -> _
+      }
+      """, null);
+
+    var test = Assert.Single(result.Tests);
+    Assert.Equal("assert_eq failed", test.Failure?.Message);
+    Assert.Equal(("1", "2"), (test.Actual, test.Expected));
+  }
+
+  [Fact]
+  public void Exit_InATask_EndsTheProgram()
+  {
+    var output = new StringWriter { NewLine = "\n" };
+    int? code = null;
+    var errors = Pipeline.Run("""
+      use std.tasks
+      [1, 2] >> tasks.map(fn(n: int): int { if n == 2 { 3 >> exit } else { n } }) -> _
+      "never" >> print
+      """, output, exited: c => code = c);
+
+    Assert.Empty(errors);
+    Assert.Equal(3, code);
+    Assert.Equal("", output.ToString());
+  }
+
+  [Fact]
+  public void EveryTaskWaiting_IsADeadlock()
+  {
+    var error = Fails("""
+      tasks.channel() -> (tx, rx)
+      tasks.both(fn() { rx >> tasks.receive }, fn() { rx >> tasks.receive }) -> _
+      """);
+
+    Assert.Contains("deadlock", error.Message);
+  }
+
+  [Fact]
+  public void StartingATaskInAnEndedScope_IsAnError()
+  {
+    var error = Fails("""
+      tasks.scope(fn(s) { s }) -> ended
+      ended >> tasks.spawn(fn() { 1 }) -> _
+      """);
+
+    Assert.Equal("this scope has ended, so it can't start a task", error.Message);
+  }
+
+  // Timeouts and cancelling
+
+  [Fact]
+  public void Timeout_GivesTheValue_WhenInTime()
+  {
+    Assert.Equal("42\n", Run("tasks.timeout(durations.seconds(5), fn() { 42 }) >> print"));
+  }
+
+  [Fact]
+  public void Timeout_GivesNone_AndCancelsTheWork()
+  {
+    Assert.Equal("none\n", Run("""
+      tasks.timeout(durations.milliseconds(30), fn() {
+        durations.seconds(30) >> durations.sleep
+        "never" >> print
+        1
+      }) >> print
+      """));
+  }
+
+  [Fact]
+  public void Cancel_StopsATaskAtItsNextWaitingPoint()
+  {
+    Assert.Equal("started\ndone\n", Run("""
+      tasks.channel() -> (tx, rx)
+      tasks.scope(fn(s) {
+        s >> tasks.spawn(fn() {
+          "started" >> print
+          rx >> tasks.receive
+          "never" >> print
+        }) -> task
+        durations.milliseconds(10) >> durations.sleep
+        task >> tasks.cancel
+      })
+      "done" >> print
+      """));
+  }
+
+  // Printing
+
+  [Fact]
+  public void Handles_PrintAsWhatTheyAre()
+  {
+    Assert.Equal("Sender(handle: <channel>)\n", Run("tasks.channel() -> (tx, rx)\ntx >> print"));
+  }
+}

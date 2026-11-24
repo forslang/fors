@@ -84,6 +84,37 @@ native fn tcp_close(connection: int): none
 # `%` isn't followed by two hex digits, or the bytes aren't UTF-8.
 native fn percent_decode(text: string): string?
 
+# Runs `body` with a new scope and gives what it gives, once every task
+# started in the scope has ended. The first failure, of a task or of the
+# body, cancels the others and is what the scope fails with.
+native fn task_scope[T](body: fn(handle): T): T
+
+# Starts `work` as a task of the scope.
+native fn task_spawn[T](scope: handle, work: fn(): T): handle
+
+# Waits for the task to end and gives its value; its failure is passed on.
+native fn task_wait[T](task: handle): T
+
+# Waits for the task to end, at most the nanoseconds given: whether it did.
+native fn task_wait_for(task: handle, nanoseconds: int): bool
+
+# Cancels the task: it stops at its next waiting point.
+native fn task_cancel(task: handle): none
+
+# A new channel, the same handle for its sending and its receiving end.
+native fn channel_new(): handle
+
+# Sends a message; sending on a closed channel is an error.
+native fn channel_send[T](channel: handle, message: T): none
+
+# The next message as a list of one, waiting for it; an empty list once the
+# channel is closed and every message has been received.
+native fn channel_receive[T](channel: handle): [T]
+
+# Closes the channel: no more messages, and receivers stop once the ones
+# sent are read.
+native fn channel_close(channel: handle): none
+
 # The whole file as text. A failure's error is (kind, message), the kind
 # one of `not_found`, `not_allowed`, `is_a_directory`, `not_a_directory`,
 # `already_exists` or `other`, as for every file primitive here.

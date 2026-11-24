@@ -7,6 +7,9 @@ internal class VirtualMachine
 {
   internal const int StackSize = 65_536;
 
+  // A task's own VM gets a smaller stack, since each task has one.
+  internal const int TaskStackSize = 16_384;
+
   // A function running: its chunk, and, once it has called another, where
   // it goes on and its base. The chunk is written once, when the function
   // is entered, so a call writes one reference (which the garbage collector
@@ -19,14 +22,14 @@ internal class VirtualMachine
 
   private readonly TextWriter _debug;
 
-  private readonly Value[] _stack = new Value[StackSize];
+  private readonly Value[] _stack;
 
   private readonly Value[] _globals;
 
   // The running functions' frames, the top level's first and the current
   // one at _frameCount; those below it are its callers. Each call's callee
   // takes a stack slot, so there are never more calls than slots.
-  private readonly CallFrame[] _frames = new CallFrame[StackSize + 1];
+  private readonly CallFrame[] _frames;
 
   private int _frameCount;
 
@@ -58,18 +61,91 @@ internal class VirtualMachine
   {
     _input = input;
     _arguments = arguments ?? [];
+    _stack = new Value[StackSize];
+    _frames = new CallFrame[StackSize + 1];
     _frames[0] = new CallFrame(chunk, 0, 0);
     _program = chunk;
     _projectFolder = chunk.ProjectFolder;
     _writer = writer;
     _debug = debug ?? writer;
     _globals = new Value[chunk.GlobalCount];
+    _orders = [];
     _nativeContext = new NativeContext(_writer, _debug, ErrorSpan, _projectFolder, _input, _arguments,
-      CallFunction, Recover);
+      CallFunction, Recover, () => Tasks);
 
     for (var i = 0; i < Builtins.Functions.Count; i++)
     {
       _globals[i] = Value.NativeFunction(Builtins.Functions[i]);
+    }
+  }
+
+  // A task's VM: the program's globals, orders and output shared with the
+  // VM that started it (only one task runs at a time, see Scheduler), and a
+  // stack of its own. `started` is where the task was started, where an
+  // error in the standard library's code with nothing of the program's
+  // around it is reported.
+  private VirtualMachine(VirtualMachine parent, TaskState task, Span started)
+  {
+    _input = parent._input;
+    _arguments = parent._arguments;
+    _stack = new Value[TaskStackSize];
+    _frames = new CallFrame[TaskStackSize + 1];
+    _frames[0] = new CallFrame(StopChunk, 0, 0);
+    _program = parent._program;
+    _projectFolder = parent._projectFolder;
+    _writer = parent._writer;
+    _debug = parent._debug;
+    _globals = parent._globals;
+    _orders = parent._orders;
+    _started = started;
+    _tasks = new TaskRuntime(parent.Tasks.Scheduler, task, this);
+    _nativeContext = new NativeContext(_writer, _debug, ErrorSpan, _projectFolder, _input, _arguments,
+      CallFunction, Recover, () => Tasks);
+  }
+
+  private readonly Span? _started;
+
+  private TaskRuntime? _tasks;
+
+  // std.tasks' side of this VM: made when the program first uses it.
+  internal TaskRuntime Tasks => _tasks ??= TaskRuntime.ForRoot(this);
+
+  // A VM for a task started from this one.
+  internal VirtualMachine ForTask(TaskState task, Span started) => new(this, task, started);
+
+  // Runs a task's work, under the invariant culture and with the program's
+  // hand-written orders as Run does, giving its value. A runtime error
+  // inside it comes out as a RuntimeError carrying its place (At), worked
+  // out here while the frames it happened in are still there.
+  internal Value RunTask(Value work)
+  {
+    System.Globalization.CultureInfo.CurrentCulture = System.Globalization.CultureInfo.InvariantCulture;
+    HandOrders.Use(HandOrder);
+    try
+    {
+      return CallFunction(work, []);
+    }
+    catch (RuntimeError ex) when (ex.At is null)
+    {
+      throw ex is AssertionFailure assertion
+        ? new AssertionFailure(assertion.Message, assertion.Expected, assertion.Actual) { At = ErrorSpan() }
+        : new RuntimeError(ex.Message) { At = ErrorSpan() };
+    }
+    catch (OverflowException)
+    {
+      throw new RuntimeError("integer overflow") { At = ErrorSpan() };
+    }
+    catch (DivideByZeroException)
+    {
+      throw new RuntimeError("division by zero") { At = ErrorSpan() };
+    }
+    catch (InsufficientExecutionStackException)
+    {
+      throw new RuntimeError("a value is nested too deeply for this thread's stack") { At = ErrorSpan() };
+    }
+    catch (OutOfMemoryException)
+    {
+      throw new RuntimeError("out of memory") { At = ErrorSpan() };
     }
   }
 
@@ -128,6 +204,10 @@ internal class VirtualMachine
     {
       return (Value.None, ex.Message);
     }
+    catch (TaskCancelled)
+    {
+      return (Value.None, "the task was cancelled");
+    }
     catch (ProgramExit)
     {
       return (Value.None, "'exit' doesn't stop the program while evaluating");
@@ -172,7 +252,7 @@ internal class VirtualMachine
     }
     catch (RuntimeError ex)
     {
-      return Failed(ex.Message);
+      return Failed(ex.Message, ex.At);
     }
     catch (OverflowException)
     {
@@ -195,11 +275,11 @@ internal class VirtualMachine
       _frames[_frameCount] = frame;
     }
 
-    Recovered Failed(string message)
+    Recovered Failed(string message, Span? place = null)
     {
       // the main file as it was given, a module's in full, as native code
       // gives them
-      var at = ErrorSpan().Start;
+      var at = (place ?? ErrorSpan()).Start;
       var file = at.File ?? _program.SourcePath ?? "";
       return new Recovered(Value.None, message, file, at.Line, at.Column);
     }
@@ -319,7 +399,7 @@ internal class VirtualMachine
   }
 
   // The orders written by hand, by the struct's or enum's name.
-  private readonly Dictionary<string, Value> _orders = [];
+  private readonly Dictionary<string, Value> _orders;
 
   // A hand-written order's answer for two values of one struct or enum, -1,
   // 0 or 1; null when it has none.
@@ -351,14 +431,19 @@ internal class VirtualMachine
     catch (AssertionFailure failure)
     {
       Assertion = failure;
-      return new Diagnostic(failure.Message, ErrorSpan(),
+      return new Diagnostic(failure.Message, failure.At ?? ErrorSpan(),
         Notes: failure is { Expected: { } expected, Actual: { } actual }
           ? [$"expected: {expected}", $"actual:   {actual}"]
           : null);
     }
     catch (RuntimeError ex)
     {
-      return new Diagnostic(ex.Message, ErrorSpan());
+      return new Diagnostic(ex.Message, ex.At ?? ErrorSpan());
+    }
+
+    catch (TaskCancelled)
+    {
+      return new Diagnostic("the program's main task was cancelled", ErrorSpan());
     }
 
     catch (ProgramExit exit)
@@ -398,7 +483,7 @@ internal class VirtualMachine
   // function runs on this VM's stack above everything there now, its
   // caller being a stop frame; its errors pass out through the native, as
   // if the native had failed there.
-  private Value CallFunction(Value function, ReadOnlySpan<Value> arguments)
+  internal Value CallFunction(Value function, ReadOnlySpan<Value> arguments)
   {
     var savedTop = _top;
     var savedBase = _base;
@@ -762,7 +847,7 @@ internal class VirtualMachine
       }
     }
 
-    return span;
+    return _started ?? span;
   }
 
   // Calls the native in calleeSlot with the values above it, puts its result

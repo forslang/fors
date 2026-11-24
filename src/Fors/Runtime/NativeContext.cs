@@ -18,7 +18,8 @@ internal sealed class NativeContext(
   TextReader? input = null,
   IReadOnlyList<string>? arguments = null,
   FunctionCaller? caller = null,
-  Func<Value, Recovered>? recoverer = null)
+  Func<Value, Recovered>? recoverer = null,
+  Func<TaskRuntime>? tasks = null)
 {
   public NativeContext(TextWriter output, TextWriter debug, Span call, string? projectFolder = null,
     TextReader? input = null, IReadOnlyList<string>? arguments = null)
@@ -42,6 +43,15 @@ internal sealed class NativeContext(
     caller is not null
       ? caller(function, arguments)
       : throw new System.Diagnostics.UnreachableException("this context can't call functions");
+
+  // std.tasks' side of the VM running the native.
+  public TaskRuntime Tasks =>
+    tasks is not null
+      ? tasks()
+      : throw new System.Diagnostics.UnreachableException("this context can't run tasks");
+
+  // The same, or null for a context made without a VM (in tests).
+  public TaskRuntime? TasksIfAny => tasks?.Invoke();
 
   public Recovered Recover(Value function) =>
     recoverer is not null

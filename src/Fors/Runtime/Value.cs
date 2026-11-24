@@ -65,6 +65,7 @@ internal readonly struct Value : IEquatable<Value>
     ValueMap => ValueKind.Map,
     ValueSet => ValueKind.Set,
     byte[] => ValueKind.Bytes,
+    Handle => ValueKind.Handle,
     RangeBounds => ValueKind.Range,
     FunctionObject => ValueKind.Function,
     NativeFunctionObject => ValueKind.NativeFunction,
@@ -95,6 +96,13 @@ internal readonly struct Value : IEquatable<Value>
   public bool IsBytes => _ref is byte[];
 
   public bool IsFunction => _ref is FunctionObject;
+
+  public bool IsHandle => _ref is Handle;
+
+  public Handle AsHandle =>
+    _ref as Handle ?? throw new RuntimeError($"expected handle, found {Kind.Name()}");
+
+  public static Value FromHandle(Handle handle) => new(0, handle);
 
   public bool IsNativeFunction => _ref is NativeFunctionObject;
 
@@ -382,7 +390,7 @@ internal readonly struct Value : IEquatable<Value>
       case RangeBounds a when y._ref is RangeBounds b:
         return a.Equals(b);
       // functions, a struct's creation and an enum's case: the same object
-      case FunctionObject or NativeFunctionObject or Fors.Runtime.StructCreation or EnumCaseShape:
+      case FunctionObject or NativeFunctionObject or Fors.Runtime.StructCreation or EnumCaseShape or Handle:
         return false;
       case ListStorage or Value[] or StructObject or VariantObject or ValueMap or ValueSet or RangeBounds:
         return false;
@@ -641,6 +649,9 @@ internal readonly struct Value : IEquatable<Value>
         break;
       case ValueKind.NativeFunction:
         text.Append("<native fn ").Append(value.AsNativeFunction.FullPath).Append('>');
+        break;
+      case ValueKind.Handle:
+        text.Append('<').Append(value.AsHandle.Kind).Append('>');
         break;
       // As it is written, so it can be pasted back as code.
       case ValueKind.Struct:

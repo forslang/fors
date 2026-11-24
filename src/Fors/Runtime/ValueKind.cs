@@ -28,6 +28,9 @@ internal enum ValueKind
   // Bytes, each an int from 0 to 255, shared by slices as a list's items
   // are.
   Bytes,
+  // A task, a scope or a channel of std.tasks: one thing shared between
+  // tasks, the same only as itself.
+  Handle,
 }
 
 internal static class ValueKindExtensions
@@ -46,6 +49,7 @@ internal static class ValueKindExtensions
       ValueKind.Map => "map",
       ValueKind.Set => "set",
       ValueKind.Bytes => "bytes",
+      ValueKind.Handle => "handle",
       ValueKind.Function or ValueKind.NativeFunction => "function",
       ValueKind.Buffer => "buffer",
       ValueKind.Struct => "struct",

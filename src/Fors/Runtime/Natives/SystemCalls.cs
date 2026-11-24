@@ -22,7 +22,10 @@ internal static class SystemCalls
     Native("utc_offset_seconds", 0, (_, _) =>
       Value.Int((long)TimeZoneInfo.Local.GetUtcOffset(DateTime.UtcNow).TotalSeconds)),
 
-    Native("sleep_nanoseconds", 1, (_, arguments) =>
+    // A waiting point: other tasks run meanwhile, and a cancelled task
+    // stops here. A wait longer than a timer takes (about 24.8 days) is
+    // several, and one under a millisecond is rounded up to one.
+    Native("sleep_nanoseconds", 1, (context, arguments) =>
     {
       var nanoseconds = arguments[0].AsInt;
       if (nanoseconds < 0)
@@ -30,14 +33,19 @@ internal static class SystemCalls
         throw new RuntimeError($"can't sleep a negative time, {nanoseconds} nanoseconds");
       }
 
-      // Thread.Sleep takes at most int.MaxValue milliseconds (about 24.8
-      // days), so a longer sleep is several; one under a millisecond is
-      // rounded up to one, which it would otherwise round down to none.
       var milliseconds = nanoseconds / 1_000_000 + (nanoseconds % 1_000_000 > 0 ? 1 : 0);
       while (milliseconds > 0)
       {
-        var now = (int)Math.Min(milliseconds, int.MaxValue);
-        Thread.Sleep(now);
+        var now = Math.Min(milliseconds, int.MaxValue - 1);
+        if (context.TasksIfAny is { } tasks)
+        {
+          tasks.Sleep(now * 1_000_000);
+        }
+        else
+        {
+          Thread.Sleep((int)now);
+        }
+
         milliseconds -= now;
       }
 
@@ -52,18 +60,18 @@ internal static class SystemCalls
 
     // A line without its line break, or none at the end of the input. What
     // was written goes out first, so a prompt shows before the program waits.
-    Native("read_line", 0, (context, _) =>
+    Native("read_line", 0, Outside((context, _) =>
     {
       context.Output.Flush();
       return context.Input?.ReadLine() is { } line ? Value.String(line) : Value.None;
-    }),
+    })),
 
     // All of the program's input that is left, as one text.
-    Native("read_all", 0, (context, _) =>
+    Native("read_all", 0, Outside((context, _) =>
     {
       context.Output.Flush();
       return Value.String(context.Input?.ReadToEnd() ?? "");
-    }),
+    })),
 
     // Writes the text to the error output (stderr), where dbg writes.
     Native("write_error", 1, (context, arguments) =>
@@ -354,7 +362,44 @@ internal static class SystemCalls
 
     // TCP, for std.http
     .. Sockets.Functions,
+
+    // Tasks, scopes and channels, for std.tasks (see TaskRuntime)
+    Native("task_scope", 1, (context, arguments) => context.Tasks.Scope(arguments[0])),
+    Native("task_spawn", 2, (context, arguments) => context.Tasks.Spawn(arguments[0], arguments[1], context.Call)),
+    Native("task_wait", 1, (context, arguments) => context.Tasks.Wait(arguments[0])),
+    Native("task_wait_for", 2, (context, arguments) =>
+      Value.Bool(context.Tasks.WaitFor(arguments[0], arguments[1].AsInt))),
+    Native("task_cancel", 1, (_, arguments) =>
+    {
+      TaskRuntime.Cancel(arguments[0]);
+      return Value.None;
+    }),
+    Native("channel_new", 0, (_, _) => TaskRuntime.NewChannel()),
+    Native("channel_send", 2, (context, arguments) =>
+    {
+      context.Tasks.Send(arguments[0], arguments[1]);
+      return Value.None;
+    }),
+    Native("channel_receive", 1, (context, arguments) => context.Tasks.Receive(arguments[0])),
+    Native("channel_close", 1, (context, arguments) =>
+    {
+      context.Tasks.Close(arguments[0]);
+      return Value.None;
+    }),
   ];
+
+  // A native that blocks outside the program (reading the console or a
+  // socket): it runs without the turn, so other tasks go on meanwhile.
+  internal static NativeBody Outside(NativeBody body) => (context, arguments) =>
+  {
+    if (context.TasksIfAny is not { } tasks)
+    {
+      return body(context, arguments);
+    }
+
+    var copied = arguments.ToArray();
+    return tasks.Outside(() => body(context, copied));
+  };
 
   // An index a list's item can go in before (up to its length), or one of
   // its items.

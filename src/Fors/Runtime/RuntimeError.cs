@@ -2,6 +2,11 @@ namespace Fors.Runtime;
 
 internal class RuntimeError : Exception
 {
+  // Where it happened, when that was worked out already: an error from
+  // another task, passed on to the one waiting for it. Null means the
+  // current instruction.
+  public Span? At { get; init; }
+
   public RuntimeError() : base()
   {
   }

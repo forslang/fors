@@ -29,9 +29,10 @@ internal static class Sockets
     public readonly List<byte> Buffer = [];
   }
 
-  private static readonly Dictionary<long, TcpListener> Listeners = [];
+  // Concurrent, since tasks use sockets outside the turn (see Outside).
+  private static readonly System.Collections.Concurrent.ConcurrentDictionary<long, TcpListener> Listeners = [];
 
-  private static readonly Dictionary<long, Connection> Connections = [];
+  private static readonly System.Collections.Concurrent.ConcurrentDictionary<long, Connection> Connections = [];
 
   private static long _next = 1;
 
@@ -55,7 +56,7 @@ internal static class Sockets
           : Dns.GetHostAddresses(host).FirstOrDefault() ?? throw new SocketException((int)SocketError.HostNotFound);
         var listener = new TcpListener(address, (int)port);
         listener.Start();
-        var id = _next++;
+        var id = Interlocked.Increment(ref _next) - 1;
         Listeners[id] = listener;
         return Results.Ok(Value.Int(id));
       });
@@ -65,7 +66,7 @@ internal static class Sockets
     Native("tcp_port", 1, (_, arguments) =>
       Value.Int(((IPEndPoint)ListenerOf(arguments[0]).LocalEndpoint).Port)),
 
-    Native("tcp_accept", 1, (_, arguments) =>
+    Native("tcp_accept", 1, SystemCalls.Outside((_, arguments) =>
     {
       var listener = ListenerOf(arguments[0]);
       return Attempt(() =>
@@ -74,20 +75,20 @@ internal static class Sockets
         socket.ReceiveTimeout = Timeout;
         socket.SendTimeout = Timeout;
         socket.NoDelay = true;
-        var id = _next++;
+        var id = Interlocked.Increment(ref _next) - 1;
         Connections[id] = new Connection(socket, new NetworkStream(socket, ownsSocket: false));
         return Results.Ok(Value.Int(id));
       });
-    }),
+    })),
 
     // A client's connection, plain or TLS (its handshake done here, so a
     // certificate that isn't trusted fails now).
-    Native("tcp_connect", 2, (_, arguments) => Connect(arguments[0].AsString, arguments[1].AsInt, secure: false)),
+    Native("tcp_connect", 2, SystemCalls.Outside((_, arguments) => Connect(arguments[0].AsString, arguments[1].AsInt, secure: false))),
 
-    Native("tls_connect", 2, (_, arguments) => Connect(arguments[0].AsString, arguments[1].AsInt, secure: true)),
+    Native("tls_connect", 2, SystemCalls.Outside((_, arguments) => Connect(arguments[0].AsString, arguments[1].AsInt, secure: true))),
 
     // Everything the connection sends until it ends.
-    Native("tcp_read_all", 1, (_, arguments) =>
+    Native("tcp_read_all", 1, SystemCalls.Outside((_, arguments) =>
     {
       var connection = ConnectionOf(arguments[0]);
       return Attempt(() =>
@@ -100,11 +101,11 @@ internal static class Sockets
         connection.Buffer.Clear();
         return Results.Ok(Value.Bytes(taken));
       });
-    }),
+    })),
 
     // Up to and including the delimiter, none when the connection ends
     // before it; too_large past `limit` bytes.
-    Native("tcp_read_until", 3, (_, arguments) =>
+    Native("tcp_read_until", 3, SystemCalls.Outside((_, arguments) =>
     {
       var connection = ConnectionOf(arguments[0]);
       var delimiter = Encoding.UTF8.GetBytes(arguments[1].AsString);
@@ -132,11 +133,11 @@ internal static class Sockets
           }
         }
       });
-    }),
+    })),
 
     // Exactly `count` bytes, as they are, none when the connection ends
     // first.
-    Native("tcp_read_exact", 2, (_, arguments) =>
+    Native("tcp_read_exact", 2, SystemCalls.Outside((_, arguments) =>
     {
       var connection = ConnectionOf(arguments[0]);
       var count = arguments[1].AsInt;
@@ -154,9 +155,9 @@ internal static class Sockets
         connection.Buffer.RemoveRange(0, (int)count);
         return Results.Ok(Value.Bytes(taken));
       });
-    }),
+    })),
 
-    Native("tcp_write", 2, (_, arguments) =>
+    Native("tcp_write", 2, SystemCalls.Outside((_, arguments) =>
     {
       var connection = ConnectionOf(arguments[0]);
       var bytes = arguments[1].AsBytes.ToArray();
@@ -166,12 +167,12 @@ internal static class Sockets
         connection.Stream.Flush();
         return Results.Ok(Value.None);
       });
-    }),
+    })),
 
     // Closing a connection twice, or one that failed, does nothing.
     Native("tcp_close", 1, (_, arguments) =>
     {
-      if (Connections.Remove(arguments[0].AsInt, out var connection))
+      if (Connections.TryRemove(arguments[0].AsInt, out var connection))
       {
         try
         {
@@ -290,7 +291,7 @@ internal static class Sockets
         stream = tls;
       }
 
-      var id = _next++;
+      var id = Interlocked.Increment(ref _next) - 1;
       Connections[id] = new Connection(socket, stream);
       return Results.Ok(Value.Int(id));
     });

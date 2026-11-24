@@ -1322,7 +1322,7 @@ public class LanguageServerTests
   private const int ModuleKind = 9;
   private const int KeywordKind = 14;
 
-  private static readonly string[] StdModules = ["binary", "env", "floats", "http", "io", "json", "lists", "maps", "math", "panics", "paths", "project", "seqs", "sets", "strings", "time"];
+  private static readonly string[] StdModules = ["binary", "env", "floats", "http", "io", "json", "lists", "maps", "math", "panics", "paths", "project", "seqs", "sets", "strings", "tasks", "time"];
 
   [Fact]
   public void Initialize_AdvertisesCompletionAfterADotAndASpace()
@@ -2412,6 +2412,7 @@ public class LanguageServerTests
       + "- `std.seqs`: Lazy sequences: items worked out one at a time, only when they are asked for.\n"
       + "- `std.sets`: Making sets and combining them.\n"
       + "- `std.strings`: Taking text apart.\n"
+      + "- `std.tasks`: Running work side by side.\n"
       + "- `std.time`\n",
       HoverMarkdown(HoverAt("s^td.strings.split(x, \",\")")));
   }

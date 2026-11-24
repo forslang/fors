@@ -1,0 +1,140 @@
+# Running work side by side. Every task belongs to a scope, and a scope
+# doesn't end until its tasks have, so a task can't be forgotten and its
+# failure always reaches someone:
+#
+#     urls >> tasks.map(http.get) -> pages
+#     tasks.both(fn() { id >> load_user }, fn() { id >> load_orders }) -> (user, orders)
+#
+# A failure (a runtime error) in a task cancels the other tasks of its scope
+# and fails the code that ran the scope with the same error. Expected
+# failures are values, a `Result` a task gives back. A cancelled task stops
+# at its next waiting point: waiting for a task or a message, a sleep, a
+# socket.
+#
+# Tasks talk through channels: what is sent is copied, so tasks share
+# nothing that changes. A task can't use the program's mut globals; state
+# shared between tasks lives in a task that owns it, which others send
+# messages to.
+
+use std.seqs
+use std.time.durations
+
+# A scope that tasks are started in; see `scope`.
+pub struct Scope {
+  handle: handle
+}
+
+# A task started with `spawn`, which will give a `T`.
+pub struct Task[T] {
+  handle: handle
+}
+
+# The sending end of a channel of `T`s.
+pub struct Sender[T] {
+  handle: handle
+}
+
+# The receiving end of a channel of `T`s.
+pub struct Receiver[T] {
+  handle: handle
+}
+
+# Runs `body` with a new scope to start tasks in, and gives what it gives
+# once every task started in the scope has ended. The first failure, of a
+# task or of the body, cancels the other tasks and is what `scope` fails
+# with.
+pub fn scope[T](body: fn(Scope): T): T {
+  std.system.task_scope(fn(handle: handle): T { Scope(handle: handle) >> body })
+}
+
+# Starts `work` as a task of the scope, running beside the code that
+# started it.
+pub fn spawn[T](scope: Scope, work: fn(): T): Task[T] {
+  Task(handle: std.system.task_spawn(scope.handle, work))
+}
+
+# Waits for the task to end and gives its value.
+pub fn wait[T](task: Task[T]): T {
+  std.system.task_wait(task.handle)
+}
+
+# Cancels the task: it stops at its next waiting point, giving nothing.
+pub fn cancel[T](task: Task[T]) {
+  std.system.task_cancel(task.handle)
+}
+
+# Runs both functions side by side and gives both results:
+# `tasks.both(fn() { load_user(id) }, fn() { load_orders(id) }) -> (user, orders)`.
+pub fn both[A, B](first: fn(): A, second: fn(): B): (A, B) {
+  scope(fn(s: Scope): (A, B) {
+    s >> spawn(second) -> later
+    first() -> a
+    (a, later >> wait)
+  })
+}
+
+# Runs `run` on every item side by side, and gives the results in the
+# items' order: `urls >> tasks.map(http.get)`.
+pub fn map[T, U](items: [T], run: fn(T): U): [U] {
+  scope(fn(s: Scope): [U] {
+    items >> std.lists.map(fn(item: T): Task[U] { s >> spawn(fn(): U { item >> run }) }) -> started
+    started >> std.lists.map(fn(task: Task[U]): U { task >> wait })
+  })
+}
+
+# Runs `work` as a task, giving its value, or none when it takes longer
+# than `limit`; it is then cancelled.
+pub fn timeout[T](limit: durations.Duration, work: fn(): T): T? {
+  scope(fn(s: Scope): T? {
+    s >> spawn(work) -> task
+    if std.system.task_wait_for(task.handle, limit.nanoseconds) {
+      task >> wait
+    } else {
+      task >> cancel
+      none
+    }
+  })
+}
+
+# A new channel: messages sent to its `Sender` come out of its `Receiver`
+# in the order sent. `tasks.channel() -> (sender, receiver)`.
+pub fn channel[T](): (Sender[T], Receiver[T]) {
+  std.system.channel_new() -> handle
+  (Sender(handle: handle), Receiver(handle: handle))
+}
+
+# Sends a copy of the message; it never waits. Sending on a closed channel
+# is an error.
+pub fn send[T](sender: Sender[T], message: T) {
+  std.system.channel_send(sender.handle, message)
+}
+
+# Waits for the next message; none once the channel is closed and every
+# message sent has been received.
+pub fn receive[T](receiver: Receiver[T]): T? {
+  std.system.channel_receive(receiver.handle) -> got: [T]
+  got >> get(0)
+}
+
+# Closes the channel: receivers stop once the messages sent are read.
+pub fn close[T](sender: Sender[T]) {
+  std.system.channel_close(sender.handle)
+}
+
+# The messages as a sequence, ending when the channel is closed and empty:
+# `queue >> tasks.messages >> for job { … }`.
+pub fn messages[T](receiver: Receiver[T]): seqs.Seq[T] {
+  seqs.Seq(pull: fn(): (T, seqs.Seq[T])? {
+    std.system.channel_receive(receiver.handle) -> got: [T]
+    if got >> length == 0 { none } else { (std.system.item(got, 0), receiver >> messages) }
+  })
+}
+
+# Sends a request made with a channel for the answer, and waits for the
+# answer: `counter >> tasks.ask(fn(reply) { Count(reply: reply) }) -> hits`.
+pub fn ask[T, M](sender: Sender[M], make: fn(Sender[T]): M): T {
+  channel() -> (reply, answer)
+  sender >> send(reply >> make)
+  std.system.channel_receive(answer.handle) -> got: [T]
+  std.system.item(got, 0)
+}

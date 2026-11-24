@@ -478,7 +478,7 @@ public static partial class Pipeline
     }
 
     private static bool Supported(NamedType type) =>
-      type.Name is not ("range" or "bytes" or "none" or "unknown" or "never" or "Self");
+      type.Name is not ("range" or "bytes" or "handle" or "none" or "unknown" or "never" or "Self");
 
     private string? Unsupported(TypeNode type)
     {

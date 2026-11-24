@@ -19,6 +19,10 @@ internal abstract record TypeSymbol
 
   public static readonly TypeSymbol Bytes = new PrimitiveTypeSymbol("bytes");
 
+  // A task, a scope or a channel, which std.tasks keeps inside its own
+  // structs (Task[T], Sender[T], …); nothing but std.system makes one.
+  public static readonly TypeSymbol Handle = new PrimitiveTypeSymbol("handle");
+
   // What the checker can't tell yet; it never causes an error.
   public static readonly TypeSymbol Unknown = new PrimitiveTypeSymbol("unknown");
 
@@ -225,6 +229,8 @@ internal abstract record TypeSymbol
         return Range;
       case "bytes":
         return Bytes;
+      case "handle":
+        return Handle;
       case "unknown":
         return Unknown;
       case "never":
