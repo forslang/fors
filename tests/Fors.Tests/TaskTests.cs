@@ -340,6 +340,97 @@ public class TaskTests
       """));
   }
 
+  // Mut globals
+
+  private static List<string> Errors(string source) =>
+    [.. Pipeline.Compile("use std.tasks\n" + source).Diagnostics.Select(d => d.Message)];
+
+  [Fact]
+  public void ATaskReadingAMutGlobal_IsAnError()
+  {
+    Assert.Equal(["a task can't use the mut global 'hits'"], Errors("""
+      0 -> mut hits
+      [1] >> tasks.map(fn(n: int): int { n + hits }) -> _
+      """));
+  }
+
+  [Fact]
+  public void AFunctionATaskRuns_IsFollowed()
+  {
+    Assert.Equal(["a task can't use the mut global 'hits'"], Errors("""
+      0 -> mut hits
+      fn deeper(): int { hits }
+      fn work(n: int): int { n + deeper() }
+      [1] >> tasks.map(work) -> _
+      """));
+  }
+
+  [Fact]
+  public void AChangeInATask_IsAnError_ReadAndWritten()
+  {
+    Assert.Equal(["a task can't use the mut global 'hits'", "a task can't use the mut global 'hits'"], Errors("""
+      0 -> mut hits
+      tasks.scope(fn(s) { s >> tasks.spawn(fn() { hits + 1 => hits }) -> _ })
+      """));
+  }
+
+  [Fact]
+  public void AFunctionValue_IsCoveredToo_SinceATaskCouldCallIt()
+  {
+    var errors = Errors("""
+      0 -> mut hits
+      fn read(): int { hits }
+      read -> f
+      tasks.scope(fn(s) { s >> tasks.spawn(f) -> _ })
+      """);
+
+    Assert.Equal(["this program runs tasks, so code a task could run can't use the mut global 'hits'"], errors);
+  }
+
+  [Fact]
+  public void AnImpl_IsCoveredToo()
+  {
+    Assert.Single(Errors("""
+      0 -> mut hits
+      struct P: Ordered { x: int }
+      trait Show { fn show(value: Self): string }
+      impl Show for P { fn show(p: P): string { "{p.x}{hits}" } }
+      [P(x: 1)] >> tasks.map(fn(p: P): string { p >> show }) -> _
+      """));
+  }
+
+  [Fact]
+  public void TopLevelCode_AndFunctionsItCalls_MayUseMutGlobals()
+  {
+    Assert.Empty(Errors("""
+      0 -> mut hits
+      fn bump() { hits + 1 => hits }
+      bump()
+      hits + 1 => hits
+      [1] >> tasks.map(fn(n: int): int { n * 2 }) -> _
+      """));
+  }
+
+  [Fact]
+  public void AProgramWithoutTasks_KeepsItsLambdas()
+  {
+    var errors = Pipeline.Compile("""
+      0 -> mut hits
+      [1] >> std.lists.map(fn(n: int): int { n + hits }) -> _
+      """).Diagnostics;
+
+    Assert.Empty(errors);
+  }
+
+  [Fact]
+  public void ImmutableGlobals_AreFine()
+  {
+    Assert.Empty(Errors("""
+      10 -> base
+      [1] >> tasks.map(fn(n: int): int { n + base }) -> _
+      """));
+  }
+
   // Printing
 
   [Fact]

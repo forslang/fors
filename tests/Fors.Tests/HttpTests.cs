@@ -129,7 +129,7 @@ public class HttpTests : IDisposable
     Assert.Equal(expected + "\n", Run($"\"{name}\" >> http.method >> print"));
   }
 
-  // Handlers keep no state in mut globals
+  // Handlers keep no state in mut globals: they run as tasks
 
   [Fact]
   public void AHandlerChangingAMutGlobal_IsAnError()
@@ -148,9 +148,10 @@ public class HttpTests : IDisposable
       }) -> _b
       """;
 
+    // the read and the change, in `bump` and in the lambda
     var errors = Errors(source);
-    Assert.Equal(2, errors.Count(e => e == "a handler can't change the mut global 'hits': requests would share it " +
-      "(carry it from request to request with http.serve_state)"));
+    Assert.Equal(4, errors.Count(e => e == "a task can't use the mut global 'hits' " +
+      "(pass the value in, or keep the state in a task of its own, as http.serve_state does for a server)"));
   }
 
   [Fact]
