@@ -113,13 +113,10 @@ internal sealed class DebugAdapter(MessageTransport transport, TextWriter logger
         StartIfReady();
         break;
       case "threads":
-        Respond(request, body: new JsonObject
-        {
-          ["threads"] = new JsonArray(new JsonObject { ["id"] = 1, ["name"] = "main" }),
-        });
+        Threads(request);
         break;
       case "stackTrace":
-        StackTrace(request);
+        StackTrace(request, arguments);
         break;
       case "scopes":
         Scopes(request, arguments);
@@ -221,7 +218,7 @@ internal sealed class DebugAdapter(MessageTransport transport, TextWriter logger
       stop => SendEvent("stopped", new JsonObject
       {
         ["reason"] = stop.Reason,
-        ["threadId"] = 1,
+        ["threadId"] = stop.Thread,
         ["allThreadsStopped"] = true,
       }),
       end =>
@@ -271,16 +268,42 @@ internal sealed class DebugAdapter(MessageTransport transport, TextWriter logger
   // A text the editor sent, null when it sent none or an empty one.
   private static string? Text(JsonNode? node) => (string?)node is { Length: > 0 } text ? text : null;
 
-  private void StackTrace(JsonObject request)
+  // The program's main task and each of its tasks (one runs at a time, so
+  // all are paused when one stops).
+  private void Threads(JsonObject request)
+  {
+    var threads = new JsonArray();
+    var known = _session?.Threads ?? [];
+    foreach (var thread in known.Count == 0 ? [new DebugThread(1, "main")] : known)
+    {
+      threads.Add((JsonNode)new JsonObject { ["id"] = thread.Id, ["name"] = thread.Name });
+    }
+
+    Respond(request, body: new JsonObject { ["threads"] = threads });
+  }
+
+  // A frame's id: 1, 2, … for the thread that stopped (which evaluating
+  // works in), and FrameStride × thread + 1, + 2, … for any other.
+  private const int FrameStride = 100_000;
+
+  private int FrameId(int thread, int index) =>
+    thread == (_session?.StoppedThread ?? 1) ? index + 1 : thread * FrameStride + index + 1;
+
+  // The thread and the frame's index an id stands for.
+  private (int Thread, int Index) FrameOf(int id) =>
+    id < FrameStride ? (_session?.StoppedThread ?? 1, id - 1) : (id / FrameStride, id % FrameStride - 1);
+
+  private void StackTrace(JsonObject request, JsonObject arguments)
   {
     var frames = new JsonArray();
-    var all = _session?.Frames ?? [];
+    var thread = (int?)arguments["threadId"] ?? _session?.StoppedThread ?? 1;
+    var all = _session?.FramesOf(thread) ?? [];
     for (var i = 0; i < all.Count; i++)
     {
       var frame = all[i];
       frames.Add((JsonNode)new JsonObject
       {
-        ["id"] = i + 1,
+        ["id"] = FrameId(thread, i),
         ["name"] = frame.Name,
         ["source"] = new JsonObject
         {
@@ -297,8 +320,8 @@ internal sealed class DebugAdapter(MessageTransport transport, TextWriter logger
 
   private void Scopes(JsonObject request, JsonObject arguments)
   {
-    var frames = _session?.Frames ?? [];
-    var index = ((int?)arguments["frameId"] ?? 1) - 1;
+    var (thread, index) = FrameOf((int?)arguments["frameId"] ?? 1);
+    var frames = _session?.FramesOf(thread) ?? [];
     var scopes = new JsonArray();
     if ((uint)index < (uint)frames.Count)
     {
@@ -368,7 +391,14 @@ internal sealed class DebugAdapter(MessageTransport transport, TextWriter logger
     }
 
     var expression = (string?)arguments["expression"] ?? "";
-    var frame = Math.Max(0, ((int?)arguments["frameId"] ?? 1) - 1);
+    var (thread, frame) = FrameOf((int?)arguments["frameId"] ?? 1);
+    if (thread != session.StoppedThread)
+    {
+      Respond(request, success: false, message: "evaluate in the thread that stopped");
+      return;
+    }
+
+    frame = Math.Max(0, frame);
     session.Evaluate(expression, frame, (variable, error) =>
     {
       if (variable is null)

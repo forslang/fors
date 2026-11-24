@@ -22,7 +22,11 @@ public sealed record DebugBreakpoint(int Line, string? Condition = null, string?
   string? LogMessage = null);
 
 // Why a program paused, and where: "entry", "breakpoint", "step" or "pause".
-public sealed record DebugStop(string Reason, DebugLocation Location);
+public sealed record DebugStop(string Reason, DebugLocation Location, int Thread = 1);
+
+// A thread of the program while it is paused: its main task (1), or one of
+// its tasks.
+public sealed record DebugThread(int Id, string Name);
 
 // How a debugged program ended: its exit code, and its runtime error if it
 // had one.
@@ -97,11 +101,41 @@ public sealed class DebugSession
 
   private DebugLocation? _stepLocation;
 
-  private int _lastDepth = -1;
+  // The thread a step was asked in, which alone stops for it.
+  private VirtualMachine? _stepVm;
 
-  private DebugLocation? _lastLocation;
+  // Each thread's last statement: its depth, line and instruction.
+  private sealed class Last
+  {
+    public int Depth { get; set; } = -1;
 
-  private (Chunk Chunk, int Ip) _lastStatement;
+    public DebugLocation? Location { get; set; }
+
+    public (Chunk Chunk, int Ip) Statement { get; set; }
+  }
+
+  private readonly Dictionary<VirtualMachine, Last> _last = new(ReferenceEqualityComparer.Instance);
+
+  // The threads: the program's VM and each task's, numbered as they first
+  // run a statement (the program's is 1).
+  private readonly List<(VirtualMachine Vm, int Id)> _threads = [];
+
+  private int _nextThread = 1;
+
+  private int ThreadOf(VirtualMachine vm)
+  {
+    foreach (var (known, id) in _threads)
+    {
+      if (ReferenceEquals(known, vm))
+      {
+        return id;
+      }
+    }
+
+    var added = _nextThread++;
+    _threads.Add((vm, added));
+    return added;
+  }
 
   private volatile bool _pauseRequested;
 
@@ -245,6 +279,11 @@ public sealed class DebugSession
     {
       var vm = new VirtualMachine(_chunk, output, error, input, arguments) { StatementHook = hook };
       _vm = vm;
+      lock (_lock)
+      {
+        ThreadOf(vm);
+      }
+
       try
       {
         var diagnostic = vm.Run();
@@ -291,8 +330,10 @@ public sealed class DebugSession
     lock (_lock)
     {
       _mode = mode;
-      _stepDepth = _lastDepth;
-      _stepLocation = _lastLocation;
+      var last = _vm is { } vm && _last.TryGetValue(vm, out var found) ? found : new Last();
+      _stepDepth = last.Depth;
+      _stepLocation = last.Location;
+      _stepVm = _vm;
     }
 
     _resume.Release();
@@ -302,10 +343,65 @@ public sealed class DebugSession
 
   private sealed class Hook(DebugSession session, Action<DebugStop> stopped) : IStatementHook
   {
-    public void AtStatement(int scope) => session.AtStatement(stopped);
+    public void AtStatement(VirtualMachine vm, int scope) => session.AtStatement(vm, stopped);
+
+    public void Ended(VirtualMachine vm) => session.Ended(vm);
   }
 
-  private void AtStatement(Action<DebugStop> stopped)
+  // A task's VM has ended: it is no longer a thread.
+  private void Ended(VirtualMachine vm)
+  {
+    lock (_lock)
+    {
+      _threads.RemoveAll(t => ReferenceEquals(t.Vm, vm));
+      _last.Remove(vm);
+      if (ReferenceEquals(_stepVm, vm))
+      {
+        // a step out of a task's end stops wherever the program goes on
+        _stepVm = null;
+      }
+    }
+  }
+
+  // The threads; valid while paused.
+  public IReadOnlyList<DebugThread> Threads
+  {
+    get
+    {
+      lock (_lock)
+      {
+        return [.. _threads.OrderBy(t => t.Id).Select(t => new DebugThread(t.Id, t.Id == 1 ? "main" : $"task {t.Id - 1}"))];
+      }
+    }
+  }
+
+  // A thread's frames, innermost first; valid while paused (the other
+  // threads wait their turn then, so theirs are still). The stopped thread's
+  // are Frames.
+  public IReadOnlyList<DebugFrame> FramesOf(int thread)
+  {
+    VirtualMachine? vm;
+    lock (_lock)
+    {
+      vm = _threads.FirstOrDefault(t => t.Id == thread).Vm;
+    }
+
+    return vm is null ? [] : ReferenceEquals(vm, _vm) ? _frames : DescribeFrames(vm, keep: false);
+  }
+
+  // The thread that stopped last.
+  public int StoppedThread
+  {
+    get
+    {
+      lock (_lock)
+      {
+        return _vm is { } vm ? ThreadOf(vm) : 1;
+      }
+    }
+  }
+
+  private void AtStatement(VirtualMachine vm, Action<DebugStop> stopped)
   {
     if (_stopRequested)
     {
@@ -318,17 +414,30 @@ public sealed class DebugSession
       return;
     }
 
-    var vm = _vm!;
+    // only one task runs at a time (see Scheduler), so the VM at a
+    // statement is the one to describe and evaluate in
+    _vm = vm;
     var depth = vm.Depth;
     var location = Location(vm.CurrentSpan);
     var place = vm.CurrentPlace;
     string? reason;
     Breakpoint? reached = null;
+    int thread;
     lock (_lock)
     {
+      thread = ThreadOf(vm);
+      if (!_last.TryGetValue(vm, out var last))
+      {
+        last = new Last();
+        _last[vm] = last;
+      }
+
+      var stepping = _stepVm is null || ReferenceEquals(_stepVm, vm);
       var sameLine = SameLine(location, _stepLocation);
       reason = _entryPending ? "entry"
         : _pauseRequested ? "pause"
+        : !stepping ? null
+        : _stepVm is null && _mode != Mode.Run ? "step"
         : _mode switch
         {
           Mode.StepIn when depth != _stepDepth || !sameLine => "step",
@@ -338,14 +447,14 @@ public sealed class DebugSession
         };
       if (reason is null && _breakpoints.TryGetValue(location.File, out var lines)
           && lines.TryGetValue(location.Line, out var breakpoint)
-          && !(depth == _lastDepth && SameLine(location, _lastLocation) && place != _lastStatement))
+          && !(depth == last.Depth && SameLine(location, last.Location) && place != last.Statement))
       {
         reached = breakpoint;
       }
 
-      _lastDepth = depth;
-      _lastLocation = location;
-      _lastStatement = place;
+      last.Depth = depth;
+      last.Location = location;
+      last.Statement = place;
       if (reason is null && reached is null)
       {
         return;
@@ -378,7 +487,7 @@ public sealed class DebugSession
       _paused = true;
     }
 
-    stopped(new DebugStop(reason, location));
+    stopped(new DebugStop(reason, location, thread));
 
     // Each release is either work (an evaluation) or going on.
     while (true)
@@ -415,11 +524,15 @@ public sealed class DebugSession
 
   // The frames, innermost first, leaving out the standard library's (whose
   // spans are hidden): each with the locals of the statement it is in.
-  private List<DebugFrame> DescribeFrames(VirtualMachine vm)
+  private List<DebugFrame> DescribeFrames(VirtualMachine vm, bool keep = true)
   {
     var frames = new List<DebugFrame>();
     var data = new List<FrameData>();
-    _frameData = data;
+    if (keep)
+    {
+      _frameData = data;
+    }
+
     foreach (var (chunk, ip, frameBase) in vm.DebugFrames().Reverse())
     {
       if ((uint)ip >= (uint)chunk.Count || chunk.Spans[ip].IsHidden)

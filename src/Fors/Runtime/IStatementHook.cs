@@ -5,5 +5,11 @@ namespace Fors.Runtime;
 // chunk's debug info.
 internal interface IStatementHook
 {
-  void AtStatement(int scope);
+  // `vm` is the VM running the statement: the program's own, or a task's.
+  void AtStatement(VirtualMachine vm, int scope);
+
+  // A task's VM has run its work to the end.
+  void Ended(VirtualMachine vm)
+  {
+  }
 }

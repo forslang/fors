@@ -99,6 +99,7 @@ internal class VirtualMachine
     _orders = parent._orders;
     _started = started;
     _tasks = new TaskRuntime(parent.Tasks.Scheduler, task, this);
+    StatementHook = parent.StatementHook;
     _nativeContext = new NativeContext(_writer, _debug, ErrorSpan, _projectFolder, _input, _arguments,
       CallFunction, Recover, () => Tasks);
   }
@@ -121,6 +122,18 @@ internal class VirtualMachine
   {
     System.Globalization.CultureInfo.CurrentCulture = System.Globalization.CultureInfo.InvariantCulture;
     HandOrders.Use(HandOrder);
+    try
+    {
+      return RunWork(work);
+    }
+    finally
+    {
+      StatementHook?.Ended(this);
+    }
+  }
+
+  private Value RunWork(Value work)
+  {
     try
     {
       return CallFunction(work, []);
@@ -1410,7 +1423,7 @@ internal class VirtualMachine
         break;
       }
       case OpCode.Statement:
-        StatementHook?.AtStatement(instruction.Operand);
+        StatementHook?.AtStatement(this, instruction.Operand);
         break;
       case OpCode.Trace:
       {

@@ -382,4 +382,53 @@ public class DebugSessionTests
   {
     Assert.DoesNotContain("Statement", Pipeline.Compile(Loop).Disassembly);
   }
+
+  // Tasks are threads: a breakpoint in a task's code stops that task, the
+  // program's other threads paused too (only one runs at a time), each
+  // showing its own frames; stepping goes on in the task that stopped.
+  [Fact]
+  public void ATasksBreakpoint_StopsThatTask_WithEveryThreadListed()
+  {
+    const string source = """
+      use std.tasks
+      fn square(n: int): int {
+        n * n -> squared
+        squared
+      }
+      [2, 3] >> tasks.map(square) -> squares
+      squares >> print
+      """;
+    var path = Path.Combine(Path.GetTempPath(), "fors-debug-tasks.fors");
+    var session = DebugSession.Compile(source, path, out var diagnostics, out _);
+    Assert.Empty(diagnostics);
+    Assert.NotNull(session);
+    session.SetBreakpoints(path, [new DebugBreakpoint(4)]);
+    var events = new BlockingCollection<object>();
+    var output = new StringWriter { NewLine = "\n" };
+    session.Start(output, output, null, [], stop => events.Add(stop), end => events.Add(end), stopOnEntry: false);
+
+    var seen = new List<string>();
+    while (events.TryTake(out var happened, TimeSpan.FromSeconds(20)))
+    {
+      if (happened is DebugEnd end)
+      {
+        Assert.Equal(new DebugEnd(0, null), end);
+        break;
+      }
+
+      var stop = (DebugStop)happened;
+      Assert.NotEqual(1, stop.Thread);
+      Assert.Equal(stop.Thread, session.StoppedThread);
+      var threads = session.Threads;
+      Assert.Contains(threads, t => t is { Id: 1, Name: "main" });
+      Assert.Contains(threads, t => t.Id == stop.Thread && t.Name.StartsWith("task ", StringComparison.Ordinal));
+      seen.Add($"{stop.Location.Line} {string.Join(" ", session.Frames[0].Locals.Select(l => $"{l.Name}={l.Value}"))}");
+      // the main task waits in the program's code, at the map
+      Assert.Equal("main:6", string.Join(" ", session.FramesOf(1).Select(f => $"{f.Name}:{f.Location.Line}")));
+      session.Continue();
+    }
+
+    Assert.Equal(["4 n=2 squared=4", "4 n=3 squared=9"], seen);
+    Assert.Equal("[4, 9]\n", output.ToString());
+  }
 }

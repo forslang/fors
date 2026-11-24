@@ -39,6 +39,14 @@ public sealed class DebugAdapterTests : IDisposable
       {
         // the test ended and closed the pipes
       }
+      finally
+      {
+        // the adapter's ends closed, as its process ending closes them, so
+        // the reader below sees the end and disposing the pipes never waits
+        // on a read
+        adapterInput.Dispose();
+        adapterOutput.Dispose();
+      }
     }, 16 * 1024 * 1024) { IsBackground = true };
     _adapter.Start();
     _client = new MessageTransport(_fromAdapter, _toAdapter);
@@ -165,6 +173,36 @@ public sealed class DebugAdapterTests : IDisposable
     Assert.Equal("6\n[1, 2]\n", string.Concat(skipped.Where(m => (string?)m["event"] == "output")
       .Select(m => (string?)m["body"]!["output"])));
     Expect("event", "terminated");
+    Ask("disconnect");
+  }
+
+  // A program's tasks are threads: a breakpoint in a task's code stops in
+  // that thread, and every thread's frames can be read.
+  [Fact]
+  public void Tasks_AreThreads()
+  {
+    var program = Program("use std.tasks\nfn square(n: int): int {\n  n * n\n}\n[3] >> tasks.map(square) >> print\n");
+    Start(program, [3]);
+
+    var stopped = Expect("event", "stopped")["body"]!;
+    var thread = (int?)stopped["threadId"] ?? 0;
+    Assert.NotEqual(1, thread);
+    var threads = (JsonArray)Ask("threads")["threads"]!;
+    Assert.Equal(["1 main", $"{thread} task {thread - 1}"],
+      threads.Select(t => $"{(int?)t!["id"]} {(string?)t["name"]}"));
+
+    var inTask = (JsonArray)Ask("stackTrace", new JsonObject { ["threadId"] = thread })["stackFrames"]!;
+    Assert.Equal(["1 square:3"], inTask.Select(f => $"{(int?)f!["id"]} {(string?)f["name"]}:{(int?)f["line"]}"));
+    var inMain = (JsonArray)Ask("stackTrace", new JsonObject { ["threadId"] = 1 })["stackFrames"]!;
+    Assert.Equal(["100001 main:5"], inMain.Select(f => $"{(int?)f!["id"]} {(string?)f["name"]}:{(int?)f["line"]}"));
+    var squared = Ask("evaluate", new JsonObject { ["expression"] = "n * 10", ["frameId"] = 1 });
+    Assert.Equal("30", (string?)squared["result"]);
+
+    Ask("continue", new JsonObject { ["threadId"] = thread });
+    var skipped = new List<JsonObject>();
+    Assert.Equal(0, (int?)Expect("event", "exited", skipped)["body"]!["exitCode"]);
+    Assert.Equal("[9]\n", string.Concat(skipped.Where(m => (string?)m["event"] == "output")
+      .Select(m => (string?)m["body"]!["output"])));
     Ask("disconnect");
   }
 
