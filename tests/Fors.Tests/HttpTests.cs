@@ -104,6 +104,24 @@ public class HttpTests : IDisposable
       Run(source));
   }
 
+  // http.json takes any Jsonable value (Json built by hand is one), and
+  // http.json_list a list of them, as a JSON array.
+  [Fact]
+  public void AJsonableValue_IsAJsonResponse()
+  {
+    const string source = """
+      use std.json
+      struct Point: json.Jsonable { x: int, y: int }
+      Point(x: 1, y: 2) >> http.json >> then r { (r.body >> std.binary.to_text ?? "", r.headers) } >> print
+      [Point(x: 1, y: 2), Point(x: 3, y: 4)] >> http.json_list >> then r { r.body >> std.binary.to_text ?? "" } >> print
+      """;
+
+    Assert.Equal(
+      "(\"\\{\\\"x\\\":1,\\\"y\\\":2}\", [\"content-type\": \"application/json\"])\n"
+      + "[{\"x\":1,\"y\":2},{\"x\":3,\"y\":4}]\n",
+      Run(source));
+  }
+
   [Fact]
   public void StagesThatMayStopARequest_ChainWithTheResultPipe()
   {

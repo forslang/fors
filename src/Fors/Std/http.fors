@@ -119,9 +119,16 @@ pub fn html(body: string): Response {
   Response(headers: ["content-type": "text/html; charset=utf-8"], body: body >> bytes)
 }
 
-# A JSON response of the value.
-pub fn json(value: std.json.Json): Response {
-  Response(headers: ["content-type": "application/json"], body: value >> std.json.stringify >> bytes)
+# A JSON response of the value: one of the program's Jsonable types
+# (`article >> http.json`) or a `json.Json` built by hand.
+pub fn json[T: std.json.Jsonable](value: T): Response {
+  Response(headers: ["content-type": "application/json"], body: value >> std.json.encode >> bytes)
+}
+
+# A JSON response of a list, as an array: `articles >> http.json_list`.
+# (A list itself isn't Jsonable yet, so it has a function of its own.)
+pub fn json_list[T: std.json.Jsonable](values: [T]): Response {
+  Response(headers: ["content-type": "application/json"], body: values >> std.json.encode_list >> bytes)
 }
 
 # A response of bytes that aren't text, such as an image, with their
