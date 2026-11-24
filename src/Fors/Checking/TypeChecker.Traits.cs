@@ -1032,15 +1032,26 @@ internal partial class TypeChecker
     RecordDictionaries(e, function.Name, constraints, bindings);
   }
 
-  // Ordered takes no dictionary: it is only checked.
+  // Ordered takes no dictionary: it is only checked. A type parameter still
+  // an open hole (`text >> json.decode` in a flow whose bind, further on,
+  // says `Article`) waits until the file is checked and inference is done
+  // (ResolvePendingDictionaries); only one nothing ever tells is an error.
   private void RecordDictionaries(CallExpression e, string function,
     IEnumerable<(string TypeParameter, TraitDefinition Trait, string Written)> constraints,
-    IReadOnlyDictionary<string, TypeSymbol> bindings)
+    IReadOnlyDictionary<string, TypeSymbol> bindings, bool last = false)
   {
-    var sources = new List<DictionarySource>();
-    foreach (var (typeParameter, trait, _) in constraints)
+    var list = constraints.ToList();
+    if (!last && list.Any(c => IsOpenHole(Resolve(bindings.GetValueOrDefault(c.TypeParameter, TypeSymbol.Unknown)))))
     {
-      var type = bindings.GetValueOrDefault(typeParameter, TypeSymbol.Unknown);
+      _pendingDictionaries[e] = (function, list, bindings);
+      return;
+    }
+
+    _pendingDictionaries.Remove(e);
+    var sources = new List<DictionarySource>();
+    foreach (var (typeParameter, trait, _) in list)
+    {
+      var type = Resolve(bindings.GetValueOrDefault(typeParameter, TypeSymbol.Unknown));
       var span = e.Arguments.Count > 0 ? e.Arguments[0].Span : e.Span;
       if (SameTrait(trait, _ordered))
       {
@@ -1063,6 +1074,21 @@ internal partial class TypeChecker
     if (sources.Count > 0)
     {
       _traitDictionaries[e] = sources;
+    }
+  }
+
+  // Calls whose traits' types were holes when they were checked.
+  private readonly Dictionary<CallExpression, (string Function,
+    List<(string TypeParameter, TraitDefinition Trait, string Written)> Constraints,
+    IReadOnlyDictionary<string, TypeSymbol> Bindings)> _pendingDictionaries = new(ReferenceEqualityComparer.Instance);
+
+  // Once the file is checked, what inference found for them; a hole still
+  // open is unknown, and an error.
+  private void ResolvePendingDictionaries()
+  {
+    foreach (var (e, (function, constraints, bindings)) in _pendingDictionaries.ToList())
+    {
+      RecordDictionaries(e, function, constraints, bindings, last: true);
     }
   }
 

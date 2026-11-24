@@ -339,4 +339,35 @@ public class JsonDeriveTests
     var error = Assert.Single(Errors(source), d => d.Message == "Inner doesn't implement Jsonable");
     Assert.Equal("write impl Jsonable for Inner { … }", error.Hint);
   }
+
+  // decode's type can be told further along the flow, after a match or a
+  // fallback, by the bind at its end.
+  [Theory]
+  [InlineData("text >> json.decode >> match { Ok(a) { a } Err(_) { exit(1) } } -> article: Article")]
+  [InlineData("text >> json.decode(_) ?? exit(1) -> article: Article")]
+  [InlineData("text >> json.decode -> got\ngot >> match { Ok(a) { a } Err(_) { exit(1) } } -> article: Article")]
+  public void DecodesType_MayBeToldLaterInTheFlow(string flow)
+  {
+    var source = $$"""
+      use std.json
+      struct Article: json.Jsonable { title: string }
+      "\{\"title\": \"x\"}" -> text
+      {{flow}}
+      article >> print
+      """;
+
+    Assert.Equal("Article(title: \"x\")\n", Run(source));
+  }
+
+  [Fact]
+  public void DecodesType_ToldNowhere_IsAnError()
+  {
+    const string source = """
+      use std.json
+      "1" >> json.decode -> got
+      got >> print
+      """;
+
+    Assert.Contains(Errors(source), d => d.Message == "can't tell which Jsonable 'decode' should use: the type of its T isn't known");
+  }
 }

@@ -303,6 +303,7 @@ internal partial class TypeChecker(
     CheckImplBodies();
     CheckDefaultBodies();
     CheckTests();
+    ResolvePendingDictionaries();
     ResolveRecords();
 
     CheckTasksKeepNoState();
@@ -1333,7 +1334,9 @@ internal partial class TypeChecker(
       _functionCalls.Add(new CheckedFunctionCall(span, function, signature, bindings));
     }
 
-    RecordDictionaries(e, function, bindings);
+    // with the holes, so a type parameter told only later (the flow binding
+    // what the call gives) is still found (see RecordDictionaries)
+    RecordDictionaries(e, function, withHoles);
 
     return TypeSymbol.Substitute(signature.ReturnType, withHoles);
   }
