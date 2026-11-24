@@ -1292,3 +1292,112 @@ pub unsafe extern "C" fn fors_channel_close(channel: *const Handle) {
         wake(receiver, &mut held);
     }
 }
+
+// Waiting on sockets (see the net module, which polls them)
+
+struct IoState {
+    /// How often the socket became readable, and writable, as the poller
+    /// saw it: a task compares these before and after trying, so a change
+    /// between its try and its wait isn't lost.
+    readable: u64,
+    writable: u64,
+    waiters: Vec<Arc<Task>>,
+}
+
+/// A socket tasks wait on.
+pub struct IoSource {
+    state: Guarded<IoState>,
+}
+
+impl IoSource {
+    pub fn new() -> Arc<IoSource> {
+        Arc::new(IoSource {
+            state: Guarded::new(IoState {
+                readable: 0,
+                writable: 0,
+                waiters: Vec::new(),
+            }),
+        })
+    }
+
+    /// How often the socket has become readable (or writable) so far.
+    pub fn seen(&self, writable: bool) -> u64 {
+        let held = lock();
+        let state = self.state.get(&held);
+        if writable {
+            state.writable
+        } else {
+            state.readable
+        }
+    }
+
+    /// The poller saw the socket become readable or writable: who waits
+    /// on it goes on.
+    pub fn ready(&self, readable: bool, writable: bool) {
+        let mut held = lock();
+        let state = self.state.get(&held);
+        if readable {
+            state.readable += 1;
+        }
+        if writable {
+            state.writable += 1;
+        }
+        let waiters = std::mem::take(&mut state.waiters);
+        for waiter in &waiters {
+            wake(waiter, &mut held);
+        }
+    }
+}
+
+/// How waiting on a socket ended.
+pub enum IoWait {
+    Ready,
+    TimedOut,
+    /// The task was cancelled; the flag is set.
+    Cancelled,
+}
+
+/// Waits until the socket changes from `seen` (readable, or writable),
+/// until `deadline`, or until the task is cancelled. Something outside the
+/// program will wake it, so it is never a deadlock.
+pub fn wait_io(source: &IoSource, writable: bool, seen: u64, deadline: Option<Instant>) -> IoWait {
+    let me = current();
+    let timer = deadline.map(|at| start_timer(&me, at.saturating_duration_since(Instant::now())));
+    let fired = |timer: &Option<Arc<TimerEntry>>| {
+        timer
+            .as_ref()
+            .is_some_and(|entry| entry.fired.load(Ordering::Relaxed))
+    };
+    lock().outside += 1;
+    let mut changed = false;
+    let waited = wait_until(&me, true, |held| {
+        let state = source.state.get(held);
+        let now = if writable {
+            state.writable
+        } else {
+            state.readable
+        };
+        if now != seen {
+            changed = true;
+            return true;
+        }
+        if fired(&timer) {
+            return true;
+        }
+        state.waiters.push(me.clone());
+        false
+    });
+    lock().outside -= 1;
+    if let Some(entry) = &timer {
+        stop_timer(entry);
+    }
+    match waited {
+        Err(Stop::Cancelled) => {
+            raise(Failure::Cancelled);
+            IoWait::Cancelled
+        }
+        Err(Stop::Deadlock) => IoWait::TimedOut,
+        Ok(()) if changed => IoWait::Ready,
+        Ok(()) => IoWait::TimedOut,
+    }
+}

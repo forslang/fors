@@ -45,6 +45,14 @@ internal sealed partial class LlvmEmitter
 
     """;
 
+  // After a primitive that waits on a socket, where a cancelled task
+  // stops: its Result is released when the flag is set.
+  private V Waited(V result)
+  {
+    CheckFailing(IsCounted(result.Type) ? [result] : []);
+    return result;
+  }
+
   private V? EmitSystemBuiltin(string name, List<V> arguments, CallExpression e, TypeSymbol? resultType)
   {
     var span = e.Span;
@@ -68,49 +76,49 @@ internal sealed partial class LlvmEmitter
         return new V(port, TypeSymbol.Int);
       }
       case ("std.system.tcp_accept", [var listener]):
-        return Fallible(resultType, span, [], (kind, detail) =>
+        return Waited(Fallible(resultType, span, [], (kind, detail) =>
         {
           var id = Temp();
           Emit($"{id} = call i64 @fors_sys_tcp_accept(i64 {listener.Ir}, ptr {kind}, ptr {detail})");
           return new V(id, TypeSymbol.Int);
-        });
+        }));
       case ("std.system.tcp_connect" or "std.system.tls_connect", [var host, var port]):
-        return Fallible(resultType, span, [host], (kind, detail) =>
+        return Waited(Fallible(resultType, span, [host], (kind, detail) =>
         {
           var id = Temp();
           Emit($"{id} = call i64 @fors_sys_connect(ptr {host.Ir}, i64 {port.Ir}, " +
                $"i1 zeroext {(name == "std.system.tls_connect" ? "true" : "false")}, ptr {kind}, ptr {detail})");
           return new V(id, TypeSymbol.Int);
-        });
+        }));
       case ("std.system.tcp_read_all", [var connection]):
-        return Fallible(resultType, span, [], (kind, detail) =>
+        return Waited(Fallible(resultType, span, [], (kind, detail) =>
         {
           var read = Temp();
           Emit($"{read} = call ptr @fors_sys_tcp_read_all(i64 {connection.Ir}, ptr {kind}, ptr {detail})");
           return new V(read, TypeSymbol.Bytes);
-        });
+        }));
       case ("std.system.tcp_read_until", [var connection, var delimiter, var limit]):
-        return Fallible(resultType, span, [delimiter], (kind, detail) =>
+        return Waited(Fallible(resultType, span, [delimiter], (kind, detail) =>
         {
           var read = Temp();
           Emit($"{read} = call ptr @fors_sys_tcp_read_until(i64 {connection.Ir}, ptr {delimiter.Ir}, " +
                $"i64 {limit.Ir}, ptr {kind}, ptr {detail})");
           return new V(read, TypeSymbol.Optional(TypeSymbol.String));
-        });
+        }));
       case ("std.system.tcp_read_exact", [var connection, var count]):
-        return Fallible(resultType, span, [], (kind, detail) =>
+        return Waited(Fallible(resultType, span, [], (kind, detail) =>
         {
           var read = Temp();
           Emit($"{read} = call ptr @fors_sys_tcp_read_exact(i64 {connection.Ir}, i64 {count.Ir}, ptr {kind}, " +
                $"ptr {detail})");
           return new V(read, TypeSymbol.Optional(TypeSymbol.Bytes));
-        });
+        }));
       case ("std.system.tcp_write", [var connection, var content]):
-        return Fallible(resultType, span, [content], (kind, detail) =>
+        return Waited(Fallible(resultType, span, [content], (kind, detail) =>
         {
           Emit($"call void @fors_sys_tcp_write(i64 {connection.Ir}, ptr {content.Ir}, ptr {kind}, ptr {detail})");
           return V.None;
-        });
+        }));
       case ("std.system.tcp_close", [var connection]):
         Emit($"call void @fors_sys_tcp_close(i64 {connection.Ir})");
         return V.None;

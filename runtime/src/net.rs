@@ -9,23 +9,192 @@
 //! is a kind (`in_use`, `not_allowed`, `not_found`, `refused`, `timed_out`,
 //! `tls`, `too_large` or `other`) and a detail, written through two out
 //! pointers as for the file primitives.
+//!
+//! Sockets never block a thread: they are non-blocking (mio), and one
+//! poller thread watches them all; a read, write, accept or connect that
+//! would block waits for the poller instead (see the tasks module), so a
+//! task waiting on a socket lets its worker run other tasks, and is
+//! cancelled there. TLS (rustls) reads and writes through the same
+//! waiting socket.
 
 use std::collections::HashMap;
 use std::io::{ErrorKind, Read, Write};
-use std::net::{TcpListener, TcpStream, ToSocketAddrs};
-use std::sync::atomic::{AtomicI64, Ordering};
-use std::sync::{Arc, LazyLock, Mutex};
-use std::time::Duration;
+use std::net::{SocketAddr, ToSocketAddrs};
+use std::sync::atomic::{AtomicI64, AtomicUsize, Ordering};
+use std::sync::{Arc, LazyLock, Mutex, OnceLock, Weak};
+use std::time::{Duration, Instant};
 
+use mio::net::{TcpListener, TcpStream};
+use mio::{Events, Interest, Poll, Registry, Token};
 use rustls::pki_types::ServerName;
 use rustls::{ClientConfig, ClientConnection, RootCertStore, StreamOwned};
 
 use crate::system::{fail, string};
+use crate::tasks::{IoSource, IoWait};
 use crate::text::{self, Text};
 
 const TIMEOUT: Duration = Duration::from_secs(10);
 
 const CLIENT_TIMEOUT: Duration = Duration::from_secs(30);
+
+// The poller
+
+struct Poller {
+    registry: Registry,
+    sources: Mutex<HashMap<usize, Weak<IoSource>>>,
+    next: AtomicUsize,
+}
+
+fn poller() -> &'static Poller {
+    static POLLER: OnceLock<Poller> = OnceLock::new();
+    POLLER.get_or_init(|| {
+        let poll = Poll::new().expect("the system's poller can be made");
+        let registry = poll.registry().try_clone().expect("a poller can be shared");
+        std::thread::Builder::new()
+            .name("fors poller".into())
+            .spawn(move || run_poller(poll))
+            .expect("the poller's thread can be started");
+        Poller {
+            registry,
+            sources: Mutex::new(HashMap::new()),
+            next: AtomicUsize::new(1),
+        }
+    })
+}
+
+fn run_poller(mut poll: Poll) {
+    let mut events = Events::with_capacity(256);
+    loop {
+        if let Err(error) = poll.poll(&mut events, None) {
+            if error.kind() == ErrorKind::Interrupted {
+                continue;
+            }
+            panic!("the system's poller failed: {error}");
+        }
+        for event in &events {
+            let source = poller()
+                .sources
+                .lock()
+                .expect("not poisoned")
+                .get(&event.token().0)
+                .and_then(Weak::upgrade);
+            if let Some(source) = source {
+                let gone = event.is_error() || event.is_read_closed() || event.is_write_closed();
+                source.ready(event.is_readable() || gone, event.is_writable() || gone);
+            }
+        }
+    }
+}
+
+/// Watches a socket, giving what tasks wait on it through and its token.
+fn watch(socket: &mut impl mio::event::Source) -> std::io::Result<(Arc<IoSource>, Token)> {
+    let poller = poller();
+    let token = Token(poller.next.fetch_add(1, Ordering::Relaxed));
+    let source = IoSource::new();
+    poller
+        .sources
+        .lock()
+        .expect("not poisoned")
+        .insert(token.0, Arc::downgrade(&source));
+    poller
+        .registry
+        .register(socket, token, Interest::READABLE | Interest::WRITABLE)?;
+    Ok((source, token))
+}
+
+fn unwatch(socket: &mut impl mio::event::Source, token: Token) {
+    let poller = poller();
+    let _ = poller.registry.deregister(socket);
+    poller
+        .sources
+        .lock()
+        .expect("not poisoned")
+        .remove(&token.0);
+}
+
+/// Runs `attempt` until it doesn't block, waiting on the socket between
+/// tries; until `deadline` at most.
+fn retry<T>(
+    source: &IoSource,
+    writable: bool,
+    deadline: Option<Instant>,
+    mut attempt: impl FnMut() -> std::io::Result<T>,
+) -> std::io::Result<T> {
+    loop {
+        let seen = source.seen(writable);
+        match attempt() {
+            Err(error) if error.kind() == ErrorKind::WouldBlock => {}
+            Err(error) if error.kind() == ErrorKind::Interrupted => continue,
+            other => return other,
+        }
+        match crate::tasks::wait_io(source, writable, seen, deadline) {
+            IoWait::Ready => {}
+            IoWait::TimedOut => return Err(std::io::Error::new(ErrorKind::TimedOut, "timed out")),
+            IoWait::Cancelled => return Err(std::io::Error::other("the task was cancelled")),
+        }
+    }
+}
+
+// Sockets
+
+/// A connection's socket: reading and writing it wait (up to its timeout)
+/// rather than block.
+struct Socket {
+    stream: TcpStream,
+    source: Arc<IoSource>,
+    token: Token,
+    timeout: Duration,
+}
+
+impl Socket {
+    fn new(mut stream: TcpStream, timeout: Duration) -> std::io::Result<Socket> {
+        let (source, token) = watch(&mut stream)?;
+        let _ = stream.set_nodelay(true);
+        Ok(Socket {
+            stream,
+            source,
+            token,
+            timeout,
+        })
+    }
+
+    fn deadline(&self) -> Option<Instant> {
+        Some(Instant::now() + self.timeout)
+    }
+}
+
+impl Drop for Socket {
+    fn drop(&mut self) {
+        unwatch(&mut self.stream, self.token);
+    }
+}
+
+/// Reads and writes a shared socket, waiting as above: what a connection
+/// (TLS over it, or the socket itself) reads and writes through.
+#[derive(Clone)]
+struct Waiting(Arc<Socket>);
+
+impl Read for Waiting {
+    fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+        let socket = &self.0;
+        retry(&socket.source, false, socket.deadline(), || {
+            (&socket.stream).read(buffer)
+        })
+    }
+}
+
+impl Write for Waiting {
+    fn write(&mut self, buffer: &[u8]) -> std::io::Result<usize> {
+        let socket = &self.0;
+        retry(&socket.source, true, socket.deadline(), || {
+            (&socket.stream).write(buffer)
+        })
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
 
 /// What a connection reads and writes through: the socket, or TLS over it.
 trait Stream: Read + Write + Send {}
@@ -35,17 +204,29 @@ impl<T: Read + Write + Send> Stream for T {}
 struct Connection {
     stream: Box<dyn Stream>,
     /// The socket itself, to shut down when closing.
-    socket: TcpStream,
+    socket: Arc<Socket>,
     buffer: Vec<u8>,
 }
 
 impl Connection {
-    fn new(stream: Box<dyn Stream>, socket: TcpStream) -> Connection {
+    fn new(stream: Box<dyn Stream>, socket: Arc<Socket>) -> Connection {
         Connection {
             stream,
             socket,
             buffer: Vec::new(),
         }
+    }
+}
+
+struct Listener {
+    socket: TcpListener,
+    source: Arc<IoSource>,
+    token: Token,
+}
+
+impl Drop for Listener {
+    fn drop(&mut self) {
+        unwatch(&mut self.socket, self.token);
     }
 }
 
@@ -64,9 +245,12 @@ static CLIENT_CONFIG: LazyLock<Arc<ClientConfig>> = LazyLock::new(|| {
     Arc::new(config)
 });
 
-static LISTENERS: LazyLock<Mutex<HashMap<i64, TcpListener>>> = LazyLock::new(Mutex::default);
+static LISTENERS: LazyLock<Mutex<HashMap<i64, Arc<Listener>>>> = LazyLock::new(Mutex::default);
 
-static CONNECTIONS: LazyLock<Mutex<HashMap<i64, Connection>>> = LazyLock::new(Mutex::default);
+/// Each connection behind a lock of its own, so one task waiting on its
+/// connection doesn't hold up the others.
+static CONNECTIONS: LazyLock<Mutex<HashMap<i64, Arc<Mutex<Connection>>>>> =
+    LazyLock::new(Mutex::default);
 
 static NEXT: AtomicI64 = AtomicI64::new(1);
 
@@ -85,6 +269,17 @@ unsafe fn io_failure(kind: *mut *mut Text, detail: *mut *mut Text, error: &std::
     };
     // SAFETY: the caller guarantees both
     unsafe { fail(kind, detail, what, &error.to_string()) }
+}
+
+/// The addresses a host and port name, looked up without blocking a
+/// worker.
+fn addresses(host: &str, port: u16) -> std::io::Result<Vec<SocketAddr>> {
+    let host = host.to_owned();
+    crate::tasks::outside(move || {
+        (host.as_str(), port)
+            .to_socket_addrs()
+            .map(Iterator::collect)
+    })
 }
 
 /// `tcp_listen`: a listener on the host and port, its number (0 when it
@@ -106,18 +301,26 @@ pub unsafe extern "C" fn fors_sys_tcp_listen(
             fail(kind, detail, "other", &format!("{port} is not a port"));
             return 0;
         };
-        let address = (string(host), port)
-            .to_socket_addrs()
-            .map(|mut all| all.next());
-        let listened = match address {
+        let listened = match addresses(string(host), port).map(|all| all.into_iter().next()) {
             Ok(Some(address)) => TcpListener::bind(address),
             Ok(None) => Err(std::io::Error::new(ErrorKind::NotFound, "no such host")),
             Err(error) => Err(error),
         };
-        match listened {
+        let watched = listened.and_then(|mut socket| {
+            let (source, token) = watch(&mut socket)?;
+            Ok(Listener {
+                socket,
+                source,
+                token,
+            })
+        });
+        match watched {
             Ok(listener) => {
                 let id = NEXT.fetch_add(1, Ordering::Relaxed);
-                LISTENERS.lock().expect("not poisoned").insert(id, listener);
+                LISTENERS
+                    .lock()
+                    .expect("not poisoned")
+                    .insert(id, Arc::new(listener));
                 id
             }
             Err(error) => {
@@ -135,7 +338,7 @@ pub extern "C" fn fors_sys_tcp_port(listener: i64) -> i64 {
         .lock()
         .expect("not poisoned")
         .get(&listener)
-        .and_then(|listener| listener.local_addr().ok())
+        .and_then(|listener| listener.socket.local_addr().ok())
         .map_or(0, |address| i64::from(address.port()))
 }
 
@@ -151,23 +354,19 @@ pub unsafe extern "C" fn fors_sys_tcp_accept(
     kind: *mut *mut Text,
     detail: *mut *mut Text,
 ) -> i64 {
-    // the listener is cloned so the lock isn't held while waiting
     let found = LISTENERS
         .lock()
         .expect("not poisoned")
         .get(&listener)
-        .map(TcpListener::try_clone);
+        .cloned();
     let accepted = match found {
-        Some(Ok(listener)) => listener.accept().map(|(stream, _)| stream),
-        Some(Err(error)) => Err(error),
+        Some(listener) => retry(&listener.source, false, None, || listener.socket.accept())
+            .map(|(stream, _)| stream),
         None => Err(std::io::Error::other("no such listener")),
     };
     let accepted = accepted.and_then(|stream| {
-        stream.set_read_timeout(Some(TIMEOUT))?;
-        stream.set_write_timeout(Some(TIMEOUT))?;
-        stream.set_nodelay(true)?;
-        let socket = stream.try_clone()?;
-        Ok(Connection::new(Box::new(stream), socket))
+        let socket = Arc::new(Socket::new(stream, TIMEOUT)?);
+        Ok(Connection::new(Box::new(Waiting(socket.clone())), socket))
     });
     match accepted {
         Ok(connection) => keep(connection),
@@ -185,32 +384,43 @@ fn keep(connection: Connection) -> i64 {
     CONNECTIONS
         .lock()
         .expect("not poisoned")
-        .insert(id, connection);
+        .insert(id, Arc::new(Mutex::new(connection)));
     id
+}
+
+/// Connects to one address, waiting (up to the client's timeout) for it.
+fn connect_to(address: SocketAddr) -> std::io::Result<Arc<Socket>> {
+    let stream = TcpStream::connect(address)?;
+    let socket = Arc::new(Socket::new(stream, CLIENT_TIMEOUT)?);
+    let deadline = Some(Instant::now() + CLIENT_TIMEOUT);
+    retry(&socket.source, true, deadline, || {
+        if let Some(error) = socket.stream.take_error()? {
+            return Err(error);
+        }
+        match socket.stream.peer_addr() {
+            Ok(_) => Ok(()),
+            Err(error) if error.kind() == ErrorKind::NotConnected => {
+                Err(std::io::Error::from(ErrorKind::WouldBlock))
+            }
+            Err(error) => Err(error),
+        }
+    })?;
+    Ok(socket)
 }
 
 /// A client's socket to the host and port, trying each address it names,
 /// or the kind and detail of why not.
-fn connect(host: &str, port: i64) -> Result<TcpStream, (&'static str, String)> {
+fn connect(host: &str, port: i64) -> Result<Arc<Socket>, (&'static str, String)> {
     let Ok(port) = u16::try_from(port) else {
         return Err(("other", format!("{port} is not a port")));
     };
-    let Ok(addresses) = (host, port).to_socket_addrs() else {
+    let Ok(addresses) = addresses(host, port) else {
         return Err(("not_found", host.to_owned()));
     };
     let mut last = None;
     for address in addresses {
-        match TcpStream::connect_timeout(&address, CLIENT_TIMEOUT) {
-            Ok(stream) => {
-                let ready = stream
-                    .set_read_timeout(Some(CLIENT_TIMEOUT))
-                    .and_then(|()| stream.set_write_timeout(Some(CLIENT_TIMEOUT)))
-                    .and_then(|()| stream.set_nodelay(true));
-                return match ready {
-                    Ok(()) => Ok(stream),
-                    Err(error) => Err(("other", error.to_string())),
-                };
-            }
+        match connect_to(address) {
+            Ok(socket) => return Ok(socket),
             Err(error) => last = Some(error),
         }
     }
@@ -230,22 +440,22 @@ fn connect(host: &str, port: i64) -> Result<TcpStream, (&'static str, String)> {
 /// is kept, so a certificate that isn't trusted fails here.
 fn open(host: &str, port: i64, secure: bool) -> Result<i64, (&'static str, String)> {
     let socket = connect(host, port)?;
-    let shut = socket
-        .try_clone()
-        .map_err(|error| ("other", error.to_string()))?;
     if !secure {
-        return Ok(keep(Connection::new(Box::new(socket), shut)));
+        return Ok(keep(Connection::new(
+            Box::new(Waiting(socket.clone())),
+            socket,
+        )));
     }
     let name = ServerName::try_from(host.to_owned()).map_err(|error| ("tls", error.to_string()))?;
     let client = ClientConnection::new(CLIENT_CONFIG.clone(), name)
         .map_err(|error| ("tls", error.to_string()))?;
-    let mut tls = StreamOwned::new(client, socket);
+    let mut tls = StreamOwned::new(client, Waiting(socket.clone()));
     while tls.conn.is_handshaking() {
         tls.conn
             .complete_io(&mut tls.sock)
             .map_err(|error| ("tls", error.to_string()))?;
     }
-    Ok(keep(Connection::new(Box::new(tls), shut)))
+    Ok(keep(Connection::new(Box::new(tls), socket)))
 }
 
 /// `tcp_connect` (`secure` false) and `tls_connect` (true): a connection to
@@ -304,9 +514,13 @@ unsafe fn with_connection(
     detail: *mut *mut Text,
     read: impl FnOnce(&mut Connection) -> std::io::Result<Result<*mut Text, String>>,
 ) -> *mut Text {
-    let mut connections = CONNECTIONS.lock().expect("not poisoned");
-    let result = match connections.get_mut(&connection) {
-        Some(found) => read(found),
+    let found = CONNECTIONS
+        .lock()
+        .expect("not poisoned")
+        .get(&connection)
+        .cloned();
+    let result = match found {
+        Some(found) => read(&mut found.lock().expect("not poisoned")),
         None => Err(std::io::Error::other("this connection is closed")),
     };
     // SAFETY: the caller guarantees both
@@ -446,12 +660,17 @@ pub unsafe extern "C" fn fors_sys_tcp_write(
 /// nothing.
 #[unsafe(no_mangle)]
 pub extern "C" fn fors_sys_tcp_close(connection: i64) {
-    if let Some(found) = CONNECTIONS
+    let found = CONNECTIONS
         .lock()
         .expect("not poisoned")
-        .remove(&connection)
-    {
-        let _ = found.socket.shutdown(std::net::Shutdown::Both);
+        .remove(&connection);
+    if let Some(found) = found {
+        let _ = found
+            .lock()
+            .expect("not poisoned")
+            .socket
+            .stream
+            .shutdown(std::net::Shutdown::Both);
     }
 }
 

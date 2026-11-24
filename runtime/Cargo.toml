@@ -11,6 +11,7 @@ crate-type = ["staticlib"]
 
 [dependencies]
 corosensei = "0.3.4"
+mio = { version = "1.2.5", features = ["net", "os-poll"] }
 # HTTPS for std.http's client: pure Rust, with Mozilla's root certificates,
 # so nothing needs installing on the system; the ring backend needs only a
 # C compiler (clang is needed anyway), where the default aws-lc needs cmake.
