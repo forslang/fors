@@ -450,7 +450,9 @@ fn wake(task: &Arc<Task>, held: &mut MutexGuard<'static, Sched>) {
     }
 
     held.active += 1;
-    if task.root {
+    if task.root && deterministic() {
+        workers()[0].push(Work::Root);
+    } else if task.root {
         task.wakeup.notify_one();
     } else {
         workers()[task.worker].push(Work::Resume(task.clone()));
@@ -482,7 +484,10 @@ fn wait_until(
 
         me.parked.store(true, Ordering::Relaxed);
         held.active -= 1;
-        if me.root {
+        if me.root && deterministic() {
+            drop(held);
+            drive_until_woken(me);
+        } else if me.root {
             let _unparked = me
                 .wakeup
                 .wait_while(held, |_| me.parked.load(Ordering::Relaxed))
@@ -654,6 +659,8 @@ enum Work {
     /// A new task, with its closure and the function running it.
     Start(Arc<Task>, usize, unsafe extern "C" fn(*mut u8)),
     Resume(Arc<Task>),
+    /// The main task's turn (see `deterministic`).
+    Root,
 }
 
 struct Worker {
@@ -671,10 +678,19 @@ impl Worker {
     }
 }
 
-/// How many workers run tasks: one per core, or one while `fors test` runs
-/// a test, which keeps the order tasks run in the same from run to run.
+/// While `fors test` runs a test, tasks take turns with the main task as
+/// they do on the VM: the main task runs until it waits, and then runs the
+/// tasks in line itself, on its own thread, one at a time, until its turn
+/// comes again. So a test's output comes in the same order on every run,
+/// and in the VM's.
+fn deterministic() -> bool {
+    crate::test::running()
+}
+
+/// How many workers run tasks: one per core (none of their own threads
+/// when deterministic: the main task runs the one queue).
 fn worker_count() -> usize {
-    if crate::test::running() {
+    if deterministic() {
         1
     } else {
         std::thread::available_parallelism().map_or(4, |n| n.get())
@@ -690,11 +706,13 @@ fn workers() -> &'static Vec<Arc<Worker>> {
                     queue: Mutex::new(VecDeque::new()),
                     ready: Condvar::new(),
                 });
-                let running = worker.clone();
-                std::thread::Builder::new()
-                    .name("fors worker".into())
-                    .spawn(move || run_worker(&running))
-                    .expect("a worker thread can be started");
+                if !deterministic() {
+                    let running = worker.clone();
+                    std::thread::Builder::new()
+                        .name("fors worker".into())
+                        .spawn(move || run_worker(&running))
+                        .expect("a worker thread can be started");
+                }
                 worker
             })
             .collect()
@@ -706,51 +724,79 @@ type TaskCoroutine = Coroutine<(), (), (), DefaultStack>;
 fn run_worker(worker: &Worker) {
     let mut coroutines: HashMap<usize, TaskCoroutine> = HashMap::new();
     loop {
-        let work = {
-            let mut queue = worker.queue.lock().unwrap_or_else(|p| p.into_inner());
-            loop {
-                if let Some(work) = queue.pop_front() {
-                    break work;
-                }
-                queue = worker.ready.wait(queue).unwrap_or_else(|p| p.into_inner());
-            }
-        };
+        run_one(worker.pop(), &mut coroutines);
+    }
+}
 
-        let task = match work {
-            Work::Start(task, closure, entry) => {
-                let stack = DefaultStack::new(TASK_STACK).expect("a task's stack can be reserved");
-                let limit = stack.limit().get() + TASK_MARGIN;
-                // SAFETY: the task hasn't started, so nothing else uses its
-                // locals
-                unsafe { (*task.locals.get())[5] = limit as i64 };
-                let running = task.clone();
-                let coroutine =
-                    Coroutine::with_stack(stack, move |yielder: &Yielder<(), ()>, ()| {
-                        running.own.yielder.set(yielder);
-                        run_task(&running, closure, entry);
-                    });
-                coroutines.insert(Arc::as_ptr(&task) as usize, coroutine);
-                task
+impl Worker {
+    /// The next work, waiting for some.
+    fn pop(&self) -> Work {
+        let mut queue = self.queue.lock().unwrap_or_else(|p| p.into_inner());
+        loop {
+            if let Some(work) = queue.pop_front() {
+                return work;
             }
-            Work::Resume(task) => task,
-        };
-
-        let key = Arc::as_ptr(&task) as usize;
-        let Some(coroutine) = coroutines.get_mut(&key) else {
-            continue;
-        };
-        CURRENT.with(|current| current.set(Arc::as_ptr(&task)));
-        // SAFETY: only this worker touches the task's locals
-        unsafe { fors_locals_restore((*task.locals.get()).as_ptr()) };
-        let result = coroutine.resume(());
-        // SAFETY: as above
-        unsafe { fors_locals_save((*task.locals.get()).as_mut_ptr()) };
-        CURRENT.with(|current| current.set(std::ptr::null()));
-        if let CoroutineResult::Return(()) = result {
-            coroutines.remove(&key);
-            drop(task);
-            RUNNING.fetch_sub(1, Ordering::AcqRel);
+            queue = self.ready.wait(queue).unwrap_or_else(|p| p.into_inner());
         }
+    }
+}
+
+thread_local! {
+    /// The tasks' coroutines the main task runs itself (deterministic).
+    static DRIVEN: RefCell<HashMap<usize, TaskCoroutine>> = RefCell::new(HashMap::new());
+}
+
+/// The main task, waiting while deterministic: runs the tasks in line
+/// until its own turn comes, its thread-locals put aside meanwhile.
+fn drive_until_woken(root: &Arc<Task>) {
+    // SAFETY: the main task's own locals, on its own thread
+    unsafe { fors_locals_save((*root.locals.get()).as_mut_ptr()) };
+    loop {
+        match workers()[0].pop() {
+            Work::Root => break,
+            work => DRIVEN.with(|coroutines| run_one(work, &mut coroutines.borrow_mut())),
+        }
+    }
+    // SAFETY: as above
+    unsafe { fors_locals_restore((*root.locals.get()).as_ptr()) };
+}
+
+/// Starts or goes on with a task's coroutine until it waits or ends.
+fn run_one(work: Work, coroutines: &mut HashMap<usize, TaskCoroutine>) {
+    let task = match work {
+        Work::Start(task, closure, entry) => {
+            let stack = DefaultStack::new(TASK_STACK).expect("a task's stack can be reserved");
+            let limit = stack.limit().get() + TASK_MARGIN;
+            // SAFETY: the task hasn't started, so nothing else uses its
+            // locals
+            unsafe { (*task.locals.get())[5] = limit as i64 };
+            let running = task.clone();
+            let coroutine = Coroutine::with_stack(stack, move |yielder: &Yielder<(), ()>, ()| {
+                running.own.yielder.set(yielder);
+                run_task(&running, closure, entry);
+            });
+            coroutines.insert(Arc::as_ptr(&task) as usize, coroutine);
+            task
+        }
+        Work::Resume(task) => task,
+        Work::Root => return,
+    };
+
+    let key = Arc::as_ptr(&task) as usize;
+    let Some(coroutine) = coroutines.get_mut(&key) else {
+        return;
+    };
+    CURRENT.with(|current| current.set(Arc::as_ptr(&task)));
+    // SAFETY: only the thread running the task touches its locals
+    unsafe { fors_locals_restore((*task.locals.get()).as_ptr()) };
+    let result = coroutine.resume(());
+    // SAFETY: as above
+    unsafe { fors_locals_save((*task.locals.get()).as_mut_ptr()) };
+    CURRENT.with(|current| current.set(std::ptr::null()));
+    if let CoroutineResult::Return(()) = result {
+        coroutines.remove(&key);
+        drop(task);
+        RUNNING.fetch_sub(1, Ordering::AcqRel);
     }
 }
 

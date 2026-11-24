@@ -1971,6 +1971,60 @@ public sealed class LlvmTests : IDisposable
     Assert.True(File.Exists(NativeBuild.ExecutableName(InFolder("build", "debug", "demo.tests"))));
   }
 
+  // Tests running tasks: natively, tasks take turns with the test as they
+  // do on the VM, so even output whose order depends on the turns is the
+  // VM's.
+  [Fact]
+  public void NativeTestsWithTasks_GiveWhatTheVmsGive()
+  {
+    if (!ToolsAreThere("fors_test_index", "fors_task_spawn"))
+    {
+      return;
+    }
+
+    const string source = """
+      use std.tasks
+      test "turns" {
+        tasks.channel() -> (to_a, from_a)
+        tasks.channel() -> (to_b, from_b)
+        tasks.scope(fn(s: tasks.Scope) {
+          s >> tasks.spawn(fn() { from_a >> tasks.messages >> for n { "a {n}" >> print } }) -> _
+          s >> tasks.spawn(fn() { from_b >> tasks.messages >> for n { "b {n}" >> print } }) -> _
+          "main" >> print
+          to_a >> tasks.send(1)
+          to_b >> tasks.send(1)
+          to_a >> tasks.send(2)
+          to_b >> tasks.send(2)
+          to_a >> tasks.close
+          to_b >> tasks.close
+        })
+      }
+      test "a task's assert" { [1, 2] >> tasks.map(fn(n: int) { n >> assert_eq(1) }) -> _ }
+      test "map" { [1, 2, 3] >> tasks.map(fn(n: int): int { n * 2 }) >> assert_eq([2, 4, 6]) }
+      """;
+    var path = InFolder("tasks.fors");
+    File.WriteAllText(path, source);
+
+    var vm = Pipeline.Test(source, path);
+    var native = NativeTests.Run(source, path, _ => true, ErrorFormat.Short, out var fallback);
+    Assert.Null(fallback);
+
+    Assert.NotNull(native);
+    Assert.Equal(vm.Tests.Count, native.Tests.Count);
+    foreach (var (expected, actual) in vm.Tests.Zip(native.Tests))
+    {
+      Assert.Equal(expected.Passed, actual.Passed);
+      Assert.Equal(expected.Failure?.Message, actual.Failure?.Message);
+      Assert.Equal(expected.Failure?.Span.Start.Line, actual.Failure?.Span.Start.Line);
+      Assert.Equal(expected.Expected, actual.Expected);
+      Assert.Equal(expected.Actual, actual.Actual);
+      Assert.Equal(expected.Output, actual.Output);
+    }
+
+    Assert.Equal("main\na 1\na 2\nb 1\nb 2\n", native.Tests[0].Output);
+    Assert.Equal(("2", "1"), (native.Tests[1].Actual, native.Tests[1].Expected));
+  }
+
   // A program the native backend refuses (values whose types it is told
   // are unknown, on purpose) runs on the VM, with a note saying why; so does
   // a trace, which only the VM gives.
