@@ -293,17 +293,18 @@ public static partial class Pipeline
   }
 
   // A module only declares: it is used, never run, so its top level holds
-  // functions, structs, uses and values bound once with `->`.
+  // functions, structs, uses and values bound once with `->` (a tuple taken
+  // apart too, `-> (a, b)`).
   private static IEnumerable<Diagnostic> ModuleShapeErrors(ProgramNode program)
   {
     foreach (var statement in program.Statements)
     {
       switch (statement)
       {
-        case BindStatement { Mutable: false }:
+        case BindStatement { Mutable: false } or TupleBindStatement { Mutable: false }:
           break;
-        case BindStatement bind:
-          yield return new Diagnostic("a module's values can't be mut", bind.Span,
+        case BindStatement or TupleBindStatement:
+          yield return new Diagnostic("a module's values can't be mut", statement.Span,
             Notes: ["a module is used by other files, which can't see a value change"]);
           break;
         default:

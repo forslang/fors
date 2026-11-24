@@ -230,6 +230,7 @@ public sealed class FileModuleTests : IDisposable
   [InlineData("\"hi\" >> print\n", "a module only declares: functions, structs, uses and values bound with '->'")]
   [InlineData("while false { }\n", "a module only declares: functions, structs, uses and values bound with '->'")]
   [InlineData("5 -> mut n\n", "a module's values can't be mut")]
+  [InlineData("(1, 2) -> mut (a, b)\n", "a module's values can't be mut")]
   public void AModule_OnlyDeclares(string line, string message)
   {
     var common = Write("common.fors", "pub fn f(): int { 1 }\n" + line);
@@ -240,6 +241,17 @@ public sealed class FileModuleTests : IDisposable
     Assert.Equal(message, error.Message);
     Assert.Equal(common, error.File);
     Assert.Equal(2, error.Span.Start.Line);
+  }
+
+  // A tuple taken apart is a value bound with '->' too: its names are the
+  // module's values.
+  [Fact]
+  public void AModulesTupleBind_GivesItsValues()
+  {
+    Write("common.fors", "(1, \"two\") -> (a, b)\npub fn f(): string { \"{a} {b}\" }\n");
+    Write("main.fors", "use common\ncommon.f() >> print\n");
+
+    Assert.Equal("1 two\n", Runs("main.fors"));
   }
 
   [Fact]
