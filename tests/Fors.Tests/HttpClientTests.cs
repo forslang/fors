@@ -47,6 +47,11 @@ public class HttpClientTests : IDisposable
       {
         return;
       }
+      catch (InvalidOperationException)
+      {
+        // stopped between one answer and the next accept
+        return;
+      }
 
       using (client)
       {
