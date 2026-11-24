@@ -1,6 +1,9 @@
 # Calendar dates without a time or a time zone, in the Gregorian calendar.
 # For example `dates.new(2026, 11, 12)` or `date >> dates.add_months(1)`.
 
+use std.json
+use std.json.Jsonable
+
 # A calendar date without a time or a time zone: `2026-11-12`.
 pub struct Date: Ordered {
   year: int
@@ -172,5 +175,18 @@ fn four_digits(n: int): string {
     "-{text >> slice(1..(text >> length)) >> std.strings.pad_left(4, "0")}"
   } else {
     text >> std.strings.pad_left(4, "0")
+  }
+}
+
+# As JSON, a date is its ISO 8601 text, as `format` writes it and `parse`
+# reads it: `"2026-11-12"`.
+impl Jsonable for Date {
+  fn to_json(value: Date): json.Json { json.Text(value >> format) }
+
+  fn from_json(value: json.Json, path: string): Result[Date, json.JsonError] {
+    value >> json.text_of(path)? >> parse >> match {
+      Ok(read) { Ok(read) }
+      Err(why) { Err(json.problem(if path == "" { why } else { "{path}: {why}" })) }
+    }
   }
 }

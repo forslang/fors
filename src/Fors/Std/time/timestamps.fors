@@ -5,6 +5,8 @@ use std.time.date_times
 use std.time.date_times.DateTime
 use std.time.dates
 use std.time.durations.Duration
+use std.json
+use std.json.Jsonable
 
 # A moment: nanoseconds since 1970-01-01 00:00 UTC (negative before it),
 # which reaches from about 1677 to 2262; a `Date` has no such limit.
@@ -137,4 +139,17 @@ fn offset_nanoseconds(): int {
 
 fn two_digits(n: int): string {
   if n >= 0 && n < 10 { "0{n}" } else { "{n}" }
+}
+
+# As JSON, a timestamp (in UTC) is its ISO 8601 text, as `format` writes it and `parse`
+# reads it: `"2026-11-12T14:30:00Z"`.
+impl Jsonable for Timestamp {
+  fn to_json(value: Timestamp): json.Json { json.Text(value >> format) }
+
+  fn from_json(value: json.Json, path: string): Result[Timestamp, json.JsonError] {
+    value >> json.text_of(path)? >> parse >> match {
+      Ok(read) { Ok(read) }
+      Err(why) { Err(json.problem(if path == "" { why } else { "{path}: {why}" })) }
+    }
+  }
 }

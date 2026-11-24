@@ -998,9 +998,25 @@ internal partial class TypeChecker
       return impl.Functions[info.Index] is { } function ? new ImplTarget(function) : null;
     }
 
-    _diagnostics.Report($"{self} doesn't implement {trait.Name}", span,
-      hint: $"write impl {trait.Name} for {self} {{ … }}");
+    _diagnostics.Report($"{self} doesn't implement {trait.Name}", span, hint: ImplHint(trait, self));
     return null;
+  }
+
+  // What to do about a type that doesn't implement a trait: write the impl,
+  // when this file may (it declares the trait or the type); otherwise, since
+  // only the trait's module or the type's can, use a type that has it.
+  private string ImplHint(TraitDefinition trait, TypeSymbol type)
+  {
+    var mayWrite = _program.Traits.Contains(trait.Declaration) || type switch
+    {
+      StructTypeSymbol s => _program.Structs.Contains(s.Definition.Declaration),
+      EnumTypeSymbol e => _program.Enums.Contains(e.Definition.Declaration),
+      _ => false,
+    };
+    return mayWrite
+      ? $"write impl {trait.Name} for {type} {{ … }}"
+      : $"only the module declaring {trait.Name} or {type} can implement it, so use a type that has it here "
+        + $"(text, say) and convert where the value is made and read";
   }
 
   // The dictionaries a call to a generic function with traits passes, one
@@ -1102,7 +1118,7 @@ internal partial class TypeChecker
     }
 
     _diagnostics.Report($"{type} doesn't implement {trait.Name}, which '{function}' needs", span,
-      hint: SameTrait(trait, _number) ? "only ints and floats are numbers" : $"write impl {trait.Name} for {type} {{ … }}");
+      hint: SameTrait(trait, _number) ? "only ints and floats are numbers" : ImplHint(trait, type));
     return null;
   }
 }

@@ -1,6 +1,9 @@
 # Times of day without a date or a time zone. For example
 # `times.new(14, 30, 0)` or `"14:30" >> times.parse`.
 
+use std.json
+use std.json.Jsonable
+
 # A time of day without a date or a time zone: `14:30:00`.
 pub struct Time: Ordered {
   hour: int
@@ -93,4 +96,17 @@ fn fraction_digits(nanoseconds: int): string {
 
 fn two_digits(n: int): string {
   if n >= 0 && n < 10 { "0{n}" } else { "{n}" }
+}
+
+# As JSON, a time of day is its ISO 8601 text, as `format` writes it and `parse`
+# reads it: `"14:30:00"`.
+impl Jsonable for Time {
+  fn to_json(value: Time): json.Json { json.Text(value >> format) }
+
+  fn from_json(value: json.Json, path: string): Result[Time, json.JsonError] {
+    value >> json.text_of(path)? >> parse >> match {
+      Ok(read) { Ok(read) }
+      Err(why) { Err(json.problem(if path == "" { why } else { "{path}: {why}" })) }
+    }
+  }
 }

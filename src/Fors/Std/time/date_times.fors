@@ -6,6 +6,8 @@ use std.time.dates.Date
 use std.time.durations.Duration
 use std.time.times
 use std.time.times.Time
+use std.json
+use std.json.Jsonable
 
 # A date and a time of day, without a time zone.
 pub struct DateTime: Ordered {
@@ -101,4 +103,17 @@ pub fn from_unix_nanoseconds(nanoseconds: int): DateTime {
     nanosecond: within_day % 1000000000,
   ) -> time
   DateTime(date: dates.from_unix_days(days), time: time)
+}
+
+# As JSON, a date and time (without a zone) is its ISO 8601 text, as `format` writes it and `parse`
+# reads it: `"2026-11-12T14:30:00"`.
+impl Jsonable for DateTime {
+  fn to_json(value: DateTime): json.Json { json.Text(value >> format) }
+
+  fn from_json(value: json.Json, path: string): Result[DateTime, json.JsonError] {
+    value >> json.text_of(path)? >> parse >> match {
+      Ok(read) { Ok(read) }
+      Err(why) { Err(json.problem(if path == "" { why } else { "{path}: {why}" })) }
+    }
+  }
 }

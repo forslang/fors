@@ -1,6 +1,9 @@
 # Amounts of time. Make one with `durations.minutes(30)`, or measure one with
 # `timestamps.since(start)`.
 
+use std.json
+use std.json.Jsonable
+
 # An amount of time, in nanoseconds (negative when it goes backwards).
 pub struct Duration: Ordered {
   nanoseconds: int
@@ -44,3 +47,16 @@ pub fn to_seconds(duration: Duration): int { duration.nanoseconds / nanoseconds_
 
 # Waits for `duration` before going on.
 pub fn sleep(duration: Duration) { std.system.sleep_nanoseconds(duration.nanoseconds) }
+
+# As JSON, a duration is its nanoseconds, an int: there is no common text
+# for one.
+impl Jsonable for Duration {
+  fn to_json(value: Duration): json.Json { json.Int(value.nanoseconds) }
+
+  fn from_json(value: json.Json, path: string): Result[Duration, json.JsonError] {
+    value >> match {
+      json.Int(n) { Ok(Duration(nanoseconds: n)) }
+      _ { Err(value >> json.mismatch(path, "an int of nanoseconds")) }
+    }
+  }
+}

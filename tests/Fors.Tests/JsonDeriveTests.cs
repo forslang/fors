@@ -271,4 +271,72 @@ public class JsonDeriveTests
 
     Assert.Equal("page=2&q=a%20b&x=%C3%A9%26%3D%2F\na-b_c.d~e%20f\n\n", Run(source));
   }
+
+  // The time types are Jsonable: the four with a calendar or a clock as
+  // their ISO 8601 text, a duration as its nanoseconds.
+  [Fact]
+  public void TheTimeTypes_AreJsonable()
+  {
+    const string source = """
+      use std.json
+      use std.time.{dates, durations, times, timestamps}
+      use std.time.date_times.DateTime
+      use std.time.dates.Date
+      use std.time.durations.Duration
+      use std.time.times.Time
+      use std.time.timestamps.Timestamp
+      struct Event: json.Jsonable { at: Timestamp, day: Date, opens: Time, local: DateTime, takes: Duration }
+      "2026-11-12T14:30:00Z" >> timestamps.parse ?? timestamps.now() -> at
+      Event(at: at, day: (at >> timestamps.to_utc).date, opens: "09:30" >> times.parse ?? times.midnight,
+        local: at >> timestamps.to_utc, takes: durations.seconds(90)) -> event
+      event >> json.encode -> text
+      text >> print
+      text >> json.decode -> back: Result[Event, json.JsonError]
+      (back == Ok(event)) >> print
+      "\"yesterday\"" >> json.decode -> bad: Result[Timestamp, json.JsonError]
+      bad >> print
+      "[\"2026-02-30\"]" >> json.decode_list -> days: Result[[Date], json.JsonError]
+      days >> print
+      """;
+
+    Assert.Equal(
+      "{\"at\":\"2026-11-12T14:30:00Z\",\"day\":\"2026-11-12\",\"local\":\"2026-11-12T14:30:00\","
+      + "\"opens\":\"09:30:00\",\"takes\":90000000000}\n"
+      + "true\n"
+      + "Err(JsonError(message: \"\\\"yesterday\\\" has no time zone: end it with Z for UTC, or an offset such as "
+      + "+01:00\", line: none, column: none))\n"
+      + "Err(JsonError(message: \"[0]: 2026-02-30 is not a date\", line: none, column: none))\n",
+      Run(source));
+  }
+
+  // A type from another module that isn't Jsonable can't be given an impl
+  // here (only its module or std.json's may), so the hint says to convert.
+  [Fact]
+  public void AnotherModulesTypeThatIsntJsonable_SaysToConvert()
+  {
+    const string source = """
+      use std.json
+      use std.http.HttpError
+      struct Failure: json.Jsonable { error: HttpError }
+      """;
+
+    // once for to_json and once for from_json
+    var errors = Errors(source).Where(d => d.Message == "HttpError doesn't implement Jsonable").ToList();
+    Assert.NotEmpty(errors);
+    Assert.All(errors, e => Assert.StartsWith("only the module declaring Jsonable or HttpError can implement it", e.Hint));
+  }
+
+  // A type of the file itself still gets the hint to write the impl.
+  [Fact]
+  public void AFilesOwnTypeThatIsntJsonable_SaysToWriteTheImpl()
+  {
+    const string source = """
+      use std.json
+      struct Inner { x: int }
+      fn f(i: Inner): json.Json { i >> json.to_json }
+      """;
+
+    var error = Assert.Single(Errors(source), d => d.Message == "Inner doesn't implement Jsonable");
+    Assert.Equal("write impl Jsonable for Inner { … }", error.Hint);
+  }
 }
