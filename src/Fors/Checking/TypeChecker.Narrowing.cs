@@ -529,6 +529,8 @@ internal partial class TypeChecker
         return [e.Callee, .. e.Arguments];
       case NamedArgumentExpression e:
         return [e.Value];
+      case SpreadExpression e:
+        return [e.Value];
       case WithExpression e:
         return [e.Target, .. e.Arguments];
       case FieldExpression e:

@@ -879,6 +879,11 @@ internal partial class TypeChecker(
       case EndlessRangeExpression e:
         Expect(TypeSymbol.Int, CheckExpression(e.Start), e.Start.Span);
         return SeqDefinition is { } seq ? new StructTypeSymbol(seq, [TypeSymbol.Int]) : TypeSymbol.Unknown;
+      case SpreadExpression e:
+        _diagnostics.Report("a spread ('..x') only goes among a struct's fields when making one", e.Span,
+          hint: "write it as Point(..p, x: 1)");
+        CheckExpression(e.Value);
+        return TypeSymbol.Unknown;
       case ListLiteralExpression e:
         return CheckList(e);
       case MapLiteralExpression e:

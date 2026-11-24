@@ -98,6 +98,11 @@ public static partial class Pipeline
       chain.Add(modulePath);
       Visit(parsed);
       chain.RemoveAt(chain.Count - 1);
+      // the modules it uses are in now, so the fields it copies from them
+      var expanded = ExpandEmbeds(parsed, order);
+      diagnostics.AddRange(expanded.Diagnostics.Skip(parsed.Diagnostics.Count));
+      module = module with { Parsed = expanded };
+      loaded[modulePath] = module;
       order.Add(module);
     }
 
@@ -169,9 +174,12 @@ public static partial class Pipeline
   // std.json.Jsonable are written out as impls here too (DeriveJsonable).
   internal static ParseResult ExpandNamespaceUses(ParseResult parsed, string? root)
   {
+    // a file copying in other structs' fields is derived once they are in
+    // (ExpandEmbeds)
+    var embeds = parsed.Program.Structs.Any(s => s.Embeds.Count > 0);
     if (!parsed.Program.Uses.Any(u => u.Items is not null && IsNamespacePath(u.Path, root)))
     {
-      return DeriveJsonable(parsed);
+      return embeds ? parsed : DeriveJsonable(parsed);
     }
 
     var uses = parsed.Program.Uses.SelectMany(u =>
@@ -182,7 +190,8 @@ public static partial class Pipeline
           // theirs, so errors still point at the name.
           new UseDeclaration([.. u.Path, i.Name], i.Alias, null, u.Span) { IsPublic = u.IsPublic })
         : [u]);
-    return DeriveJsonable(parsed with { Program = parsed.Program with { Uses = [.. uses] } });
+    var expanded = parsed with { Program = parsed.Program with { Uses = [.. uses] } };
+    return embeds ? expanded : DeriveJsonable(expanded);
   }
 
   private static bool IsNamespacePath(IReadOnlyList<UseName> path, string? root)

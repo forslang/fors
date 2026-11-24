@@ -186,6 +186,7 @@ public static partial class Pipeline
   {
     var parsed = ExpandNamespaceUses(Parse(source), RootOf(path));
     var loaded = LoadModules(parsed, path, readFile);
+    parsed = ExpandEmbeds(parsed, loaded.Modules);
     var types = new Dictionary<string, ModuleTypes>();
     foreach (var module in loaded.Modules)
     {
@@ -736,7 +737,10 @@ public static partial class Pipeline
         var fields = declaration.Fields.Select(f =>
         {
           var type = instance.Field(f.Name)?.Type.ToString() ?? "unknown";
-          var fallback = f.Default is { } value ? $" = {source[value.Span.Start.Index..value.Span.End.Index]}" : "";
+          // a field copied in from another file has its default written there
+          var fallback = f.Default is { } value && Inside(value.Span, declaration.Span)
+            ? $" = {source[value.Span.Start.Index..value.Span.End.Index]}"
+            : "";
           return $"  {f.Name}: {type}{fallback}";
         });
         return $"{instance} {{\n{string.Join("\n", fields)}\n}}";
@@ -915,6 +919,7 @@ public static partial class Pipeline
     var parsed = ExpandNamespaceUses(Parse(source), RootOf(ownPath));
     warnings = [];
     var loaded = LoadModules(parsed, ownPath, readFile);
+    parsed = ExpandEmbeds(parsed, loaded.Modules);
     if (parsed.Diagnostics.Any() || loaded.Diagnostics.Any())
     {
       chunk = null;

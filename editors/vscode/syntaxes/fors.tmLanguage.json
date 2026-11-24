@@ -75,7 +75,7 @@
       "patterns": [
         {
           "name": "keyword.control.fors",
-          "match": "\\b(if|else|while|for|then|match|break|continue|return|with)\\b"
+          "match": "\\b(if|else|while|for|then|match|break|continue|return|with|without(?=\\())\\b"
         },
         {
           "name": "storage.type.function.fors",

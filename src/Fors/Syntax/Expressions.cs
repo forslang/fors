@@ -102,6 +102,11 @@ public sealed record OptionalPipeExpression(Expression Value, Expression Stage, 
 
 // `name: value` among a call's arguments, which creates a struct
 // (`Point(x: 1, y: 2)`) or changes fields in a with.
+// `..article without(author)` among a struct creation's arguments: the
+// fields of another struct value, all but those left out, each going to
+// the field of its name.
+public sealed record SpreadExpression(Expression Value, IReadOnlyList<UseName> Without, Span Span) : Expression(Span);
+
 public sealed record NamedArgumentExpression(string Name, Span NameSpan, Expression Value, Span Span)
   : Expression(Span);
 

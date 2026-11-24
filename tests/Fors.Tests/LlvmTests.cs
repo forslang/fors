@@ -1488,6 +1488,22 @@ public sealed class LlvmTests : IDisposable
     "[1, \"x\"]" >> json.decode -> bad: Result[[int], json.JsonError]
     bad >> print
     """,
+    // structs copying in each other's fields, and spreads making them
+    """
+    use std.json
+    struct Article: json.Jsonable { id: string, title: string, body: string = "", tags: [string] = [] }
+    struct View: json.Jsonable { ..Article without(body), author: string? = none }
+    fn made(): Article { Article(id: "m", title: "made", tags: ["x"]) }
+    Article(id: "a", title: "t", body: "long", tags: ["a", "b"]) -> article
+    View(..article without(body), author: "S") -> view
+    view >> print
+    view >> json.encode >> print
+    Article(..view without(author)) >> print
+    View(..made() without(body)) >> print
+    fn shift(v: View): fn(string): View { fn(t) { View(..v, title: t) } }
+    view >> shift -> retitle
+    "new" >> retitle >> print
+    """,
     // Self in an impl's body, and lambdas in a list typed from where it goes
     """
     use std.lists

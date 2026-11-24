@@ -947,6 +947,9 @@ internal partial class Compiler
         Emit(OpCode.MakeMap, e.Span, e.Entries.Count);
         break;
       }
+      case CallExpression e when Checking.SpreadRewrites.TryGet(e, out var rewritten):
+        CompileExpression(rewritten);
+        break;
       case CallExpression e when CaseCreatedBy(e) is { } created:
         CompileCaseCreation(e, created);
         break;
@@ -1156,6 +1159,12 @@ internal partial class Compiler
         // leaves one value, which this dead code only pretends to.
         CompileStatement(e.Jump);
         _stackHeight++;
+        break;
+
+      // a spread outside a creation, or a spread's field of the wrong type:
+      // the checker has said so, and nothing runs
+      case SpreadExpression or ErrorExpression:
+        EmitConstant(Value.None, expression.Span);
         break;
 
       default:

@@ -186,6 +186,19 @@ public sealed record StructDeclaration(
 
   // `pub struct`: other files that use the module can use it.
   public bool IsPublic { get; init; }
+
+  // `..Article without(md_content)`: another struct's fields, copied in where
+  // it stands. Pipeline.ExpandEmbeds turns them into fields before the
+  // program is checked, so later stages never see one.
+  public IReadOnlyList<EmbedDeclaration> Embeds { get; init; } = [];
+
+  // The embeds once their fields are in: kept so the struct each names is
+  // seen as used there (its `use`, hover, go-to-definition).
+  public IReadOnlyList<EmbedDeclaration> Copied { get; init; } = [];
 }
+
+// `..Article without(md_content)` in a struct: Article's fields but those
+// left out, coming after the first `Index` fields written.
+public sealed record EmbedDeclaration(NamedType Type, IReadOnlyList<UseName> Without, int Index, Span Span);
 
 public sealed record FieldDeclaration(string Name, Span NameSpan, TypeNode Type, Expression? Default, Span Span);

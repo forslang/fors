@@ -47,6 +47,7 @@ public static class Printer
       ThenExpression ex => Node("then", ex.Pattern is { } thenPattern ? Print(thenPattern) : NameOrMissing(ex.Variable),
         Print(ex.Value), Print(ex.Body)),
       FieldExpression ex => Node(".", Print(ex.Target), NameOrMissing(ex.Name)),
+      SpreadExpression ex => Node("..", [Print(ex.Value), .. Without(ex.Without)]),
       ErrorExpression => Node("error"),
       TryExpression ex => Node("?", Print(ex.Operand)),
       MatchExpression ex => Node("match", [Print(ex.Value), .. ex.Arms.Select(Print)]),
@@ -302,11 +303,19 @@ public static class Printer
       ? $"{NameOrMissing(declaration.Name)} [{string.Join(" ", declaration.TypeParameters.Select(Print))}]"
       : NameOrMissing(declaration.Name);
     name += Derives(declaration.Derives);
-    return Node(declaration.IsPublic ? "pub struct" : "struct", name,
-      $"({string.Join(" ", declaration.Fields.Select(f => f.Default is { } value
-        ? Node(NameOrMissing(f.Name), Print(f.Type), Print(value))
-        : Node(NameOrMissing(f.Name), Print(f.Type))))})");
+    var members = declaration.Fields.Select(f => f.Default is { } value
+      ? Node(NameOrMissing(f.Name), Print(f.Type), Print(value))
+      : Node(NameOrMissing(f.Name), Print(f.Type))).ToList();
+    foreach (var embed in declaration.Embeds.Reverse())
+    {
+      members.Insert(embed.Index, Node("..", [Print(embed.Type), .. Without(embed.Without)]));
+    }
+
+    return Node(declaration.IsPublic ? "pub struct" : "struct", name, $"({string.Join(" ", members)})");
   }
+
+  private static IEnumerable<string> Without(IReadOnlyList<UseName> names) =>
+    names.Count == 0 ? [] : [Node("without", names.Select(n => n.Text))];
 
   private static string Node(string head, params IEnumerable<string> children)
   {

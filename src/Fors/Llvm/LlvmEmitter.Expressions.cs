@@ -102,6 +102,8 @@ internal sealed partial class LlvmEmitter
         return EmitFallback(e);
       case BinaryExpression e:
         return EmitBinary(e);
+      case CallExpression e when Checking.SpreadRewrites.TryGet(e, out var rewritten):
+        return EmitExpression(rewritten);
       case CallExpression e:
         return EmitCall(e);
       case IfExpression { Bind: null } e:

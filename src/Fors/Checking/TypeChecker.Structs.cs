@@ -54,6 +54,13 @@ internal partial class TypeChecker
     foreach (var structType in _structs.Values.Where(s => _program.Structs.Contains(s.Declaration)))
     {
       var typeParameters = structType.TypeParameters.ToHashSet();
+      // `..Article`: its fields are in already; the name still counts as used
+      foreach (var embed in structType.Declaration.Copied)
+      {
+        _ = TypeSymbol.FromNode(embed.Type, typeParameters, new DiagnosticBag(), _structs, _enumTypes, _typeAliases);
+        MarkTypeNames(embed.Type);
+      }
+
       foreach (var field in structType.Declaration.Fields)
       {
         if (field.Name == "")
@@ -129,6 +136,11 @@ internal partial class TypeChecker
 
   private TypeSymbol CheckStructCreation(CallExpression e, StructDefinition structType)
   {
+    if (e.Arguments.Any(a => a is SpreadExpression))
+    {
+      return CheckSpreadCreation(e, structType);
+    }
+
     var bindings = new Dictionary<string, TypeSymbol>();
     var given = CheckFieldArguments(structType.Generic, e.Arguments, bindings);
 
@@ -152,6 +164,154 @@ internal partial class TypeChecker
     return created;
   }
 
+  private int _spreadPlaces;
+
+  // An empty span at a place no one wrote, for the parts of a spread's
+  // rewrite: the editor leaves them out, and no two are the same.
+  private Span Generated(Position at) => Span.Empty(at with { Derived = 1_000_000 + ++_spreadPlaces });
+
+  // `ArticleView(..article without(md_content), author: a)`: each field of
+  // the target that nothing names comes from the spread that has it. A
+  // field a spread has but the target hasn't must be left out with
+  // `without(…)`; one two spreads have is an error unless it is named or
+  // left out of one; one of another type is an error at the spread. The
+  // creation is then checked (and compiled) as the creation it stands for.
+  private TypeSymbol CheckSpreadCreation(CallExpression e, StructDefinition target)
+  {
+    var named = e.Arguments.OfType<NamedArgumentExpression>().Select(a => a.Name).ToHashSet();
+    var spreads = e.Arguments.OfType<SpreadExpression>().ToList();
+    var sources = new List<StructTypeSymbol?>();
+    foreach (var spread in spreads)
+    {
+      var type = TypeSymbol.Unknown;
+      Speculate(() => type = CheckExpression(spread.Value));
+      if (type is StructTypeSymbol structType)
+      {
+        sources.Add(structType);
+        foreach (var left in spread.Without.Where(w => structType.Field(w.Text) is null))
+        {
+          _diagnostics.Report($"{structType.Name} has no field '{left.Text}' to leave out", left.Span);
+        }
+
+        var extra = structType.Fields.Select(f => f.Name)
+          .Where(f => target.Generic.Field(f) is null && spread.Without.All(w => w.Text != f)).ToList();
+        if (extra.Count > 0)
+        {
+          var list = string.Join(", ", extra);
+          var quoted = extra.Count == 1 ? $"'{extra[0]}'" : $"{string.Join(", ", extra[..^1].Select(f => $"'{f}'"))} and '{extra[^1]}'";
+          var change = spread.Without.Count == 0
+            ? new TextChange(Span.Empty(spread.Value.Span.End), $" without({list})")
+            : new TextChange(Span.Empty(spread.Span.End with { Index = spread.Span.End.Index - 1, Column = spread.Span.End.Column - 1 }), $", {list}");
+          _diagnostics.Report($"{target.Name} has no field for {quoted}", spread.Span,
+            hint: $"leave {(extra.Count == 1 ? "it" : "them")} out with without({list})",
+            fixes: [new DiagnosticFix($"Leave out {quoted}", [change])]);
+        }
+      }
+      else
+      {
+        sources.Add(null);
+        if (type != TypeSymbol.Unknown && type != TypeSymbol.Never)
+        {
+          _diagnostics.Report($"a spread takes a struct, found {type}", spread.Value.Span);
+        }
+      }
+    }
+
+    // the value each spread's fields are read from: itself when it is a
+    // name or a path of fields, else a `then`'s name
+    var reads = new List<Expression>();
+    var thens = new List<(SpreadExpression Spread, string Name, Span Span)>();
+    foreach (var spread in spreads)
+    {
+      if (Plain(spread.Value) is { } plain)
+      {
+        reads.Add(plain);
+      }
+      else
+      {
+        var name = $"_spread·{thens.Count + 1}";
+        var span = Generated(spread.Span.Start);
+        thens.Add((spread, name, span));
+        reads.Add(new NameExpression(name, span));
+      }
+    }
+
+    var arguments = new List<Expression>();
+    var givenBy = new Dictionary<string, SpreadExpression>();
+    foreach (var argument in e.Arguments)
+    {
+      if (argument is not SpreadExpression spread)
+      {
+        arguments.Add(argument);
+        continue;
+      }
+
+      var index = spreads.IndexOf(spread);
+      if (sources[index] is not { } source)
+      {
+        continue;
+      }
+
+      foreach (var field in target.Generic.Fields)
+      {
+        if (named.Contains(field.Name) || source.Field(field.Name) is not { } from
+            || spread.Without.Any(w => w.Text == field.Name))
+        {
+          continue;
+        }
+
+        var at = Generated(spread.Span.End);
+        if (givenBy.TryGetValue(field.Name, out var first))
+        {
+          _diagnostics.Report($"'{field.Name}' comes from more than one spread", spread.Span,
+            hint: $"name it, or leave it out of one with without({field.Name})",
+            related: [new DiagnosticLabel(first.Span, "it comes from here too")]);
+          continue;
+        }
+
+        givenBy[field.Name] = spread;
+        if (target.TypeParameters.Count == 0 && !TypeSymbol.IsAssignable(field.Type, from.Type))
+        {
+          _diagnostics.Report($"'{field.Name}' is {from.Type} in {source.Name}, but {field.Type} in {target.Name}",
+            spread.Span);
+          arguments.Add(new NamedArgumentExpression(field.Name, at, new ErrorExpression(at), at));
+          continue;
+        }
+
+        arguments.Add(new NamedArgumentExpression(field.Name, at,
+          new FieldExpression(reads[index], field.Name, at), at));
+      }
+    }
+
+    Expression rewritten = e with { Arguments = arguments };
+    foreach (var (spread, name, span) in Enumerable.Reverse(thens))
+    {
+      rewritten = new ThenExpression(spread.Value, name, span,
+        new BlockExpression([new ExpressionStatement(rewritten, rewritten.Span)], rewritten.Span), e.Span);
+    }
+
+    // a plain value is read through copies; checked once as written, for
+    // its hover and so it counts as used
+    foreach (var spread in spreads.Where(s => Plain(s.Value) is not null))
+    {
+      CheckExpression(spread.Value);
+    }
+
+    SpreadRewrites.Set(e, rewritten);
+    return CheckExpression(rewritten);
+  }
+
+  // A copy of a name or a path of fields, at places no one wrote; null for
+  // anything else.
+  private Expression? Plain(Expression value) => value switch
+  {
+    NameExpression name => new NameExpression(name.Name, Generated(name.Span.Start)),
+    FieldExpression field when Plain(field.Target) is { } target => new FieldExpression(target, field.Name,
+      Generated(field.Span.Start)),
+    ParenthesizedExpression parenthesized => Plain(parenthesized.Inner),
+    _ => null,
+  };
+
   // `name: value` arguments for a struct's fields: each a field of it, once,
   // with a value of its type. Gives the names given. With bindings (when
   // creating a generic struct), the values decide its type parameters, and
@@ -163,6 +323,13 @@ internal partial class TypeChecker
     var given = new HashSet<string>();
     foreach (var argument in arguments)
     {
+      if (argument is SpreadExpression)
+      {
+        // `with` takes named fields only; a spread says so itself
+        CheckExpression(argument);
+        continue;
+      }
+
       if (argument is not NamedArgumentExpression named)
       {
         _diagnostics.Report($"write the field's name: {structType.Name}(field: value)", argument.Span);

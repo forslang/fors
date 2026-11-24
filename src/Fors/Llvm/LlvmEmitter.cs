@@ -1524,8 +1524,13 @@ internal sealed partial class LlvmEmitter(string file, NativeInputs inputs, Diag
     return slot;
   }
 
+  // A name as part of an LLVM local's (`%v.name.3`): a character LLVM won't
+  // take there (the `·` of a name the compiler makes) as its code in hex;
+  // the counter after it keeps every local apart.
   private static string Mangle(string name) =>
-    name.All(c => char.IsAsciiLetterOrDigit(c) || c is '_' or '.') ? name : $"\"{name}\"";
+    name.All(c => char.IsAsciiLetterOrDigit(c) || c is '_' or '.')
+      ? name
+      : string.Concat(name.Select(c => char.IsAsciiLetterOrDigit(c) || c is '_' or '.' ? $"{c}" : $"${(int)c:x}"));
 
   // Bytes for the runtime to read (a file's name, an error's message, a
   // piece of text to write), as a constant of their UTF-8 bytes; each once.

@@ -11,6 +11,9 @@ public static partial class Pipeline
   // fields, enums and their cases, tests, and variables bound at the top level,
   // with the types the checker gave them. Built from a file with parse
   // errors as far as it goes; names the parser had to make up are left out.
+  private static bool Inside(Span inner, Span outer) =>
+    inner.Start.File == outer.Start.File && inner.Start.Index >= outer.Start.Index && inner.End.Index <= outer.End.Index;
+
   private static IReadOnlyList<OutlineItem> Outline(string source, ProgramNode program,
     IReadOnlyList<CheckedSymbol> symbols)
   {
@@ -27,7 +30,9 @@ public static partial class Pipeline
       .. program.Structs.Select(s => Item(s.Name, SymbolKind.Struct, TypeParameters(s.TypeParameters), s.Span,
         s.NameSpan,
         [
-          .. s.Fields.Select(f => Item(f.Name, SymbolKind.Field, Text(source, f.Type.Span), f.Span, f.NameSpan, []))
+          // fields copied in by `..Other` are the other struct's, written there
+          .. s.Fields.Where(f => Inside(f.Span, s.Span))
+            .Select(f => Item(f.Name, SymbolKind.Field, Text(source, f.Type.Span), f.Span, f.NameSpan, []))
         ])),
       .. program.Enums.Select(e => Item(e.Name, SymbolKind.Enum, TypeParameters(e.TypeParameters), e.Span,
         e.NameSpan,

@@ -759,9 +759,18 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
     return exp;
   }
 
-  // An argument, or `name: value` for a struct's field.
+  // An argument, or `name: value` for a struct's field, or `..value` (with
+  // `without(…)`) spreading another struct's fields.
   private Expression ParseArgument()
   {
+    if (Check(TokenKind.DotDot))
+    {
+      var dots = Advance();
+      var spread = ParseExpression();
+      var without = ParseWithout();
+      return new SpreadExpression(spread, without, Span.Join(dots.Span, Previous().Span));
+    }
+
     if (Check(TokenKind.Identifier) && Peek(1).Kind == TokenKind.Colon)
     {
       var name = Advance();
@@ -771,6 +780,28 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
     }
 
     return ParseExpression();
+  }
+
+  // `without(a, b)` after a spread or an embedded struct; none without one.
+  // `without` is a name everywhere else.
+  private IReadOnlyList<UseName> ParseWithout()
+  {
+    if (!(Check(TokenKind.Identifier) && Peek().Text == "without" && Peek(1).Kind == TokenKind.LeftParen))
+    {
+      return [];
+    }
+
+    _ = Advance();
+    _ = Advance();
+    _openBrackets++;
+    var names = ParseCommaList(TokenKind.RightParen, () =>
+    {
+      var name = Expect(TokenKind.Identifier, "expected a field's name");
+      return new UseName(name.Text, name.Span);
+    });
+    _ = Expect(TokenKind.RightParen, "expected ')'");
+    _openBrackets--;
+    return [.. names.Where(n => n.Text != "")];
   }
 
   // `with(x: 1, y: 2)` after its target, the `with` already consumed.
@@ -798,6 +829,7 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
     var typeParameters = ParseTypeParameters();
     var derives = Match(TokenKind.Colon) ? ParseTraitList() : [];
     var fields = new List<FieldDeclaration>();
+    var embeds = new List<EmbedDeclaration>();
     var open = Expect(TokenKind.LeftBrace, "expected '{' after the struct's name");
     if (!IsMissing(open))
     {
@@ -810,6 +842,29 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
         if (Check(TokenKind.RightBrace) || IsAtEnd())
         {
           break;
+        }
+
+        if (Check(TokenKind.DotDot))
+        {
+          var dots = Advance();
+          var embedded = ParseType();
+          var without = ParseWithout();
+          if (embedded is NamedType named)
+          {
+            embeds.Add(new EmbedDeclaration(named, without, fields.Count, Span.Join(dots.Span, Previous().Span)));
+          }
+          else
+          {
+            _diagnostics.Report("only a struct's fields can be copied in: write ..Name", embedded.Span);
+          }
+
+          if (!Check(TokenKind.Comma, TokenKind.Terminator, TokenKind.RightBrace))
+          {
+            ReportError("expected ',' or a new line after a field", Peek().Span);
+            break;
+          }
+
+          continue;
         }
 
         var fieldName = Expect(TokenKind.Identifier, "expected a field name");
@@ -836,6 +891,7 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
     {
       TypeParameters = typeParameters,
       Derives = derives,
+      Embeds = embeds,
     };
   }
 
