@@ -2,9 +2,11 @@
 # both plain data, so a test calls it with no server. A request's path is
 # taken apart into segments for a `match`, a stage that may stop a request
 # gives a `Result[Request, Response]` (its Err the response to send), and
-# a runtime error in a handler is a 500 while the server goes on. One
-# request at a time, HTTP/1.1, one request per connection, no TLS (serve
-# behind a proxy for that).
+# a runtime error in a handler is a 500 while the server goes on. Each
+# connection is served by a task of its own, so requests are answered side
+# by side (`serve_state` runs its handler one request at a time, the state
+# going from one to the next). HTTP/1.1, one request per connection, no
+# TLS (serve behind a proxy for that).
 #
 #     use std.http
 #     use std.http.{Method, Request, Response}
@@ -24,6 +26,7 @@ use std.lists
 use std.maps
 use std.panics
 use std.strings
+use std.tasks
 
 # A request's method; one HTTP has that isn't among these is `Other`.
 pub enum Method { Get, Post, Put, Patch, Delete, Head, Options, Other(string) }
@@ -64,42 +67,38 @@ pub struct Call {
   body: bytes = bytes("")
 }
 
-# Serves requests with the handler, one at a time, for ever; an Err only
-# when it can't start (the port is taken), which it also writes to stderr,
-# as it writes where it listens. A runtime error in the handler answers 500
-# and is written to stderr, and the server goes on.
+# Serves requests with the handler, each connection in a task of its own,
+# for ever; an Err only when it can't start (the port is taken), which it
+# also writes to stderr, as it writes where it listens. A runtime error in
+# the handler answers 500 and is written to stderr, and the server goes on.
 pub fn serve(server: Server, handler: fn(Request): Response): Result[none, HttpError] {
-  server >> serve_state(none, fn(state: none, request: Request): (none, Response) { (state, request >> handler) })
+  server >> listen? -> listener
+  tasks.scope(fn(s: tasks.Scope) {
+    while true {
+      listener >> std.system.tcp_accept >> match { Ok(connection) { connection } Err(_) { continue } } -> connection
+      s >> tasks.spawn(fn() { connection >> respond(handler) }) -> _
+    }
+  })
+  Ok(none)
 }
 
 # Serves requests as `serve` does, carrying a state from one request to
 # the next: the handler gets the state and the request and gives the next
-# state with the response. A request whose handler fails changes nothing:
-# the next one gets the state from before it.
+# state with the response. Connections are read and written side by side,
+# while the handler runs one request at a time, in a task that owns the
+# state, so no update is lost; a slow handler holds up the others. A
+# request whose handler fails changes nothing: the next one gets the state
+# from before it.
 pub fn serve_state[State](server: Server, initial: State, handler: fn(State, Request): (State, Response)): Result[none, HttpError] {
-  server.host >> std.system.tcp_listen(server.port) -> listening
-  listening >> match {
-    Ok(found) { found }
-    Err((kind, _)) {
-      # in words of its own: the system's own text is in its language,
-      # and the two backends word it differently
-      kind >> match {
-        "in_use" { "port {server.port} is already in use" }
-        "not_allowed" { "not allowed to listen on {server.host}:{server.port}" }
-        _ { "can't listen on {server.host}:{server.port}" }
-      } -> message
-      "can't serve: {message}" >> console.eprint
-      return Err(HttpError(message: message))
+  server >> listen? -> listener
+  tasks.channel() -> (to_state, inbox)
+  tasks.scope(fn(s: tasks.Scope) {
+    s >> tasks.spawn(fn() { inbox >> keep_state(initial, handler) }) -> _
+    while true {
+      listener >> std.system.tcp_accept >> match { Ok(connection) { connection } Err(_) { continue } } -> connection
+      s >> tasks.spawn(fn() { connection >> respond_through(to_state) }) -> _
     }
-  } -> listener
-  "listening on http://{server.host}:{listener >> std.system.tcp_port}" >> console.eprint
-  initial -> mut state
-  while true {
-    listener >> std.system.tcp_accept >> match { Ok(connection) { connection } Err(_) { continue } } -> connection
-    connection >> answer(state, handler) => state
-    connection >> std.system.tcp_close
-  }
-
+  })
   Ok(none)
 }
 
@@ -406,24 +405,87 @@ fn malformed(host: string): HttpError { HttpError(message: "{host} answered with
 
 fn ended(host: string): HttpError { HttpError(message: "{host} closed the connection before the body ended") }
 
-# One connection: its request read and answered, the next state given.
-fn answer[State](connection: int, state: State, handler: fn(State, Request): (State, Response)): State {
+# Listens on the server's host and port, saying where (or why it can't,
+# in words of its own: the system's own text is in its language, and the
+# two backends word it differently).
+fn listen(server: Server): Result[int, HttpError] {
+  server.host >> std.system.tcp_listen(server.port) >> match {
+    Ok(found) { found }
+    Err((kind, _)) {
+      kind >> match {
+        "in_use" { "port {server.port} is already in use" }
+        "not_allowed" { "not allowed to listen on {server.host}:{server.port}" }
+        _ { "can't listen on {server.host}:{server.port}" }
+      } -> message
+      "can't serve: {message}" >> console.eprint
+      return Err(HttpError(message: message))
+    }
+  } -> listener
+  "listening on http://{server.host}:{listener >> std.system.tcp_port}" >> console.eprint
+  Ok(listener)
+}
+
+# One connection for `serve`: its request read, answered and the
+# connection closed.
+fn respond(connection: int, handler: fn(Request): Response) {
   connection >> read_request >> match {
-    Err(message) { (state, message >> bad_request) }
-    Ok(none) { return state }
+    Err(message) { message >> bad_request }
+    Ok(none) {
+      connection >> std.system.tcp_close
+      return
+    }
     Ok(found) {
-      found ?? return state -> request
-      fn() { handler(state, request) } >> panics.recover >> match {
+      found ?? return -> request
+      fn() { request >> handler } >> panics.recover >> match {
         Ok(answered) { answered }
-        Err(panic) {
-          "{panic.file}:{panic.line}:{panic.column}: error: {panic.message}" >> console.eprint
-          (state, "internal server error" >> text >> with_status(500))
-        }
+        Err(panic) { panic >> internal_error }
       }
     }
-  } -> (next, response)
+  } -> response
   connection >> std.system.tcp_write(response >> written) -> _sent
-  next
+  connection >> std.system.tcp_close
+}
+
+# One connection for `serve_state`: its request read, answered by the task
+# keeping the state, and the connection closed.
+fn respond_through(connection: int, to_state: tasks.Sender[(Request, tasks.Sender[Response])]) {
+  connection >> read_request >> match {
+    Err(message) { message >> bad_request }
+    Ok(none) {
+      connection >> std.system.tcp_close
+      return
+    }
+    Ok(found) {
+      found ?? return -> request
+      to_state >> tasks.ask(fn(reply: tasks.Sender[Response]): (Request, tasks.Sender[Response]) { (request, reply) })
+    }
+  } -> response
+  connection >> std.system.tcp_write(response >> written) -> _sent
+  connection >> std.system.tcp_close
+}
+
+# The task owning `serve_state`'s state: each request answered in turn,
+# the next state kept; a handler that fails answers 500 and changes
+# nothing.
+fn keep_state[State](inbox: tasks.Receiver[(Request, tasks.Sender[Response])], initial: State,
+  handler: fn(State, Request): (State, Response)) {
+  initial -> mut state
+  inbox >> tasks.messages >> for (request, reply) {
+    state -> current
+    fn() { handler(current, request) } >> panics.recover >> match {
+      Ok((next, response)) {
+        next => state
+        reply >> tasks.send(response)
+      }
+      Err(panic) { reply >> tasks.send(panic >> internal_error) }
+    }
+  }
+}
+
+# A handler's runtime error: written to stderr, and a 500 to answer with.
+fn internal_error(panic: panics.Panic): Response {
+  "{panic.file}:{panic.line}:{panic.column}: error: {panic.message}" >> console.eprint
+  "internal server error" >> text >> with_status(500)
 }
 
 # The connection's request, none when it closed without one, or why it

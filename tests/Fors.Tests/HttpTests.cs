@@ -231,6 +231,59 @@ public class HttpTests : IDisposable
     }
   }
 
+  // Each connection is served by a task of its own: a slow handler, or a
+  // client that connects and sends nothing, holds up no other request.
+  [Theory]
+  [InlineData(true)]
+  [InlineData(false)]
+  public async Task Requests_AreServedSideBySide(bool vm)
+  {
+    var path = Path.Combine(_folder, "side.fors");
+    await File.WriteAllTextAsync(path, """
+      use std.http
+      use std.http.{Method, Request, Response}
+      use std.time.durations
+      fn route(request: Request): Response {
+        request.segments >> match {
+          ["slow"] {
+            durations.seconds(3) >> durations.sleep
+            "slow" >> http.text
+          }
+          _ { "fast" >> http.text }
+        }
+      }
+      http.Server(port: 0) >> http.serve(route) >> print
+      """);
+    var cli = typeof(Fors.Cli.Commands.ForsCommand).Assembly.Location;
+    var start = new ProcessStartInfo("dotnet")
+    {
+      RedirectStandardOutput = true,
+      RedirectStandardError = true,
+      StandardErrorEncoding = Encoding.UTF8,
+    };
+    foreach (var argument in (string[])[cli, "run", .. vm ? ["--vm"] : Array.Empty<string>(), path])
+    {
+      start.ArgumentList.Add(argument);
+    }
+
+    using var process = Process.Start(start)!;
+    try
+    {
+      var port = await ListeningPort(process);
+      using var silent = new TcpClient();
+      await silent.ConnectAsync("127.0.0.1", port);
+      var slow = Ask(port, "GET /slow HTTP/1.1\r\n\r\n");
+      await Task.Delay(200);
+      Assert.Equal("HTTP/1.1 200 OK|fast", await Ask(port, "GET /fast HTTP/1.1\r\n\r\n"));
+      Assert.False(slow.IsCompleted);
+      Assert.Equal("HTTP/1.1 200 OK|slow", await slow);
+    }
+    finally
+    {
+      process.Kill(entireProcessTree: true);
+    }
+  }
+
   // A port taken already: serve gives the Err and writes it to stderr, in
   // words of its own rather than the system's (localized) text, the same
   // on both backends.
