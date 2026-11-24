@@ -176,6 +176,19 @@ pub unsafe extern "C" fn fors_test_assertion(expected: *const Text, actual: *con
     }
 }
 
+/// Takes a failed `assert_eq`'s values, for a failure on its way to a
+/// recover, a scope or a task's start.
+pub fn take_assertion() -> Option<(String, String)> {
+    ASSERTION.lock().ok().and_then(|mut kept| kept.take())
+}
+
+/// Puts an `assert_eq`'s values back, for a failure about to be reported.
+pub fn put_assertion(assertion: Option<(String, String)>) {
+    if let Ok(mut kept) = ASSERTION.lock() {
+        *kept = assertion;
+    }
+}
+
 /// Drops an `assert_eq`'s values when a recover has contained its failure.
 pub fn forget_assertion() {
     if let Ok(mut kept) = ASSERTION.lock() {

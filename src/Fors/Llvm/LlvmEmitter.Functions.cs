@@ -381,7 +381,8 @@ internal sealed partial class LlvmEmitter
     Emit($"{block} = call ptr @fors_alloc(i64 {group.Size})");
     Emit($"store i64 1, ptr {block}");
     StoreField(group.BlockIr, block, 1, "ptr", sibling.Code);
-    StoreField(group.BlockIr, block, 2, "ptr", group.Release);
+    StoreField(group.BlockIr, block, 2, "ptr",
+      ClosureVtable(group.Release, group.BlockIr, group.Size, [.. group.Captured.Select(c => c.Variable.Type)]));
     StoreField(group.BlockIr, block, 3, "ptr", Text("fn " + name));
     for (var i = 0; i < group.Captured.Count; i++)
     {
@@ -521,7 +522,8 @@ internal sealed partial class LlvmEmitter
       Emit($"{block} = call ptr @fors_alloc(i64 {size})");
       Emit($"store i64 1, ptr {block}");
       StoreField(blockIr, block, 1, "ptr", codes[function.Name].Code);
-      StoreField(blockIr, block, 2, "ptr", release);
+      StoreField(blockIr, block, 2, "ptr",
+        ClosureVtable(release, blockIr, size, [.. captured.Select(c => c.Variable.Type)]));
       StoreField(blockIr, block, 3, "ptr", Text("fn " + function.Name));
       for (var i = 0; i < captured.Count; i++)
       {
@@ -623,7 +625,8 @@ internal sealed partial class LlvmEmitter
     Emit($"{block} = call ptr @fors_alloc(i64 {size})");
     Emit($"store i64 1, ptr {block}");
     StoreField(blockIr, block, 1, "ptr", code);
-    StoreField(blockIr, block, 2, "ptr", $"{code}.release");
+    StoreField(blockIr, block, 2, "ptr",
+      ClosureVtable($"{code}.release", blockIr, size, [.. captured.Select(c => c.Variable.Type)]));
     StoreField(blockIr, block, 3, "ptr", Text("fn " + (self ?? "lambda")));
     for (var i = 0; i < captured.Count; i++)
     {
@@ -783,7 +786,7 @@ internal sealed partial class LlvmEmitter
     Emit($"{block} = call ptr @fors_alloc(i64 40)");
     Emit($"store i64 1, ptr {block}");
     StoreField(ConvertedIr, block, 1, "ptr", code);
-    StoreField(ConvertedIr, block, 2, "ptr", release);
+    StoreField(ConvertedIr, block, 2, "ptr", ClosureVtable(release, ConvertedIr, 40, [from]));
     StoreField(ConvertedIr, block, 3, "ptr", name);
     StoreField(ConvertedIr, block, 4, "ptr", value.Ir);
     return new V(block, to);
@@ -802,8 +805,10 @@ internal sealed partial class LlvmEmitter
       StartBlock(free);
       var address = Temp();
       Emit($"{address} = getelementptr inbounds {ClosureIr}, ptr %o, i32 0, i32 2");
+      var vtable = Temp();
+      Emit($"{vtable} = load ptr, ptr {address}");
       var release = Temp();
-      Emit($"{release} = load ptr, ptr {address}");
+      Emit($"{release} = load ptr, ptr {vtable}");
       Emit($"call void {release}(ptr %o)");
       Terminate($"br label %{done}");
       StartBlock(done);

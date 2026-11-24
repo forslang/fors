@@ -250,3 +250,28 @@ pub unsafe extern "C" fn fors_text_compare(a: *const Text, b: *const Text) -> i6
     // SAFETY: the caller guarantees two valid texts
     unsafe { bytes(a).cmp(bytes(b)) as i64 }
 }
+
+/// A text (or bytes) for another task (`freeze` false): a new block with
+/// the same bytes; or the text made a constant (`freeze` true), given back
+/// as it is. A constant (or null) is given back as it is either way.
+///
+/// # Safety
+///
+/// `text` must be null or point to a live text.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn fors_text_share(text: *mut Text, freeze: bool) -> *mut Text {
+    // SAFETY: the caller guarantees a live text (or null)
+    unsafe {
+        if text.is_null() || (*text).count == LITERAL {
+            return text;
+        }
+
+        if freeze {
+            (*text).count = LITERAL;
+            crate::memory::freed();
+            return text;
+        }
+
+        make(bytes(text))
+    }
+}

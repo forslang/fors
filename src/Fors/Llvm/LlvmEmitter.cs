@@ -125,6 +125,10 @@ internal sealed partial class LlvmEmitter(string file, NativeInputs inputs, Diag
   // program ends.
   private readonly List<Variable> _ownedGlobals = [];
 
+  // The globals holding values tasks may read: frozen before the main task
+  // starts one (see Tasks).
+  private readonly List<Variable> _immutableGlobals = [];
+
   private readonly StringBuilder _globalDefinitions = new();
   private readonly Dictionary<string, (string Name, int Length)> _strings = [];
   private readonly StringBuilder _stringDefinitions = new();
@@ -184,15 +188,22 @@ internal sealed partial class LlvmEmitter(string file, NativeInputs inputs, Diag
     var files = FileTable();
     var output = new StringBuilder();
     // inside a recover a runtime error returns, so the call can't be noreturn
-    output.Append(Recovering ? Header.Replace(" noreturn\n", "\n") : Header);
+    var header = Header.Replace("{locals}", Locals());
+    output.Append(Recovering ? header.Replace(" noreturn\n", "\n") : header);
     output.Append(TextHeader);
     output.Append(SystemHeader);
     output.Append(BinaryHeader);
+    output.Append(TasksHeader);
     output.Append(_typeDefinitions);
     output.Append(_stringDefinitions);
     output.Append(_globalDefinitions);
     output.Append(files);
     output.Append('\n');
+    if (UsesTasks)
+    {
+      output.Append(FreezeGlobals());
+    }
+
     output.Append(_helpers);
     output.Append(_lambdas);
     output.Append(functions);
@@ -200,19 +211,114 @@ internal sealed partial class LlvmEmitter(string file, NativeInputs inputs, Diag
     return DropUselessPairs(output.ToString());
   }
 
+  // What each task has of its own (natively a task runs on one worker
+  // thread at a time, sharing it with others): where the program called
+  // into the standard library, its stack's limit and the error flag. In a
+  // program that runs tasks they are thread-locals, which the scheduler
+  // saves and puts back around each task's turn through the functions
+  // below; elsewhere plain globals, read a little faster.
+  private string Locals()
+  {
+    var kind = UsesTasks ? "thread_local global" : "global";
+    return $$"""
+      @fors.at.line = internal {{kind}} i64 0
+      @fors.at.column = internal {{kind}} i64 0
+      @fors.at.end_line = internal {{kind}} i64 0
+      @fors.at.end_column = internal {{kind}} i64 0
+      @fors.at.file = internal {{kind}} i64 0
+      @fors_stack_limit = internal {{kind}} i64 0
+      @fors_failing = internal {{kind}} i8 0
+
+      define void @fors_locals_save(ptr %buffer) {
+        %a = load i64, ptr @fors.at.line
+        store i64 %a, ptr %buffer
+        %b = load i64, ptr @fors.at.column
+        %b.at = getelementptr i64, ptr %buffer, i64 1
+        store i64 %b, ptr %b.at
+        %c = load i64, ptr @fors.at.end_line
+        %c.at = getelementptr i64, ptr %buffer, i64 2
+        store i64 %c, ptr %c.at
+        %d = load i64, ptr @fors.at.end_column
+        %d.at = getelementptr i64, ptr %buffer, i64 3
+        store i64 %d, ptr %d.at
+        %e = load i64, ptr @fors.at.file
+        %e.at = getelementptr i64, ptr %buffer, i64 4
+        store i64 %e, ptr %e.at
+        %f = load i64, ptr @fors_stack_limit
+        %f.at = getelementptr i64, ptr %buffer, i64 5
+        store i64 %f, ptr %f.at
+        %g = load i8, ptr @fors_failing
+        %g.wide = zext i8 %g to i64
+        %g.at = getelementptr i64, ptr %buffer, i64 6
+        store i64 %g.wide, ptr %g.at
+        ret void
+      }
+
+      define void @fors_locals_restore(ptr %buffer) {
+        %a = load i64, ptr %buffer
+        store i64 %a, ptr @fors.at.line
+        %b.at = getelementptr i64, ptr %buffer, i64 1
+        %b = load i64, ptr %b.at
+        store i64 %b, ptr @fors.at.column
+        %c.at = getelementptr i64, ptr %buffer, i64 2
+        %c = load i64, ptr %c.at
+        store i64 %c, ptr @fors.at.end_line
+        %d.at = getelementptr i64, ptr %buffer, i64 3
+        %d = load i64, ptr %d.at
+        store i64 %d, ptr @fors.at.end_column
+        %e.at = getelementptr i64, ptr %buffer, i64 4
+        %e = load i64, ptr %e.at
+        store i64 %e, ptr @fors.at.file
+        %f.at = getelementptr i64, ptr %buffer, i64 5
+        %f = load i64, ptr %f.at
+        store i64 %f, ptr @fors_stack_limit
+        %g.at = getelementptr i64, ptr %buffer, i64 6
+        %g.wide = load i64, ptr %g.at
+        %g = trunc i64 %g.wide to i8
+        store i8 %g, ptr @fors_failing
+        ret void
+      }
+
+      define void @fors_locals_set_failing(i8 %value) {
+        store i8 %value, ptr @fors_failing
+        ret void
+      }
+
+      define i8 @fors_locals_failing() {
+        %value = load i8, ptr @fors_failing
+        ret i8 %value
+      }
+
+      define void @fors_locals_set_stack_limit(i64 %value) {
+        store i64 %value, ptr @fors_stack_limit
+        ret void
+      }
+      """;
+  }
+
+  // Gives the runtime the function freezing the globals (see Tasks).
+  private void SetFreezer()
+  {
+    if (UsesTasks)
+    {
+      Emit("call void @fors_set_freezer(ptr @fors.freeze_globals)");
+    }
+  }
+
+  private bool? _usesTasks;
+
+  // Whether the program (or a module or standard module it uses) starts
+  // tasks.
+  private bool UsesTasks => _usesTasks ??= inputs.Natives.Values.Any(native =>
+    native.Name is "task_spawn" or "task_scope" && inputs.Modules.GetValueOrDefault(native) == "std.system");
+
   private const string Header = """
     ; Written by fors build.
 
     %list = type { i64, i64, i64, ptr }
-    %desc = type { i64, ptr, ptr, ptr, ptr, ptr }
+    %desc = type { i64, ptr, ptr, ptr, ptr, ptr, ptr }
 
-    @fors.at.line = internal global i64 0
-    @fors.at.column = internal global i64 0
-    @fors.at.end_line = internal global i64 0
-    @fors.at.end_column = internal global i64 0
-    @fors.at.file = internal global i64 0
-    @fors_stack_limit = external global i64
-    @fors_failing = external global i8
+    {locals}
 
     declare i32 @fors_run_main(ptr, i32, ptr)
 
@@ -306,6 +412,7 @@ internal sealed partial class LlvmEmitter(string file, NativeInputs inputs, Diag
     Emit($"call void @fors_set_file(ptr {name}, i64 {length})");
     SetFiles();
     Emit("call void @fors_set_arguments(i32 %argc, ptr %argv)");
+    SetFreezer();
     EmitModuleValues();
     foreach (var statement in statements)
     {
@@ -367,6 +474,7 @@ internal sealed partial class LlvmEmitter(string file, NativeInputs inputs, Diag
     Emit($"call void @fors_set_file(ptr {name}, i64 {length})");
     SetFiles();
     Emit("call void @fors_set_arguments(i32 1, ptr %argv)");
+    SetFreezer();
     EmitModuleValues();
 
     var main = SaveState();
@@ -809,7 +917,7 @@ internal sealed partial class LlvmEmitter(string file, NativeInputs inputs, Diag
       return;
     }
 
-    var variable = Declare(s.Name, type, top: _inMain && _blockDepth == 0);
+    var variable = Declare(s.Name, type, top: _inMain && _blockDepth == 0, s.Mutable);
     Store(variable, converted);
     if (_inMain && _blockDepth == 0)
     {
@@ -819,8 +927,8 @@ internal sealed partial class LlvmEmitter(string file, NativeInputs inputs, Diag
 
   // A new variable: a global for top-level code outside any block, a local
   // anywhere else.
-  private Variable Declare(string name, TypeSymbol type, bool top) =>
-    top ? Global(name, type) : Local(name, type);
+  private Variable Declare(string name, TypeSymbol type, bool top, bool mutable = false) =>
+    top ? Global(name, type, mutable) : Local(name, type);
 
   private void Store(Variable variable, V value) =>
     Emit($"store {Ir(variable.Type)} {value.Ir}, ptr {variable.Pointer}");
@@ -1234,7 +1342,7 @@ internal sealed partial class LlvmEmitter(string file, NativeInputs inputs, Diag
         case BindingPattern binding:
         {
           var type = Declared(binding.Span) ?? item.Type;
-          Store(Declare(binding.Name, type, top), Coerce(item, type, binding.Span));
+          Store(Declare(binding.Name, type, top, mutable), Coerce(item, type, binding.Span));
           break;
         }
         case TuplePattern inner:
@@ -1351,7 +1459,7 @@ internal sealed partial class LlvmEmitter(string file, NativeInputs inputs, Diag
   }
 
   // A new global for a top-level bind; binding the name again makes another.
-  private Variable Global(string name, TypeSymbol type)
+  private Variable Global(string name, TypeSymbol type, bool mutable = false)
   {
     var pointer = $"@g.{Mangle(name)}.{_next++}";
     _globalDefinitions.Append($"{pointer} = internal global {Ir(type)} {Zero(type)}\n");
@@ -1360,6 +1468,10 @@ internal sealed partial class LlvmEmitter(string file, NativeInputs inputs, Diag
     if (IsCounted(type))
     {
       _ownedGlobals.Add(variable);
+      if (!mutable)
+      {
+        _immutableGlobals.Add(variable);
+      }
     }
 
     return variable;

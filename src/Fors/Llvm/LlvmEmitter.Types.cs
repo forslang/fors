@@ -37,7 +37,7 @@ internal sealed partial class LlvmEmitter
 
   // Held by a pointer to a block of their own.
   private static bool IsPointer(TypeSymbol type) =>
-    type == TypeSymbol.String || type == TypeSymbol.Bytes
+    type == TypeSymbol.String || type == TypeSymbol.Bytes || type == TypeSymbol.Handle
     || type is ListTypeSymbol or StructTypeSymbol or EnumTypeSymbol or FunctionTypeSymbol or MapTypeSymbol
       or SetTypeSymbol;
 
@@ -477,6 +477,9 @@ internal sealed partial class LlvmEmitter
       case StructTypeSymbol or EnumTypeSymbol or FunctionTypeSymbol:
         Emit($"call void @fors_object_retain(ptr {value.Ir})");
         return;
+      case var t when t == TypeSymbol.Handle:
+        Emit($"call void @fors_handle_retain(ptr {value.Ir})");
+        return;
     }
 
     var name = Helper("retain", type, "void", $"{Ir(type)} %v", () =>
@@ -512,6 +515,9 @@ internal sealed partial class LlvmEmitter
         return;
       case FunctionTypeSymbol:
         Emit($"call void {ReleaseClosure()}(ptr {value.Ir})");
+        return;
+      case var t when t == TypeSymbol.Handle:
+        Emit($"call void @fors_handle_release(ptr {value.Ir})");
         return;
     }
 
@@ -625,7 +631,8 @@ internal sealed partial class LlvmEmitter
         Emit($"{result} = call zeroext i1 @fors_list_equal(ptr {a.Ir}, ptr {b.Ir})");
         return result;
       case FunctionTypeSymbol:
-        // the same function
+      case var _ when type == TypeSymbol.Handle:
+        // the same function, task, scope or channel
         Emit($"{result} = icmp eq ptr {a.Ir}, {b.Ir}");
         return result;
     }
@@ -976,6 +983,9 @@ internal sealed partial class LlvmEmitter
       case FunctionTypeSymbol:
         WriteFunction(builder, value);
         return;
+      case var _ when type == TypeSymbol.Handle:
+        Emit($"call void @fors_handle_write(ptr {builder}, ptr {value.Ir})");
+        return;
       case SetTypeSymbol:
         WriteBytes(builder, "Set(");
         Emit($"call void @fors_list_write(ptr {builder}, ptr {value.Ir})");
@@ -1198,8 +1208,9 @@ internal sealed partial class LlvmEmitter
       Write("%builder", LoadSlot(type));
       Terminate("ret void");
     });
+    var share = SlotShare(type);
     _helpers.Append($"; {name}: {type}\n{name} = internal constant %desc {{ i64 {Layout(type).Size}, "
-                    + $"ptr {retain}, ptr {release}, ptr {equal}, ptr {compare}, ptr {write} }}\n\n");
+                    + $"ptr {retain}, ptr {release}, ptr {equal}, ptr {compare}, ptr {write}, ptr {share} }}\n\n");
     _ = ir;
     return name;
   }

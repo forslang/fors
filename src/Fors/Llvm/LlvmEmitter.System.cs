@@ -241,6 +241,8 @@ internal sealed partial class LlvmEmitter
           WriteBytes(b, " nanoseconds");
         }, span);
         Emit($"call void @fors_sys_sleep(i64 {nanoseconds.Ir})");
+        // a waiting point, where a cancelled task stops
+        CheckFailing();
         return V.None;
       }
       case ("std.project.path", [var relative]):

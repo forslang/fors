@@ -418,10 +418,17 @@ pub unsafe extern "C" fn fors_sys_arguments(desc: *const Desc) -> *mut List {
 pub extern "C" fn fors_sys_read_line() -> *mut Text {
     use std::io::{BufRead, Write};
     let _ = std::io::stdout().flush();
-    let mut line = String::new();
-    match std::io::stdin().lock().read_line(&mut line) {
-        Ok(0) | Err(_) => std::ptr::null_mut(),
-        Ok(_) => {
+    // read on a helper thread when a task asks, so its worker goes on
+    let line = crate::tasks::outside(|| {
+        let mut line = String::new();
+        match std::io::stdin().lock().read_line(&mut line) {
+            Ok(0) | Err(_) => None,
+            Ok(_) => Some(line),
+        }
+    });
+    match line {
+        None => std::ptr::null_mut(),
+        Some(line) => {
             let trimmed = line.strip_suffix('\n').unwrap_or(&line);
             let trimmed = trimmed.strip_suffix('\r').unwrap_or(trimmed);
             text::make(trimmed.as_bytes())
@@ -434,8 +441,11 @@ pub extern "C" fn fors_sys_read_line() -> *mut Text {
 pub extern "C" fn fors_sys_read_all() -> *mut Text {
     use std::io::{Read, Write};
     let _ = std::io::stdout().flush();
-    let mut all = String::new();
-    let _ = std::io::stdin().read_to_string(&mut all);
+    let all = crate::tasks::outside(|| {
+        let mut all = String::new();
+        let _ = std::io::stdin().read_to_string(&mut all);
+        all
+    });
     text::make(all.as_bytes())
 }
 
@@ -525,7 +535,7 @@ pub extern "C" fn fors_sys_utc_offset() -> i64 {
 #[unsafe(no_mangle)]
 pub extern "C" fn fors_sys_sleep(nanoseconds: i64) {
     let milliseconds = nanoseconds / 1_000_000 + i64::from(nanoseconds % 1_000_000 > 0);
-    std::thread::sleep(std::time::Duration::from_millis(milliseconds.max(0) as u64));
+    crate::tasks::sleep(std::time::Duration::from_millis(milliseconds.max(0) as u64));
 }
 
 /// `std.project.path`: the path from the project's folder (or the current

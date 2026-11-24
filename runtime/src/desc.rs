@@ -27,6 +27,10 @@ pub struct Desc {
     pub compare: unsafe extern "C" fn(*const u8, *const u8) -> i64,
     /// Writes the value as it shows inside a list (texts quoted).
     pub write: unsafe extern "C" fn(*mut Builder, *const u8),
+    /// With `freeze` false, writes a copy of the value at the second
+    /// address to the first, for another task; with `freeze` true, makes
+    /// the value a constant in place (see the tasks module).
+    pub share: unsafe extern "C" fn(*mut u8, *const u8, bool),
 }
 
 impl Desc {

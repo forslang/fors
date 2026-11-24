@@ -1055,7 +1055,8 @@ internal sealed partial class LlvmEmitter
     }
 
     if ((EmitCollectionBuiltin(name, arguments, e, resultType) ?? EmitTextBuiltin(name, arguments, e, resultType)
-         ?? EmitSystemBuiltin(name, arguments, e, resultType) ?? EmitBinaryBuiltin(name, arguments, e, resultType))
+         ?? EmitSystemBuiltin(name, arguments, e, resultType) ?? EmitBinaryBuiltin(name, arguments, e, resultType)
+         ?? EmitTaskBuiltin(name, arguments, e, resultType))
         is { } handled)
     {
       return handled;

@@ -37,6 +37,7 @@ pub extern "C" fn fors_check_leaks() {
         return;
     }
 
+    crate::tasks::settle();
     let alive = ALIVE.load(Ordering::Relaxed);
     if alive != 0 {
         let objects = if alive == 1 {
@@ -191,5 +192,23 @@ pub unsafe extern "C" fn fors_object_release(object: *mut i64) -> bool {
 
         *object -= 1;
         *object == 0
+    }
+}
+
+/// Makes a struct, enum value or function value a constant (see the tasks
+/// module): its count -1, so nothing changes or frees it again, and it no
+/// longer counts as alive for the leak check.
+///
+/// # Safety
+///
+/// `object` must point to a live object.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn fors_object_freeze(object: *mut i64) {
+    // SAFETY: the caller guarantees a live object
+    unsafe {
+        if *object != -1 {
+            *object = -1;
+            freed();
+        }
     }
 }

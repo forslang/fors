@@ -1458,6 +1458,96 @@ public sealed class LlvmTests : IDisposable
     short >> print
     ["q": "a b", "x": "é&="] >> http.query >> print
     """,
+    // tasks: results copied back, globals frozen, channels, failures,
+    // cancelling, timeouts and deadlocks
+    """
+    use std.tasks
+    struct Point { x: int, y: int }
+    enum Shape { Circle(int), Rect(Point, Point), Dot }
+    [1, 2, 3, 4] >> tasks.map(fn(n: int): int { n * n }) >> print
+    tasks.both(fn() { "left {1 + 1}" }, fn() { [1, 2, 3] >> std.lists.map(fn(n: int): int { n * 10 }) }) -> (a, b)
+    "{a} {b}" >> print
+    [10, 20, 30] -> base
+    fn add(n: int): [int] { base >> std.lists.map(fn(b: int): int { b + n }) }
+    [1, 2, 3, 4, 5, 6] >> tasks.map(add) >> print
+    fn shapes(n: int): Shape { if n == 0 { Dot } else { if n == 1 { Circle(n) } else { Rect(Point(x: n, y: 0), Point(x: 0, y: n)) } } }
+    [0, 1, 2] >> tasks.map(shapes) >> print
+    ["x", "yy"] >> tasks.map(fn(w: string): (string, int) { (w ++ "!", w >> length) }) >> print
+    [1, 2, 3] >> tasks.map(fn(n: int): [int] { [1, 2] >> tasks.map(fn(m: int): int { n * m }) }) >> print
+    """,
+    """
+    use std.tasks
+    struct Point { x: int, y: int }
+    tasks.channel() -> (tx, rx)
+    tasks.scope(fn(s: tasks.Scope) {
+      s >> tasks.spawn(fn() {
+        1..=3 >> for i { tx >> tasks.send(Point(x: i, y: i * i)) }
+        tx >> tasks.close
+      }) -> _
+      rx >> tasks.messages >> for m { m >> print }
+    })
+    enum Counter { Hit, Count(reply: tasks.Sender[int]) }
+    fn counter(inbox: tasks.Receiver[Counter]) {
+      0 -> mut hits
+      inbox >> tasks.messages >> for message {
+        message >> match {
+          Hit { hits + 1 => hits }
+          Count(reply) { reply >> tasks.send(hits) }
+        }
+      }
+    }
+    tasks.channel() -> (to_counter, inbox)
+    tasks.scope(fn(s: tasks.Scope) {
+      s >> tasks.spawn(fn() { inbox >> counter }) -> _
+      1..=5 >> for _ { to_counter >> tasks.send(Hit) }
+      to_counter >> tasks.ask(fn(reply: tasks.Sender[int]): Counter { Count(reply: reply) }) -> hits
+      "visits: {hits}" >> print
+      to_counter >> tasks.close
+    })
+    tasks.channel() -> (jobs, queue)
+    tasks.channel() -> (results, done)
+    tasks.scope(fn(s: tasks.Scope) {
+      1..=3 >> for _ {
+        s >> tasks.spawn(fn() { queue >> tasks.messages >> for job { results >> tasks.send(job * 2) } }) -> _
+      }
+      1..=100 >> for n { jobs >> tasks.send(n) }
+      jobs >> tasks.close
+      1..=100 >> for _ { done >> tasks.receive ?? 0 } >> std.lists.sum >> print
+    })
+    """,
+    """
+    use std.tasks
+    use std.time.durations
+    use std.panics
+    fn boom(n: int): int { 10 / n }
+    panics.recover(fn() { [1, 0, 2] >> tasks.map(boom) }) >> print
+    tasks.timeout(durations.milliseconds(30), fn(): int {
+      durations.seconds(30) >> durations.sleep
+      1
+    }) >> print
+    tasks.timeout(durations.seconds(5), fn() { 42 }) >> print
+    fn stuck(): int? {
+      tasks.channel() -> (t, r)
+      t >> tasks.send(1)
+      r >> tasks.receive
+      r >> tasks.receive
+    }
+    panics.recover(stuck) >> print
+    fn waits(r: tasks.Receiver[int]): int { r >> tasks.receive ?? 0 }
+    tasks.channel() -> (never, waiting)
+    panics.recover(fn() { tasks.both(fn() { waiting >> waits }, fn() { 1 / 0 }) }) >> match {
+      Ok(_) { "ok" }
+      Err(p) { p.message }
+    } >> print
+    never >> tasks.close
+    """,
+    """
+    use std.tasks
+    fn boom(n: int): int { 10 / n }
+    "before" >> print
+    [1, 0] >> tasks.map(boom) >> print
+    "never" >> print
+    """,
   };
 
   // Recursion that isn't in tail position, past what the stack holds: a

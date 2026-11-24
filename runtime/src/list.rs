@@ -132,12 +132,15 @@ pub unsafe extern "C" fn fors_list_new(desc: *const Desc, length: i64) -> *mut L
 /// `list` must be null or point to a live list.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn fors_list_retain(list: *mut List) {
-    if list.is_null() {
-        return;
-    }
+    // SAFETY: the caller guarantees a live list; a constant's count (-1, a
+    // list frozen for tasks) is left alone
+    unsafe {
+        if list.is_null() || (*list).count == -1 {
+            return;
+        }
 
-    // SAFETY: the caller guarantees a live list
-    unsafe { (*list).count += 1 }
+        (*list).count += 1
+    }
 }
 
 /// Gives up a reference to a list; the last one releases its items and
@@ -149,13 +152,14 @@ pub unsafe extern "C" fn fors_list_retain(list: *mut List) {
 /// may not be used again.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn fors_list_release(list: *mut List) {
-    if list.is_null() {
-        return;
-    }
-
     // SAFETY: the caller guarantees a live list; once the count reaches 0
-    // nothing else refers to it, so its items and block can go
+    // nothing else refers to it, so its items and block can go; a
+    // constant's (-1) is never freed
     unsafe {
+        if list.is_null() || (*list).count == -1 {
+            return;
+        }
+
         (*list).count -= 1;
         if (*list).count > 0 {
             return;
@@ -671,5 +675,42 @@ pub(crate) unsafe fn values<'a, T>(list: *const List) -> &'a [T] {
             return &[];
         }
         std::slice::from_raw_parts(slot(list, 0).cast::<T>(), count)
+    }
+}
+
+/// A list for another task (`freeze` false): a new list with a copy of each
+/// item; or the list made a constant (`freeze` true), its items too, given
+/// back as it is. A constant (or null) is given back as it is either way.
+///
+/// # Safety
+///
+/// `list` must be null or point to a live list.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn fors_list_share(list: *mut List, freeze: bool) -> *mut List {
+    // SAFETY: the caller guarantees a live list (or null)
+    unsafe {
+        if list.is_null() || (*list).count == -1 {
+            return list;
+        }
+
+        let desc = (*list).desc;
+        let size = (*desc).size();
+        let count = length(list);
+        if freeze {
+            (*list).count = -1;
+            memory::freed();
+            for index in 0..count {
+                let item = slot(list, index);
+                ((*desc).share)(item, item, true);
+            }
+            return list;
+        }
+
+        let copy = make(desc, count);
+        for index in 0..count {
+            ((*desc).share)(slot(copy, index), slot(list, index), false);
+        }
+        let _ = size;
+        copy
     }
 }

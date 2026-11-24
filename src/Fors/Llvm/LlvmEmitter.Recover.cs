@@ -22,7 +22,10 @@ internal sealed partial class LlvmEmitter
 
   // Whether the program (or a module or standard module it uses) calls
   // std.system.recover.
-  private bool Recovering => _recovering ??= inputs.Natives.Values.Any(native =>
+  // A program that runs tasks is compiled the same way: a task's failure
+  // unwinds it to where it started, and a cancelled task unwinds from its
+  // waiting point.
+  private bool Recovering => _recovering ??= UsesTasks || inputs.Natives.Values.Any(native =>
     native.Name == "recover" && inputs.Modules.GetValueOrDefault(native) == "std.system");
 
   // After a call that can reach the program's code: to the unwind block
@@ -37,7 +40,7 @@ internal sealed partial class LlvmEmitter
     }
 
     var flag = Temp();
-    Emit($"{flag} = load atomic i8, ptr @fors_failing monotonic, align 1");
+    Emit($"{flag} = load i8, ptr @fors_failing");
     var failing = Temp();
     Emit($"{failing} = icmp ne i8 {flag}, 0");
     var goOn = NewLabel("ok");

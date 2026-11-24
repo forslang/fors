@@ -74,7 +74,7 @@ pub unsafe extern "C" fn fors_set_files(files: *const FileName, count: i64) {
 
 /// The name of file number `file`: the program's own for 0 or one there
 /// isn't.
-fn file_name(file: i64) -> &'static str {
+pub fn file_name(file: i64) -> &'static str {
     let own = FILE.get().map_or("<missing>", String::as_str);
     match (FILES.get(), usize::try_from(file)) {
         (Some(names), Ok(index)) if index > 0 && index < names.len() => &names[index],
@@ -106,11 +106,34 @@ pub unsafe extern "C" fn fors_fail(
     // SAFETY: the caller guarantees what # Safety above asks
     let message = unsafe { utf8(message, length) };
     let name = file_name(file);
-    if crate::recover::recovering() {
-        crate::recover::keep(message, name, line, column);
+    if crate::tasks::recovering() {
+        crate::tasks::keep(crate::tasks::Failure::Error {
+            message: message.to_owned(),
+            file,
+            name: name.to_owned(),
+            line,
+            column,
+            end_line,
+            end_column,
+            assertion: crate::test::take_assertion(),
+        });
         return;
     }
 
+    report_and_exit(message, file, line, column, end_line, end_column)
+}
+
+/// Reports a runtime error, as [`fors_fail`] does outside anything that
+/// contains one, and ends the program.
+pub fn report_and_exit(
+    message: &str,
+    file: i64,
+    line: i64,
+    column: i64,
+    end_line: i64,
+    end_column: i64,
+) -> ! {
+    let name = file_name(file);
     // the program's own file is the one the report is about already
     let other = (file > 0 && name != file_name(0)).then_some(name);
     let place = crate::test::Place {

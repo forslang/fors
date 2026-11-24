@@ -9,9 +9,12 @@
 //!
 //! - [`errors`]: `fors_set_file` (the source file's name, which `main` gives
 //!   first) and `fors_fail` (a runtime error, ending the program).
-//! - [`recover`]: `fors_recover_enter`, `fors_recover_leave` and the flag
-//!   `fors_failing`, with which `std.panics.recover` contains a runtime
-//!   error.
+//! - [`recover`]: `fors_recover_enter` and `fors_recover_leave`, with which
+//!   `std.panics.recover` contains a runtime error (the error flag is a
+//!   thread-local of the compiled program's).
+//! - [`tasks`]: `std.tasks`' scopes, tasks and channels: tasks as
+//!   coroutines on worker threads, waiting, cancelling and deadlocks, and
+//!   `handle` values.
 //! - [`print`]: `fors_print_int`, `fors_print_bool` and `fors_print_text`,
 //!   each writing its value and `\n` to stdout, as `print` does.
 //! - [`binary`]: bytes, which have text's block: made from a list of ints,
@@ -34,8 +37,8 @@
 //! - [`test`]: running one of a file's tests (`fors_test_index`,
 //!   `fors_test_passed`, `fors_test_assertion`) and reporting how it went.
 //! - [`stack`]: `fors_run_main`, which the compiled `main` calls to run
-//!   the program on a big stack, and `fors_stack_limit`, which the compiled
-//!   code checks before each call.
+//!   the program on a big stack, setting the stack limit the compiled code
+//!   checks before each call.
 //! - [`memory`]: blocks for structs and enum values (`fors_alloc`,
 //!   `fors_free` and their reference counts), and `fors_check_leaks`, which
 //!   `main` calls last, to check (when `FORS_CHECK_LEAKS` is set) that
@@ -58,5 +61,6 @@ pub mod recover;
 pub mod stack;
 pub mod strings;
 pub mod system;
+pub mod tasks;
 pub mod test;
 pub mod text;

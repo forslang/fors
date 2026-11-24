@@ -5,11 +5,14 @@
 //! CLI runs the VM on a big one, so values many thousands of levels deep (a
 //! long linked list) can be compared, printed and freed by the compiler's
 //! recursive functions. Before a call of the program's functions, the
-//! compiled code compares where its own frame is with [`fors_stack_limit`]
+//! compiled code compares where its own frame is with its stack's limit (a
+//! thread-local of the compiled program's, which a task has one of too)
 //! and reports `stack overflow` at the call rather than crash, as the VM
 //! does when its stack is full.
 
-use std::sync::atomic::{AtomicU64, Ordering};
+unsafe extern "C" {
+    fn fors_locals_set_stack_limit(value: i64);
+}
 
 /// The size of the program's stack.
 pub const STACK_SIZE: usize = 256 * 1024 * 1024;
@@ -17,11 +20,6 @@ pub const STACK_SIZE: usize = 256 * 1024 * 1024;
 /// What is left below the limit, for the frames of the call that finds it
 /// passed, the runtime's own functions, and the compiler's helpers.
 const MARGIN: usize = 4 * 1024 * 1024;
-
-/// The lowest address a frame of the program may start at (the stack grows
-/// down); the compiled code reads it as an `i64`.
-#[unsafe(no_mangle)]
-pub static fors_stack_limit: AtomicU64 = AtomicU64::new(0);
 
 /// The program's `main`, as the compiler writes it.
 pub type Main = extern "C" fn(i32, *const *const std::ffi::c_char) -> i32;
@@ -52,7 +50,10 @@ pub unsafe extern "C" fn fors_run_main(
             let marker = 0u8;
             let top = std::ptr::from_ref(&marker) as usize;
             let limit = top.saturating_sub(STACK_SIZE - MARGIN);
-            fors_stack_limit.store(limit as u64, Ordering::Relaxed);
+            // the lowest address a frame of the program may start at (the
+            // stack grows down)
+            // SAFETY: the compiled program defines it
+            unsafe { fors_locals_set_stack_limit(limit as i64) };
             body(argc, arguments as *const *const std::ffi::c_char)
         })
         .expect("the program's thread can be started")
