@@ -217,8 +217,9 @@ public class TraitTests
   [InlineData("impl Show for Point {\n  fn show(p: Point): string { \"\" }\n  fn show(p: Point): string { \"\" }\n}",
     "'show' is already defined", "show")]
   [InlineData("impl Shw for Point {}", "unknown trait 'Shw'", "Shw")]
-  [InlineData("impl Show for [int] {}", "an impl is for a struct, an enum or a built-in type such as int, not [int]",
-    "[int]")]
+  [InlineData("impl Show for fn(int) {}",
+    "an impl is for a struct, an enum, a built-in type such as int, or a list, map, set, optional or tuple, not fn(int): none",
+    "fn(int)")]
   [InlineData("impl Show for Nothing {}", "unknown type 'Nothing'", "Nothing")]
   public void AWrongImpl_IsAnError(string impl, string message, string covered)
   {

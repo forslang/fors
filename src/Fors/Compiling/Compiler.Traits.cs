@@ -94,13 +94,52 @@ internal partial class Compiler
 
   private void CompileImplBodies(Dictionary<int, HashSet<int>> bodyUses)
   {
+    // A conditional impl's functions copy in the dictionaries of its type
+    // parameters' traits, as a lambda copies the values it uses: they are
+    // compiled as if inside code holding them as locals, so each use is a
+    // captured value, and a use site makes the function a closure of the
+    // dictionaries for its types (see EmitDictionary).
+    var conditions = new Dictionary<FunctionDeclaration, List<string>>(ReferenceEqualityComparer.Instance);
+    foreach (var impl in _program!.Impls.Where(i => i.TypeParameters.Count > 0))
+    {
+      var names = ConditionalDictionaryNames(impl);
+      foreach (var function in impl.Functions)
+      {
+        conditions[function] = names;
+      }
+    }
+
     foreach (var (fnObj, declaration) in _implFunctions)
     {
-      var compiler = FunctionCompiler(fnObj.Chunk);
+      Compiler compiler;
+      if (conditions.TryGetValue(declaration, out var names) && names.Count > 0)
+      {
+        var holder = FunctionCompiler(new Chunk());
+        for (var i = 0; i < names.Count; i++)
+        {
+          holder._locals.Add(new Local(names[i], i, false, 0));
+        }
+
+        compiler = holder.InnerCompiler(fnObj.Chunk);
+        compiler._captures.AddRange(names);
+      }
+      else
+      {
+        compiler = FunctionCompiler(fnObj.Chunk);
+      }
+
       compiler.CompileFunction(declaration);
       bodyUses[_implSlots[declaration].Slot] = compiler._usedGlobals;
     }
   }
+
+  // The dictionaries a conditional impl's functions copy in, in order:
+  // each type parameter's traits as written, Ordered left out.
+  private static List<string> ConditionalDictionaryNames(ImplDeclaration impl) =>
+  [
+    .. impl.TypeParameters.SelectMany(t => t.Constraints.Where(c => c.Name != "Ordered")
+      .Select(c => TraitNames.DictionaryParameter(t.Name, c.Name))),
+  ];
 
   // A function's hidden parameters: a dictionary per trait of its type
   // parameters, in their order and then as written. Ordered has nothing to
@@ -144,6 +183,9 @@ internal partial class Compiler
       case ImplTarget(var function):
         EmitImplFunction(function, span);
         break;
+      case ConditionalImplTarget(var function, var inner):
+        EmitConditionalImplFunction(function, inner, span);
+        break;
       case DictionaryTarget(var typeParameter, var trait, var index):
         CompileExpression(new NameExpression(TraitNames.DictionaryParameter(typeParameter, trait), span));
         Emit(OpCode.GetTupleItem, span, index);
@@ -165,22 +207,52 @@ internal partial class Compiler
 
     foreach (var source in sources)
     {
-      switch (source)
-      {
-        case ImplDictionary(var functions):
-          foreach (var function in functions)
-          {
-            EmitImplFunction(function, call.Span);
-          }
-
-          Emit(OpCode.MakeTuple, call.Span, functions.Count);
-          break;
-        case ParameterDictionary(var typeParameter, var trait):
-          CompileExpression(new NameExpression(TraitNames.DictionaryParameter(typeParameter, trait), call.Span));
-          break;
-      }
+      EmitDictionary(source, call.Span);
     }
 
     return sources.Count;
+  }
+
+  private void EmitDictionary(DictionarySource source, Span span)
+  {
+    switch (source)
+    {
+      case ImplDictionary(var functions):
+        foreach (var function in functions)
+        {
+          EmitImplFunction(function, span);
+        }
+
+        Emit(OpCode.MakeTuple, span, functions.Count);
+        break;
+      case ConditionalImplDictionary(var functions, var inner):
+        foreach (var function in functions)
+        {
+          EmitConditionalImplFunction(function, inner, span);
+        }
+
+        Emit(OpCode.MakeTuple, span, functions.Count);
+        break;
+      case ParameterDictionary(var typeParameter, var trait):
+        CompileExpression(new NameExpression(TraitNames.DictionaryParameter(typeParameter, trait), span));
+        break;
+    }
+  }
+
+  // A conditional impl's function for one type: a closure of the
+  // dictionaries its type parameters' traits get there.
+  private void EmitConditionalImplFunction(FunctionDeclaration function, IReadOnlyList<DictionarySource> inner,
+    Span span)
+  {
+    EmitImplFunction(function, span);
+    foreach (var source in inner)
+    {
+      EmitDictionary(source, span);
+    }
+
+    if (inner.Count > 0)
+    {
+      Emit(OpCode.MakeClosure, span, inner.Count);
+    }
   }
 }

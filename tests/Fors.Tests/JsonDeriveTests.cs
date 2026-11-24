@@ -112,9 +112,9 @@ public class JsonDeriveTests
     const string source = """
       use std.json
       enum Shape: json.Jsonable { Circle(radius: float), Pair(int, string), Empty }
-      [Circle(radius: 1.5), Pair(2, "b"), Empty] >> json.encode_list -> text
+      [Circle(radius: 1.5), Pair(2, "b"), Empty] >> json.encode -> text
       text >> print
-      text >> json.decode_list -> back: Result[[Shape], json.JsonError]
+      text >> json.decode -> back: Result[[Shape], json.JsonError]
       back >> print
       """;
 
@@ -164,7 +164,7 @@ public class JsonDeriveTests
     const string source = """
       use std.json
       struct P: Ordered + json.Jsonable { x: int }
-      [P(x: 2), P(x: 1)] >> std.lists.sort >> json.encode_list >> print
+      [P(x: 2), P(x: 1)] >> std.lists.sort >> json.encode >> print
       """;
 
     Assert.Equal("[{\"x\":1},{\"x\":2}]\n", Run(source));
@@ -295,7 +295,7 @@ public class JsonDeriveTests
       (back == Ok(event)) >> print
       "\"yesterday\"" >> json.decode -> bad: Result[Timestamp, json.JsonError]
       bad >> print
-      "[\"2026-02-30\"]" >> json.decode_list -> days: Result[[Date], json.JsonError]
+      "[\"2026-02-30\"]" >> json.decode -> days: Result[[Date], json.JsonError]
       days >> print
       """;
 

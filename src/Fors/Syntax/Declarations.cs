@@ -135,6 +135,10 @@ public sealed record ImplDeclaration(
   // Written by the compiler for a derive (`struct User: json.Jsonable`),
   // not by hand, so the outline leaves it out.
   public bool IsDerived { get; init; }
+
+  // A conditional impl's type parameters, `impl[T: Jsonable] Jsonable for
+  // [T]`: the impl is for every type of that shape whose T has the traits.
+  public IReadOnlyList<TypeParameter> TypeParameters { get; init; } = [];
 }
 
 // `enum Shape { Circle(int), Rect(int, int) }`: a value that is one of its

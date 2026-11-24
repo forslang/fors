@@ -1446,17 +1446,47 @@ public sealed class LlvmTests : IDisposable
     text >> print
     text >> json.decode -> back: Result[User, json.JsonError]
     (back == Ok(ada)) >> print
-    [ada, ada with(id: 2)] >> json.encode_list >> json.decode_list -> both: Result[[User], json.JsonError]
+    [ada, ada with(id: 2)] >> json.encode >> json.decode -> both: Result[[User], json.JsonError]
     (both ?>> length) >> print
     "\{\"id\": 2, \"name\": \"Bo\", \"color\": \"Red\"}" >> json.decode -> bo: Result[User, json.JsonError]
     bo >> print
     "\{\"id\": 2, \"name\": \"Bo\", \"color\": \"Blue\"}" >> json.decode -> blue: Result[User, json.JsonError]
     blue >> print
-    "[\{\"id\": 1, \"name\": 5}]" >> json.decode_list -> wrong: Result[[User], json.JsonError]
+    "[\{\"id\": 1, \"name\": 5}]" >> json.decode -> wrong: Result[[User], json.JsonError]
     wrong >> print
     "\{\"type\": \"Pair\", \"values\": [1]}" >> json.decode -> short: Result[Shape, json.JsonError]
     short >> print
     ["q": "a b", "x": "é&="] >> http.query >> print
+    """,
+    // conditional impls: one for every list, optional and map of a trait's
+    // types, json's among them
+    """
+    trait Show { fn show(value: Self): string }
+    impl Show for int { fn show(n: int): string { "#{n}" } }
+    impl[T: Show] Show for [T] {
+      fn show(items: [T]): string { "[" ++ (items >> std.lists.map(fn(i: T): string { i >> show }) >> std.strings.join(", ")) ++ "]" }
+    }
+    impl[T: Show] Show for T? {
+      fn show(value: T?): string { if value -> v { "some " ++ (v >> show) } else { "nothing" } }
+    }
+    fn twice[T: Show](x: T): string { (x >> show) ++ " " ++ (x >> show) }
+    [1, 2] >> show >> print
+    [[1], [2, 3]] >> show >> print
+    [[1, 2]] >> twice >> print
+    5 -> some: int?
+    [some, none] >> show >> print
+    """,
+    """
+    use std.json
+    struct Point: json.Jsonable { x: int, y: int }
+    ["articles": [Point(x: 1, y: 2)]] >> json.encode >> print
+    (1, "a", true) >> json.encode >> print
+    "[1, null, 3]" >> json.decode -> optionals: Result[[int?], json.JsonError]
+    optionals >> print
+    "\{\"a\": [1, 2]}" >> json.decode -> nested: Result[[string: [int]], json.JsonError]
+    nested >> print
+    "[1, \"x\"]" >> json.decode -> bad: Result[[int], json.JsonError]
+    bad >> print
     """,
     // tasks: results copied back, globals frozen, channels, failures,
     // cancelling, timeouts and deadlocks

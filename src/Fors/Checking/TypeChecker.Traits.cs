@@ -31,7 +31,15 @@ internal sealed class TraitDefinition(string name, TraitDeclaration declaration)
 // `impl Show for Point`: its functions in the trait's order, null for one
 // it leaves out.
 internal sealed record ImplInfo(TraitDefinition Trait, TypeSymbol Type, ImplDeclaration Declaration,
-  IReadOnlyList<FunctionDeclaration?> Functions);
+  IReadOnlyList<FunctionDeclaration?> Functions)
+{
+  // A conditional impl's type parameters' traits, in order (`T: Jsonable`
+  // for `impl[T: Jsonable] Jsonable for [T]`); Ordered among them only
+  // checked. Empty for an impl for one type.
+  public IReadOnlyList<(string TypeParameter, TraitDefinition Trait, string Written)> Conditions { get; init; } = [];
+
+  public bool IsConditional => Declaration.TypeParameters.Count > 0;
+}
 
 // A trait's function as a name: which trait, and its place there.
 internal sealed record TraitFunctionInfo(TraitDefinition Trait, int Index);
@@ -558,21 +566,123 @@ internal partial class TypeChecker
 
   // What an impl is keyed by: a built-in type's name, or a struct's or
   // enum's definition (whatever its type arguments); null for any other.
+  // Lists, maps, sets, optionals and tuples (of each size) by their shape,
+  // for impls such as `impl[T: Jsonable] Jsonable for [T]`.
   private static object? ImplKey(TypeSymbol type) => type switch
   {
     PrimitiveTypeSymbol p when p != TypeSymbol.Unknown && p != TypeSymbol.Never => p.Name,
     StructTypeSymbol s => s.Definition,
     EnumTypeSymbol e => e.Definition,
+    ListTypeSymbol => "[T]",
+    MapTypeSymbol => "[K: V]",
+    SetTypeSymbol => "Set[T]",
+    OptionalTypeSymbol => "T?",
+    TupleTypeSymbol t => $"({t.Elements.Count})",
     _ => null,
   };
 
   // The impl of a trait for a type. Impls are keyed by a struct's or enum's
   // definition, so one for `Box[int]` is found for a `Box[string]` too, and
-  // the type must fit the one the impl was written for.
-  internal static ImplInfo? FindImpl(TraitDefinition trait, TypeSymbol type) =>
-    ImplKey(type) is { } key && trait.Impls.TryGetValue(key, out var impls)
-      ? impls.FirstOrDefault(i => i.Type == type) ?? impls.FirstOrDefault(i => TypeSymbol.IsAssignable(i.Type, type))
+  // the type must fit the one the impl was written for; a conditional impl
+  // fits each type of its shape (see Matches).
+  internal static ImplInfo? FindImpl(TraitDefinition trait, TypeSymbol type) => FindImplMatch(trait, type)?.Impl;
+
+  // The same, with what a conditional impl's type parameters stand for.
+  internal static (ImplInfo Impl, Dictionary<string, TypeSymbol> Bindings)? FindImplMatch(TraitDefinition trait,
+    TypeSymbol type)
+  {
+    if (ImplKey(type) is not { } key || !trait.Impls.TryGetValue(key, out var impls))
+    {
+      return null;
+    }
+
+    if (impls.FirstOrDefault(i => !i.IsConditional && i.Type == type) is { } exact)
+    {
+      return (exact, []);
+    }
+
+    foreach (var impl in impls.Where(i => i.IsConditional))
+    {
+      var bindings = new Dictionary<string, TypeSymbol>();
+      if (Matches(impl.Type, type, bindings))
+      {
+        return (impl, bindings);
+      }
+    }
+
+    return impls.FirstOrDefault(i => !i.IsConditional && TypeSymbol.IsAssignable(i.Type, type)) is { } fits
+      ? (fits, [])
       : null;
+  }
+
+  // Whether a type is of a conditional impl's shape, its type parameters
+  // standing for the parts there (`[T]` matches `[Article]`, T being
+  // Article). Shapes must be the same: `T?` matches only an optional.
+  private static bool Matches(TypeSymbol pattern, TypeSymbol actual, Dictionary<string, TypeSymbol> bindings)
+  {
+    switch (pattern, actual)
+    {
+      case (TypeParameterSymbol p, _):
+        if (bindings.TryGetValue(p.Name, out var bound))
+        {
+          return bound == actual;
+        }
+
+        bindings[p.Name] = actual;
+        return true;
+      case (ListTypeSymbol a, ListTypeSymbol b):
+        return Matches(a.Element, b.Element, bindings);
+      case (SetTypeSymbol a, SetTypeSymbol b):
+        return Matches(a.Element, b.Element, bindings);
+      case (MapTypeSymbol a, MapTypeSymbol b):
+        return Matches(a.Key, b.Key, bindings) && Matches(a.Value, b.Value, bindings);
+      case (OptionalTypeSymbol a, OptionalTypeSymbol b):
+        return Matches(a.Inner, b.Inner, bindings);
+      case (TupleTypeSymbol a, TupleTypeSymbol b):
+        return a.Elements.Count == b.Elements.Count
+               && a.Elements.Zip(b.Elements).All(pair => Matches(pair.First, pair.Second, bindings));
+      case (StructTypeSymbol a, StructTypeSymbol b):
+        return ReferenceEquals(a.Definition, b.Definition) && a.TypeArguments.Count == b.TypeArguments.Count
+               && a.TypeArguments.Zip(b.TypeArguments).All(pair => Matches(pair.First, pair.Second, bindings));
+      case (EnumTypeSymbol a, EnumTypeSymbol b):
+        return ReferenceEquals(a.Definition, b.Definition) && a.TypeArguments.Count == b.TypeArguments.Count
+               && a.TypeArguments.Zip(b.TypeArguments).All(pair => Matches(pair.First, pair.Second, bindings));
+      default:
+        return pattern == actual;
+    }
+  }
+
+  // The dictionaries a conditional impl's type parameters' traits get for
+  // the type it was found for (`Article`'s Jsonable, for an [Article]);
+  // null when one of them is missing, which is reported.
+  private List<DictionarySource>? InnerDictionaries(ImplInfo impl, Dictionary<string, TypeSymbol> bindings,
+    string function, Span span)
+  {
+    var inner = new List<DictionarySource>();
+    foreach (var (typeParameter, trait, _) in impl.Conditions)
+    {
+      var type = bindings.GetValueOrDefault(typeParameter, TypeSymbol.Unknown);
+      if (SameTrait(trait, _ordered))
+      {
+        if (!IsOrdered(type))
+        {
+          ReportUnordered(type, span, function);
+          return null;
+        }
+
+        continue;
+      }
+
+      if (DictionaryFor(trait, type, typeParameter, function, span) is not { } source)
+      {
+        return null;
+      }
+
+      inner.Add(source);
+    }
+
+    return inner;
+  }
 
   private readonly List<(ImplDeclaration Declaration, FunctionDeclaration Function, FunctionTypeSymbol Signature)>
     _implFunctions = [];
@@ -622,15 +732,44 @@ internal partial class TypeChecker
       }
 
       var trait = LookupTrait(impl.Trait);
-      var type = TypeSymbol.FromNode(impl.Type, NoTypeParameters, _diagnostics, _structs, _enumTypes, _typeAliases);
+      // a conditional impl's type parameters, with their traits
+      var typeParameters = TypeParameterNames(impl.TypeParameters);
+      var conditions = new List<(string TypeParameter, TraitDefinition Trait, string Written)>();
+      foreach (var parameter in impl.TypeParameters)
+      {
+        foreach (var constraint in parameter.Constraints)
+        {
+          if (LookupTrait(constraint) is { } constraintTrait)
+          {
+            conditions.Add((parameter.Name, constraintTrait, constraint.Name));
+          }
+        }
+      }
+
+      var type = TypeSymbol.FromNode(impl.Type, typeParameters, _diagnostics, _structs, _enumTypes, _typeAliases);
+      // Self is the impl's type; its own type parameters stay themselves
+      // (substituting leaves out none it isn't given)
       var selfBinding = new Dictionary<string, TypeSymbol> { ["Self"] = type };
+      foreach (var name in typeParameters)
+      {
+        selfBinding[name] = new TypeParameterSymbol(name);
+      }
+
+      var inScope = new HashSet<string>(typeParameters) { "Self" };
       var signatures = impl.Functions
         .Select(f => (FunctionTypeSymbol)TypeSymbol.Substitute(
-          FunctionType(f.Parameters, f.ReturnType, SelfOnly, _diagnostics, _structs, _enumTypes, _typeAliases), selfBinding))
+          FunctionType(f.Parameters, f.ReturnType, inScope, _diagnostics, _structs, _enumTypes, _typeAliases), selfBinding))
         .ToList();
       for (var i = 0; i < impl.Functions.Count; i++)
       {
         _implFunctions.Add((impl, impl.Functions[i], signatures[i]));
+      }
+
+      _implConditions[impl] = (typeParameters, conditions);
+      foreach (var parameter in impl.TypeParameters.Where(p => !TypeParametersIn(type).Contains(p.Name)))
+      {
+        _diagnostics.Report($"'{parameter.Name}' isn't in the impl's type, so nothing tells what it is", parameter.Span,
+          hint: $"use it in the type, such as impl[{parameter.Name}: …] … for [{parameter.Name}]");
       }
 
       if (trait is null || type == TypeSymbol.Unknown)
@@ -652,7 +791,8 @@ internal partial class TypeChecker
 
       if (ImplKey(type) is not { } key)
       {
-        _diagnostics.Report($"an impl is for a struct, an enum or a built-in type such as int, not {type}",
+        _diagnostics.Report($"an impl is for a struct, an enum, a built-in type such as int, or a list, map, set, "
+                            + $"optional or tuple, not {type}",
           impl.Type.Span);
         continue;
       }
@@ -673,9 +813,11 @@ internal partial class TypeChecker
       }
 
       // Another impl for the same type, or one that overlaps it (an impl for
-      // `Box` without type arguments fits every Box).
+      // `Box` without type arguments fits every Box, one for [T] every list).
       if (trait.Impls.TryGetValue(key, out var others)
-          && others.FirstOrDefault(o => TypeSymbol.IsAssignable(o.Type, type) || TypeSymbol.IsAssignable(type, o.Type))
+          && others.FirstOrDefault(o => impl.TypeParameters.Count > 0 || o.IsConditional
+            ? Matches(o.Type, type, []) || Matches(type, o.Type, [])
+            : TypeSymbol.IsAssignable(o.Type, type) || TypeSymbol.IsAssignable(type, o.Type))
             is { } earlier)
       {
         _diagnostics.Report($"{type} already implements {trait.Name}", impl.Trait.Span,
@@ -710,11 +852,12 @@ internal partial class TypeChecker
         }
       }
 
-      // What the impl leaves out, its trait's default bodies give.
+      // What the impl leaves out, its trait's default bodies give (not yet
+      // for a conditional impl, whose dictionary is made where it is used).
       var defaultCalls = new List<CallExpression>();
       for (var i = 0; i < functions.Length; i++)
       {
-        if (functions[i] is null
+        if (functions[i] is null && impl.TypeParameters.Count == 0
             && trait.Declaration.Functions.FirstOrDefault(f => f.Name == trait.Functions[i].Name) is
               { Default: { } defaultBody } traitFunction)
         {
@@ -740,13 +883,18 @@ internal partial class TypeChecker
           $"impl {trait.Name} for {type} is missing {string.Join(" and ", missing)}", impl.Trait.Span);
       }
 
-      var info = new ImplInfo(trait, type, impl, functions);
+      var info = new ImplInfo(trait, type, impl, functions) { Conditions = conditions };
       trait.Add(key, info);
       _fileImpls.Add(info);
     }
   }
 
   private readonly List<ImplInfo> _fileImpls = [];
+
+  // Each impl's type parameters and their traits (none for most).
+  private readonly Dictionary<ImplDeclaration, (IReadOnlySet<string> Names,
+      List<(string TypeParameter, TraitDefinition Trait, string Written)> Conditions)> _implConditions =
+    new(ReferenceEqualityComparer.Instance);
 
   // `impl Ordered for Card { fn compare(a: Card, b: Card): int { … } }`: an
   // order written by hand for a struct or enum of this file without type
@@ -867,14 +1015,34 @@ internal partial class TypeChecker
   // The impls' bodies, checked as functions of their own.
   private void CheckImplBodies()
   {
-    foreach (var (_, function, signature) in _implFunctions)
+    foreach (var (impl, function, signature) in _implFunctions)
     {
+      // a conditional impl's body sees its type parameters, and calls their
+      // traits' functions through the dictionaries it is made with
       _constraints = [];
+      _typeParameters = NoTypeParameters;
+      if (_implConditions.TryGetValue(impl, out var conditions) && conditions.Names.Count > 0)
+      {
+        _typeParameters = conditions.Names;
+        foreach (var (typeParameter, trait, written) in conditions.Conditions)
+        {
+          if (!_constraints.TryGetValue(typeParameter, out var list))
+          {
+            list = [];
+            _constraints[typeParameter] = list;
+          }
+
+          list.Add((trait, written));
+        }
+      }
+
       var variable = new Variable(signature, false, SymbolKind.Function, function.NameSpan, function,
         Signature: signature);
       Record(function.NameSpan, function.Name, variable);
       CheckFunctionBody(function.Parameters, signature, function.Body, function.ReturnType, $"'{function.Name}'");
       _functionSignatures[function] = signature;
+      _constraints = [];
+      _typeParameters = NoTypeParameters;
     }
   }
 
@@ -993,9 +1161,19 @@ internal partial class TypeChecker
       return null;
     }
 
-    if (FindImpl(trait, self) is { } impl)
+    if (FindImplMatch(trait, self) is var (impl, bindings))
     {
-      return impl.Functions[info.Index] is { } function ? new ImplTarget(function) : null;
+      if (impl.Functions[info.Index] is not { } function)
+      {
+        return null;
+      }
+
+      if (!impl.IsConditional)
+      {
+        return new ImplTarget(function);
+      }
+
+      return InnerDictionaries(impl, bindings, name, span) is { } inner ? new ConditionalImplTarget(function, inner) : null;
     }
 
     _diagnostics.Report($"{self} doesn't implement {trait.Name}", span, hint: ImplHint(trait, self));
@@ -1138,9 +1316,21 @@ internal partial class TypeChecker
       return null;
     }
 
-    if (FindImpl(trait, type) is { } impl)
+    if (FindImplMatch(trait, type) is var (impl, bindings))
     {
-      return impl.Functions.All(f => f is not null) ? new ImplDictionary([.. impl.Functions!]) : null;
+      if (!impl.Functions.All(f => f is not null))
+      {
+        return null;
+      }
+
+      if (!impl.IsConditional)
+      {
+        return new ImplDictionary([.. impl.Functions!]);
+      }
+
+      return InnerDictionaries(impl, bindings, function, span) is { } inner
+        ? new ConditionalImplDictionary([.. impl.Functions!], inner)
+        : null;
     }
 
     _diagnostics.Report($"{type} doesn't implement {trait.Name}, which '{function}' needs", span,

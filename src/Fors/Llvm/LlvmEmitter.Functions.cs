@@ -85,7 +85,16 @@ internal sealed partial class LlvmEmitter
       _declarationIds[declaration] = id;
     }
 
-    var key = $"{id}[{string.Join(", ", declaration.TypeParameters.Select(p => bindings[p.Name]))}]";
+    // every type parameter the copy is for: its own, and those around it
+    // (a conditional impl's T, for one of its functions)
+    var parameters = declaration.TypeParameters.Select(p => p.Name)
+      .Concat(TypeChecker.TypeParametersIn(signature)).Distinct().ToList();
+    foreach (var parameter in parameters)
+    {
+      bindings.TryAdd(parameter, TypeSymbol.Unknown);
+    }
+
+    var key = $"{id}[{string.Join(", ", parameters.Select(p => bindings[p]))}]";
     if (!_instances.TryGetValue(key, out var function))
     {
       var type = (FunctionTypeSymbol)TypeSymbol.Substitute(signature, bindings);
@@ -875,6 +884,7 @@ internal sealed partial class LlvmEmitter
     var function = target switch
     {
       ImplTarget impl => impl.Function,
+      ConditionalImplTarget impl => impl.Function,
       DictionaryTarget dictionary when _bindings.TryGetValue(dictionary.TypeParameter, out var type)
                                        && (dictionary.Definition ?? inputs.Traits.GetValueOrDefault(dictionary.Trait))
                                          is { } trait

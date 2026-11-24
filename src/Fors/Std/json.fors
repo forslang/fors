@@ -12,6 +12,7 @@
 use std.floats
 use std.lists
 use std.maps
+use std.sets
 use std.strings
 
 # A JSON value: `null`, `true` or `false`, a number, text, an array or an
@@ -88,6 +89,113 @@ impl Jsonable for bool {
   }
 }
 
+# A list is a JSON array of its items: `[ada, bo] >> json.encode`, and
+# `text >> json.decode -> users: Result[[User], json.JsonError]`.
+impl[T: Jsonable] Jsonable for [T] {
+  fn to_json(value: [T]): Json { Array(value >> for item { item >> to_json }) }
+
+  fn from_json(json: Json, path: string): Result[[T], JsonError] {
+    json >> items_of(path)? -> items
+    all_ok(items >> for (item, at) {
+      from_json(item, at) -> result: Result[T, JsonError]
+      result
+    })
+  }
+}
+
+# A map with text keys is a JSON object of its entries.
+impl[T: Jsonable] Jsonable for [string: T] {
+  fn to_json(value: [string: T]): Json {
+    Object(value >> maps.entries >> for (key, item) { (key, item >> to_json) } >> maps.from_entries)
+  }
+
+  fn from_json(json: Json, path: string): Result[[string: T], JsonError] {
+    json >> entries_of(path)? -> entries
+    all_ok_entries(entries >> for (key, item, at) {
+      from_json(item, at) -> result: Result[T, JsonError]
+      (key, result)
+    })
+  }
+}
+
+# An optional is null for none, else its value.
+impl[T: Jsonable] Jsonable for T? {
+  fn to_json(value: T?): Json { if value -> found { found >> to_json } else { Null } }
+
+  fn from_json(json: Json, path: string): Result[T?, JsonError] {
+    if json == Null { return Ok(none) }
+    from_json(json, path) -> result: Result[T, JsonError]
+    result? -> found
+    Ok(found)
+  }
+}
+
+# A set is a JSON array of its items, in their order.
+impl[T: Jsonable] Jsonable for Set[T] {
+  fn to_json(value: Set[T]): Json { Array(value >> for item { item >> to_json }) }
+
+  fn from_json(json: Json, path: string): Result[Set[T], JsonError] {
+    from_json(json, path) -> items: Result[[T], JsonError]
+    items? -> found
+    Ok(found >> sets.from_list)
+  }
+}
+
+# A tuple is a JSON array of its items.
+impl[A: Jsonable, B: Jsonable] Jsonable for (A, B) {
+  fn to_json(value: (A, B)): Json {
+    value -> (a, b)
+    Array([a >> to_json, b >> to_json])
+  }
+
+  fn from_json(json: Json, path: string): Result[(A, B), JsonError] {
+    json >> items_exactly(path, 2)? -> items
+    items >> nth(0) -> (first, first_at)
+    items >> nth(1) -> (second, second_at)
+    from_json(first, first_at) -> a: Result[A, JsonError]
+    from_json(second, second_at) -> b: Result[B, JsonError]
+    Ok((a?, b?))
+  }
+}
+
+impl[A: Jsonable, B: Jsonable, C: Jsonable] Jsonable for (A, B, C) {
+  fn to_json(value: (A, B, C)): Json {
+    value -> (a, b, c)
+    Array([a >> to_json, b >> to_json, c >> to_json])
+  }
+
+  fn from_json(json: Json, path: string): Result[(A, B, C), JsonError] {
+    json >> items_exactly(path, 3)? -> items
+    items >> nth(0) -> (first, first_at)
+    items >> nth(1) -> (second, second_at)
+    items >> nth(2) -> (third, third_at)
+    from_json(first, first_at) -> a: Result[A, JsonError]
+    from_json(second, second_at) -> b: Result[B, JsonError]
+    from_json(third, third_at) -> c: Result[C, JsonError]
+    Ok((a?, b?, c?))
+  }
+}
+
+impl[A: Jsonable, B: Jsonable, C: Jsonable, D: Jsonable] Jsonable for (A, B, C, D) {
+  fn to_json(value: (A, B, C, D)): Json {
+    value -> (a, b, c, d)
+    Array([a >> to_json, b >> to_json, c >> to_json, d >> to_json])
+  }
+
+  fn from_json(json: Json, path: string): Result[(A, B, C, D), JsonError] {
+    json >> items_exactly(path, 4)? -> items
+    items >> nth(0) -> (first, first_at)
+    items >> nth(1) -> (second, second_at)
+    items >> nth(2) -> (third, third_at)
+    items >> nth(3) -> (fourth, fourth_at)
+    from_json(first, first_at) -> a: Result[A, JsonError]
+    from_json(second, second_at) -> b: Result[B, JsonError]
+    from_json(third, third_at) -> c: Result[C, JsonError]
+    from_json(fourth, fourth_at) -> d: Result[D, JsonError]
+    Ok((a?, b?, c?, d?))
+  }
+}
+
 impl Jsonable for Json {
   fn to_json(value: Json): Json { value }
 
@@ -106,21 +214,6 @@ pub fn encode[T: Jsonable](value: T): string { value >> to_json >> stringify }
 pub fn decode[T: Jsonable](text: string): Result[T, JsonError] {
   text >> parse? -> value
   from_json(value, "")
-}
-
-# Writes a list as a JSON array: `[ada, bo] >> json.encode_list`. (A list
-# itself isn't Jsonable yet, since an impl can't be for every [T].)
-pub fn encode_list[T: Jsonable](values: [T]): string {
-  Array(values >> for value { value >> to_json }) >> stringify
-}
-
-# Reads a JSON array as a list of the type wanted where it is used:
-# `text >> json.decode_list -> users: Result[[User], json.JsonError]`.
-pub fn decode_list[T: Jsonable](text: string): Result[[T], JsonError] {
-  text >> parse? -> value
-  value >> items_of("")? -> items
-  all_ok(items >> for (item, at) { from_json(item, at) -> result: Result[T, JsonError]
-    result })
 }
 
 # For derived code: an array's items, each with where it is.

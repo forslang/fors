@@ -11,6 +11,12 @@ internal abstract record TraitTarget;
 // The function of the impl for the type the call was checked with.
 internal sealed record ImplTarget(FunctionDeclaration Function) : TraitTarget;
 
+// The function of a conditional impl (`impl[T: Jsonable] Jsonable for
+// [T]`), with the dictionaries its type parameters' traits get for the
+// type the call was checked with (Article's Jsonable, for an [Article]).
+internal sealed record ConditionalImplTarget(FunctionDeclaration Function, IReadOnlyList<DictionarySource> Inner)
+  : TraitTarget;
+
 // Inside a generic function, the function at Index of the dictionary its
 // hidden parameter for `TypeParameter: Trait` holds (Trait as written there).
 internal sealed record DictionaryTarget(string TypeParameter, string Trait, int Index) : TraitTarget
@@ -28,6 +34,11 @@ internal abstract record DictionarySource;
 internal sealed record ImplDictionary(IReadOnlyList<FunctionDeclaration> Functions) : DictionarySource;
 
 internal sealed record ParameterDictionary(string TypeParameter, string Trait) : DictionarySource;
+
+// A conditional impl's functions, each with the dictionaries its type
+// parameters' traits get (see ConditionalImplTarget).
+internal sealed record ConditionalImplDictionary(IReadOnlyList<FunctionDeclaration> Functions,
+  IReadOnlyList<DictionarySource> Inner) : DictionarySource;
 
 // The resolutions of the standard library's functions' bodies, checked once.
 internal sealed record StandardResolutions(

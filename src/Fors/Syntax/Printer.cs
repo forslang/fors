@@ -128,7 +128,10 @@ public static class Printer
 
   public static string Print(ImplDeclaration declaration)
   {
-    return Node("impl", Print(declaration.Trait), Print(declaration.Type),
+    var head = declaration.TypeParameters.Count > 0
+      ? $"[{string.Join(" ", declaration.TypeParameters.Select(Print))}] {Print(declaration.Trait)}"
+      : Print(declaration.Trait);
+    return Node("impl", head, Print(declaration.Type),
       $"({string.Join(" ", declaration.Functions.Select(Print))})");
   }
 

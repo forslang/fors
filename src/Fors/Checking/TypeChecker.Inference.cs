@@ -221,7 +221,7 @@ internal partial class TypeChecker
     return withHoles;
   }
 
-  private static IEnumerable<string> TypeParametersIn(TypeSymbol type) => type switch
+  internal static IEnumerable<string> TypeParametersIn(TypeSymbol type) => type switch
   {
     TypeParameterSymbol t => [t.Name],
     OptionalTypeSymbol t => TypeParametersIn(t.Inner),

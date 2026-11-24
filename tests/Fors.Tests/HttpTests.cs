@@ -104,8 +104,8 @@ public class HttpTests : IDisposable
       Run(source));
   }
 
-  // http.json takes any Jsonable value (Json built by hand is one), and
-  // http.json_list a list of them, as a JSON array.
+  // http.json takes any Jsonable value: the program's own types, lists and
+  // maps of them, and Json built by hand.
   [Fact]
   public void AJsonableValue_IsAJsonResponse()
   {
@@ -113,12 +113,14 @@ public class HttpTests : IDisposable
       use std.json
       struct Point: json.Jsonable { x: int, y: int }
       Point(x: 1, y: 2) >> http.json >> then r { (r.body >> std.binary.to_text ?? "", r.headers) } >> print
-      [Point(x: 1, y: 2), Point(x: 3, y: 4)] >> http.json_list >> then r { r.body >> std.binary.to_text ?? "" } >> print
+      [Point(x: 1, y: 2), Point(x: 3, y: 4)] >> http.json >> then r { r.body >> std.binary.to_text ?? "" } >> print
+      ["points": [Point(x: 5, y: 6)]] >> http.json >> then r { r.body >> std.binary.to_text ?? "" } >> print
       """;
 
     Assert.Equal(
       "(\"\\{\\\"x\\\":1,\\\"y\\\":2}\", [\"content-type\": \"application/json\"])\n"
-      + "[{\"x\":1,\"y\":2},{\"x\":3,\"y\":4}]\n",
+      + "[{\"x\":1,\"y\":2},{\"x\":3,\"y\":4}]\n"
+      + "{\"points\":[{\"x\":5,\"y\":6}]}\n",
       Run(source));
   }
 

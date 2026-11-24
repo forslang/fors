@@ -1521,6 +1521,7 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
   private ImplDeclaration ParseImpl()
   {
     var implToken = Expect(TokenKind.Impl, "expected 'impl'");
+    var typeParameters = ParseTypeParameters();
     var trait = ParseTraitName();
     _ = Expect(TokenKind.For, "expected 'for' after the trait's name: impl Show for Point");
     var type = ParseType();
@@ -1555,7 +1556,10 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
     }
 
     _ = Expect(TokenKind.RightBrace, "expected '}'");
-    return new ImplDeclaration(trait, type, functions, Span.Join(implToken.Span, Previous().Span));
+    return new ImplDeclaration(trait, type, functions, Span.Join(implToken.Span, Previous().Span))
+    {
+      TypeParameters = typeParameters,
+    };
   }
 
   // A lambda may leave a parameter's type out, for the type checker to work
