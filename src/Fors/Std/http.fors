@@ -22,6 +22,7 @@
 #     http.Server(port: 8080) >> http.serve(route) -> _
 
 use std.io.console
+use std.io.files
 use std.lists
 use std.maps
 use std.panics
@@ -130,6 +131,79 @@ pub fn json[T: std.json.Jsonable](value: T): Response {
 # content type: `data >> http.binary("image/png")`.
 pub fn binary(data: bytes, content_type: string): Response {
   Response(headers: ["content-type": content_type], body: data)
+}
+
+# The file the request's path names inside `folder`, with its content type
+# (see `content_type`), or none when there is none. A folder gives its
+# `index.html`. A path that would reach out of the folder (a `..` or `.`
+# among its segments, or a `/` or `\` inside one, `%2F` in the URL) gives
+# none. What to answer then is the program's to say:
+#
+#     request >> http.file("public") ?? http.not_found()
+#     request >> http.file("public") ?? ("public/index.html" >> http.file_at) ?? http.not_found()
+pub fn file(request: Request, folder: string): Response? {
+  request.segments >> lists.filter(fn(s) { s != "" }) -> parts
+  if parts >> lists.any(fn(s) { s == ".." || s == "." || s >> strings.contains("/") || s >> strings.contains("\\") }) {
+    return none
+  }
+
+  std.paths.join(folder, parts >> strings.join("/")) -> path
+  path >> file_at ?? (std.paths.join(path, "index.html") >> file_at)
+}
+
+# The file at `path`, with its content type, or none when no file is there
+# (a folder included). A file that is there but can't be read is a 500
+# saying why.
+pub fn file_at(path: string): Response? {
+  path >> files.read_bytes >> match {
+    Ok(data) { data >> binary(path >> content_type) }
+    Err(files.NotFound) { none }
+    Err(files.IsADirectory) { none }
+    Err(files.NotADirectory) { none }
+    Err(error) { error >> files.describe >> text >> with_status(500) }
+  }
+}
+
+[
+  "html": "text/html; charset=utf-8",
+  "htm": "text/html; charset=utf-8",
+  "css": "text/css; charset=utf-8",
+  "js": "text/javascript; charset=utf-8",
+  "mjs": "text/javascript; charset=utf-8",
+  "json": "application/json",
+  "map": "application/json",
+  "txt": "text/plain; charset=utf-8",
+  "md": "text/markdown; charset=utf-8",
+  "csv": "text/csv; charset=utf-8",
+  "xml": "application/xml",
+  "svg": "image/svg+xml",
+  "png": "image/png",
+  "jpg": "image/jpeg",
+  "jpeg": "image/jpeg",
+  "gif": "image/gif",
+  "webp": "image/webp",
+  "avif": "image/avif",
+  "ico": "image/x-icon",
+  "wasm": "application/wasm",
+  "woff": "font/woff",
+  "woff2": "font/woff2",
+  "ttf": "font/ttf",
+  "otf": "font/otf",
+  "pdf": "application/pdf",
+  "mp4": "video/mp4",
+  "webm": "video/webm",
+  "mp3": "audio/mpeg",
+  "wav": "audio/wav",
+  "ogg": "audio/ogg",
+] -> content_types
+
+# The content type for a path's extension, as a response carries it:
+# `"site/app.js" >> http.content_type` is `"text/javascript; charset=utf-8"`,
+# text types with their charset; one it doesn't know is
+# `"application/octet-stream"`.
+pub fn content_type(path: string): string {
+  path >> std.paths.extension ?>> strings.lower -> extension
+  if extension -> known { content_types >> get_or(known, "application/octet-stream") } else { "application/octet-stream" }
 }
 
 # The request's body as text, or an `Err` when it isn't UTF-8.
