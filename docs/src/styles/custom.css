@@ -280,14 +280,39 @@ starlight-lang-select select {
 	border-radius: 0.375rem;
 }
 
-/* Shell blocks without a title: no terminal title bar, just the code */
-.expressive-code .frame.is-terminal:not(.has-title) .header {
+/* Code block headers: a small label on the left, no window dots or tabs.
+ * A shell block without a title is labelled Terminal; a file's title (```fors
+ * title="main.fors") reads the same way. */
+.expressive-code .frame.is-terminal .header::before {
 	display: none;
 }
 
-.expressive-code .frame.is-terminal:not(.has-title) pre {
-	border-top: 1px solid var(--sl-color-hairline);
-	border-radius: 0.75rem;
+.expressive-code .frame.is-terminal .header,
+.expressive-code .frame.has-title:not(.is-terminal) .header {
+	justify-content: flex-start;
+	padding: 0.5rem 1rem;
+	font-size: 0.75rem;
+	font-weight: 500;
+	letter-spacing: 0;
+	color: var(--sl-color-gray-3);
+}
+
+.expressive-code .frame.is-terminal .title:empty::before {
+	content: 'Terminal';
+}
+
+.expressive-code .frame.has-title:not(.is-terminal) .title {
+	padding: 0;
+	margin: 0;
+	border: none;
+	background: none;
+	color: var(--sl-color-gray-3);
+	font-size: 0.75rem;
+	font-weight: 500;
+}
+
+.expressive-code .frame.has-title:not(.is-terminal) .title::after {
+	display: none;
 }
 
 /* Cards: neutral icons, as shadcn keeps them */

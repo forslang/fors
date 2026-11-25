@@ -37,7 +37,7 @@ cd hello
 fors run
 ```
 
-```
+```text title="Output"
 Hello from hello!
 ```
 
@@ -49,7 +49,7 @@ Hello from hello!
 
 `main.fors` is one line:
 
-```fors
+```fors title="main.fors"
 "Hello from hello!" >> print
 ```
 
@@ -59,7 +59,7 @@ That is the whole idea of Fors in small: a value, then `>>`, then what happens t
 
 Replace `main.fors` with this:
 
-```fors
+```fors title="main.fors"
 use std.lists
 use std.strings
 
@@ -70,7 +70,7 @@ use std.strings
   >> for line { line >> print }
 ```
 
-```
+```text title="Output"
 the has 3 letters
 quick has 5 letters
 brown has 5 letters
@@ -83,7 +83,7 @@ three are kept, and each is printed. The [guide](/guide/flow/) explains each pie
 
 Tests live next to the code they test, in `test` blocks:
 
-```fors
+```fors title="main.fors"
 fn double(n: int): int { n * 2 }
 
 test "doubles a number" {
@@ -95,7 +95,7 @@ test "doubles a number" {
 fors test
 ```
 
-```
+```text title="Output"
 main.fors
   ✓ doubles a number
 1 test in 1 file: 1 passed, 0 failed
