@@ -61,18 +61,36 @@ internal partial class TypeChecker
     return emptied;
   }
 
+  // Functions that aren't generic but read something while compiling
+  // (`std.reflect.attribute(handler, Route)`): worked out once, in their
+  // own place, under their own name.
+  private readonly HashSet<FunctionDeclaration> _inPlace = new(ReferenceEqualityComparer.Instance);
+
+  private static readonly ConditionalWeakTable<FunctionDeclaration, FunctionDeclaration> InPlaceBodies = new();
+
+  // The function as the compilers see it: a function worked out in place
+  // is its expansion.
+  internal static FunctionDeclaration AsCompiled(FunctionDeclaration function) =>
+    InPlaceBodies.TryGetValue(function, out var expanded) ? expanded : function;
+
   private void FindComptimeFunctions()
   {
-    foreach (var function in _program.Functions.Where(f => f.TypeParameters.Count > 0))
+    foreach (var function in _program.Functions)
     {
       var names = TypeParameterNames(function.TypeParameters);
-      var used = Descendants(function.Body).OfType<NameExpression>().ToList();
-      if (!used.Any(n => names.Contains(n.Name)))
+      var descendants = Descendants(function.Body).ToList();
+      var used = descendants.OfType<NameExpression>().ToList();
+      var reflects = descendants.OfType<CallExpression>().Any(c => ReflectMember(c.Callee) is not null);
+      if (!(function.TypeParameters.Count > 0 && used.Any(n => names.Contains(n.Name))) && !reflects)
       {
         continue;
       }
 
       _comptimeFunctions.Add(function);
+      if (function.TypeParameters.Count == 0)
+      {
+        _inPlace.Add(function);
+      }
       // its body is only checked in copies, made later (another file's after
       // this module's warnings), so the uses and functions it names count
       // as used by it already
@@ -98,6 +116,11 @@ internal partial class TypeChecker
       return;
     }
 
+    if (_inPlace.Contains(function))
+    {
+      return;
+    }
+
     if (_comptimeFunctions.Contains(function))
     {
       _comptimeCalls.Add((e, function, signature, bindings, this, null));
@@ -106,7 +129,8 @@ internal partial class TypeChecker
 
     foreach (var (path, module) in _imports)
     {
-      if (module.Owner is { } owner && owner._comptimeFunctions.Contains(function))
+      if (module.Owner is { } owner && owner._comptimeFunctions.Contains(function)
+                                    && !owner._inPlace.Contains(function))
       {
         _comptimeCalls.Add((e, function, signature, bindings, owner, path));
         return;
@@ -116,6 +140,23 @@ internal partial class TypeChecker
 
   private void MakeComptimeCopies()
   {
+    foreach (var function in _inPlace.Where(f => !InPlaceBodies.TryGetValue(f, out _)))
+    {
+      var problems = new List<Diagnostic>();
+      var expanded = Expander(problems).ExpandInPlace(function);
+      foreach (var problem in problems)
+      {
+        _diagnostics.Report(problem.Message, problem.Span, hint: problem.Hint);
+      }
+
+      InPlaceBodies.AddOrUpdate(function, expanded);
+      if (_functionSignatures.TryGetValue(function, out var signature))
+      {
+        _functionSignatures[expanded] = signature;
+        _copiesToCheck.Add((expanded, function, signature, []));
+      }
+    }
+
     while (_comptimeCalls.Count > 0 || _copiesToCheck.Count > 0)
     {
       foreach (var waiting in _comptimeCalls.ToList())
@@ -236,8 +277,7 @@ internal partial class TypeChecker
     }
 
     var problems = new List<Diagnostic>();
-    var expander = new ComptimeExpander(ReflectMember, TypeNamed, FieldsOf, AttributesOf, problems);
-    var copy = expander.Expand(function, types, $"{function.Name}·{_copies.Count + 1}");
+    var copy = Expander(problems).Expand(function, types, $"{function.Name}·{_copies.Count + 1}");
     foreach (var problem in problems)
     {
       _diagnostics.Report(problem.Message, problem.Span, hint: problem.Hint);
@@ -250,6 +290,41 @@ internal partial class TypeChecker
     Globals[copy.Name] = variable;
     _copiesToCheck.Add((copy, function, signature, types));
     return copy;
+  }
+
+  private ComptimeExpander Expander(List<Diagnostic> problems) =>
+    new(ReflectMember, TypeNamed, FieldsOf, AttributesOf, CasesOf, FunctionNamed, problems);
+
+  // An enum's cases while compiling: name and attributes.
+  private static IReadOnlyList<CaseValue>? CasesOf(TypeSymbol type) =>
+    type is EnumTypeSymbol enumType
+      ? [.. enumType.Definition.Declaration.Cases.Select(c =>
+          new CaseValue(c.Name, [.. c.Attributes.Select(AttributeValue).OfType<ComptimeStruct>()]))]
+      : null;
+
+  // A function of the program's own an expression names (a name, or a
+  // path through a module), with its attributes and parameters.
+  private FunctionValue? FunctionNamed(Expression expression)
+  {
+    if (CalleeName(expression) is not { } name)
+    {
+      return null;
+    }
+
+    var variable = name.Contains('.')
+      ? _moduleNatives.GetValueOrDefault(ResolveAlias(name))
+      : Globals.GetValueOrDefault(name);
+    if (variable is not { Kind: SymbolKind.Function, Function: { } function })
+    {
+      return null;
+    }
+
+    var parameterTypes = (variable.Signature ?? variable.Type as FunctionTypeSymbol)?.Parameters;
+    var parameters = function.Parameters.Select((p, i) => new ParameterValue(p.Name,
+      parameterTypes is not null && i < parameterTypes.Count ? parameterTypes[i] : TypeSymbol.Unknown,
+      [.. p.Attributes.Select(AttributeValue).OfType<ComptimeStruct>()])).ToList();
+    return new FunctionValue(function.Name, expression,
+      [.. function.Attributes.Select(AttributeValue).OfType<ComptimeStruct>()], parameters);
   }
 
   // The std.reflect function a callee names (`std.reflect.fields`,

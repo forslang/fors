@@ -1546,6 +1546,31 @@ public sealed class LlvmTests : IDisposable
     Three(a: 1, b: 30, c: 3) >> small >> print
     Three(a: 1, b: -1, c: 3) >> small >> print
     """,
+    // reading functions', parameters' and cases' attributes while compiling
+    """
+    use std.reflect
+    struct Route { path: string }
+    struct Label { text: string }
+    @Route(path: "/a")
+    fn a(x: int): int { x + 1 }
+    @Route(path: "/b")
+    fn b(x: int): int { x * 10 }
+    fn call(path: string, x: int): int? {
+      [a, b] >> for f {
+        reflect.attribute(f, Route) -> route
+        if path == route.path { return f(x) }
+      }
+      none
+    }
+    enum Size { @Label(text: "tiny") Small, Large }
+    fn labels[T](_value: T): [string] {
+      reflect.cases(T) >> for c { if c >> reflect.attribute(Label) -> l { l.text } else { c.name } }
+    }
+    "/b" >> call(4) >> print
+    "/c" >> call(4) >> print
+    Small >> labels >> print
+    [call] >> print
+    """,
     // structs copying in each other's fields, and spreads making them
     """
     use std.json

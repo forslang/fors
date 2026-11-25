@@ -195,6 +195,68 @@ public sealed class ComptimeTests : IDisposable
     Assert.Equal("[Problem]", problems.Type);
   }
 
+  private const string Routes = """
+    use std.reflect
+    struct Route { method: string = "GET", path: string }
+    struct Secret {}
+    @Route(path: "/users")
+    fn list_users(query: string): string { "all users {query}" }
+    @Route(method: "POST", path: "/users/new")
+    fn add_user(@Secret token: string): string { "added with {token}" }
+    fn handle(path: string, input: string): string {
+      [list_users, add_user] >> for handler {
+        reflect.attribute(handler, Route) -> route
+        if path == route.path { return handler(input) }
+      }
+      "not found"
+    }
+    fn describe(): [string] {
+      [list_users, add_user] >> for handler {
+        reflect.attribute(handler, Route) -> route
+        reflect.parameters(handler) >> for p {
+          if p >> reflect.has(Secret) { "{p.name} (secret)" } else { "{p.name}: {reflect.name(p.type)}" }
+        } -> names
+        "{route.method} {route.path} {reflect.name(handler)}"
+      }
+    }
+
+    """;
+
+  [Fact]
+  public void AFunctionsAttributesAndParameters_AreRead()
+  {
+    Assert.Equal("""
+      all users ?q
+      added with abc
+      not found
+      ["GET /users list_users", "POST /users/new add_user"]
+      [<fn handle>]
+
+      """, Run(Routes + """
+      "/users" >> handle("?q") >> print
+      "/users/new" >> handle("abc") >> print
+      "/x" >> handle("") >> print
+      describe() >> print
+      [handle] >> print
+      """));
+  }
+
+  [Fact]
+  public void AnEnumsCases_AreRead()
+  {
+    Assert.Equal("[\"tiny\", \"Medium\", \"huge\"]\n", Run("""
+      use std.reflect
+      struct Label { text: string }
+      enum Size { @Label(text: "tiny") Small, Medium, @Label(text: "huge") Large }
+      fn labels[T](_value: T): [string] {
+        reflect.cases(T) >> for c {
+          if c >> reflect.attribute(Label) -> label { label.text } else { c.name }
+        }
+      }
+      Small >> labels >> print
+      """));
+  }
+
   [Fact]
   public void BreakAndContinue_LeaveAnUnrolledLoop()
   {
@@ -249,6 +311,9 @@ public sealed class ComptimeTests : IDisposable
   [InlineData("fn f[T](v: T) { reflect.fields(T) >> for field { } }\nfn g[U](u: U) { u >> f }\nstruct P { x: int }\nP(x: 1) >> g",
     "'f' reads its type while compiling, so it needs a known type here, not U")]
   [InlineData("reflect.name(5) >> print", "std.reflect.name works only while compiling")]
+  [InlineData("fn f[T](v: T): [string] { reflect.cases(T) >> for c { c.name } }\n5 >> f", "std.reflect.cases takes an enum, found int")]
+  [InlineData("enum E { A }\nfn f[T](v: T): [string] { reflect.cases(T) >> for c { c } }\nA >> f",
+    "a case from std.reflect.cases only exists while compiling: read its name or attributes")]
   public void AWrongUse_IsReported(string body, string message)
   {
     Assert.Contains(message, Errors("use std.reflect\n" + body));

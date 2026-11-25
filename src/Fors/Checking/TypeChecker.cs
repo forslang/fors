@@ -785,7 +785,10 @@ internal partial class TypeChecker(
   private readonly Dictionary<CallExpression, FunctionDeclaration> _functionTargets =
     new(ReferenceEqualityComparer.Instance);
 
-  internal IReadOnlyDictionary<CallExpression, FunctionDeclaration> FunctionTargets => _functionTargets;
+  // (a function worked out in place being its expansion)
+  internal IReadOnlyDictionary<CallExpression, FunctionDeclaration> FunctionTargets =>
+    _functionTargets.ToDictionary(t => t.Key, t => AsCompiled(t.Value),
+      (IEqualityComparer<CallExpression>)ReferenceEqualityComparer.Instance);
 
   // Where each name used is declared, by the span of the use, for the
   // native backend (a module's value read from another file).
@@ -804,7 +807,8 @@ internal partial class TypeChecker(
       Uses = [.. _program.Uses, .. _copyUses],
       Functions =
       [
-        .. _program.Functions.Select(f => _comptimeFunctions.Contains(f) ? Emptied(f) : f),
+        .. _program.Functions.Select(f =>
+          _inPlace.Contains(f) ? AsCompiled(f) : _comptimeFunctions.Contains(f) ? Emptied(f) : f),
         .. Copies,
       ],
     };
@@ -1209,7 +1213,7 @@ internal partial class TypeChecker(
     if (ReflectMember(e.Callee) is { } member && !_inReflectingBody)
     {
       _diagnostics.Report($"std.reflect.{member} works only while compiling", e.Span,
-        hint: "use it in a generic function, on its type parameter: std.reflect.fields(T)");
+        hint: "use it in a function, where it is worked out while compiling: std.reflect.fields(T)");
     }
 
     if (CaseCreatedBy(e) is { } info)

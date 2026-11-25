@@ -18,6 +18,22 @@ internal sealed record ComptimeStruct(StructDefinition Definition, IReadOnlyDict
 
 internal sealed record ComptimeList(IReadOnlyList<ComptimeValue> Items) : ComptimeValue;
 
+// A case of an enum (`std.reflect.cases(T)`): its name and attributes.
+internal sealed record CaseValue(string Name, IReadOnlyList<ComptimeStruct> Attributes) : ComptimeValue;
+
+// A function the code names (`list_users`, `common.handler`): its name, its
+// attributes and its parameters; as a value in code, the name it was
+// written as.
+internal sealed record FunctionValue(
+  string Name,
+  Expression Reference,
+  IReadOnlyList<ComptimeStruct> Attributes,
+  IReadOnlyList<ParameterValue> Parameters) : ComptimeValue;
+
+// A function's parameter (`std.reflect.parameters(f)`).
+internal sealed record ParameterValue(string Name, TypeSymbol Type, IReadOnlyList<ComptimeStruct> Attributes)
+  : ComptimeValue;
+
 internal sealed record PlainValue(object? Value) : ComptimeValue;
 
 // A function that reads its type parameter as a value (`std.reflect.fields(T)`)
@@ -34,6 +50,8 @@ internal sealed class ComptimeExpander(
   Func<Expression, TypeSymbol?> typeNamed,
   Func<TypeSymbol, IReadOnlyList<FieldValue>?> fieldsOf,
   Func<TypeSymbol, IReadOnlyList<ComptimeStruct>> attributesOf,
+  Func<TypeSymbol, IReadOnlyList<CaseValue>?> casesOf,
+  Func<Expression, FunctionValue?> functionNamed,
   List<Diagnostic> diagnostics)
 {
   private static int _nextOrdinal = 2_000_000;
@@ -53,6 +71,11 @@ internal sealed class ComptimeExpander(
     string name)
   {
     _scopes.Add(types.ToDictionary(t => t.Key, ComptimeValue? (t) => new TypeValue(t.Value)));
+    foreach (var parameter in function.Parameters)
+    {
+      Shadow(parameter.Name);
+    }
+
     return function with
     {
       Name = name,
@@ -62,6 +85,14 @@ internal sealed class ComptimeExpander(
       Span = Map(function.Span),
     };
   }
+
+  // A function that isn't generic, worked out once in its own place: its
+  // name and spans stay, so it is still the function every use finds.
+  public FunctionDeclaration ExpandInPlace(FunctionDeclaration function) =>
+    Expand(function, new Dictionary<string, TypeSymbol>(), function.Name) with
+    {
+      NameSpan = function.NameSpan, Span = function.Span,
+    };
 
   private Span Map(Span span) =>
     new(span.Start with { Derived = _ordinal }, span.End with { Derived = _ordinal });
@@ -86,6 +117,21 @@ internal sealed class ComptimeExpander(
     ErrorType t => t with { Span = Map(t.Span) },
     _ => type,
   };
+
+  // A name the code binds here (a local, a parameter), hiding anything
+  // outside of that name.
+  private bool Bound(string name)
+  {
+    for (var i = _scopes.Count - 1; i >= 0; i--)
+    {
+      if (_scopes[i].TryGetValue(name, out var value))
+      {
+        return value is null;
+      }
+    }
+
+    return false;
+  }
 
   private ComptimeValue? Lookup(string name)
   {
@@ -128,6 +174,10 @@ internal sealed class ComptimeExpander(
         return value;
       case NameExpression or FieldExpression when typeNamed(expression) is { } type:
         return new TypeValue(type);
+      case NameExpression e when Bound(e.Name):
+        return null;
+      case NameExpression or FieldExpression when functionNamed(expression) is { } function:
+        return function;
       case FieldExpression e when Evaluate(e.Target) is { } target:
         return Member(target, e.Name);
       case ListLiteralExpression e:
@@ -148,6 +198,10 @@ internal sealed class ComptimeExpander(
   {
     (FieldValue field, "name") => new PlainValue(field.Name),
     (FieldValue field, "type") => new TypeValue(field.Type),
+    (CaseValue value, "name") => new PlainValue(value.Name),
+    (FunctionValue function, "name") => new PlainValue(function.Name),
+    (ParameterValue parameter, "name") => new PlainValue(parameter.Name),
+    (ParameterValue parameter, "type") => new TypeValue(parameter.Type),
     (ComptimeStruct value, _) => value.Fields.GetValueOrDefault(name),
     _ => null,
   };
@@ -199,13 +253,29 @@ internal sealed class ComptimeExpander(
         return new ComptimeList([]);
       case ("name", [TypeValue { Type: var type }]):
         return new PlainValue(type.ToString());
+      case ("cases", [TypeValue { Type: var type }]):
+        if (casesOf(type) is { } cases)
+        {
+          return new ComptimeList(cases);
+        }
+
+        diagnostics.Add(new Diagnostic($"std.reflect.cases takes an enum, found {type}", e.Span));
+        return new ComptimeList([]);
+      case ("parameters", [FunctionValue function]):
+        return new ComptimeList(function.Parameters);
       case ("name", [FieldValue field]):
         return new PlainValue(field.Name);
-      case ("has", [FieldValue field, TypeValue { Type: StructTypeSymbol attribute }]):
-        return new PlainValue(field.Attributes.Any(a => a.Definition == attribute.Definition));
-      case ("attribute", [FieldValue field, TypeValue { Type: StructTypeSymbol attribute }]):
-        return field.Attributes.FirstOrDefault(a => a.Definition == attribute.Definition)
-               ?? (ComptimeValue)new PlainValue(null);
+      case ("name", [CaseValue value]):
+        return new PlainValue(value.Name);
+      case ("name", [FunctionValue function]):
+        return new PlainValue(function.Name);
+      case ("name", [ParameterValue parameter]):
+        return new PlainValue(parameter.Name);
+      // a field's, case's, function's or parameter's attributes
+      case ("has", [var owner, TypeValue { Type: StructTypeSymbol attribute }]) when AttributesOn(owner) is { } list:
+        return new PlainValue(list.Any(a => a.Definition == attribute.Definition));
+      case ("attribute", [var owner, TypeValue { Type: StructTypeSymbol attribute }]) when AttributesOn(owner) is { } list:
+        return list.FirstOrDefault(a => a.Definition == attribute.Definition) ?? (ComptimeValue)new PlainValue(null);
       // a struct's or enum's own attributes: `@Table(name: "users") struct User`
       case ("has", [TypeValue { Type: var type }, TypeValue { Type: StructTypeSymbol attribute }]):
         return new PlainValue(attributesOf(type).Any(a => a.Definition == attribute.Definition));
@@ -218,10 +288,27 @@ internal sealed class ComptimeExpander(
       default:
         diagnostics.Add(new Diagnostic(
           $"std.reflect.{member} needs values known while compiling here", e.Span,
-          Hint: "give it a type parameter, a field from std.reflect.fields, or an attribute's struct"));
+          Hint: "give it a type, a function's name, something from std.reflect.fields, cases or parameters, or an attribute's struct"));
         return new PlainValue(null);
     }
   }
+
+  private static IReadOnlyList<ComptimeStruct>? AttributesOn(ComptimeValue owner) => owner switch
+  {
+    FieldValue field => field.Attributes,
+    CaseValue value => value.Attributes,
+    FunctionValue function => function.Attributes,
+    ParameterValue parameter => parameter.Attributes,
+    _ => null,
+  };
+
+  // A name or path again, with this copy's spans.
+  private Expression Rewritten(Expression reference) => reference switch
+  {
+    NameExpression e => e with { Span = Map(e.Span) },
+    FieldExpression e => e with { Target = Rewritten(e.Target), Span = Map(e.Span) },
+    _ => reference,
+  };
 
   // A value known while compiling, written as code, or null when it has no
   // code form (a type, a field, a struct).
@@ -236,6 +323,7 @@ internal sealed class ComptimeExpander(
     PlainValue { Value: null } => new NoneLiteralExpression(span),
     ComptimeList list when list.Items.Select(i => Literal(i, span)).ToList() is var items
                            && items.All(i => i is not null) => new ListLiteralExpression(items!, span),
+    FunctionValue function => Rewritten(function.Reference),
     _ => null,
   };
 
@@ -269,6 +357,8 @@ internal sealed class ComptimeExpander(
         {
           TypeValue => "a type only exists while compiling, so it can't be used as a value here",
           FieldValue => "a field from std.reflect.fields only exists while compiling: read its name, or the field with std.reflect.get",
+          CaseValue => "a case from std.reflect.cases only exists while compiling: read its name or attributes",
+          ParameterValue => "a parameter from std.reflect.parameters only exists while compiling: read its name or attributes",
           ComptimeStruct => "an attribute only exists while compiling: read its fields, as range.min",
           _ => "this only exists while compiling",
         }, expression.Span));
