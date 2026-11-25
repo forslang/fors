@@ -59,7 +59,7 @@ public class BuiltinsTests
   [InlineData("read_text", "std.system")]
   public void Builtin_IsInItsModule(string name, string? module)
   {
-    var native = Assert.Single(Builtins.Functions, f => f.Name == name);
+    var native = Assert.Single(Builtins.Functions, f => f.Name == name && f.Module == module);
 
     Assert.Equal(module, native.Module);
     Assert.Equal(module is null ? name : $"{module}.{name}", native.FullPath);

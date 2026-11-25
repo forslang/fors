@@ -1488,6 +1488,35 @@ public sealed class LlvmTests : IDisposable
     "[1, \"x\"]" >> json.decode -> bad: Result[[int], json.JsonError]
     bad >> print
     """,
+    // functions copied per type, reading the type's fields and attributes
+    """
+    use std.reflect
+    use std.strings
+    struct NotBlank {}
+    struct Range { min: int = 0, max: int = 100 }
+    fn check[T](value: T): [string] {
+      [] -> mut problems: [string]
+      reflect.fields(T) >> for field {
+        if field >> reflect.has(NotBlank) {
+          if (value >> reflect.get(field) >> strings.trim) == "" { problems >> push("{field.name} is blank") => problems }
+        }
+        if field >> reflect.attribute(Range) -> range {
+          value >> reflect.get(field) -> v
+          if v < range.min || v > range.max { problems >> push("{field.name} out of {range.min}..{range.max}") => problems }
+        }
+      }
+      problems
+    }
+    fn describe[T](value: T): string {
+      reflect.fields(T) >> for field { "{field.name}={value >> reflect.get(field)}" } -> parts
+      "{reflect.name(T)}({parts >> strings.join(", ")})"
+    }
+    struct SignUp { @NotBlank name: string, @Range(min: 13) age: int }
+    struct Login { @NotBlank user: string }
+    SignUp(name: " ", age: 9) >> check >> print
+    Login(user: "x") >> check >> print
+    SignUp(name: "Ada", age: 36) >> describe >> print
+    """,
     // structs copying in each other's fields, and spreads making them
     """
     use std.json

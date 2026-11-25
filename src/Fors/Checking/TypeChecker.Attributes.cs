@@ -119,6 +119,8 @@ internal partial class TypeChecker
       ReportNotAValue(argument is NamedArgumentExpression named ? named.Value : argument);
     }
 
+    AttributeStructs.AddOrUpdate(attribute, definition);
+
     CheckStructCreation(new CallExpression(Callee(attribute.Name, attribute.NameSpan), attribute.Arguments,
       attribute.Span), definition);
   }

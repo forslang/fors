@@ -1,0 +1,616 @@
+using Fors.Syntax;
+
+namespace Fors.Checking;
+
+// Values known while compiling: a type (a type parameter in a copy, or a
+// struct named in an expression), a field of a struct, an attribute's value,
+// lists of them, and the plain values a literal holds.
+internal abstract record ComptimeValue;
+
+internal sealed record TypeValue(TypeSymbol Type) : ComptimeValue;
+
+internal sealed record FieldValue(string Name, TypeSymbol Type, IReadOnlyList<ComptimeStruct> Attributes)
+  : ComptimeValue;
+
+// An attribute (or another struct value written as one), field by field.
+internal sealed record ComptimeStruct(StructDefinition Definition, IReadOnlyDictionary<string, ComptimeValue> Fields)
+  : ComptimeValue;
+
+internal sealed record ComptimeList(IReadOnlyList<ComptimeValue> Items) : ComptimeValue;
+
+internal sealed record PlainValue(object? Value) : ComptimeValue;
+
+// A function that reads its type parameter as a value (`std.reflect.fields(T)`)
+// is copied for each type it is called with: the copy's loops over values
+// known while compiling are unrolled, its `if`s on them pruned, and its
+// reflection turned into what it describes (`field.name` the field's name,
+// `value >> std.reflect.get(field)` the field read). The copy is then an
+// ordinary function. Every node of it is new, its spans marked with an
+// ordinal of its own (Position.Derived), and each unrolled round gets
+// another, so nothing kept per node or per span is shared between copies
+// or rounds.
+internal sealed class ComptimeExpander(
+  Func<Expression, string?> reflectMember,
+  Func<Expression, TypeSymbol?> typeNamed,
+  Func<TypeSymbol, IReadOnlyList<FieldValue>?> fieldsOf,
+  List<Diagnostic> diagnostics)
+{
+  private static int _nextOrdinal = 2_000_000;
+
+  private int _ordinal = Interlocked.Increment(ref _nextOrdinal);
+
+  private readonly List<Dictionary<string, ComptimeValue?>> _scopes = [];
+
+  // An unrolled loop's rounds, which can't be left with break or continue
+  // (yet): how many loops deep the expansion is inside the current round.
+  private int _loopsInRound = -1;
+
+  public FunctionDeclaration Expand(FunctionDeclaration function, IReadOnlyDictionary<string, TypeSymbol> types,
+    string name)
+  {
+    _scopes.Add(types.ToDictionary(t => t.Key, ComptimeValue? (t) => new TypeValue(t.Value)));
+    return function with
+    {
+      Name = name,
+      NameSpan = Map(function.NameSpan),
+      Parameters = [.. function.Parameters.Select(Parameter)],
+      Body = Block(function.Body),
+      Span = Map(function.Span),
+    };
+  }
+
+  private Span Map(Span span) =>
+    new(span.Start with { Derived = _ordinal }, span.End with { Derived = _ordinal });
+
+  private ParameterDeclaration Parameter(ParameterDeclaration parameter) =>
+    parameter with { Span = Map(parameter.Span), Type = Type(parameter.Type) };
+
+  private TypeNode Type(TypeNode type) => type switch
+  {
+    NamedType t => t with { Span = Map(t.Span), Arguments = t.Arguments?.Select(Type).ToList() },
+    ListType t => t with { Element = Type(t.Element), Span = Map(t.Span) },
+    MapType t => t with { Key = Type(t.Key), Value = Type(t.Value), Span = Map(t.Span) },
+    FunctionType t => t with
+    {
+      Parameters = [.. t.Parameters.Select(Type)],
+      ReturnType = t.ReturnType is null ? null : Type(t.ReturnType),
+      Span = Map(t.Span),
+    },
+    OptionalType t => t with { Inner = Type(t.Inner), Span = Map(t.Span) },
+    TupleType t => t with { Elements = [.. t.Elements.Select(Type)], Span = Map(t.Span) },
+    InferredType t => t with { Span = Map(t.Span) },
+    ErrorType t => t with { Span = Map(t.Span) },
+    _ => type,
+  };
+
+  private ComptimeValue? Lookup(string name)
+  {
+    for (var i = _scopes.Count - 1; i >= 0; i--)
+    {
+      if (_scopes[i].TryGetValue(name, out var value))
+      {
+        return value;
+      }
+    }
+
+    return null;
+  }
+
+  // What the expression is while compiling, or null when it is only known
+  // when the program runs.
+  private ComptimeValue? Evaluate(Expression expression)
+  {
+    switch (expression)
+    {
+      case IntLiteralExpression e:
+        return new PlainValue(e.Value);
+      case FloatLiteralExpression e:
+        return new PlainValue(e.Value);
+      case StringLiteralExpression e:
+        return new PlainValue(e.Value);
+      case BoolLiteralExpression e:
+        return new PlainValue(e.Value);
+      case NoneLiteralExpression:
+        return new PlainValue(null);
+      case UnaryExpression { Operator: UnaryOperator.Negate } e when Evaluate(e.Operand) is PlainValue { Value: long n }:
+        return new PlainValue(-n);
+      case UnaryExpression { Operator: UnaryOperator.Negate } e when Evaluate(e.Operand) is PlainValue { Value: double d }:
+        return new PlainValue(-d);
+      case UnaryExpression { Operator: UnaryOperator.Not } e when Evaluate(e.Operand) is PlainValue { Value: bool b }:
+        return new PlainValue(!b);
+      case ParenthesizedExpression e:
+        return Evaluate(e.Inner);
+      case NameExpression e when Lookup(e.Name) is { } value:
+        return value;
+      case NameExpression or FieldExpression when typeNamed(expression) is { } type:
+        return new TypeValue(type);
+      case FieldExpression e when Evaluate(e.Target) is { } target:
+        return Member(target, e.Name);
+      case ListLiteralExpression e:
+      {
+        var items = e.Elements.Select(Evaluate).ToList();
+        return items.All(i => i is not null) ? new ComptimeList(items!) : null;
+      }
+      case BinaryExpression e:
+        return Binary(e);
+      case CallExpression e when reflectMember(e.Callee) is { } member:
+        return Reflect(member, e);
+      default:
+        return null;
+    }
+  }
+
+  private static ComptimeValue? Member(ComptimeValue target, string name) => (target, name) switch
+  {
+    (FieldValue field, "name") => new PlainValue(field.Name),
+    (FieldValue field, "type") => new TypeValue(field.Type),
+    (ComptimeStruct value, _) => value.Fields.GetValueOrDefault(name),
+    _ => null,
+  };
+
+  private ComptimeValue? Binary(BinaryExpression e)
+  {
+    if (Evaluate(e.Left) is not PlainValue left)
+    {
+      return null;
+    }
+
+    // && and || stop where the left side decides
+    switch (e.Operator, left.Value)
+    {
+      case (BinaryOperator.And, false):
+        return new PlainValue(false);
+      case (BinaryOperator.Or, true):
+        return new PlainValue(true);
+    }
+
+    if (Evaluate(e.Right) is not PlainValue right)
+    {
+      return null;
+    }
+
+    return (e.Operator, left.Value, right.Value) switch
+    {
+      (BinaryOperator.And or BinaryOperator.Or, bool, bool b) => new PlainValue(b),
+      (BinaryOperator.Equal, var a, var b) => new PlainValue(Equals(a, b)),
+      (BinaryOperator.NotEqual, var a, var b) => new PlainValue(!Equals(a, b)),
+      (BinaryOperator.Concat, string a, string b) => new PlainValue(a + b),
+      _ => null,
+    };
+  }
+
+  // std.reflect's functions, on values known while compiling.
+  private ComptimeValue? Reflect(string member, CallExpression e)
+  {
+    var arguments = e.Arguments.Select(Evaluate).ToList();
+    switch (member, arguments)
+    {
+      case ("fields", [TypeValue { Type: var type }]):
+        if (fieldsOf(type) is { } fields)
+        {
+          return new ComptimeList(fields);
+        }
+
+        diagnostics.Add(new Diagnostic($"std.reflect.fields takes a struct, found {type}", e.Span));
+        return new ComptimeList([]);
+      case ("name", [TypeValue { Type: var type }]):
+        return new PlainValue(type.ToString());
+      case ("name", [FieldValue field]):
+        return new PlainValue(field.Name);
+      case ("has", [FieldValue field, TypeValue { Type: StructTypeSymbol attribute }]):
+        return new PlainValue(field.Attributes.Any(a => a.Definition == attribute.Definition));
+      case ("attribute", [FieldValue field, TypeValue { Type: StructTypeSymbol attribute }]):
+        return field.Attributes.FirstOrDefault(a => a.Definition == attribute.Definition)
+               ?? (ComptimeValue)new PlainValue(null);
+      case ("get", _):
+        // the field read, not a value: see Expression
+        return null;
+      default:
+        diagnostics.Add(new Diagnostic(
+          $"std.reflect.{member} needs values known while compiling here", e.Span,
+          Hint: "give it a type parameter, a field from std.reflect.fields, or an attribute's struct"));
+        return new PlainValue(null);
+    }
+  }
+
+  // A value known while compiling, written as code, or null when it has no
+  // code form (a type, a field, a struct).
+  private Expression? Literal(ComptimeValue value, Span span) => value switch
+  {
+    PlainValue { Value: long n } => n < 0
+      ? new UnaryExpression(UnaryOperator.Negate, new IntLiteralExpression(-n, span), span)
+      : new IntLiteralExpression(n, span),
+    PlainValue { Value: double d } => new FloatLiteralExpression(d, span),
+    PlainValue { Value: string s } => new StringLiteralExpression(s, span),
+    PlainValue { Value: bool b } => new BoolLiteralExpression(b, span),
+    PlainValue { Value: null } => new NoneLiteralExpression(span),
+    ComptimeList list when list.Items.Select(i => Literal(i, span)).ToList() is var items
+                           && items.All(i => i is not null) => new ListLiteralExpression(items!, span),
+    _ => null,
+  };
+
+  private Expression Expression(Expression expression)
+  {
+    // `value >> std.reflect.get(field)`: the field read
+    if (expression is CallExpression { Arguments: [var target, var fieldArgument] } get
+        && reflectMember(get.Callee) == "get")
+    {
+      if (Evaluate(fieldArgument) is FieldValue field)
+      {
+        return new FieldExpression(Expression(target), field.Name, Map(get.Span));
+      }
+
+      diagnostics.Add(new Diagnostic("std.reflect.get needs a field from std.reflect.fields", fieldArgument.Span));
+      return new ErrorExpression(Map(get.Span));
+    }
+
+    // a struct's name stays code (`Problem(…)` makes one); only reflection
+    // and conditions read names as types
+    var typeName = expression is NameExpression or FieldExpression && typeNamed(expression) is not null
+                   && !(expression is NameExpression { Name: var own } && Lookup(own) is not null);
+    if (!typeName && Evaluate(expression) is { } known)
+    {
+      if (Literal(known, Map(expression.Span)) is { } literal)
+      {
+        return literal;
+      }
+
+      diagnostics.Add(new Diagnostic(known switch
+        {
+          TypeValue => "a type only exists while compiling, so it can't be used as a value here",
+          FieldValue => "a field from std.reflect.fields only exists while compiling: read its name, or the field with std.reflect.get",
+          ComptimeStruct => "an attribute only exists while compiling: read its fields, as range.min",
+          _ => "this only exists while compiling",
+        }, expression.Span));
+      return new ErrorExpression(Map(expression.Span));
+    }
+
+    return expression switch
+    {
+      CallExpression e => e with
+      {
+        Callee = Callee(e.Callee), Arguments = [.. e.Arguments.Select(Expression)], Span = Map(e.Span),
+      },
+      IntLiteralExpression e => e with { Span = Map(e.Span) },
+      FloatLiteralExpression e => e with { Span = Map(e.Span) },
+      StringLiteralExpression e => e with { Span = Map(e.Span) },
+      InterpolatedStringExpression e => e with { Parts = [.. e.Parts.Select(Expression)], Span = Map(e.Span) },
+      BoolLiteralExpression e => e with { Span = Map(e.Span) },
+      NoneLiteralExpression e => e with { Span = Map(e.Span) },
+      NameExpression e => e with { Span = Map(e.Span) },
+      UnaryExpression e => e with { Operand = Expression(e.Operand), Span = Map(e.Span) },
+      BinaryExpression e => e with { Left = Expression(e.Left), Right = Expression(e.Right), Span = Map(e.Span) },
+      RangeExpression e => e with { Start = Expression(e.Start), End = Expression(e.End), Span = Map(e.Span) },
+      EndlessRangeExpression e => e with { Start = Expression(e.Start), Span = Map(e.Span) },
+      ListLiteralExpression e => e with { Elements = [.. e.Elements.Select(Expression)], Span = Map(e.Span) },
+      MapLiteralExpression e => e with
+      {
+        Entries = [.. e.Entries.Select(m => m with { Key = Expression(m.Key), Value = Expression(m.Value), Span = Map(m.Span) })],
+        Span = Map(e.Span),
+      },
+      IfExpression e => If(e),
+      ForExpression e => For(e, statement: false),
+      TupleExpression e => e with { Elements = [.. e.Elements.Select(Expression)], Span = Map(e.Span) },
+      FanOutExpression e => e with { Value = Expression(e.Value), Stages = [.. e.Stages.Select(Expression)], Span = Map(e.Span) },
+      BlockExpression e => Block(e),
+      ParenthesizedExpression e => e with { Inner = Expression(e.Inner), Span = Map(e.Span) },
+      LambdaExpression e => Scoped(() => e with
+      {
+        Parameters = [.. e.Parameters.Select(p => { Shadow(p.Name); return Parameter(p); })],
+        ReturnType = e.ReturnType is null ? null : Type(e.ReturnType),
+        Body = Block(e.Body),
+        Span = Map(e.Span),
+      }),
+      ThenExpression e => Then(e),
+      FieldExpression e => e with { Target = Expression(e.Target), Span = Map(e.Span) },
+      OptionalPipeExpression e => e with { Value = Expression(e.Value), Stage = Expression(e.Stage), Span = Map(e.Span) },
+      SpreadExpression e => e with
+      {
+        Value = Expression(e.Value), Without = [.. e.Without.Select(w => w with { Span = Map(w.Span) })], Span = Map(e.Span),
+      },
+      NamedArgumentExpression e => e with { NameSpan = Map(e.NameSpan), Value = Expression(e.Value), Span = Map(e.Span) },
+      WithExpression e => e with { Target = Expression(e.Target), Arguments = [.. e.Arguments.Select(Expression)], Span = Map(e.Span) },
+      JumpExpression e => e with { Jump = Single(e.Jump), Span = Map(e.Span) },
+      PlaceholderPipeExpression e => e with { Value = Expression(e.Value), Stage = Expression(e.Stage), Span = Map(e.Span) },
+      PipedValueExpression e => e with { Span = Map(e.Span) },
+      ErrorExpression e => e with { Span = Map(e.Span) },
+      TryExpression e => e with { Operand = Expression(e.Operand), Span = Map(e.Span) },
+      MatchExpression e => e with
+      {
+        Value = Expression(e.Value),
+        KeywordSpan = Map(e.KeywordSpan),
+        Arms = [.. e.Arms.Select(a => Scoped(() =>
+        {
+          var pattern = Pattern(a.Pattern);
+          return a with { Pattern = pattern, Body = Block(a.Body), Span = Map(a.Span) };
+        }))],
+        Span = Map(e.Span),
+      },
+      _ => expression,
+    };
+  }
+
+  // A callee that is a name or a path stays as written (a function, a
+  // struct, a case), unless it names a value known while compiling.
+  private Expression Callee(Expression callee) => callee switch
+  {
+    NameExpression e when Lookup(e.Name) is null => e with { Span = Map(e.Span) },
+    FieldExpression e when Evaluate(e.Target) is null && e.Target is NameExpression or FieldExpression
+      => e with { Target = Callee(e.Target), Span = Map(e.Span) },
+    _ => Expression(callee),
+  };
+
+  private Pattern Pattern(Pattern pattern)
+  {
+    switch (pattern)
+    {
+      case WildcardPattern p:
+        return p with { Span = Map(p.Span) };
+      case BindingPattern p:
+        Shadow(p.Name);
+        return p with { Span = Map(p.Span) };
+      case LiteralPattern p:
+        return p with { Value = Expression(p.Value), Span = Map(p.Span) };
+      case CasePattern p:
+        return p with
+        {
+          NameSpan = Map(p.NameSpan), Arguments = p.Arguments?.Select(Pattern).ToList(), Span = Map(p.Span),
+        };
+      case NamedPattern p:
+        return p with { NameSpan = Map(p.NameSpan), Pattern = Pattern(p.Pattern), Span = Map(p.Span) };
+      case TuplePattern p:
+        return p with { Elements = [.. p.Elements.Select(Pattern)], Span = Map(p.Span) };
+      case ListPattern p:
+        if (p.Rest?.Name is { } rest)
+        {
+          Shadow(rest);
+        }
+
+        return p with
+        {
+          Prefix = [.. p.Prefix.Select(Pattern)],
+          Rest = p.Rest is null ? null : p.Rest with { NameSpan = Map(p.Rest.NameSpan), Span = Map(p.Rest.Span) },
+          Suffix = [.. p.Suffix.Select(Pattern)],
+          Span = Map(p.Span),
+        };
+      default:
+        return pattern;
+    }
+  }
+
+  private TuplePattern TuplePattern(TuplePattern pattern) => (TuplePattern)Pattern(pattern);
+
+  // A name the code binds hides a value known while compiling of that name.
+  private void Shadow(string name)
+  {
+    if (name != "" && _scopes.Count > 0)
+    {
+      _scopes[^1][name] = null;
+    }
+  }
+
+  private T Scoped<T>(Func<T> make)
+  {
+    _scopes.Add([]);
+    try
+    {
+      return make();
+    }
+    finally
+    {
+      _scopes.RemoveAt(_scopes.Count - 1);
+    }
+  }
+
+  // `if` on a value known while compiling is the branch it takes; a binding
+  // `if` on one (`if field >> std.reflect.attribute(Range) -> range`) is its
+  // then-branch with the name bound while compiling, or its else-branch.
+  private Expression If(IfExpression e)
+  {
+    var known = Evaluate(e.Condition);
+    if (e.Bind is { } bind && known is not null)
+    {
+      return known is PlainValue { Value: null }
+        ? e.Else is null ? new NoneLiteralExpression(Map(e.Span)) : Expression(e.Else)
+        : Scoped(() =>
+        {
+          _scopes[^1][bind] = known;
+          return Block(e.Then);
+        });
+    }
+
+    if (e.Bind is null && known is PlainValue { Value: bool taken })
+    {
+      return taken
+        ? Block(e.Then)
+        : e.Else is null ? new NoneLiteralExpression(Map(e.Span)) : Expression(e.Else);
+    }
+
+    if (e.Bind is { } name)
+    {
+      var condition = Expression(e.Condition);
+      var then = Scoped(() =>
+      {
+        Shadow(name);
+        return Block(e.Then);
+      });
+      return e with
+      {
+        Condition = condition, Then = then, Else = e.Else is null ? null : Expression(e.Else), Span = Map(e.Span),
+        BindSpan = e.BindSpan is { } span ? Map(span) : null,
+      };
+    }
+
+    return e with
+    {
+      Condition = Expression(e.Condition), Then = Block(e.Then), Else = e.Else is null ? null : Expression(e.Else),
+      Span = Map(e.Span),
+    };
+  }
+
+  // A `for` over a list known while compiling is unrolled: its body once per
+  // item, each round with the item bound while compiling. As a statement the
+  // rounds follow each other; as a value they are a list of the rounds'
+  // values.
+  private Expression For(ForExpression e, bool statement)
+  {
+    if (e.Pattern is null && Evaluate(e.Iterable) is ComptimeList list)
+    {
+      var rounds = new List<BlockExpression>();
+      foreach (var item in list.Items)
+      {
+        var outer = (_ordinal, _loopsInRound);
+        _ordinal = Interlocked.Increment(ref _nextOrdinal);
+        _loopsInRound = 0;
+        rounds.Add(Scoped(() =>
+        {
+          _scopes[^1][e.Variable] = item;
+          return Block(e.Body);
+        }));
+        (_ordinal, _loopsInRound) = outer;
+      }
+
+      return statement
+        ? new BlockExpression([.. rounds.Select(r => new ExpressionStatement(r, r.Span))], Map(e.Span))
+        : new ListLiteralExpression(rounds, Map(e.Span));
+    }
+
+    var iterable = Expression(e.Iterable);
+    return Loop(() => Scoped(() =>
+    {
+      Shadow(e.Variable);
+      var pattern = e.Pattern is null ? null : TuplePattern(e.Pattern);
+      return e with
+      {
+        Iterable = iterable, VariableSpan = Map(e.VariableSpan), Body = Block(e.Body), Span = Map(e.Span),
+        Pattern = pattern,
+      };
+    }));
+  }
+
+  private T Loop<T>(Func<T> make)
+  {
+    if (_loopsInRound >= 0)
+    {
+      _loopsInRound++;
+    }
+
+    try
+    {
+      return make();
+    }
+    finally
+    {
+      if (_loopsInRound > 0)
+      {
+        _loopsInRound--;
+      }
+    }
+  }
+
+  private Expression Then(ThenExpression e)
+  {
+    var value = Expression(e.Value);
+    return Scoped(() =>
+    {
+      Shadow(e.Variable);
+      var pattern = e.Pattern is null ? null : TuplePattern(e.Pattern);
+      return e with
+      {
+        Value = value, VariableSpan = Map(e.VariableSpan), Body = Block(e.Body), Span = Map(e.Span), Pattern = pattern,
+      };
+    });
+  }
+
+  private BlockExpression Block(BlockExpression block) => Scoped(() =>
+  {
+    var statements = new List<Statement>();
+    for (var i = 0; i < block.Statements.Count; i++)
+    {
+      // a loop with statements after it is one; the last is the block's value
+      statements.AddRange(Statement(block.Statements[i], last: i == block.Statements.Count - 1));
+    }
+
+    return block with { Statements = statements, Span = Map(block.Span) };
+  });
+
+  private Statement Single(Statement statement) =>
+    Statement(statement).ToList() is [var one] ? one : new ExpressionStatement(new NoneLiteralExpression(Map(statement.Span)), Map(statement.Span));
+
+  private IEnumerable<Statement> Statement(Statement statement, bool last = false)
+  {
+    switch (statement)
+    {
+      case ExpressionStatement { Expression: ForExpression loop } s when !last:
+        return [s with { Expression = For(loop, statement: true), Span = Map(s.Span) }];
+      case ExpressionStatement s:
+        return [s with { Expression = Expression(s.Expression), Span = Map(s.Span) }];
+      case BindStatement { Mutable: false } s when Evaluate(s.Value) is { } known
+                                                   && known is TypeValue or FieldValue or ComptimeStruct or ComptimeList:
+        // kept while compiling only
+        _scopes[^1][s.Name] = known;
+        return [];
+      case BindStatement s:
+      {
+        var value = Expression(s.Value);
+        Shadow(s.Name);
+        return [s with { Value = value, NameSpan = Map(s.NameSpan), Span = Map(s.Span), Type = s.Type is null ? null : Type(s.Type) }];
+      }
+      case AssignStatement s:
+        return [s with
+        {
+          Value = Expression(s.Value), NameSpan = Map(s.NameSpan), Span = Map(s.Span),
+          Fields = s.Fields?.Select(f => (f.Name, Map(f.Span))).ToList(),
+        }];
+      case WhileStatement s:
+        return [Loop(() => s with { Condition = Expression(s.Condition), Body = Block(s.Body), Span = Map(s.Span) })];
+      case ContinueStatement s:
+        RefuseJump("continue", s.Span);
+        return [s with { Span = Map(s.Span) }];
+      case BreakStatement s:
+        RefuseJump("break", s.Span);
+        return [s with { Value = s.Value is null ? null : Expression(s.Value), Span = Map(s.Span) }];
+      case ReturnStatement s:
+        return [s with { Value = s.Value is null ? null : Expression(s.Value), Span = Map(s.Span) }];
+      case TupleBindStatement s:
+      {
+        var value = Expression(s.Value);
+        return [s with { Value = value, Pattern = TuplePattern(s.Pattern), Span = Map(s.Span) }];
+      }
+      case TupleAssignStatement s:
+        return [s with { Value = Expression(s.Value), Targets = TuplePattern(s.Targets), Span = Map(s.Span) }];
+      case LocalFunctionStatement s:
+        Shadow(s.Function.Name);
+        return [s with
+        {
+          Function = Scoped(() =>
+          {
+            foreach (var parameter in s.Function.Parameters)
+            {
+              Shadow(parameter.Name);
+            }
+
+            return s.Function with
+            {
+              NameSpan = Map(s.Function.NameSpan),
+              Parameters = [.. s.Function.Parameters.Select(Parameter)],
+              ReturnType = s.Function.ReturnType is null ? null : Type(s.Function.ReturnType),
+              Body = Block(s.Function.Body),
+              Span = Map(s.Function.Span),
+            };
+          }),
+          Span = Map(s.Span),
+        }];
+      default:
+        return [statement];
+    }
+  }
+
+  private void RefuseJump(string jump, Span span)
+  {
+    if (_loopsInRound == 0)
+    {
+      diagnostics.Add(new Diagnostic($"'{jump}' can't leave a loop unrolled while compiling (yet)", span));
+    }
+  }
+}

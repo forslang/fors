@@ -1,0 +1,160 @@
+namespace Fors.Tests;
+
+// A generic function using its type parameter as a value is copied for each
+// type it is called with: loops over std.reflect.fields(T) unroll, `if`s on
+// what is known while compiling keep the branch they take, and reflection
+// turns into what it describes, so each copy is typed for its own fields.
+public sealed class ComptimeTests : IDisposable
+{
+  private readonly string _folder = Directory.CreateTempSubdirectory("fors-comptime-").FullName;
+
+  public void Dispose() => Directory.Delete(_folder, recursive: true);
+
+  private static string Run(string source, string? path = null)
+  {
+    var output = new StringWriter { NewLine = "\n" };
+    var errors = Pipeline.Run(source, output, path: path);
+    Assert.True(errors.Count == 0, string.Join("\n", errors.Select(e => $"{e.Span.Start.Line}:{e.Span.Start.Column} {e.MessageWithHint}")));
+    return output.ToString();
+  }
+
+  private static IReadOnlyList<string> Errors(string source) =>
+    [.. Pipeline.Compile(source).Diagnostics.Select(d => d.Message)];
+
+  private const string Validation = """
+    use std.reflect
+    use std.strings
+
+    struct NotBlank {}
+    struct Range { min: int = 0, max: int = 100 }
+    struct Problem { field: string, message: string }
+
+    fn check[T](value: T): [Problem] {
+      [] -> mut problems: [Problem]
+      reflect.fields(T) >> for field {
+        if field >> reflect.has(NotBlank) {
+          if (value >> reflect.get(field) >> strings.trim) == "" {
+            problems >> push(Problem(field: field.name, message: "can't be blank")) => problems
+          }
+        }
+
+        if field >> reflect.attribute(Range) -> range {
+          value >> reflect.get(field) -> v
+          if v < range.min || v > range.max {
+            problems >> push(Problem(field: field.name, message: "between {range.min} and {range.max}")) => problems
+          }
+        }
+      }
+
+      problems
+    }
+
+    """;
+
+  [Fact]
+  public void AttributesAreRead_ForEachType()
+  {
+    Assert.Equal("""
+      [Problem(field: "name", message: "can't be blank"), Problem(field: "age", message: "between 13 and 150")]
+      []
+      [Problem(field: "user", message: "can't be blank"), Problem(field: "tries", message: "between 0 and 100")]
+
+      """, Run(Validation + """
+      struct SignUp {
+        @NotBlank
+        name: string
+        @Range(min: 13, max: 150)
+        age: int
+        newsletter: bool = false
+      }
+
+      struct Login {
+        @NotBlank
+        user: string
+        @Range
+        tries: int
+      }
+
+      SignUp(name: " ", age: 9) >> check >> print
+      SignUp(name: "Ada", age: 36) >> check >> print
+      Login(user: "", tries: 101) >> check >> print
+      """));
+  }
+
+  [Fact]
+  public void AnUnrolledLoop_GivesItsRoundsValues()
+  {
+    Assert.Equal("[\"x\", \"label\"]\nP: x=1, label=a\n", Run("""
+      use std.reflect
+      use std.strings
+
+      fn names[T](value: T): [string] { reflect.fields(T) >> for field { field.name } }
+
+      fn describe[T](value: T): string {
+        reflect.fields(T) >> for field { "{field.name}={value >> reflect.get(field)}" } -> parts
+        "{reflect.name(T)}: {parts >> strings.join(", ")}"
+      }
+
+      struct P { x: int, label: string }
+      P(x: 1, label: "a") >> names >> print
+      P(x: 1, label: "a") >> describe >> print
+      """));
+  }
+
+  [Fact]
+  public void ALibraryInAModule_IsCopiedThere()
+  {
+    File.WriteAllText(Path.Combine(_folder, "fors.project"), "Project(name: \"v\")");
+    File.WriteAllText(Path.Combine(_folder, "validation.fors"), Validation
+      .Replace("struct NotBlank", "pub struct NotBlank").Replace("struct Range", "pub struct Range")
+      .Replace("struct Problem", "pub struct Problem").Replace("fn check", "pub fn check"));
+
+    Assert.Equal("""
+      [Problem(field: "name", message: "can't be blank")]
+      [Problem(field: "age", message: "between 13 and 100")]
+
+      """, Run("""
+      use validation
+      use validation.{check, NotBlank}
+
+      struct SignUp {
+        @NotBlank
+        name: string
+        @validation.Range(min: 13)
+        age: int
+      }
+
+      SignUp(name: "", age: 20) >> validation.check >> print
+      SignUp(name: "Ada", age: 7) >> check >> print
+      """, Path.Combine(_folder, "main.fors")));
+  }
+
+  [Fact]
+  public void TheModulesUses_AreUsedByAReflectingFunction()
+  {
+    File.WriteAllText(Path.Combine(_folder, "fors.project"), "Project(name: \"v\")");
+    File.WriteAllText(Path.Combine(_folder, "validation.fors"), Validation
+      .Replace("struct NotBlank", "pub struct NotBlank").Replace("struct Range", "pub struct Range")
+      .Replace("struct Problem", "pub struct Problem").Replace("fn check", "pub fn check"));
+
+    var result = Pipeline.Compile("use validation\nstruct S { x: int }\nS(x: 1) >> validation.check >> print",
+      path: Path.Combine(_folder, "main.fors"));
+
+    Assert.Empty(result.Diagnostics);
+    Assert.Empty(result.Warnings);
+  }
+
+  [Theory]
+  [InlineData("fn f[T](v: T) { reflect.fields(T) >> for field { field >> print } }\nstruct P { x: int }\nP(x: 1) >> f",
+    "a field from std.reflect.fields only exists while compiling: read its name, or the field with std.reflect.get")]
+  [InlineData("fn f[T](v: T) { reflect.fields(T) >> for field { break } }\nstruct P { x: int }\nP(x: 1) >> f",
+    "'break' can't leave a loop unrolled while compiling (yet)")]
+  [InlineData("fn f[T](v: T) { reflect.fields(T) >> for field { } }\n5 >> f", "std.reflect.fields takes a struct, found int")]
+  [InlineData("fn f[T](v: T) { reflect.fields(T) >> for field { } }\nfn g[U](u: U) { u >> f }\nstruct P { x: int }\nP(x: 1) >> g",
+    "'f' reads its type while compiling, so it needs a known type here, not U")]
+  [InlineData("reflect.name(5) >> print", "std.reflect.name works only while compiling")]
+  public void AWrongUse_IsReported(string body, string message)
+  {
+    Assert.Contains(message, Errors("use std.reflect\n" + body));
+  }
+}

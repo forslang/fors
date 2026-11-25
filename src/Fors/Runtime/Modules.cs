@@ -16,6 +16,8 @@ internal static class Modules
 
   public const string Sets = $"{Root}.sets";
 
+  public const string Reflect = $"{Root}.reflect";
+
   // Bytes: `binary`, since a module named like the prelude's `bytes`
   // couldn't be used whole.
   public const string Binary = $"{Root}.binary";

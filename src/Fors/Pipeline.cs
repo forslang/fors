@@ -936,6 +936,8 @@ public static partial class Pipeline
     var defaultImplFunctions = new Dictionary<string, IReadOnlyList<FunctionDeclaration>>();
     var seqLoops = new Dictionary<string, IReadOnlySet<ForExpression>>();
     var openRanges = new Dictionary<string, IReadOnlySet<EndlessRangeExpression>>();
+    // read once the program is checked too: it may ask a module for copies
+    var checkedPrograms = new Dictionary<string, TypeChecker>();
     foreach (var module in loaded.Modules)
     {
       // A standard module is checked as the standard library, and its
@@ -954,6 +956,7 @@ public static partial class Pipeline
       defaultImplFunctions[module.Path] = moduleChecker.DefaultImplFunctions;
       seqLoops[module.Path] = moduleChecker.SeqLoops;
       openRanges[module.Path] = moduleChecker.OpenRanges;
+      checkedPrograms[module.Path] = moduleChecker;
       types[module.Path] = moduleChecker.Exports();
       if (!standard)
       {
@@ -967,7 +970,8 @@ public static partial class Pipeline
       RecordTypes = onChecked is not null,
     };
     checker.Check();
-    onChecked?.Invoke(parsed.Program, checker);
+    var program = checker.Program;
+    onChecked?.Invoke(program, checker);
     found.AddRange(checker.Warnings);
     warnings = Sorted(found);
 
@@ -977,7 +981,7 @@ public static partial class Pipeline
     foreach (var module in loaded.Modules)
     {
       var moduleKind = IsStandardLibraryFile(module.File) ? SourceKind.StandardLibrary : SourceKind.Program;
-      var moduleCompiler = new Compiler(module.Parsed.Program, bag, moduleKind,
+      var moduleCompiler = new Compiler(checkedPrograms[module.Path].Program, bag, moduleKind,
         StandardFunctionsFor(module.Parsed), modules, shared, slot, loaded.Root)
       {
         TraceSource = trace && moduleKind != SourceKind.StandardLibrary ? module.Source : null,
@@ -1000,7 +1004,7 @@ public static partial class Pipeline
       slot = moduleCompiler.GlobalCount;
     }
 
-    var compiler = new Compiler(parsed.Program, bag, kind, StandardFunctionsFor(parsed), modules, shared, slot,
+    var compiler = new Compiler(program, bag, kind, StandardFunctionsFor(parsed), modules, shared, slot,
       loaded.Root ?? (path is null ? null : ModuleRoot(path)))
     {
       TraceSource = trace ? source : null,

@@ -54,13 +54,23 @@ internal partial class TypeChecker(
 
   private T WithSelf<T>(T type) where T : TypeSymbol
   {
-    if (_selfType is null)
+    if (_selfType is null && _concreteTypes is null)
     {
       return type;
     }
 
     var bindings = TypeParametersIn(type).Distinct().ToDictionary(n => n, TypeSymbol (n) => new TypeParameterSymbol(n));
-    bindings["Self"] = _selfType;
+    if (_selfType is not null)
+    {
+      bindings["Self"] = _selfType;
+    }
+
+    // in a copy made for a type (see TypeChecker.Comptime), T is that type
+    foreach (var (name, concrete) in _concreteTypes ?? [])
+    {
+      bindings[name] = concrete;
+    }
+
     return (T)TypeSymbol.Substitute(type, bindings);
   }
 
@@ -306,6 +316,7 @@ internal partial class TypeChecker(
 
     RegisterImpls();
     CheckAllAttributes();
+    FindComptimeFunctions();
 
     foreach (var statement in _program.Statements)
     {
@@ -318,6 +329,12 @@ internal partial class TypeChecker(
     for (var i = 0; i < _program.Functions.Count; i++)
     {
       var function = _program.Functions[i];
+      if (_comptimeFunctions.Contains(function))
+      {
+        // checked in each copy made for a type (see TypeChecker.Comptime)
+        continue;
+      }
+
       _currentFunction = functionVariables[i];
       _typeParameters = TypeParameterNames(function.TypeParameters);
       EnterConstraints(function);
@@ -330,7 +347,9 @@ internal partial class TypeChecker(
     CheckImplBodies();
     CheckDefaultBodies();
     CheckTests();
+    MakeComptimeCopies();
     ResolvePendingDictionaries();
+    FinishComptimeCalls();
     ResolveRecords();
 
     CheckTasksKeepNoState();
@@ -767,7 +786,21 @@ internal partial class TypeChecker(
     _symbols.Where(s => s.Span != s.Definition).GroupBy(s => s.Span).ToDictionary(g => g.Key, g => g.Last().Definition);
 
   // This file's program, as checked.
-  internal ProgramNode Program => _program;
+  // The program as checked, with the copies made of functions reading their
+  // type while compiling (see TypeChecker.Comptime), for the compilers.
+  // A function read only in its copies keeps an empty body, which would
+  // mean nothing compiled as written.
+  internal ProgramNode Program => _comptimeFunctions.Count == 0 && _copyUses.Count == 0
+    ? _program
+    : _program with
+    {
+      Uses = [.. _program.Uses, .. _copyUses],
+      Functions =
+      [
+        .. _program.Functions.Select(f => _comptimeFunctions.Contains(f) ? Emptied(f) : f),
+        .. Copies,
+      ],
+    };
 
   // The type of each name where it is declared (a bind, a parameter, a
   // loop's variable, a pattern's name, a function), by the span of the name
@@ -1148,6 +1181,13 @@ internal partial class TypeChecker(
 
   private TypeSymbol CheckCall(CallExpression e, TypeSymbol? expected = null)
   {
+    // worked out in a copy made for a type, never left for the program
+    if (ReflectMember(e.Callee) is { } member)
+    {
+      _diagnostics.Report($"std.reflect.{member} works only while compiling", e.Span,
+        hint: "use it in a generic function, on its type parameter: std.reflect.fields(T)");
+    }
+
     if (CaseCreatedBy(e) is { } info)
     {
       return CheckCaseCreation(e, info, null);
@@ -1374,6 +1414,7 @@ internal partial class TypeChecker(
     // with the holes, so a type parameter told only later (the flow binding
     // what the call gives) is still found (see RecordDictionaries)
     RecordDictionaries(e, function, withHoles);
+    QueueComptimeCall(e, function, signature, withHoles);
 
     return TypeSymbol.Substitute(signature.ReturnType, withHoles);
   }
@@ -2461,7 +2502,7 @@ internal partial class TypeChecker(
 
     return new ModuleTypes(members, structs)
     {
-      Enums = enums, Traits = traits, Constraints = _functionConstraints, TypeAliases = aliases,
+      Enums = enums, Traits = traits, Constraints = _functionConstraints, TypeAliases = aliases, Owner = this,
     };
   }
 

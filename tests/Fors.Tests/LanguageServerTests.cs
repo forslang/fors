@@ -1322,7 +1322,7 @@ public class LanguageServerTests
   private const int ModuleKind = 9;
   private const int KeywordKind = 14;
 
-  private static readonly string[] StdModules = ["binary", "env", "floats", "http", "io", "json", "lists", "maps", "math", "panics", "paths", "project", "seqs", "sets", "strings", "tasks", "time"];
+  private static readonly string[] StdModules = ["binary", "env", "floats", "http", "io", "json", "lists", "maps", "math", "panics", "paths", "project", "reflect", "seqs", "sets", "strings", "tasks", "time"];
 
   [Fact]
   public void Initialize_AdvertisesCompletionAfterADotAndASpace()
@@ -2409,6 +2409,7 @@ public class LanguageServerTests
       + "- `std.panics`: Containing a runtime error at a boundary, such as a request, a job or a test.\n"
       + "- `std.paths`: Taking paths apart and putting them together, as text.\n"
       + "- `std.project`: Projects: their file, and paths inside them.\n"
+      + "- `std.reflect`: Reading types while compiling.\n"
       + "- `std.seqs`: Lazy sequences: items worked out one at a time, only when they are asked for.\n"
       + "- `std.sets`: Making sets and combining them.\n"
       + "- `std.strings`: Taking text apart.\n"

@@ -1,0 +1,31 @@
+# Reading types while compiling. A generic function that uses its type
+# parameter as a value, as `std.reflect.fields(T)`, is copied for each type
+# it is called with, and these are worked out in the copy: a loop over the
+# fields becomes one round per field, and an `if` on what they say keeps
+# only the branch it takes. They don't run when the program does.
+#
+#     pub fn describe[T](value: T): [string] {
+#       std.reflect.fields(T) >> for field {
+#         "{field.name}: {value >> std.reflect.get(field)}"
+#       }
+#     }
+
+# The fields of the struct `type`, in their order: each one's `name`, its
+# `type`, and its attributes, read with `has` and `attribute`.
+native fn fields(type: unknown): [unknown]
+
+# The type's name: `std.reflect.name(T)` is "SignUp" in the copy for
+# SignUp; a field's name too.
+native fn name(type: unknown): string
+
+# Whether the field has an attribute of the struct `attribute`:
+# `field >> std.reflect.has(NotBlank)`.
+native fn has(field: unknown, attribute: unknown): bool
+
+# The field's attribute of the struct `attribute`, or none, to read field by
+# field: `if field >> std.reflect.attribute(Range) -> range { … range.min … }`.
+native fn attribute(field: unknown, attribute: unknown): unknown
+
+# The field read from the value: `value >> std.reflect.get(field)`, which in
+# the copy for a type is `value.age`, with the field's own type.
+native fn get(value: unknown, field: unknown): unknown

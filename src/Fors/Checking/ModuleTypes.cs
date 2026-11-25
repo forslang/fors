@@ -14,6 +14,11 @@ internal sealed record ModuleTypes(
   public IReadOnlyDictionary<string, TypeAliasDefinition> TypeAliases { get; init; } =
     new Dictionary<string, TypeAliasDefinition>();
 
+  // The module's checker, which makes and checks the copies of its
+  // functions that read their type while compiling (see
+  // TypeChecker.Comptime) for the files that call them.
+  public TypeChecker? Owner { get; init; }
+
   // The traits its generic functions take, so a call from another file
   // passes their dictionaries.
   public IReadOnlyDictionary<Syntax.FunctionDeclaration,
