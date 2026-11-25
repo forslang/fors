@@ -427,7 +427,7 @@ public class LexerTests
   [Theory]
   [InlineData("x &", "'&&'")]
   [InlineData("x |", "'||'")]
-  [InlineData("x @", "'@'")]
+  [InlineData("x ~", "'~'")]
   [InlineData("x $", "'$'")]
   public void UnexpectedCharacter_IsReportedWithHintAndBecomesAnErrorToken(string source, string expectedInMessage)
   {
@@ -442,7 +442,7 @@ public class LexerTests
   [Fact]
   public void Errors_AreAllReportedAndLexingContinues()
   {
-    var (tokens, diagnostics) = LexWithDiagnostics("@ x $\n\"y");
+    var (tokens, diagnostics) = LexWithDiagnostics("~ x $\n\"y");
 
     Assert.Equal([SpanAt(0, 1, 1, 1), SpanAt(4, 1, 5, 1), SpanAt(6, 2, 1, 2)], diagnostics.Select(d => d.Span));
     Assert.Equal(

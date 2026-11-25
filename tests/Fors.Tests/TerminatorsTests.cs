@@ -63,7 +63,7 @@ public class TerminatorsTests
   // An Error token ends its line, so a lexer error can't pull the next line
   // into the broken statement.
   [Theory]
-  [InlineData("x @")]
+  [InlineData("x ~")]
   [InlineData("x &")]
   public void ErrorToken_IsFollowedByATerminator(string first)
   {

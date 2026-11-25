@@ -1,6 +1,17 @@
 namespace Fors.Syntax;
 
-public sealed record ParameterDeclaration(string Name, TypeNode Type, Span Span);
+// `@Range(min: 13)` or `@NotBlank`, written before a declaration (a field,
+// a struct, a function, a parameter …): a value of the struct it names,
+// holding only values, for code that runs while compiling to read (see
+// std.reflect). It does nothing by itself.
+public sealed record AttributeNode(string Name, Span NameSpan, IReadOnlyList<Expression> Arguments, Span Span);
+
+public sealed record ParameterDeclaration(string Name, TypeNode Type, Span Span)
+{
+  // `@Range(min: 13)` written before it: struct values for code to read
+  // while compiling (see Attribute).
+  public IReadOnlyList<AttributeNode> Attributes { get; init; } = [];
+}
 
 // `T`, or `T: Show + Ordered`: the traits a type given for it must have.
 public sealed record TypeParameter(string Name, Span Span)
@@ -17,6 +28,10 @@ public sealed record FunctionDeclaration(
   BlockExpression Body,
   Span Span)
 {
+  // `@Range(min: 13)` written before it: struct values for code to read
+  // while compiling (see Attribute).
+  public IReadOnlyList<AttributeNode> Attributes { get; init; } = [];
+
   // `pub fn`: other files that use the module can call it.
   public bool IsPublic { get; init; }
 }
@@ -26,7 +41,12 @@ public sealed record NativeFunctionDeclaration(
   IReadOnlyList<TypeParameter> TypeParameters,
   IReadOnlyList<ParameterDeclaration> Parameters,
   TypeNode? ReturnType,
-  Span Span);
+  Span Span)
+{
+  // `@Range(min: 13)` written before it: struct values for code to read
+  // while compiling (see Attribute).
+  public IReadOnlyList<AttributeNode> Attributes { get; init; } = [];
+}
 
 public sealed record UseName(string Text, Span Span);
 
@@ -85,13 +105,22 @@ public sealed record ProgramNode(
 // file's top-level code, and `fors run` leaves out. `test` is a keyword only
 // here, at the start of a top-level line before a text, so it stays a name
 // everywhere else.
-public sealed record TestDeclaration(string Name, Span NameSpan, BlockExpression Body, Span Span);
+public sealed record TestDeclaration(string Name, Span NameSpan, BlockExpression Body, Span Span)
+{
+  // `@Range(min: 13)` written before it: struct values for code to read
+  // while compiling (see Attribute).
+  public IReadOnlyList<AttributeNode> Attributes { get; init; } = [];
+}
 
 // `type Grid = [(int, int): string]`: another name for a type, which is the
 // same type wherever either is written; `type Pair[T] = (T, T)` takes type
 // arguments, `Pair[int]`.
 public sealed record TypeAliasDeclaration(string Name, Span NameSpan, TypeNode Type, Span Span)
 {
+  // `@Range(min: 13)` written before it: struct values for code to read
+  // while compiling (see Attribute).
+  public IReadOnlyList<AttributeNode> Attributes { get; init; } = [];
+
   public IReadOnlyList<TypeParameter> TypeParameters { get; init; } = [];
 
   // `pub type`: other files that use the module can use it.
@@ -106,6 +135,10 @@ public sealed record TraitDeclaration(
   IReadOnlyList<TraitFunction> Functions,
   Span Span)
 {
+  // `@Range(min: 13)` written before it: struct values for code to read
+  // while compiling (see Attribute).
+  public IReadOnlyList<AttributeNode> Attributes { get; init; } = [];
+
   // `pub trait`: other files that use the module can use it.
   public bool IsPublic { get; init; }
 }
@@ -118,6 +151,10 @@ public sealed record TraitFunction(
   TypeNode? ReturnType,
   Span Span)
 {
+  // `@Range(min: 13)` written before it: struct values for code to read
+  // while compiling (see Attribute).
+  public IReadOnlyList<AttributeNode> Attributes { get; init; } = [];
+
   // A body written in the trait, which an impl leaving the function out
   // gets: the function as a generic one, `fn name[Self: Trait](…)`, so its
   // calls to the trait's functions go to the impl's.
@@ -132,6 +169,10 @@ public sealed record ImplDeclaration(
   IReadOnlyList<FunctionDeclaration> Functions,
   Span Span)
 {
+  // `@Range(min: 13)` written before it: struct values for code to read
+  // while compiling (see Attribute).
+  public IReadOnlyList<AttributeNode> Attributes { get; init; } = [];
+
   // Written by the compiler for a derive (`struct User: json.Jsonable`),
   // not by hand, so the outline leaves it out.
   public bool IsDerived { get; init; }
@@ -150,6 +191,10 @@ public sealed record EnumDeclaration(
   IReadOnlyList<EnumCase> Cases,
   Span Span)
 {
+  // `@Range(min: 13)` written before it: struct values for code to read
+  // while compiling (see Attribute).
+  public IReadOnlyList<AttributeNode> Attributes { get; init; } = [];
+
   // `enum Result[T, E] { … }`: the names its cases' types may use.
   public IReadOnlyList<TypeParameter> TypeParameters { get; init; } = [];
 
@@ -162,6 +207,10 @@ public sealed record EnumDeclaration(
 
 public sealed record EnumCase(string Name, Span NameSpan, IReadOnlyList<TypeNode> Types, Span Span)
 {
+  // `@Range(min: 13)` written before it: struct values for code to read
+  // while compiling (see Attribute).
+  public IReadOnlyList<AttributeNode> Attributes { get; init; } = [];
+
   // `Rect(width: int, height: int)`: the values' names, one per type, or
   // null for a case whose values are by position.
   public IReadOnlyList<ValueName>? ValueNames { get; init; }
@@ -178,6 +227,10 @@ public sealed record StructDeclaration(
   IReadOnlyList<FieldDeclaration> Fields,
   Span Span)
 {
+  // `@Range(min: 13)` written before it: struct values for code to read
+  // while compiling (see Attribute).
+  public IReadOnlyList<AttributeNode> Attributes { get; init; } = [];
+
   // `struct LogLine[T] { … }`: the names its fields' types may use.
   public IReadOnlyList<TypeParameter> TypeParameters { get; init; } = [];
 
@@ -201,4 +254,9 @@ public sealed record StructDeclaration(
 // left out, coming after the first `Index` fields written.
 public sealed record EmbedDeclaration(NamedType Type, IReadOnlyList<UseName> Without, int Index, Span Span);
 
-public sealed record FieldDeclaration(string Name, Span NameSpan, TypeNode Type, Expression? Default, Span Span);
+public sealed record FieldDeclaration(string Name, Span NameSpan, TypeNode Type, Expression? Default, Span Span)
+{
+  // `@Range(min: 13)` written before it: struct values for code to read
+  // while compiling (see Attribute).
+  public IReadOnlyList<AttributeNode> Attributes { get; init; } = [];
+}

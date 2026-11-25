@@ -5,6 +5,7 @@
   "patterns": [
     { "include": "#comments" },
     { "include": "#strings" },
+    { "include": "#attributes" },
     { "include": "#functions" },
     { "include": "#uses" },
     { "include": "#keywords" },
@@ -16,6 +17,14 @@
     { "include": "#operators" }
   ],
   "repository": {
+    "attributes": {
+      "comment": "`@Range(min: 13)`: an attribute, the struct it names coloured as a type.",
+      "match": "(@)([A-Za-z_][A-Za-z0-9_]*(?:\\.[A-Za-z_][A-Za-z0-9_]*)*)",
+      "captures": {
+        "1": { "name": "storage.type.annotation.fors" },
+        "2": { "name": "entity.name.type.fors" }
+      }
+    },
     "comments": {
       "patterns": [{ "name": "comment.line.number-sign.fors", "match": "#.*$" }]
     },

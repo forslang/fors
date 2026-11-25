@@ -450,6 +450,9 @@ internal sealed class Formatter(string source, IReadOnlyList<Token> tokens, IRea
       case (TokenKind.LeftBracket, TokenKind.Colon):
       case (TokenKind.Colon, TokenKind.RightBracket) when beforeLeft?.Kind == TokenKind.LeftBracket:
         return false;
+      // An attribute's name follows its `@`: `@Range(min: 13)`.
+      case (TokenKind.At, _):
+        return false;
       // An empty block `{}`.
       case (TokenKind.LeftBrace, TokenKind.RightBrace):
         return false;

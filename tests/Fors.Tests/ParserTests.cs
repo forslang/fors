@@ -461,15 +461,15 @@ public class ParserTests
   // The lexer already reported the bad character, so the parser stays quiet
   // wherever it meets the Error token.
   [Theory]
-  [InlineData("1 + @", "(+ 1 (error))")]
-  [InlineData("1 @", "1")]
-  [InlineData("(1 @", "(paren 1)")]
+  [InlineData("1 + ~", "(+ 1 (error))")]
+  [InlineData("1 ~", "1")]
+  [InlineData("(1 ~", "(paren 1)")]
   public void ErrorToken_IsReportedOnlyByTheLexer(string source, string expected)
   {
     var (tree, diagnostics) = ParseWithDiagnostics(source);
 
     var error = Assert.Single(diagnostics);
-    Assert.Contains("'@'", error.Message);
+    Assert.Contains("'~'", error.Message);
     Assert.Equal(expected, tree);
   }
 
@@ -534,8 +534,8 @@ public class ParserTests
   [Theory]
   [InlineData("f(,)\ny", "(call f (error))\ny")]
   [InlineData("1 +\n\n)\ny", "(+ 1 (error))\ny")]
-  [InlineData("@\ny", "(error)\ny")]
-  [InlineData("@ x\ny", "(error)\ny")]
+  [InlineData("~\ny", "(error)\ny")]
+  [InlineData("~ x\ny", "(error)\ny")]
   [InlineData("}\ny", "(error)\ny")]
   [InlineData("a ) )\ny", "a\ny")]
   public void AfterABrokenStatement_TheNextLineIsStillParsed(string source, string expected)

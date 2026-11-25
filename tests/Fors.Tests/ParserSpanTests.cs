@@ -331,10 +331,10 @@ public class ParserSpanTests
   [Fact]
   public void ErrorToken_ErrorNodeCoversIt()
   {
-    var source = "1 + @";
+    var source = "1 + ~";
     var add = Assert.IsType<BinaryExpression>(Parse(source));
 
-    Assert.Equal("@", Covered(source, Assert.IsType<ErrorExpression>(add.Right).Span));
+    Assert.Equal("~", Covered(source, Assert.IsType<ErrorExpression>(add.Right).Span));
   }
 
   // The made-up ')' sits right after the last real token, so the

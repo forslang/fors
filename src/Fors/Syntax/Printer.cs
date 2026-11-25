@@ -105,7 +105,9 @@ public static class Printer
     return $"fn({string.Join(", ", fn.Parameters.Select(Print))}){ret}";
   }
 
-  public static string Print(ParameterDeclaration parameterDeclaration)
+  public static string Print(ParameterDeclaration parameterDeclaration) => Attributed(parameterDeclaration.Attributes, Printed(parameterDeclaration));
+
+  private static string Printed(ParameterDeclaration parameterDeclaration)
   {
     return Node(NameOrMissing(parameterDeclaration.Name), Print(parameterDeclaration.Type));
   }
@@ -117,7 +119,9 @@ public static class Printer
       : Node(NameOrMissing(typeParameter.Name), typeParameter.Constraints.Select(Print));
   }
 
-  public static string Print(TraitDeclaration declaration)
+  public static string Print(TraitDeclaration declaration) => Attributed(declaration.Attributes, Printed(declaration));
+
+  private static string Printed(TraitDeclaration declaration)
   {
     return Node(declaration.IsPublic ? "pub trait" : "trait", NameOrMissing(declaration.Name),
       $"({string.Join(" ", declaration.Functions.Select(f => f.Default is { } body
@@ -127,7 +131,9 @@ public static class Printer
           ReturnTypeOrNone(f.ReturnType))))})");
   }
 
-  public static string Print(ImplDeclaration declaration)
+  public static string Print(ImplDeclaration declaration) => Attributed(declaration.Attributes, Printed(declaration));
+
+  private static string Printed(ImplDeclaration declaration)
   {
     var head = declaration.TypeParameters.Count > 0
       ? $"[{string.Join(" ", declaration.TypeParameters.Select(Print))}] {Print(declaration.Trait)}"
@@ -162,18 +168,20 @@ public static class Printer
     };
   }
 
-  public static string Print(EnumDeclaration declaration)
+  public static string Print(EnumDeclaration declaration) => Attributed(declaration.Attributes, Printed(declaration));
+
+  private static string Printed(EnumDeclaration declaration)
   {
     var name = declaration.TypeParameters.Count > 0
       ? $"{NameOrMissing(declaration.Name)} [{string.Join(" ", declaration.TypeParameters.Select(Print))}]"
       : NameOrMissing(declaration.Name);
     name += Derives(declaration.Derives);
     return Node(declaration.IsPublic ? "pub enum" : "enum", name,
-      $"({string.Join(" ", declaration.Cases.Select(c => c.Types.Count == 0
+      $"({string.Join(" ", declaration.Cases.Select(c => Attributed(c.Attributes, c.Types.Count == 0
         ? NameOrMissing(c.Name)
         : c.ValueNames is { } names
           ? Node(NameOrMissing(c.Name), c.Types.Select((t, i) => Node(names[i].Text, Print(t))))
-          : Node(NameOrMissing(c.Name), c.Types.Select(Print))))})");
+          : Node(NameOrMissing(c.Name), c.Types.Select(Print)))))})");
   }
 
   public static string Print(MapEntry mapEntry)
@@ -181,7 +189,9 @@ public static class Printer
     return Node(Print(mapEntry.Key), Print(mapEntry.Value));
   }
 
-  public static string Print(FunctionDeclaration fn)
+  public static string Print(FunctionDeclaration fn) => Attributed(fn.Attributes, Printed(fn));
+
+  private static string Printed(FunctionDeclaration fn)
   {
     var head = fn.IsPublic ? "pub fn" : "fn";
     if (fn.TypeParameters.Count > 0)
@@ -212,7 +222,9 @@ public static class Printer
 
   private static string Body(Expression body) => SkipBodies ? "…" : Print(body);
 
-  public static string Print(NativeFunctionDeclaration fn)
+  public static string Print(NativeFunctionDeclaration fn) => Attributed(fn.Attributes, Printed(fn));
+
+  private static string Printed(NativeFunctionDeclaration fn)
   {
     if (fn.TypeParameters.Count > 0)
     {
@@ -280,7 +292,7 @@ public static class Printer
     var nativeFunctions = programNode.NativeFunctions.Select(Print);
     var traits = programNode.Traits.Select(Print);
     var impls = programNode.Impls.Select(Print);
-    var tests = programNode.Tests.Select(t => Node("test", $"\"{t.Name}\"", Print(t.Body)));
+    var tests = programNode.Tests.Select(t => Attributed(t.Attributes, Node("test", $"\"{t.Name}\"", Print(t.Body))));
     var aliases = programNode.TypeAliases.Select(Print);
     var statements = programNode.Statements.Select(Print);
     return string.Join("\n",
@@ -289,7 +301,9 @@ public static class Printer
   }
 
   // `(type Pair [T] (tuple T T))`
-  public static string Print(TypeAliasDeclaration declaration)
+  public static string Print(TypeAliasDeclaration declaration) => Attributed(declaration.Attributes, Printed(declaration));
+
+  private static string Printed(TypeAliasDeclaration declaration)
   {
     var name = declaration.TypeParameters.Count > 0
       ? $"{NameOrMissing(declaration.Name)} [{string.Join(" ", declaration.TypeParameters.Select(Print))}]"
@@ -297,15 +311,17 @@ public static class Printer
     return Node(declaration.IsPublic ? "pub type" : "type", name, Print(declaration.Type));
   }
 
-  public static string Print(StructDeclaration declaration)
+  public static string Print(StructDeclaration declaration) => Attributed(declaration.Attributes, Printed(declaration));
+
+  private static string Printed(StructDeclaration declaration)
   {
     var name = declaration.TypeParameters.Count > 0
       ? $"{NameOrMissing(declaration.Name)} [{string.Join(" ", declaration.TypeParameters.Select(Print))}]"
       : NameOrMissing(declaration.Name);
     name += Derives(declaration.Derives);
-    var members = declaration.Fields.Select(f => f.Default is { } value
+    var members = declaration.Fields.Select(f => Attributed(f.Attributes, f.Default is { } value
       ? Node(NameOrMissing(f.Name), Print(f.Type), Print(value))
-      : Node(NameOrMissing(f.Name), Print(f.Type))).ToList();
+      : Node(NameOrMissing(f.Name), Print(f.Type)))).ToList();
     foreach (var embed in declaration.Embeds.Reverse())
     {
       members.Insert(embed.Index, Node("..", [Print(embed.Type), .. Without(embed.Without)]));
@@ -313,6 +329,12 @@ public static class Printer
 
     return Node(declaration.IsPublic ? "pub struct" : "struct", name, $"({string.Join(" ", members)})");
   }
+
+  // `(@Range (min: 13)) (x int)`: the attributes in front of what they're on.
+  private static string Attributed(IReadOnlyList<AttributeNode> attributes, string text) =>
+    attributes.Count == 0
+      ? text
+      : $"{string.Join(" ", attributes.Select(a => Node("@" + a.Name, a.Arguments.Select(Print))))} {text}";
 
   private static IEnumerable<string> Without(IReadOnlyList<UseName> names) =>
     names.Count == 0 ? [] : [Node("without", names.Select(n => n.Text))];

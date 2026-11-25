@@ -86,5 +86,7 @@ public enum TokenKind
   Trait,
   Impl,
   // A lone `=`, only meaningful before a struct field's default value.
-  Equal
+  Equal,
+  // `@`, starting an attribute: `@Range(min: 13)`.
+  At,
 }

@@ -844,8 +844,24 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
           break;
         }
 
+        var fieldAttributes = ParseAttributes();
+        if (Check(TokenKind.RightBrace))
+        {
+          if (fieldAttributes.Count > 0)
+          {
+            _diagnostics.Report("an attribute goes before a field", fieldAttributes[0].Span);
+          }
+
+          break;
+        }
+
         if (Check(TokenKind.DotDot))
         {
+          if (fieldAttributes.Count > 0)
+          {
+            _diagnostics.Report("an attribute goes on a field, not on fields copied in", fieldAttributes[0].Span);
+          }
+
           var dots = Advance();
           var embedded = ParseType();
           var without = ParseWithout();
@@ -877,7 +893,7 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
         var type = ParseType();
         var value = Match(TokenKind.Equal) ? ParseExpression() : null;
         fields.Add(new FieldDeclaration(fieldName.Text, fieldName.Span, type, value,
-          Span.Join(fieldName.Span, value?.Span ?? type.Span)));
+          Span.Join(fieldName.Span, value?.Span ?? type.Span)) { Attributes = fieldAttributes });
         if (!Check(TokenKind.Comma, TokenKind.Terminator, TokenKind.RightBrace))
         {
           ReportError("expected ',' or a new line after a field", Peek().Span);
@@ -915,6 +931,17 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
 
         if (Check(TokenKind.RightBrace) || IsAtEnd())
         {
+          break;
+        }
+
+        var caseAttributes = ParseAttributes();
+        if (Check(TokenKind.RightBrace))
+        {
+          if (caseAttributes.Count > 0)
+          {
+            _diagnostics.Report("an attribute goes before a case", caseAttributes[0].Span);
+          }
+
           break;
         }
 
@@ -979,6 +1006,7 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
         cases.Add(new EnumCase(caseName.Text, caseName.Span, types, Span.Join(caseName.Span, Previous().Span))
         {
           ValueNames = valueNames,
+          Attributes = caseAttributes,
         });
         if (!Check(TokenKind.Comma, TokenKind.Terminator, TokenKind.RightBrace))
         {
@@ -1538,6 +1566,7 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
           break;
         }
 
+        var traitAttributes = ParseAttributes();
         if (!Check(TokenKind.Fn))
         {
           ReportError("a trait holds only functions: 'fn name(value: Self): type'", Peek().Span);
@@ -1560,7 +1589,7 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
         }
 
         functions.Add(new TraitFunction(functionName.Text, functionName.Span, parameters, returnType,
-          Span.Join(fnToken.Span, Previous().Span)) { Default = defaultBody });
+          Span.Join(fnToken.Span, Previous().Span)) { Default = defaultBody, Attributes = traitAttributes });
         if (!Check(TokenKind.Terminator, TokenKind.RightBrace))
         {
           ReportError("expected a new line after a trait's function", Peek().Span);
@@ -1596,13 +1625,15 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
           break;
         }
 
+        var implAttributes = ParseAttributes();
         if (!Check(TokenKind.Fn))
         {
           ReportError("an impl holds only the trait's functions", Peek().Span);
           break;
         }
 
-        functions.Add(ParseFunction());
+        var implFunction = ParseFunction();
+        functions.Add(implFunction with { Attributes = [.. implFunction.Attributes, .. implAttributes] });
         if (!Check(TokenKind.Terminator, TokenKind.RightBrace))
         {
           ReportError("expected a new line after a function", Peek().Span);
@@ -1622,15 +1653,19 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
   // out; a declared function always writes it.
   private ParameterDeclaration ParseParameter(bool lambda)
   {
+    var attributes = ParseAttributes();
     var name = Expect(TokenKind.Identifier, "expected a parameter name");
     if (lambda && !IsMissing(name) && !Check(TokenKind.Colon))
     {
-      return new ParameterDeclaration(name.Text, new InferredType(Span.Empty(name.Span.End)), name.Span);
+      return new ParameterDeclaration(name.Text, new InferredType(Span.Empty(name.Span.End)), name.Span)
+      {
+        Attributes = attributes,
+      };
     }
 
     _ = Expect(TokenKind.Colon, "expected ':' after parameter name");
     var type = ParseType();
-    return new ParameterDeclaration(name.Text, type, Span.Join(name.Span, type.Span));
+    return new ParameterDeclaration(name.Text, type, Span.Join(name.Span, type.Span)) { Attributes = attributes };
   }
 
   private (IReadOnlyList<ParameterDeclaration> Parameters, TypeNode? ReturnType) ParseParametersAndReturnType(
@@ -1858,18 +1893,143 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
     }
   }
 
+  // `@Name` or `@a.Name(field: value, …)`, as many as stand there, with the
+  // line breaks between them and after the last.
+  private List<AttributeNode> ParseAttributes()
+  {
+    var attributes = new List<AttributeNode>();
+    while (Check(TokenKind.At))
+    {
+      var at = Advance();
+      var first = Expect(TokenKind.Identifier, "expected an attribute's name after '@'");
+      var name = first.Text;
+      var nameSpan = first.Span;
+      while (Check(TokenKind.Dot) && Peek(1).Kind == TokenKind.Identifier)
+      {
+        _ = Advance();
+        var part = Advance();
+        name += "." + part.Text;
+        nameSpan = Span.Join(nameSpan, part.Span);
+      }
+
+      IReadOnlyList<Expression> arguments = [];
+      if (Match(TokenKind.LeftParen))
+      {
+        _openBrackets++;
+        arguments = ParseCommaList(TokenKind.RightParen, ParseArgument);
+        _ = Expect(TokenKind.RightParen, "expected ')'");
+        _openBrackets--;
+      }
+
+      if (!IsMissing(first))
+      {
+        attributes.Add(new AttributeNode(name, nameSpan, arguments, Span.Join(at.Span, Previous().Span)));
+      }
+
+      while (Match(TokenKind.Terminator))
+      {
+      }
+    }
+
+    return attributes;
+  }
+
+  private int[] Counts(List<Statement> statements) =>
+  [
+    _functions.Count, _nativeFunctions.Count, _structs.Count, _enums.Count, _traits.Count, _impls.Count,
+    _typeAliases.Count, _tests.Count, statements.Count,
+  ];
+
+  // Gives the attributes to the declaration parsed since `counts` were
+  // taken; anything else can't take them.
+  private void Attach(List<AttributeNode> attributes, int[] counts, List<Statement> statements)
+  {
+    if (attributes.Count == 0)
+    {
+      return;
+    }
+
+    static bool Grew<T>(List<T> list, int count) => list.Count == count + 1;
+
+    if (Grew(_functions, counts[0]))
+    {
+      _functions[^1] = _functions[^1] with { Attributes = [.. _functions[^1].Attributes, .. attributes] };
+    }
+    else if (Grew(_nativeFunctions, counts[1]))
+    {
+      _nativeFunctions[^1] = _nativeFunctions[^1] with { Attributes = [.. _nativeFunctions[^1].Attributes, .. attributes] };
+    }
+    else if (Grew(_structs, counts[2]))
+    {
+      _structs[^1] = _structs[^1] with { Attributes = [.. _structs[^1].Attributes, .. attributes] };
+    }
+    else if (Grew(_enums, counts[3]))
+    {
+      _enums[^1] = _enums[^1] with { Attributes = [.. _enums[^1].Attributes, .. attributes] };
+    }
+    else if (Grew(_traits, counts[4]))
+    {
+      _traits[^1] = _traits[^1] with { Attributes = [.. _traits[^1].Attributes, .. attributes] };
+    }
+    else if (Grew(_impls, counts[5]))
+    {
+      _impls[^1] = _impls[^1] with { Attributes = [.. _impls[^1].Attributes, .. attributes] };
+    }
+    else if (Grew(_typeAliases, counts[6]))
+    {
+      _typeAliases[^1] = _typeAliases[^1] with { Attributes = [.. _typeAliases[^1].Attributes, .. attributes] };
+    }
+    else if (Grew(_tests, counts[7]))
+    {
+      _tests[^1] = _tests[^1] with { Attributes = [.. _tests[^1].Attributes, .. attributes] };
+    }
+    else if (Grew(statements, counts[8]) && statements[^1] is LocalFunctionStatement local)
+    {
+      statements[^1] = local with
+      {
+        Function = local.Function with { Attributes = [.. local.Function.Attributes, .. attributes] },
+      };
+    }
+    else
+    {
+      _diagnostics.Report("an attribute goes before a declaration (a function, struct, enum, trait, impl, type or test)",
+        Span.Join(attributes[0].Span, attributes[^1].Span));
+    }
+  }
+
   private IReadOnlyList<Statement> ParseStatementsInner(TokenKind stop, bool topLevel)
   {
     var statements = new List<Statement>();
+    // attributes read before the item the next round parses, and how much
+    // of everything there was then
+    (List<AttributeNode> Attributes, int[] Counts)? pending = null;
     while (true)
     {
       while (Match(TokenKind.Terminator))
       {
       }
 
+      if (pending is { } attached)
+      {
+        Attach(attached.Attributes, attached.Counts, statements);
+        pending = null;
+      }
+
       if (Check(stop) || IsAtEnd())
       {
         break;
+      }
+
+      // the item after them is parsed in this round, and they go on it at
+      // the start of the next (or after the loop)
+      if (Check(TokenKind.At))
+      {
+        var attributes = ParseAttributes();
+        pending = (attributes, Counts(statements));
+        if (Check(stop) || IsAtEnd())
+        {
+          break;
+        }
       }
 
       if (ClosesEnclosingBracket(stop))
@@ -2054,6 +2214,11 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
           : "expected end of line", Peek().Span);
         Synchronize(stop);
       }
+    }
+
+    if (pending is { } last)
+    {
+      Attach(last.Attributes, last.Counts, statements);
     }
 
     return [.. statements];

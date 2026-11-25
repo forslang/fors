@@ -88,6 +88,9 @@ internal class Lexer(string source, DiagnosticBag diagnostics, string? file = nu
         case '(':
           AddToken(TokenKind.LeftParen);
           break;
+        case '@':
+          AddToken(TokenKind.At);
+          break;
         case ')':
           AddToken(TokenKind.RightParen);
           break;

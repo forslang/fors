@@ -305,6 +305,7 @@ internal partial class TypeChecker(
     }
 
     RegisterImpls();
+    CheckAllAttributes();
 
     foreach (var statement in _program.Statements)
     {
@@ -1048,6 +1049,7 @@ internal partial class TypeChecker(
   // left out, from its body and its returns.
   private FunctionTypeSymbol CheckLambda(LambdaExpression e, FunctionTypeSymbol? expected)
   {
+    CheckParameterAttributes(e.Parameters);
     if (expected is not null && expected.Parameters.Count != e.Parameters.Count)
     {
       expected = null;
@@ -2787,6 +2789,7 @@ internal partial class TypeChecker(
 
   private void CheckLocalFunction(FunctionDeclaration function)
   {
+    CheckFunctionAttributes(function);
     var outerTypeParameters = _typeParameters;
     var outerConstraints = _constraints;
     var (signature, typeParameters) = _declaredLocalFunctions.Remove(function, out var declared)
