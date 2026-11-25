@@ -1,13 +1,6 @@
 // @ts-check
-import fs from 'node:fs';
 import { defineConfig } from 'astro/config';
 import starlight from '@astrojs/starlight';
-
-// Fors code blocks are coloured with the VS Code extension's own grammar,
-// so the editor and the docs never disagree.
-const forsGrammar = JSON.parse(
-	fs.readFileSync(new URL('../editors/vscode/syntaxes/fors.tmLanguage.json', import.meta.url), 'utf-8'),
-);
 
 // https://astro.build/config
 export default defineConfig({
@@ -16,11 +9,7 @@ export default defineConfig({
 			title: 'Fors',
 			description: 'A small programming language where data flows left to right.',
 			social: [{ icon: 'github', label: 'GitHub', href: 'https://github.com/Sebbev/fors-lang' }],
-			expressiveCode: {
-				shiki: {
-					langs: [{ ...forsGrammar, name: 'fors' }],
-				},
-			},
+			customCss: ['./src/styles/custom.css'],
 			sidebar: [
 				{
 					label: 'Start here',

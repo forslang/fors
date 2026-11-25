@@ -1,0 +1,304 @@
+/*
+ * A shadcn/ui-like look over Starlight: zinc greys, Geist, hairline borders,
+ * rounded corners and quiet highlights. Starlight's own styles are in a
+ * cascade layer, so these (unlayered) rules win without !important.
+ * The accent colour is Starlight's own.
+ */
+@import '@fontsource-variable/geist';
+@import '@fontsource-variable/geist-mono';
+
+/* Dark (Starlight's default) */
+:root {
+	--sl-font: 'Geist Variable', ui-sans-serif, system-ui, sans-serif;
+	--sl-font-mono: 'Geist Mono Variable', ui-monospace, SFMono-Regular, monospace;
+
+	--sl-color-white: #fafafa;
+	--sl-color-gray-1: #e4e4e7;
+	--sl-color-gray-2: #d4d4d8;
+	--sl-color-gray-3: #a1a1aa;
+	--sl-color-gray-4: #71717a;
+	--sl-color-gray-5: #3f3f46;
+	--sl-color-gray-6: #18181b;
+	--sl-color-black: #09090b;
+
+	--sl-color-bg: #09090b;
+	--sl-color-bg-nav: color-mix(in srgb, #09090b 85%, transparent);
+	--sl-color-bg-sidebar: #09090b;
+	--sl-color-bg-inline-code: #27272a;
+	--sl-color-hairline: #27272a;
+	--sl-color-hairline-light: #27272a;
+	--sl-color-hairline-shade: #27272a;
+
+	/* shadcn's muted and accent surfaces */
+	--fors-muted: #27272a;
+	--fors-subtle: #18181b;
+	--fors-radius: 0.5rem;
+
+	--sl-content-width: 48rem;
+	--sl-text-h1: 2.25rem;
+	--sl-text-h2: 1.75rem;
+	--sl-text-h3: 1.375rem;
+}
+
+/* Light */
+:root[data-theme='light'] {
+	--sl-color-white: #09090b;
+	--sl-color-gray-1: #18181b;
+	--sl-color-gray-2: #3f3f46;
+	--sl-color-gray-3: #71717a;
+	--sl-color-gray-4: #a1a1aa;
+	--sl-color-gray-5: #e4e4e7;
+	--sl-color-gray-6: #f4f4f5;
+	--sl-color-gray-7: #fafafa;
+	--sl-color-black: #ffffff;
+
+	--sl-color-bg: #ffffff;
+	--sl-color-bg-nav: color-mix(in srgb, #ffffff 85%, transparent);
+	--sl-color-bg-sidebar: #ffffff;
+	--sl-color-bg-inline-code: #f4f4f5;
+	--sl-color-hairline: #e4e4e7;
+	--sl-color-hairline-light: #e4e4e7;
+	--sl-color-hairline-shade: #e4e4e7;
+
+	--fors-muted: #f4f4f5;
+	--fors-subtle: #fafafa;
+}
+
+body {
+	-webkit-font-smoothing: antialiased;
+	-moz-osx-font-smoothing: grayscale;
+	font-feature-settings: 'rlig' 1, 'calt' 1;
+}
+
+/* Header: a hairline and a blur over the content scrolling under it */
+header.header {
+	border-bottom: 1px solid var(--sl-color-hairline);
+	backdrop-filter: blur(12px);
+	-webkit-backdrop-filter: blur(12px);
+}
+
+.site-title {
+	font-weight: 600;
+	letter-spacing: -0.02em;
+	color: var(--sl-color-white);
+}
+
+/* Search: an input-like button */
+site-search button[data-open-modal] {
+	border: 1px solid var(--sl-color-hairline);
+	border-radius: var(--fors-radius);
+	background-color: var(--fors-subtle);
+	color: var(--sl-color-gray-3);
+	box-shadow: 0 1px 2px rgb(0 0 0 / 0.05);
+	transition: background-color 0.15s, color 0.15s;
+}
+
+site-search button[data-open-modal]:hover {
+	background-color: var(--fors-muted);
+	color: var(--sl-color-white);
+}
+
+site-search kbd {
+	border-radius: 0.25rem;
+	border: 1px solid var(--sl-color-hairline);
+	background-color: var(--fors-muted);
+	font-family: var(--sl-font);
+}
+
+/* Sidebars: no panels, just the page */
+.sidebar-pane {
+	border-inline-end: 1px solid var(--sl-color-hairline);
+}
+
+.sidebar-content {
+	padding-top: 1.5rem;
+}
+
+.sidebar-content .top-level > li + li {
+	margin-top: 1.5rem;
+}
+
+.sidebar-content .group-label .large {
+	font-size: 0.75rem;
+	font-weight: 500;
+	letter-spacing: 0;
+	color: var(--sl-color-gray-3);
+}
+
+.sidebar-content ul ul li {
+	border-inline-start: none;
+	margin-inline-start: 0;
+	padding-inline-start: 0;
+}
+
+.sidebar-content a {
+	font-size: 0.875rem;
+	color: var(--sl-color-gray-3);
+	border-radius: 0.375rem;
+	padding: 0.375rem 0.625rem;
+	transition: background-color 0.15s, color 0.15s;
+}
+
+.sidebar-content a:hover,
+.sidebar-content a:focus-visible {
+	color: var(--sl-color-white);
+	background-color: var(--fors-muted);
+}
+
+.sidebar-content a[aria-current='page'],
+.sidebar-content a[aria-current='page']:hover,
+.sidebar-content a[aria-current='page']:focus {
+	font-weight: 500;
+	color: var(--sl-color-white);
+	background-color: var(--fors-muted);
+}
+
+/* Table of contents */
+.right-sidebar {
+	border-inline-start: none;
+}
+
+.right-sidebar-panel h2 {
+	font-size: 0.875rem;
+	font-weight: 500;
+	color: var(--sl-color-white);
+}
+
+.right-sidebar-panel a {
+	font-size: 0.8125rem;
+	color: var(--sl-color-gray-3);
+	transition: color 0.15s;
+}
+
+.right-sidebar-panel a:hover,
+.right-sidebar-panel a[aria-current='true'] {
+	color: var(--sl-color-white);
+}
+
+/* Page title and content */
+.content-panel {
+	border-top: none;
+}
+
+.content-panel h1#_top {
+	font-weight: 700;
+	letter-spacing: -0.035em;
+	line-height: 1.15;
+}
+
+.sl-markdown-content :is(h2, h3, h4) {
+	font-weight: 600;
+	letter-spacing: -0.025em;
+	color: var(--sl-color-white);
+}
+
+.sl-markdown-content h2 {
+	padding-bottom: 0.5rem;
+	border-bottom: 1px solid var(--sl-color-hairline);
+	margin-top: 2.5rem;
+}
+
+.sl-markdown-content p,
+.sl-markdown-content li {
+	line-height: 1.75;
+}
+
+.sl-markdown-content a:not(.sl-link-button, .card, .sl-anchor-link) {
+	font-weight: 500;
+	text-underline-offset: 4px;
+	text-decoration-thickness: 1px;
+}
+
+.sl-markdown-content :not(pre) > code {
+	border: none;
+	border-radius: 0.3rem;
+	padding: 0.15rem 0.35rem;
+	font-size: 0.875em;
+	font-weight: 500;
+	background-color: var(--sl-color-bg-inline-code);
+}
+
+/* Asides: bordered cards rather than coloured bars */
+.starlight-aside {
+	border: 1px solid var(--sl-color-hairline);
+	border-radius: 0.75rem;
+	background-color: var(--fors-subtle);
+	padding: 1rem 1.25rem;
+}
+
+.starlight-aside__title {
+	font-weight: 600;
+	letter-spacing: -0.01em;
+}
+
+/* Cards and the landing page */
+.card {
+	border: 1px solid var(--sl-color-hairline) !important;
+	border-radius: 0.75rem;
+	background-color: var(--fors-subtle) !important;
+	box-shadow: 0 1px 2px rgb(0 0 0 / 0.05);
+}
+
+.card .title {
+	font-weight: 600;
+	letter-spacing: -0.015em;
+}
+
+.hero h1 {
+	font-weight: 700;
+	letter-spacing: -0.045em;
+	line-height: 1.05;
+}
+
+.hero .tagline {
+	color: var(--sl-color-gray-3);
+}
+
+.sl-link-button {
+	border-radius: var(--fors-radius);
+	font-weight: 500;
+	font-size: 0.9375rem;
+	padding: 0.625rem 1.125rem;
+	box-shadow: 0 1px 2px rgb(0 0 0 / 0.08);
+}
+
+/* Previous and next */
+.pagination-links a {
+	border: 1px solid var(--sl-color-hairline);
+	border-radius: 0.75rem;
+	box-shadow: none;
+	transition: background-color 0.15s;
+}
+
+.pagination-links a:hover {
+	background-color: var(--fors-subtle);
+}
+
+/* Mobile menu and theme select */
+starlight-theme-select select,
+starlight-lang-select select {
+	border-radius: 0.375rem;
+}
+
+/* Shell blocks without a title: no terminal title bar, just the code */
+.expressive-code .frame.is-terminal:not(.has-title) .header {
+	display: none;
+}
+
+.expressive-code .frame.is-terminal:not(.has-title) pre {
+	border-top: 1px solid var(--sl-color-hairline);
+	border-radius: 0.75rem;
+}
+
+/* Cards: neutral icons, as shadcn keeps them */
+.card {
+	--sl-card-border: var(--sl-color-hairline);
+	--sl-card-bg: var(--fors-muted);
+}
+
+.card .icon {
+	color: var(--sl-color-white);
+	background-color: var(--fors-muted) !important;
+	border: 1px solid var(--sl-color-hairline) !important;
+	border-radius: 0.5rem;
+}
