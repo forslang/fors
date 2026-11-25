@@ -1534,6 +1534,17 @@ public sealed class LlvmTests : IDisposable
     SignUp(name: " ", age: 9) >> check >> print
     Login(user: "x") >> check >> print
     SignUp(name: "Ada", age: 36) >> describe >> print
+    fn small[T](value: T): [int] {
+      reflect.fields(T) >> for field {
+        value >> reflect.get(field) -> v
+        if v > 20 { continue }
+        if v < 0 { break }
+        v
+      }
+    }
+    struct Three { a: int, b: int, c: int }
+    Three(a: 1, b: 30, c: 3) >> small >> print
+    Three(a: 1, b: -1, c: 3) >> small >> print
     """,
     // structs copying in each other's fields, and spreads making them
     """

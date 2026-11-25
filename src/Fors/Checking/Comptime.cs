@@ -42,9 +42,12 @@ internal sealed class ComptimeExpander(
 
   private readonly List<Dictionary<string, ComptimeValue?>> _scopes = [];
 
-  // An unrolled loop's rounds, which can't be left with break or continue
-  // (yet): how many loops deep the expansion is inside the current round.
+  // How many real loops deep the expansion is inside an unrolled loop's
+  // round (-1 outside one), and whether a round leaves its loop with
+  // break or continue, which makes the unrolled loop a real one.
   private int _loopsInRound = -1;
+
+  private bool _roundJumps;
 
   public FunctionDeclaration Expand(FunctionDeclaration function, IReadOnlyDictionary<string, TypeSymbol> types,
     string name)
@@ -301,13 +304,13 @@ internal sealed class ComptimeExpander(
       FanOutExpression e => e with { Value = Expression(e.Value), Stages = [.. e.Stages.Select(Expression)], Span = Map(e.Span) },
       BlockExpression e => Block(e),
       ParenthesizedExpression e => e with { Inner = Expression(e.Inner), Span = Map(e.Span) },
-      LambdaExpression e => Scoped(() => e with
+      LambdaExpression e => OutsideRounds(() => Scoped(() => e with
       {
         Parameters = [.. e.Parameters.Select(p => { Shadow(p.Name); return Parameter(p); })],
         ReturnType = e.ReturnType is null ? null : Type(e.ReturnType),
         Body = Block(e.Body),
         Span = Map(e.Span),
-      }),
+      })),
       ThenExpression e => Then(e),
       FieldExpression e => e with { Target = Expression(e.Target), Span = Map(e.Span) },
       OptionalPipeExpression e => e with { Value = Expression(e.Value), Stage = Expression(e.Stage), Span = Map(e.Span) },
@@ -459,23 +462,31 @@ internal sealed class ComptimeExpander(
   // A `for` over a list known while compiling is unrolled: its body once per
   // item, each round with the item bound while compiling. As a statement the
   // rounds follow each other; as a value they are a list of the rounds'
-  // values.
+  // values. A round that leaves the loop with break or continue makes it a
+  // real loop over the rounds' numbers, each round one branch of an if.
   private Expression For(ForExpression e, bool statement)
   {
     if (e.Pattern is null && Evaluate(e.Iterable) is ComptimeList list)
     {
       var rounds = new List<BlockExpression>();
+      var jumps = false;
       foreach (var item in list.Items)
       {
-        var outer = (_ordinal, _loopsInRound);
+        var outer = (_ordinal, _loopsInRound, _roundJumps);
         _ordinal = Interlocked.Increment(ref _nextOrdinal);
-        _loopsInRound = 0;
+        (_loopsInRound, _roundJumps) = (0, false);
         rounds.Add(Scoped(() =>
         {
           _scopes[^1][e.Variable] = item;
           return Block(e.Body);
         }));
-        (_ordinal, _loopsInRound) = outer;
+        jumps |= _roundJumps;
+        (_ordinal, _loopsInRound, _roundJumps) = outer;
+      }
+
+      if (jumps)
+      {
+        return RoundLoop(e, rounds, statement);
       }
 
       return statement
@@ -494,6 +505,46 @@ internal sealed class ComptimeExpander(
         Pattern = pattern,
       };
     }));
+  }
+
+  // `0..n >> for _round· { if _round· == 0 { round 0 } else … { round n-1 } }`,
+  // so break and continue in a round leave a real loop. As a statement each
+  // round ends in none, so the branches agree.
+  private Expression RoundLoop(ForExpression e, IReadOnlyList<BlockExpression> rounds, bool statement)
+  {
+    const string counter = "_round·";
+    var span = Map(e.Span);
+    var branches = rounds.Select(r => statement
+      ? r with { Statements = [.. r.Statements, new ExpressionStatement(new NoneLiteralExpression(r.Span), r.Span)] }
+      : r).ToList();
+    Expression chain = branches[^1];
+    for (var i = branches.Count - 2; i >= 0; i--)
+    {
+      var test = new BinaryExpression(BinaryOperator.Equal, new NameExpression(counter, span),
+        new IntLiteralExpression(i, span), span);
+      chain = new IfExpression(test, branches[i], chain, span);
+    }
+
+    var body = chain as BlockExpression ?? new BlockExpression([new ExpressionStatement(chain, span)], span);
+    var range = new RangeExpression(new IntLiteralExpression(0, span), new IntLiteralExpression(rounds.Count, span),
+      false, span);
+    return new ForExpression(range, counter, Map(e.VariableSpan), body, span);
+  }
+
+  // A lambda's or local function's body, where a break or continue can't
+  // reach a loop around it.
+  private T OutsideRounds<T>(Func<T> make)
+  {
+    var outer = _loopsInRound;
+    _loopsInRound = -1;
+    try
+    {
+      return make();
+    }
+    finally
+    {
+      _loopsInRound = outer;
+    }
   }
 
   private T Loop<T>(Func<T> make)
@@ -573,10 +624,10 @@ internal sealed class ComptimeExpander(
       case WhileStatement s:
         return [Loop(() => s with { Condition = Expression(s.Condition), Body = Block(s.Body), Span = Map(s.Span) })];
       case ContinueStatement s:
-        RefuseJump("continue", s.Span);
+        NoteJump();
         return [s with { Span = Map(s.Span) }];
       case BreakStatement s:
-        RefuseJump("break", s.Span);
+        NoteJump();
         return [s with { Value = s.Value is null ? null : Expression(s.Value), Span = Map(s.Span) }];
       case ReturnStatement s:
         return [s with { Value = s.Value is null ? null : Expression(s.Value), Span = Map(s.Span) }];
@@ -591,7 +642,7 @@ internal sealed class ComptimeExpander(
         Shadow(s.Function.Name);
         return [s with
         {
-          Function = Scoped(() =>
+          Function = OutsideRounds(() => Scoped(() =>
           {
             foreach (var parameter in s.Function.Parameters)
             {
@@ -606,7 +657,7 @@ internal sealed class ComptimeExpander(
               Body = Block(s.Function.Body),
               Span = Map(s.Function.Span),
             };
-          }),
+          })),
           Span = Map(s.Span),
         }];
       default:
@@ -614,11 +665,11 @@ internal sealed class ComptimeExpander(
     }
   }
 
-  private void RefuseJump(string jump, Span span)
+  private void NoteJump()
   {
     if (_loopsInRound == 0)
     {
-      diagnostics.Add(new Diagnostic($"'{jump}' can't leave a loop unrolled while compiling (yet)", span));
+      _roundJumps = true;
     }
   }
 }

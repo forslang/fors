@@ -195,11 +195,56 @@ public sealed class ComptimeTests : IDisposable
     Assert.Equal("[Problem]", problems.Type);
   }
 
+  [Fact]
+  public void BreakAndContinue_LeaveAnUnrolledLoop()
+  {
+    Assert.Equal("""
+      a
+      c
+      ["a", "c"]
+      a
+      ["a", "b"]
+      [1, 2, 3]
+
+      """, Run("""
+      use std.reflect
+      struct Skip {}
+      struct Stop {}
+      fn names[T](value: T): [string] {
+        reflect.fields(T) >> for field {
+          if field >> reflect.has(Skip) { continue }
+          field.name >> print
+          field.name
+        }
+      }
+      fn until[T](value: T): [string] {
+        reflect.fields(T) >> for field {
+          if field >> reflect.has(Stop) { break }
+          field.name >> print
+        }
+        reflect.fields(T) >> for field {
+          if field.name == "b" { break field.name }
+          field.name
+        }
+      }
+      fn runtime[T](value: T): [int] {
+        reflect.fields(T) >> for field {
+          value >> reflect.get(field) -> v
+          if v > 3 { continue }
+          v
+        }
+      }
+      struct P { a: int, @Skip b: int, c: int }
+      struct Q { a: int, @Stop b: int, c: int }
+      P(a: 1, b: 2, c: 3) >> names >> print
+      Q(a: 1, b: 2, c: 3) >> until >> print
+      P(a: 1, b: 2, c: 3) >> runtime >> print
+      """));
+  }
+
   [Theory]
   [InlineData("fn f[T](v: T) { reflect.fields(T) >> for field { field >> print } }\nstruct P { x: int }\nP(x: 1) >> f",
     "a field from std.reflect.fields only exists while compiling: read its name, or the field with std.reflect.get")]
-  [InlineData("fn f[T](v: T) { reflect.fields(T) >> for field { break } }\nstruct P { x: int }\nP(x: 1) >> f",
-    "'break' can't leave a loop unrolled while compiling (yet)")]
   [InlineData("fn f[T](v: T) { reflect.fields(T) >> for field { } }\n5 >> f", "std.reflect.fields takes a struct, found int")]
   [InlineData("fn f[T](v: T) { reflect.fields(T) >> for field { } }\nfn g[U](u: U) { u >> f }\nstruct P { x: int }\nP(x: 1) >> g",
     "'f' reads its type while compiling, so it needs a known type here, not U")]
