@@ -3,6 +3,9 @@ using Fors.Cli.Commands;
 
 Console.OutputEncoding = System.Text.Encoding.UTF8;
 
+// comptime results are kept between builds, next to native builds' caches
+Fors.Pipeline.ComptimeCacheFolder = Path.Combine(NativeBuild.CacheRoot(), "comptime");
+
 // The compiler and the VM recurse over the syntax tree and over values
 // nested in values (a linked list as an enum), so they run on a thread
 // with a large stack rather than the main thread's 1 to 8 MB. It is only

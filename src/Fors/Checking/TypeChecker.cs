@@ -352,6 +352,7 @@ internal partial class TypeChecker(
     FinishComptimeCalls();
     ResolveRecords();
 
+    CheckComptimeReads();
     CheckTasksKeepNoState();
     WarnAboutUnusedNames();
     if (!library)
@@ -411,6 +412,11 @@ internal partial class TypeChecker(
 
   private void RecordFunctionRead(Variable function)
   {
+    if (_comptimeScope >= 0)
+    {
+      _comptimeReached?.Add(function);
+    }
+
     if (_currentFunction is null)
     {
       _topLevelFunctions.Add(function);
@@ -887,6 +893,7 @@ internal partial class TypeChecker(
         }
 
         ReportIfNotComptime(e.Name, variable, e.Span);
+        RecordGlobalRead(e.Name, variable, e.Span);
 
         if (variable.TraitFunction is { } traitFunction && !ReferenceEquals(expression, _callee))
         {

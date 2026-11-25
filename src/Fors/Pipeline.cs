@@ -960,6 +960,7 @@ public static partial class Pipeline
         imports: types, preludeEnums: PreludeEnums, prelude: PreludeProgram)
       {
         RecordTypes = onModuleChecked is not null,
+        IsModuleFile = true,
       };
       moduleChecker.Check();
       onModuleChecked?.Invoke(moduleChecker);
@@ -1046,11 +1047,11 @@ public static partial class Pipeline
     {
       var ids = comptime.Select((expression, index) => (expression, index))
         .ToDictionary(c => c.expression, c => c.index);
-      RunComptime(comptime, bag, found,
+      RunComptime(comptime, bag, found, ComptimeCacheFile(source, path, loaded.Modules),
         () =>
         {
-          var run = CompileAll(modulePath => ComptimeProgram(checkedPrograms[modulePath], ids),
-            ComptimeProgram(checker, ids)).Chunk;
+          var run = CompileAll(modulePath => ComptimeProgram(checkedPrograms[modulePath], ids, module: true),
+            ComptimeProgram(checker, ids, module: false)).Chunk;
           run.ProjectFolder = path is null ? null : Path.GetFullPath(ModuleRoot(path));
           return run;
         });

@@ -138,6 +138,59 @@ public sealed class CompileTimeTests : IDisposable
     Assert.Equal("[\"alpha\", \"beta\"]\n", chunkOutput);
   }
 
+  // Runs the program with a cache in the test's folder, giving its output
+  // and what was printed while compiling.
+  private (string Output, string? Printed) Cached(string source, string path)
+  {
+    Pipeline.ThreadComptimeCacheFolder = Path.Combine(_folder, "cache");
+    try
+    {
+      var (output, errors, warnings) = RunAll(source, path);
+      Assert.Empty(errors);
+      return (output, warnings.FirstOrDefault(w => w.Message == "printed while compiling")?.NoteLines.Single());
+    }
+    finally
+    {
+      Pipeline.ThreadComptimeCacheFolder = null;
+    }
+  }
+
+  [Fact]
+  public void AResult_IsKeptUntilWhatItReadChanges()
+  {
+    var main = Path.Combine(_folder, "main.fors");
+    var data = Path.Combine(_folder, "data.txt");
+    File.WriteAllText(data, "one");
+    var source = """
+      use std.io.files
+      enum K { A(int), B }
+      struct P { x: int, ks: [K] }
+      comptime { files.read("DATA") ?? "missing" >> print } -> unused
+      comptime files.read("DATA") ?? "missing" -> text
+      comptime P(x: 1, ks: [A(2), B]) -> p
+      comptime ["a": 1.5] -> m
+      text >> print
+      p >> print
+      m >> print
+      """.Replace("DATA", data.Replace("\\", "/"));
+
+    Assert.Equal(("one\nP(x: 1, ks: [A(2), B])\n[\"a\": 1.5]\n", "one"), Cached(source, main));
+    Assert.Single(Directory.GetFiles(Path.Combine(_folder, "cache")));
+    // kept: the same, printed note and all
+    Assert.Equal(("one\nP(x: 1, ks: [A(2), B])\n[\"a\": 1.5]\n", "one"), Cached(source, main));
+    File.WriteAllText(data, "two");
+    Assert.Equal(("two\nP(x: 1, ks: [A(2), B])\n[\"a\": 1.5]\n", "two"), Cached(source, main));
+  }
+
+  [Fact]
+  public void AResultThatReadTheClock_IsntKept()
+  {
+    var main = Path.Combine(_folder, "main.fors");
+    Cached("use std.time.timestamps\ncomptime timestamps.now() -> built\nbuilt >> print", main);
+
+    Assert.False(Directory.Exists(Path.Combine(_folder, "cache")) && Directory.GetFiles(Path.Combine(_folder, "cache")).Length > 0);
+  }
+
   [Fact]
   public void WhatItPrints_IsANoteAtTheExpression()
   {
@@ -154,6 +207,8 @@ public sealed class CompileTimeTests : IDisposable
   [InlineData("fn f(n: int): int { comptime n + 1 }\n1 >> f >> print", "'n' isn't known while compiling")]
   [InlineData("5 -> x\ncomptime x + 1 -> y\ny >> print", "'x' isn't known while compiling")]
   [InlineData("comptime [1] >> bytes -> b", "a comptime value can't hold bytes (yet)")]
+  [InlineData("10 -> limit\nfn g(): int { limit + 1 }\nfn f(): int { g() * 2 }\ncomptime f() -> x\nx >> print",
+    "'g' reads 'limit', which only has a value when the program runs")]
   public void WhatDoesntExistWhileCompiling_IsAnError(string source, string message)
   {
     Assert.Contains(message, Errors(source));

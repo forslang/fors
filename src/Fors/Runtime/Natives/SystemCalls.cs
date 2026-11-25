@@ -13,14 +13,23 @@ internal static class SystemCalls
   public static readonly IReadOnlyList<NativeFunctionObject> Functions =
   [
     Native("clock_nanoseconds", 0, (_, _) =>
-      Value.Int((DateTime.UtcNow - DateTime.UnixEpoch).Ticks * 100)),
+    {
+      ComptimeInputs.ReadsTheClock();
+      return Value.Int((DateTime.UtcNow - DateTime.UnixEpoch).Ticks * 100);
+    }),
 
     // Never goes back, unlike the clock, which can be set: for measuring.
     Native("monotonic_nanoseconds", 0, (_, _) =>
-      Value.Int((long)((Int128)Stopwatch.GetTimestamp() * 1_000_000_000 / Stopwatch.Frequency))),
+    {
+      ComptimeInputs.ReadsTheClock();
+      return Value.Int((long)((Int128)Stopwatch.GetTimestamp() * 1_000_000_000 / Stopwatch.Frequency));
+    }),
 
     Native("utc_offset_seconds", 0, (_, _) =>
-      Value.Int((long)TimeZoneInfo.Local.GetUtcOffset(DateTime.UtcNow).TotalSeconds)),
+    {
+      ComptimeInputs.ReadsTheClock();
+      return Value.Int((long)TimeZoneInfo.Local.GetUtcOffset(DateTime.UtcNow).TotalSeconds);
+    }),
 
     // A waiting point: other tasks run meanwhile, and a cancelled task
     // stops here. A wait longer than a timer takes (about 24.8 days) is
@@ -53,7 +62,10 @@ internal static class SystemCalls
     }),
 
     Native("environment", 1, (_, arguments) =>
-      Environment.GetEnvironmentVariable(arguments[0].AsString) is { } value ? Value.String(value) : Value.None),
+    {
+      ComptimeInputs.Record("env", arguments[0].AsString);
+      return Environment.GetEnvironmentVariable(arguments[0].AsString) is { } value ? Value.String(value) : Value.None;
+    }),
 
     Native("arguments", 0, (context, _) =>
       Value.List([.. (context.Arguments ?? []).Select(Value.String)])),
@@ -102,6 +114,7 @@ internal static class SystemCalls
     Native("read_text", 1, (_, arguments) =>
     {
       var path = arguments[0].AsString;
+      ComptimeInputs.Record("file", path);
       return Files.Attempt(path, () => Directory.Exists(path)
         ? Files.Failure("is_a_directory", path)
         : Results.Ok(Value.String(File.ReadAllText(path))));
@@ -135,6 +148,7 @@ internal static class SystemCalls
     Native("read_bytes", 1, (_, arguments) =>
     {
       var path = arguments[0].AsString;
+      ComptimeInputs.Record("file", path);
       return Files.Attempt(path, () => Directory.Exists(path)
         ? Files.Failure("is_a_directory", path)
         : Results.Ok(Value.Bytes(File.ReadAllBytes(path))));
@@ -165,6 +179,7 @@ internal static class SystemCalls
     Native("read_lines_at", 2, (_, arguments) =>
     {
       var path = arguments[0].AsString;
+      ComptimeInputs.Record("file", path);
       var offset = arguments[1].AsInt;
       return Files.Attempt(path, () => Directory.Exists(path)
         ? Files.Failure("is_a_directory", path)
@@ -176,6 +191,7 @@ internal static class SystemCalls
     Native("path_kind", 1, (_, arguments) =>
     {
       var path = arguments[0].AsString;
+      ComptimeInputs.Record("kind", path);
       return Value.String(File.Exists(path) ? "file" : Directory.Exists(path) ? "directory" : "none");
     }),
 
@@ -184,6 +200,7 @@ internal static class SystemCalls
     Native("list_directory", 1, (_, arguments) =>
     {
       var path = arguments[0].AsString;
+      ComptimeInputs.Record("dir", path);
       return Files.Attempt(path, () =>
       {
         if (File.Exists(path))

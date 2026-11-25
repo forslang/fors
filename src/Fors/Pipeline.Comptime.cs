@@ -20,7 +20,10 @@ public static partial class Pipeline
 
   private const char Marker = '\u0001';
 
-  private static ProgramNode ComptimeProgram(TypeChecker checker, IReadOnlyDictionary<ComptimeExpression, int> ids)
+  // A module only declares, so its values stay (its functions may read
+  // them); the program's own top-level code is left out.
+  private static ProgramNode ComptimeProgram(TypeChecker checker, IReadOnlyDictionary<ComptimeExpression, int> ids,
+    bool module)
   {
     var program = checker.Program;
     var statements = new List<Statement>();
@@ -47,6 +50,10 @@ public static partial class Pipeline
           false, value.Span));
         bound.Add(value);
       }
+      else if (module)
+      {
+        statements.Add(statement);
+      }
     }
 
     foreach (var expression in checker.ComptimeExpressions.Where(e => !bound.Contains(e)))
@@ -60,8 +67,19 @@ public static partial class Pipeline
   }
 
   private static void RunComptime(IReadOnlyList<ComptimeExpression> expressions, DiagnosticBag bag,
-    List<Diagnostic> found, Func<Chunk> compile)
+    List<Diagnostic> found, string? cacheFile, Func<Chunk> compile)
   {
+    if (cacheFile is not null && TryLoadComptime(cacheFile, expressions.Count, out var cached, out var cachedPrinted))
+    {
+      ReportPrinted(expressions, found, cachedPrinted);
+      for (var i = 0; i < expressions.Count; i++)
+      {
+        ComptimeValues.Set(expressions[i], cached[i]);
+      }
+
+      return;
+    }
+
     var chunk = compile();
     if (bag.Any())
     {
@@ -71,8 +89,10 @@ public static partial class Pipeline
     var output = new StringWriter { NewLine = "\n" };
     Diagnostic? failure = null;
     VirtualMachine? vm = null;
+    var inputs = new ComptimeInputs();
     var thread = new Thread(() =>
     {
+      ComptimeInputs.Current = inputs;
       vm = new VirtualMachine(chunk, output, output, TextReader.Null, []) { CompileTime = true };
       failure = vm.Run();
     }, 256 * 1024 * 1024) { IsBackground = true };
@@ -106,11 +126,12 @@ public static partial class Pipeline
       }
     }
 
-    foreach (var (id, text) in printed.Where(p => p.Value.Length > 0))
+    foreach (var id in printed.Where(p => p.Value.Length == 0).Select(p => p.Key).ToList())
     {
-      found.Add(new Diagnostic("printed while compiling", expressions[id].Span,
-        Notes: [.. text.TrimEnd('\n').Split('\n')], Severity: DiagnosticSeverity.Warning));
+      printed.Remove(id);
     }
+
+    ReportPrinted(expressions, found, printed);
 
     // the hidden globals' slots (other keys may repeat: each module has its
     // own copies of the standard functions it uses)
@@ -127,6 +148,7 @@ public static partial class Pipeline
       }
     }
 
+    var values = new List<Value>();
     for (var i = 0; i < expressions.Count; i++)
     {
       var key = slots.Keys.FirstOrDefault(k => k.EndsWith($"value:comptime·{i}#1", StringComparison.Ordinal));
@@ -139,7 +161,23 @@ public static partial class Pipeline
         }
 
         ComptimeValues.Set(expressions[i], value);
+        values.Add(value);
       }
+    }
+
+    if (cacheFile is not null && values.Count == expressions.Count)
+    {
+      SaveComptime(cacheFile, values, inputs, printed);
+    }
+  }
+
+  private static void ReportPrinted(IReadOnlyList<ComptimeExpression> expressions, List<Diagnostic> found,
+    Dictionary<int, string> printed)
+  {
+    foreach (var (id, text) in printed.Where(p => p.Value.Length > 0 && p.Key < expressions.Count))
+    {
+      found.Add(new Diagnostic("printed while compiling", expressions[id].Span,
+        Notes: [.. text.TrimEnd('\n').Split('\n')], Severity: DiagnosticSeverity.Warning));
     }
   }
 
