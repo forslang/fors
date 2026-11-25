@@ -89,4 +89,6 @@ public enum TokenKind
   Equal,
   // `@`, starting an attribute: `@Range(min: 13)`.
   At,
+  // `comptime`, before an expression worked out while compiling.
+  Comptime,
 }

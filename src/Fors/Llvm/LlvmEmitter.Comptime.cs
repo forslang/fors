@@ -1,0 +1,190 @@
+using System.Globalization;
+using Fors.Checking;
+using Fors.Runtime;
+using Fors.Syntax;
+
+namespace Fors.Llvm;
+
+// `comptime E`: its value, worked out while compiling on the VM (see
+// Pipeline.Comptime), written as code that makes it, part by part, from the
+// value and the checker's type of it. Maps and sets come in the VM's key
+// order, which is the native one, so their entries go straight in.
+internal sealed partial class LlvmEmitter
+{
+  private V EmitComptime(ComptimeExpression e)
+  {
+    if (!ComptimeValues.TryGet(e, out var value))
+    {
+      return Unsupported("comptime", e.Span);
+    }
+
+    return Constant(value, TypeOf(e), e.Span) ?? Unsupported("this comptime value", e.Span);
+  }
+
+  private V? Constant(Value value, TypeSymbol type, Span span)
+  {
+    switch (type)
+    {
+      case OptionalTypeSymbol optional:
+        if (value.IsNone)
+        {
+          return Coerce(V.None, optional, span);
+        }
+
+        return Constant(value, optional.Inner, span) is { } inner ? Coerce(inner, optional, span) : null;
+      case var t when t == TypeSymbol.Int:
+        return new V(value.AsInt.ToString(CultureInfo.InvariantCulture), TypeSymbol.Int);
+      case var t when t == TypeSymbol.Float:
+        return new V($"0x{BitConverter.DoubleToInt64Bits(value.AsFloat):X16}", TypeSymbol.Float);
+      case var t when t == TypeSymbol.Bool:
+        return new V(value.AsBool ? "true" : "false", TypeSymbol.Bool);
+      case var t when t == TypeSymbol.None:
+        return V.None;
+      case var t when t == TypeSymbol.String:
+        return new V(Text(value.AsString), TypeSymbol.String);
+      case var t when t == TypeSymbol.Range:
+      {
+        var bounds = value.AsRange;
+        var first = Temp();
+        Emit($"{first} = insertvalue {Ir(type)} {Zero(type)}, i64 {bounds.Start}, 0");
+        var both = Temp();
+        Emit($"{both} = insertvalue {Ir(type)} {first}, i64 {bounds.End}, 1");
+        return new V(both, type);
+      }
+      case ListTypeSymbol list:
+      {
+        var items = new List<V>();
+        foreach (var item in value.AsList.ToArray())
+        {
+          if (Constant(item, list.Element, span) is not { } made)
+          {
+            return null;
+          }
+
+          items.Add(made);
+        }
+
+        return ListOf(items, list);
+      }
+      case SetTypeSymbol set:
+      {
+        var items = new List<V>();
+        foreach (var item in value.AsSet)
+        {
+          if (Constant(item, set.Element, span) is not { } made)
+          {
+            return null;
+          }
+
+          items.Add(made);
+        }
+
+        return ListOf(items, (ListTypeSymbol)Underlying(set)) with { Type = set };
+      }
+      case MapTypeSymbol map:
+      {
+        var entryType = (TupleTypeSymbol)((ListTypeSymbol)Underlying(map)).Element;
+        var entries = new List<V>();
+        foreach (var (key, item) in value.AsMap)
+        {
+          if (Constant(key, map.Key, span) is not { } k || Constant(item, map.Value, span) is not { } v)
+          {
+            return null;
+          }
+
+          entries.Add(TupleOf([k, v], entryType));
+        }
+
+        return ListOf(entries, (ListTypeSymbol)Underlying(map)) with { Type = map };
+      }
+      case TupleTypeSymbol tuple:
+      {
+        var items = value.AsTuple;
+        var made = new List<V>();
+        for (var i = 0; i < tuple.Elements.Count; i++)
+        {
+          if (Constant(items[i], tuple.Elements[i], span) is not { } item)
+          {
+            return null;
+          }
+
+          made.Add(item);
+        }
+
+        return TupleOf(made, tuple);
+      }
+      case StructTypeSymbol structType:
+      {
+        var made = value.AsStruct;
+        var fields = new List<V>();
+        foreach (var field in structType.Fields)
+        {
+          var index = made.Shape.FieldNames.ToList().IndexOf(field.Name);
+          if (index < 0 || Constant(made.Fields[index], field.Type, span) is not { } fieldValue)
+          {
+            return null;
+          }
+
+          fields.Add(fieldValue);
+        }
+
+        return MakeStruct(structType, fields);
+      }
+      case EnumTypeSymbol enumType:
+      {
+        var variant = value.AsVariant;
+        if (FindCase(enumType, variant.Shape.Name) is not { } info)
+        {
+          return null;
+        }
+
+        var valueTypes = enumType.ValueTypes(info);
+        if (valueTypes.Count == 0)
+        {
+          return CaseConstant(enumType, info);
+        }
+
+        var values = new List<V>();
+        for (var i = 0; i < valueTypes.Count; i++)
+        {
+          if (Constant(variant.Values[i], valueTypes[i], span) is not { } item)
+          {
+            return null;
+          }
+
+          values.Add(item);
+        }
+
+        return MakeCase(enumType, info, values);
+      }
+      default:
+        return null;
+    }
+  }
+
+  private V ListOf(IReadOnlyList<V> items, ListTypeSymbol type)
+  {
+    var list = Temp();
+    Emit($"{list} = call ptr @fors_list_new(ptr {Desc(type.Element)}, i64 {items.Count})");
+    for (var i = 0; i < items.Count; i++)
+    {
+      var address = ItemAddress(list, i.ToString(CultureInfo.InvariantCulture), type.Element);
+      Emit($"store {Ir(type.Element)} {items[i].Ir}, ptr {address}");
+    }
+
+    return new V(list, type);
+  }
+
+  private V TupleOf(IReadOnlyList<V> items, TupleTypeSymbol type)
+  {
+    var tuple = Zero(type);
+    for (var i = 0; i < items.Count; i++)
+    {
+      var next = Temp();
+      Emit($"{next} = insertvalue {Ir(type)} {tuple}, {Ir(type.Elements[i])} {items[i].Ir}, {i}");
+      tuple = next;
+    }
+
+    return new V(tuple, type);
+  }
+}

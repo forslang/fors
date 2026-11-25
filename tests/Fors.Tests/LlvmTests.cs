@@ -1488,6 +1488,24 @@ public sealed class LlvmTests : IDisposable
     "[1, \"x\"]" >> json.decode -> bad: Result[[int], json.JsonError]
     bad >> print
     """,
+    // values worked out while compiling, as constants
+    """
+    use std.lists
+    fn fib(n: int): int { if n < 2 { n } else { fib(n - 1) + fib(n - 2) } }
+    enum Kind { Small, Big(int) }
+    struct P { x: int, tags: [string], kind: Kind? }
+    comptime fib(20) -> answer
+    comptime 1..10 >> for n { if n % 3 == 0 { n } } -> threes
+    comptime ["a": [1, 2], "b": []] -> table
+    comptime ((1, "x"), [2, 1] >> Set, 2..5, 2.5, none) -> mixed
+    comptime [P(x: 1, tags: ["t"], kind: Big(answer)), P(x: 2, tags: [], kind: none)] -> ps
+    answer >> print
+    threes >> print
+    table >> print
+    mixed >> print
+    ps >> print
+    (comptime fib(5)) + 3 >> print
+    """,
     // functions copied per type, reading the type's fields and attributes
     """
     use std.reflect

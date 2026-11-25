@@ -88,6 +88,14 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
 
   private Expression ParsePrimary()
   {
+    // `comptime` takes the whole expression after it: `comptime 2..9 >> f`
+    if (Check(TokenKind.Comptime))
+    {
+      var keyword = Advance();
+      var inner = ParseExpression();
+      return new ComptimeExpression(inner, Span.Join(keyword.Span, inner.Span));
+    }
+
     var t = Peek();
     if (Match(TokenKind.Int))
     {

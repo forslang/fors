@@ -290,7 +290,8 @@ internal partial class LanguageServer(MessageTransport transport, TextWriter log
     }
 
     var path = PathOf(uri);
-    var compileResult = Pipeline.Compile(text, SourceKindOf(uri), path, ReadOpen);
+    // comptime code isn't run on every change
+    var compileResult = Pipeline.Compile(text, SourceKindOf(uri), path, ReadOpen, comptime: false);
     var all = compileResult.Diagnostics.Concat(compileResult.Warnings).ToList();
 
     // An error in a module the file uses is shown at the file's `use`, with
@@ -795,7 +796,7 @@ internal partial class LanguageServer(MessageTransport transport, TextWriter log
 
   private IEnumerable<CodeAction> CodeActions(string uri, string text, Lsp.Range range)
   {
-    var compiled = Pipeline.Compile(text, SourceKindOf(uri), PathOf(uri), ReadOpen);
+    var compiled = Pipeline.Compile(text, SourceKindOf(uri), PathOf(uri), ReadOpen, comptime: false);
     foreach (var diagnostic in compiled.Diagnostics.Concat(compiled.Warnings)
                .Where(d => d.File is null && d.FixList.Count > 0 && Overlaps(ToRange(d.Span), range)))
     {

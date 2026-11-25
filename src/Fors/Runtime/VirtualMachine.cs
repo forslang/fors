@@ -866,6 +866,21 @@ internal class VirtualMachine
     return _started ?? span;
   }
 
+  // Running comptime expressions while compiling (see Pipeline.Comptime):
+  // only computing and reading may happen then.
+  internal bool CompileTime { get; init; }
+
+  private static readonly HashSet<string> RefusedWhileCompiling =
+  [
+    "exit", "std.system.write_text", "std.system.create_directory", "std.system.remove_path",
+    "std.system.move_path", "std.system.copy_file", "std.system.sleep_nanoseconds", "std.system.read_line",
+    "std.system.read_all", "std.system.tcp_listen", "std.system.tcp_port", "std.system.tcp_accept",
+    "std.system.tcp_connect", "std.system.tls_connect", "std.system.tcp_read_until", "std.system.tcp_read_exact",
+    "std.system.tcp_read_all", "std.system.tcp_write", "std.system.tcp_close", "std.system.task_scope",
+    "std.system.task_spawn", "std.system.task_wait", "std.system.task_wait_for", "std.system.task_cancel",
+    "std.system.channel_new", "std.system.channel_send", "std.system.channel_receive", "std.system.channel_close",
+  ];
+
   // Calls the native in calleeSlot with the values above it, puts its result
   // in the callee's place and gives the new stack top. Kept out of
   // RunInvariant, whose loop gets slower as it grows.
@@ -873,6 +888,13 @@ internal class VirtualMachine
   private int CallNative(int calleeSlot, int argCount)
   {
     var native = _stack[calleeSlot].AsNativeFunction;
+    if (CompileTime && RefusedWhileCompiling.Contains(native.FullPath))
+    {
+      throw new RuntimeError(native.FullPath == "exit"
+        ? "exit can't run while compiling"
+        : "only computing and reading can happen while compiling, not this (writing files, the network, tasks, waiting or the console)");
+    }
+
     AssertArity(native.FullPath, native.Arity, argCount);
     _stack[calleeSlot] = native.Implementation(_nativeContext, new ReadOnlySpan<Value>(_stack, calleeSlot + 1, argCount));
     return calleeSlot + 1;

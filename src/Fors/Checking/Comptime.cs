@@ -315,6 +315,7 @@ internal sealed class ComptimeExpander(
       PipedValueExpression e => e with { Span = Map(e.Span) },
       ErrorExpression e => e with { Span = Map(e.Span) },
       TryExpression e => e with { Operand = Expression(e.Operand), Span = Map(e.Span) },
+      ComptimeExpression e => e with { Inner = Expression(e.Inner), Span = Map(e.Span) },
       MatchExpression e => e with
       {
         Value = Expression(e.Value),

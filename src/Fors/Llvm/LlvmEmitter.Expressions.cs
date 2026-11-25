@@ -46,6 +46,8 @@ internal sealed partial class LlvmEmitter
         return EmitList(e);
       case TupleExpression e:
         return EmitTuple(e);
+      case ComptimeExpression e:
+        return EmitComptime(e);
       case ParenthesizedExpression e:
         return EmitExpression(e.Inner);
       case NameExpression or FieldExpression when TraitFunctionValue(expression) is { } traitFunction:

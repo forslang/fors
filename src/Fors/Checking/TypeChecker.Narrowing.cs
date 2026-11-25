@@ -531,6 +531,8 @@ internal partial class TypeChecker
         return [e.Value];
       case SpreadExpression e:
         return [e.Value];
+      case ComptimeExpression e:
+        return [e.Inner];
       case WithExpression e:
         return [e.Target, .. e.Arguments];
       case FieldExpression e:

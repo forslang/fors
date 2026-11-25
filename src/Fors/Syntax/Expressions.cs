@@ -129,6 +129,10 @@ public sealed record PipedValueExpression(Span Span) : Expression(Span);
 
 public sealed record ErrorExpression(Span Span) : Expression(Span);
 
+// `comptime fib(30)`: worked out while compiling, its value a constant of
+// the program (see Pipeline.Comptime).
+public sealed record ComptimeExpression(Expression Inner, Span Span) : Expression(Span);
+
 // `x?`: the value inside an Ok (or a value that isn't none), or else the
 // Err (or none) returned from the function at once.
 public sealed record TryExpression(Expression Operand, Span Span) : Expression(Span);

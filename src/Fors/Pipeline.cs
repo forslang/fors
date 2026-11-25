@@ -828,13 +828,26 @@ public static partial class Pipeline
 
   // readFile may give a module's text instead of the disk's (an editor's
   // unsaved file), or null to read the disk.
+  // With `comptime` false, comptime expressions aren't worked out (an
+  // editor compiling on every change), only checked.
   public static CompileResult Compile(string source, SourceKind kind = SourceKind.Program, string? path = null,
-    Func<string, string?>? readFile = null, bool trace = false)
+    Func<string, string?>? readFile = null, bool trace = false, bool comptime = true)
   {
-    return TryCompile(source, kind, path, readFile, out var chunk, out var diagnostics, out var warnings, trace)
-      ? new CompileResult(Disassembler.Disassemble(chunk), [], warnings)
-      : new CompileResult("", diagnostics, warnings);
+    var outer = SkipComptime;
+    SkipComptime = !comptime;
+    try
+    {
+      return TryCompile(source, kind, path, readFile, out var chunk, out var diagnostics, out var warnings, trace)
+        ? new CompileResult(Disassembler.Disassemble(chunk), [], warnings)
+        : new CompileResult("", diagnostics, warnings);
+    }
+    finally
+    {
+      SkipComptime = outer;
+    }
   }
+
+  [ThreadStatic] private static bool SkipComptime;
 
   // Warnings come from the type checker, so a file that doesn't parse has
   // none yet.
@@ -975,52 +988,77 @@ public static partial class Pipeline
     found.AddRange(checker.Warnings);
     warnings = Sorted(found);
 
-    var shared = new Chunk();
-    var modules = new Dictionary<string, Compiler.CompiledModule>();
-    var slot = 0;
-    foreach (var module in loaded.Modules)
+    // the modules and the program, into one chunk: once for the comptime
+    // expressions (see Pipeline.Comptime), once for the program
+    (Chunk Chunk, Compiler Compiler) CompileAll(Func<string, ProgramNode> moduleProgram, ProgramNode mainProgram)
     {
-      var moduleKind = IsStandardLibraryFile(module.File) ? SourceKind.StandardLibrary : SourceKind.Program;
-      var moduleCompiler = new Compiler(checkedPrograms[module.Path].Program, bag, moduleKind,
-        StandardFunctionsFor(module.Parsed), modules, shared, slot, loaded.Root)
+      var shared = new Chunk();
+      var modules = new Dictionary<string, Compiler.CompiledModule>();
+      var slot = 0;
+      foreach (var module in loaded.Modules)
       {
-        TraceSource = trace && moduleKind != SourceKind.StandardLibrary ? module.Source : null,
-        HideSpans = moduleKind == SourceKind.StandardLibrary,
-        HotKeyPrefix = module.Path + ".",
+        var moduleKind = IsStandardLibraryFile(module.File) ? SourceKind.StandardLibrary : SourceKind.Program;
+        var moduleCompiler = new Compiler(moduleProgram(module.Path), bag, moduleKind,
+          StandardFunctionsFor(module.Parsed), modules, shared, slot, loaded.Root)
+        {
+          TraceSource = trace && moduleKind != SourceKind.StandardLibrary ? module.Source : null,
+          HideSpans = moduleKind == SourceKind.StandardLibrary,
+          HotKeyPrefix = module.Path + ".",
+          PreludeEnums = PreludeEnums,
+          PreludeTraitFunctions = PreludeTraitFunctions,
+          StandardModules = StandardModulePaths,
+          StandardModuleNames = StandardLibrary.ModuleNames,
+          ResultOperators = resultOperators[module.Path],
+          StandardResolutions = LazyStandardResolutions,
+          TraitTargets = traitTargets[module.Path],
+          TraitDictionaries = traitDictionaries[module.Path],
+          DefaultImplFunctions = defaultImplFunctions[module.Path],
+          SeqLoops = seqLoops[module.Path],
+          OpenRanges = openRanges[module.Path],
+        };
+        moduleCompiler.Compile();
+        modules[module.Path] = moduleCompiler.Exports();
+        slot = moduleCompiler.GlobalCount;
+      }
+
+      var compiler = new Compiler(mainProgram, bag, kind, StandardFunctionsFor(parsed), modules, shared, slot,
+        loaded.Root ?? (path is null ? null : ModuleRoot(path)))
+      {
+        TraceSource = trace ? source : null,
         PreludeEnums = PreludeEnums,
-        PreludeTraitFunctions = PreludeTraitFunctions,
+          PreludeTraitFunctions = PreludeTraitFunctions,
         StandardModules = StandardModulePaths,
         StandardModuleNames = StandardLibrary.ModuleNames,
-        ResultOperators = resultOperators[module.Path],
+        ResultOperators = checker.ResultOperators,
         StandardResolutions = LazyStandardResolutions,
-        TraitTargets = traitTargets[module.Path],
-        TraitDictionaries = traitDictionaries[module.Path],
-        DefaultImplFunctions = defaultImplFunctions[module.Path],
-        SeqLoops = seqLoops[module.Path],
-        OpenRanges = openRanges[module.Path],
+        TraitTargets = checker.TraitTargets,
+        TraitDictionaries = checker.TraitDictionaries,
+        DefaultImplFunctions = checker.DefaultImplFunctions,
+        SeqLoops = checker.SeqLoops,
+        OpenRanges = checker.OpenRanges,
       };
-      moduleCompiler.Compile();
-      modules[module.Path] = moduleCompiler.Exports();
-      slot = moduleCompiler.GlobalCount;
+      return (compiler.Compile(), compiler);
     }
 
-    var compiler = new Compiler(program, bag, kind, StandardFunctionsFor(parsed), modules, shared, slot,
-      loaded.Root ?? (path is null ? null : ModuleRoot(path)))
+    var comptime = loaded.Modules.SelectMany(m => checkedPrograms[m.Path].ComptimeExpressions)
+      .Concat(checker.ComptimeExpressions).ToList();
+    if (comptime.Count > 0 && !bag.Any() && !SkipComptime)
     {
-      TraceSource = trace ? source : null,
-      PreludeEnums = PreludeEnums,
-        PreludeTraitFunctions = PreludeTraitFunctions,
-      StandardModules = StandardModulePaths,
-      StandardModuleNames = StandardLibrary.ModuleNames,
-      ResultOperators = checker.ResultOperators,
-      StandardResolutions = LazyStandardResolutions,
-      TraitTargets = checker.TraitTargets,
-      TraitDictionaries = checker.TraitDictionaries,
-      DefaultImplFunctions = checker.DefaultImplFunctions,
-      SeqLoops = checker.SeqLoops,
-      OpenRanges = checker.OpenRanges,
-    };
-    var compiled = compiler.Compile();
+      var ids = comptime.Select((expression, index) => (expression, index))
+        .ToDictionary(c => c.expression, c => c.index);
+      RunComptime(comptime, bag, found,
+        () =>
+        {
+          var run = CompileAll(modulePath => ComptimeProgram(checkedPrograms[modulePath], ids),
+            ComptimeProgram(checker, ids)).Chunk;
+          run.ProjectFolder = path is null ? null : Path.GetFullPath(ModuleRoot(path));
+          return run;
+        });
+      warnings = Sorted(found);
+    }
+
+    // compiled even with errors, since the compiler finds some of its own
+    var (compiled, compiler) = CompileAll(modulePath => checkedPrograms[modulePath].Program, program);
     if (bag.Any())
     {
       chunk = null;

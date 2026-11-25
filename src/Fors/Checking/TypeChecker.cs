@@ -515,6 +515,13 @@ internal partial class TypeChecker(
       }
       case BindStatement s:
       {
+        // `comptime f() -> table` at the top level: a value known while
+        // compiling, so other comptime expressions may use it
+        if (s.Value is ComptimeExpression && !s.Mutable && _scopes.Count == 1)
+        {
+          _comptimeGlobals.Add(s.Name);
+        }
+
         // With an annotation, the value must fit it and the name has its type;
         // without one, a mut variable starting as none is meant to be filled
         // in later, so it is unknown rather than none.
@@ -862,6 +869,8 @@ internal partial class TypeChecker(
           return CheckCaseName(shadowing, e.Span, null);
         }
 
+        ReportIfNotComptime(e.Name, variable, e.Span);
+
         if (variable.TraitFunction is { } traitFunction && !ReferenceEquals(expression, _callee))
         {
           return CheckTraitFunctionValue(e, variable, traitFunction, null);
@@ -913,6 +922,8 @@ internal partial class TypeChecker(
       case EndlessRangeExpression e:
         Expect(TypeSymbol.Int, CheckExpression(e.Start), e.Start.Span);
         return SeqDefinition is { } seq ? new StructTypeSymbol(seq, [TypeSymbol.Int]) : TypeSymbol.Unknown;
+      case ComptimeExpression e:
+        return CheckComptime(e);
       case SpreadExpression e:
         _diagnostics.Report("a spread ('..x') only goes among a struct's fields when making one", e.Span,
           hint: "write it as Point(..p, x: 1)");

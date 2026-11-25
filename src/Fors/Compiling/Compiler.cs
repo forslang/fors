@@ -1163,6 +1163,14 @@ internal partial class Compiler
 
       // a spread outside a creation, or a spread's field of the wrong type:
       // the checker has said so, and nothing runs
+      // worked out while compiling: its value, or (in the run that works it
+      // out) the expression as written
+      case ComptimeExpression e when ComptimeValues.TryGet(e, out var known):
+        EmitConstant(known, e.Span);
+        break;
+      case ComptimeExpression e:
+        CompileExpression(e.Inner);
+        break;
       case SpreadExpression or ErrorExpression:
         EmitConstant(Value.None, expression.Span);
         break;

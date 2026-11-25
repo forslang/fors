@@ -48,6 +48,7 @@ public static class Printer
         Print(ex.Value), Print(ex.Body)),
       FieldExpression ex => Node(".", Print(ex.Target), NameOrMissing(ex.Name)),
       SpreadExpression ex => Node("..", [Print(ex.Value), .. Without(ex.Without)]),
+      ComptimeExpression ex => Node("comptime", Print(ex.Inner)),
       ErrorExpression => Node("error"),
       TryExpression ex => Node("?", Print(ex.Operand)),
       MatchExpression ex => Node("match", [Print(ex.Value), .. ex.Arms.Select(Print)]),
