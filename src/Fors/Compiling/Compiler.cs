@@ -160,6 +160,16 @@ internal partial class Compiler
       .DistinctBy(s => s.Name)
       .ToDictionary(s => s.Name,
         s => new CompiledStruct(new StructShape(s.Name, [.. s.Fields.Select(f => f.Name).Distinct()]), s));
+    // the structs code made while compiling names by a hidden name
+    foreach (var (name, target) in Checking.HiddenTypeNames.All())
+    {
+      if (target is Checking.StructDefinition definition)
+      {
+        var declaration = definition.Declaration;
+        _structs.TryAdd(name, new CompiledStruct(
+          new StructShape(declaration.Name, [.. declaration.Fields.Select(f => f.Name).Distinct()]), declaration));
+      }
+    }
   }
 
   // A struct's shape for the runtime, and its declaration for the defaults.

@@ -862,6 +862,19 @@ internal partial class TypeChecker
             && trait.Declaration.Functions.FirstOrDefault(f => f.Name == trait.Functions[i].Name) is
               { Default: { } defaultBody } traitFunction)
         {
+          // a default that reads Self while compiling is copied for this
+          // type, by the trait's own module, and is the impl's function
+          if (ReflectsWhileCompiling(defaultBody) && OwnerOf(trait) is { } owner)
+          {
+            functions[i] = owner.ImplCopyFor(defaultBody, trait.Functions[i].Signature, type);
+            if (owner != this)
+            {
+              _ownersToFinish.Add(owner);
+            }
+
+            continue;
+          }
+
           functions[i] = DefaultImplFunction(impl, traitFunction, defaultBody);
           defaultCalls.Add(_defaultCalls[functions[i]!]);
           _functionSignatures[functions[i]!] =
@@ -880,8 +893,11 @@ internal partial class TypeChecker
       var missing = trait.Functions.Where((_, i) => functions[i] is null).Select(f => $"'{f.Name}'").ToList();
       if (missing.Count > 0)
       {
-        _diagnostics.Report(
-          $"impl {trait.Name} for {type} is missing {string.Join(" and ", missing)}", impl.Trait.Span);
+        _diagnostics.Report(impl.IsDerived
+            ? $"{trait.Name} can't be derived for {type}: {string.Join(" and ", missing)} "
+              + (missing.Count == 1 ? "has" : "have") + " no default body"
+            : $"impl {trait.Name} for {type} is missing {string.Join(" and ", missing)}", impl.Trait.Span,
+          hint: impl.IsDerived ? $"write impl {impl.Trait.Name} for {type} by hand" : null);
       }
 
       var info = new ImplInfo(trait, type, impl, functions) { Conditions = conditions };
@@ -1009,7 +1025,16 @@ internal partial class TypeChecker
       _typeParameters = TypeParameterNames(function.TypeParameters);
       RegisterConstraints(function);
       EnterConstraints(function);
+      // one reading Self while compiling is checked as written too, its
+      // reflection unknown; each impl's copy of it is checked fully
+      _inReflectingBody = ReflectsWhileCompiling(function);
+      if (_inReflectingBody)
+      {
+        _reflectingDefaults.Add(function);
+      }
+
       CheckFunctionBody(function.Parameters, signature, function.Body, function.ReturnType, $"'{function.Name}'");
+      _inReflectingBody = false;
       _functionSignatures[function] = signature;
       _constraints = [];
       _typeParameters = NoTypeParameters;

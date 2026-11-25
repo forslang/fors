@@ -76,7 +76,16 @@ internal partial class Compiler
         }
       }
     }
+    // the cases code made while compiling names by a hidden name
+    foreach (var (name, target) in Checking.HiddenTypeNames.All())
+    {
+      if (target is Checking.EnumCaseInfo info)
+      {
+        _cases.TryAdd(name, new CompiledCase(ShapeOf(info.Enum.Declaration, info.Declaration, info.Index), info.Declaration));
+      }
+    }
   }
+
 
   // The first declaration of a case taking a name a function or global wants.
   private List<DiagnosticLabel>? CaseDefined(string name) =>

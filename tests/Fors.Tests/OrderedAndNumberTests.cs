@@ -57,7 +57,7 @@ public class OrderedAndNumberTests
   [InlineData("enum Bad: Ordered { A(fn(int): int) }",
     "Bad can't derive Ordered: its case 'A' holds fn(int): int, which isn't ordered", "A")]
   [InlineData("trait Show { fn show(v: Self): string }\nstruct P: Show {}",
-    "'Show' can't be derived (write an impl Show for the type instead)", "Show")]
+    "Show can't be derived for P: 'show' has no default body (write impl Show for P by hand)", "Show")]
   [InlineData("struct P { x: int }\nimpl Ordered for P {}",
     "impl Ordered for P is missing 'compare' (fn compare(a: P, b: P): int)",
     "Ordered")]

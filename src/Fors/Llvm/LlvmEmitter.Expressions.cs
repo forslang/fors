@@ -755,7 +755,9 @@ internal sealed partial class LlvmEmitter
     if (CalleeName(e.Callee) is { } calleeName && (e.Callee is FieldExpression || Lookup(calleeName) is null
                                                                                 && !_functions.ContainsKey(calleeName)))
     {
-      if (resultType is StructTypeSymbol structType && structType.Name == calleeName)
+      if (resultType is StructTypeSymbol structType
+          && (structType.Name == calleeName
+              || HiddenTypeNames.Find(calleeName) is StructDefinition hidden && hidden.Declaration == structType.Definition.Declaration))
       {
         return EmitStruct(structType, e.Arguments, e.Span);
       }

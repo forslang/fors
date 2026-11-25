@@ -314,8 +314,9 @@ internal partial class TypeChecker(
       }
     }
 
-    RegisterImpls();
+    // attributes first: an impl's copy of a trait's default reads them
     CheckAllAttributes();
+    RegisterImpls();
     FindComptimeFunctions();
 
     foreach (var statement in _program.Statements)
@@ -813,11 +814,23 @@ internal partial class TypeChecker(
   // type while compiling (see TypeChecker.Comptime), for the compilers.
   // A function read only in its copies keeps an empty body, which would
   // mean nothing compiled as written.
-  internal ProgramNode Program => _comptimeFunctions.Count == 0 && _copyUses.Count == 0
+  internal ProgramNode Program => _comptimeFunctions.Count == 0 && _copyUses.Count == 0 && _reflectingDefaults.Count == 0
     ? _program
     : _program with
     {
       Uses = [.. _program.Uses, .. _copyUses],
+      Traits =
+      [
+        .. _program.Traits.Select(t => t with
+        {
+          Functions =
+          [
+            .. t.Functions.Select(f => f.Default is { } body && _reflectingDefaults.Contains(body)
+              ? f with { Default = Emptied(body) }
+              : f),
+          ],
+        }),
+      ],
       Functions =
       [
         .. _program.Functions.Select(f =>
@@ -1147,6 +1160,14 @@ internal partial class TypeChecker(
       }
 
       var fromContext = expected?.Parameters[i];
+      // a reflecting body as written: what its reflection takes is only
+      // known in each copy (std.reflect.make's function is written out there)
+      if (fromContext == TypeSymbol.Unknown && _inReflectingBody)
+      {
+        parameterTypes.Add(TypeSymbol.Unknown);
+        continue;
+      }
+
       if (fromContext is null || fromContext == TypeSymbol.Unknown)
       {
         _diagnostics.Report($"can't infer the type of '{parameter.Name}'", ParameterNameSpan(parameter),

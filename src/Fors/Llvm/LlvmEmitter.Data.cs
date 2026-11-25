@@ -195,7 +195,9 @@ internal sealed partial class LlvmEmitter
   // Enums
 
   private static EnumCaseInfo? FindCase(EnumTypeSymbol type, string name) =>
-    type.Definition.Cases.FirstOrDefault(c => c.Name == name[(name.LastIndexOf('.') + 1)..]);
+    HiddenTypeNames.Find(name) is EnumCaseInfo hidden
+      ? type.Definition.Cases.FirstOrDefault(c => c.Index == hidden.Index && hidden.Enum.Declaration == type.Definition.Declaration)
+      : type.Definition.Cases.FirstOrDefault(c => c.Name == name[(name.LastIndexOf('.') + 1)..]);
 
   // `Circle(2)`, `Rect(width: 3, height: 4)` or `Red`: a case without values
   // is a constant, one with values a new block holding them.

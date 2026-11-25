@@ -255,7 +255,8 @@ public class TraitTests
   [InlineData("struct A {}\ntrait A {}", "'A' is already defined", "A")]
   [InlineData("trait A { fn go(a: Self) }\nfn go(x: int) {}", "'go' is already defined", "go")]
   [InlineData("fn f[T: Missing](x: T) {}", "unknown trait 'Missing'", "Missing")]
-  [InlineData("trait A {}\nstruct P: A {}", "'A' can't be derived (write an impl A for the type instead)", "A")]
+  [InlineData("trait A { fn a(v: Self): int }\nstruct P: A {}",
+    "A can't be derived for P: 'a' has no default body (write impl A for P by hand)", "A")]
   [InlineData("trait A {}\nstruct Box[T: A] { value: T }", "only a function's type parameters can have traits", "A")]
   public void DeclaringTraitsWrongly_IsAnError(string code, string message, string covered)
   {

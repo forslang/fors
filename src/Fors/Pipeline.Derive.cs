@@ -27,9 +27,13 @@ public static partial class Pipeline
     bool IsJsonable(NamedType name) => ResolvedPath(name.Name, names) == JsonTrait;
     bool IsKeyAttribute(AttributeNode attribute) => ResolvedPath(attribute.Name, names) == JsonKey;
 
+    // Any other trait but Ordered (which the checker knows) is derived as
+    // an impl giving nothing, so its default bodies give every function;
+    // one that reads Self while compiling is copied for the type.
+    static bool IsDerivedImpl(NamedType name) => name.Name != "Ordered";
     var structs = program.Structs.Where(s => s.Derives.Any(IsJsonable)).ToList();
     var enums = program.Enums.Where(e => e.Derives.Any(IsJsonable)).ToList();
-    if (structs.Count == 0 && enums.Count == 0)
+    if (!program.Structs.Any(s => s.Derives.Any(IsDerivedImpl)) && !program.Enums.Any(e => e.Derives.Any(IsDerivedImpl)))
     {
       return parsed;
     }
@@ -79,17 +83,33 @@ public static partial class Pipeline
       }
     }
 
+    var others = program.Structs.SelectMany(s => s.Derives.Where(d => IsDerivedImpl(d) && !IsJsonable(d))
+        .Select(d => (d, s.Name, s.TypeParameters)))
+      .Concat(program.Enums.SelectMany(e => e.Derives.Where(d => IsDerivedImpl(d) && !IsJsonable(d))
+        .Select(d => (d, e.Name, e.TypeParameters))));
+    foreach (var (derive, name, typeParameters) in others)
+    {
+      if (!Refused(typeParameters, name, derive, diagnostics))
+      {
+        impls.Add(DerivedImpl(derive, name));
+      }
+    }
+
     return parsed with
     {
       Program = program with
       {
-        Structs = [.. program.Structs.Select(s => s with { Derives = [.. s.Derives.Where(d => !IsJsonable(d))] })],
-        Enums = [.. program.Enums.Select(e => e with { Derives = [.. e.Derives.Where(d => !IsJsonable(d))] })],
+        Structs = [.. program.Structs.Select(s => s with { Derives = [.. s.Derives.Where(d => !IsDerivedImpl(d))] })],
+        Enums = [.. program.Enums.Select(e => e with { Derives = [.. e.Derives.Where(d => !IsDerivedImpl(d))] })],
         Impls = [.. program.Impls, .. impls],
       },
       Diagnostics = [.. parsed.Diagnostics.Concat(diagnostics).OrderBy(d => d.Span.Start.Index)],
     };
   }
+
+  // `struct P: Show`: `impl Show for P {}`, at the derive.
+  private static ImplDeclaration DerivedImpl(NamedType derive, string name) =>
+    new(derive, new NamedType(name, Span.Empty(derive.Span.End)), [], derive.Span) { IsDerived = true };
 
   private static bool Refused(IReadOnlyList<TypeParameter> typeParameters, string name, NamedType derive,
     List<Diagnostic> diagnostics)
@@ -99,8 +119,9 @@ public static partial class Pipeline
       return false;
     }
 
-    diagnostics.Add(new Diagnostic($"Jsonable can't be derived for '{name}', which takes type parameters (yet)",
-      derive.Span, Hint: "write impl json.Jsonable for each of its types by hand"));
+    var trait = derive.Name[(derive.Name.LastIndexOf('.') + 1)..];
+    diagnostics.Add(new Diagnostic($"{trait} can't be derived for '{name}', which takes type parameters (yet)",
+      derive.Span, Hint: $"write impl {derive.Name} for each of its types by hand"));
     return true;
   }
 

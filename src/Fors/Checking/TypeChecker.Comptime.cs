@@ -10,7 +10,7 @@ namespace Fors.Checking;
 // ComptimeExpander), checked with T fixed, and the call goes to the copy.
 // Copies are made once the file is checked, so a type told only later in
 // the flow is known, and a copy's own calls may ask for more.
-internal partial class TypeChecker
+internal partial class TypeChecker : IComptimeHost
 {
   private readonly HashSet<FunctionDeclaration> _comptimeFunctions = new(ReferenceEqualityComparer.Instance);
 
@@ -140,6 +140,13 @@ internal partial class TypeChecker
 
   private void MakeComptimeCopies()
   {
+    foreach (var owner in _ownersToFinish)
+    {
+      owner.CheckCopies();
+    }
+
+    _ownersToFinish.Clear();
+
     foreach (var function in _inPlace.Where(f => !InPlaceBodies.TryGetValue(f, out _)))
     {
       var problems = new List<Diagnostic>();
@@ -292,14 +299,123 @@ internal partial class TypeChecker
     return copy;
   }
 
-  private ComptimeExpander Expander(List<Diagnostic> problems) =>
-    new(ReflectMember, TypeNamed, FieldsOf, AttributesOf, CasesOf, FunctionNamed, problems);
+  private ComptimeExpander Expander(List<Diagnostic> problems) => new(this, problems);
+
+  // A trait's default body that reads Self while compiling
+  // (`std.reflect.fields(Self)`, any std.reflect call): each impl leaving it
+  // out gets a copy of it for its type.
+  private bool ReflectsWhileCompiling(FunctionDeclaration defaultBody)
+  {
+    var descendants = Descendants(defaultBody.Body).ToList();
+    return descendants.OfType<NameExpression>().Any(n => n.Name == "Self")
+           || descendants.OfType<CallExpression>().Any(c => ReflectMember(c.Callee) is not null);
+  }
+
+  // The checker of the file declaring a trait: this one, or a module's.
+  private TypeChecker? OwnerOf(TraitDefinition trait) =>
+    _program.Traits.Contains(trait.Declaration)
+      ? this
+      : _imports.Values.Select(m => m.Owner).FirstOrDefault(o => o is not null && o._program.Traits.Contains(trait.Declaration));
+
+  // The file's trait defaults that read Self while compiling: only their
+  // copies are compiled.
+  private readonly HashSet<FunctionDeclaration> _reflectingDefaults = new(ReferenceEqualityComparer.Instance);
+
+  // Modules whose copies this file asked for, checked once its impls are known.
+  private readonly HashSet<TypeChecker> _ownersToFinish = [];
+
+  private readonly List<(FunctionDeclaration Default, TypeSymbol Type, FunctionDeclaration Copy)> _implCopies = [];
+
+  // A default body copied for an impl's type: an impl function of this
+  // module (compiled with its impls, so every file reaches it as it reaches
+  // an impl's function), checked with Self as the type.
+  private FunctionDeclaration ImplCopyFor(FunctionDeclaration defaultBody, FunctionTypeSymbol signature, TypeSymbol type)
+  {
+    if (_implCopies.FirstOrDefault(c => ReferenceEquals(c.Default, defaultBody) && c.Type == type) is { Copy: { } known })
+    {
+      return known;
+    }
+
+    var types = new Dictionary<string, TypeSymbol> { ["Self"] = type };
+    var problems = new List<Diagnostic>();
+    var copy = Expander(problems).Expand(defaultBody, types, $"{defaultBody.Name}·{_implCopies.Count + 1}") with
+    {
+      TypeParameters = [],
+    };
+    foreach (var problem in problems)
+    {
+      _diagnostics.Report(problem.Message, problem.Span, hint: problem.Hint);
+    }
+
+    _implCopies.Add((defaultBody, type, copy));
+    _functionSignatures[copy] = (FunctionTypeSymbol)TypeSymbol.Substitute(signature, types);
+    _copiesToCheck.Add((copy, defaultBody, signature, types));
+    _defaultImplFunctions.Add(copy);
+    return copy;
+  }
+
+  string? IComptimeHost.ReflectMember(Expression callee) => ReflectMember(callee);
+
+  TypeSymbol? IComptimeHost.TypeNamed(Expression expression) => TypeNamed(expression);
+
+  IReadOnlyList<FieldValue>? IComptimeHost.FieldsOf(TypeSymbol type) => FieldsOf(type);
+
+  IReadOnlyList<ComptimeStruct> IComptimeHost.AttributesOf(TypeSymbol type) => AttributesOf(type);
+
+  IReadOnlyList<CaseValue>? IComptimeHost.CasesOf(TypeSymbol type) => CasesOf(type);
+
+  FunctionValue? IComptimeHost.FunctionNamed(Expression expression) => FunctionNamed(expression);
+
+  string IComptimeHost.HiddenName(object target)
+  {
+    switch (target)
+    {
+      case StructDefinition definition:
+      {
+        var name = HiddenTypeNames.For(definition, definition.Name);
+        _structs[name] = definition;
+        return name;
+      }
+      case EnumCaseInfo info:
+      {
+        var name = HiddenTypeNames.For(info, info.Name);
+        _caseTable[name] = info;
+        return name;
+      }
+      default:
+        throw new System.Diagnostics.UnreachableException($"no hidden name for {target}");
+    }
+  }
+
+  ComptimeStruct? IComptimeHost.StructValue(StructTypeSymbol type, IReadOnlyList<Expression> arguments)
+  {
+    var fields = new Dictionary<string, ComptimeValue>();
+    foreach (var field in type.Definition.Declaration.Fields)
+    {
+      if (field.Default is { } value && PlainOf(value) is { } plain)
+      {
+        fields[field.Name] = plain;
+      }
+    }
+
+    foreach (var argument in arguments)
+    {
+      if (argument is not NamedArgumentExpression named || PlainOf(named.Value) is not { } plain)
+      {
+        return null;
+      }
+
+      fields[named.Name] = plain;
+    }
+
+    return new ComptimeStruct(type.Definition, fields);
+  }
 
   // An enum's cases while compiling: name and attributes.
   private static IReadOnlyList<CaseValue>? CasesOf(TypeSymbol type) =>
     type is EnumTypeSymbol enumType
-      ? [.. enumType.Definition.Declaration.Cases.Select(c =>
-          new CaseValue(c.Name, [.. c.Attributes.Select(AttributeValue).OfType<ComptimeStruct>()]))]
+      ? [.. enumType.Definition.Cases.Select(info => new CaseValue(info.Name,
+          [.. info.Declaration.Attributes.Select(AttributeValue).OfType<ComptimeStruct>()], info, enumType))]
       : null;
 
   // A function of the program's own an expression names (a name, or a
@@ -397,7 +513,10 @@ internal partial class TypeChecker
     return
     [
       .. structType.Fields.Select(f => new FieldValue(f.Name, f.Type,
-        declared.TryGetValue(f.Name, out var field) ? [.. field.Attributes.Select(AttributeValue).OfType<ComptimeStruct>()] : [])),
+        declared.TryGetValue(f.Name, out var field) ? [.. field.Attributes.Select(AttributeValue).OfType<ComptimeStruct>()] : [])
+      {
+        Default = declared.TryGetValue(f.Name, out var withDefault) ? withDefault.Default : null,
+      }),
     ];
   }
 

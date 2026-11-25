@@ -39,3 +39,39 @@ native fn attribute(field: unknown, attribute: unknown): unknown
 # The field read from the value: `value >> std.reflect.get(field)`, which in
 # the copy for a type is `value.age`, with the field's own type.
 native fn get(value: unknown, field: unknown): unknown
+
+# What the type is: "struct", "enum", or "other".
+native fn kind(type: unknown): string
+
+# Whether the enum's cases hold no values (`enum Color { Red, Green }`).
+native fn is_plain(type: unknown): bool
+
+# Whether the type is an optional (`string?`).
+native fn is_optional(type: unknown): bool
+
+# Whether the field has a default.
+native fn has_default(field: unknown): bool
+
+# The field's default, as it is written: `std.reflect.default(field)`.
+native fn default(field: unknown): unknown
+
+# The values a case from `cases` holds, in order: each one's `name` (its
+# place as text when the case's values have no names), `type` and `index`;
+# read one with `get` in an `each_case`.
+native fn values(case: unknown): [unknown]
+
+# Whether a case's values have names (`Rect(width: int, height: int)`).
+native fn named(case: unknown): bool
+
+# How many values a case holds.
+native fn count(case: unknown): int
+
+# A struct made field by field (`std.reflect.make(T, fn(field) { … })`, the
+# function's body written out for each field as its value), or a case made
+# value by value (`std.reflect.make(c, fn(v) { … })`).
+native fn make(type: unknown, each: fn(unknown): unknown): unknown
+
+# What the function's body gives for the case the enum value is: a match
+# with an arm per case of `type`, in which `value >> std.reflect.get(v)`
+# reads the case's values: `value >> std.reflect.each_case(T, fn(c) { … })`.
+native fn each_case(value: unknown, type: unknown, each: fn(unknown): unknown): unknown

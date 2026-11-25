@@ -17,6 +17,16 @@ internal static class Reflect
     Native("get", 2),
     Native("cases", 1),
     Native("parameters", 1),
+    Native("kind", 1),
+    Native("is_plain", 1),
+    Native("is_optional", 1),
+    Native("has_default", 1),
+    Native("default", 1),
+    Native("values", 1),
+    Native("named", 1),
+    Native("count", 1),
+    Native("make", 2),
+    Native("each_case", 3),
   ];
 
   private static NativeFunctionObject Native(string name, int arity) =>

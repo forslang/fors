@@ -1575,6 +1575,16 @@ public sealed class LlvmTests : IDisposable
     Small >> labels >> print
     [call] >> print
     """,
+    // a trait derived through default bodies that read Self while compiling
+    DerivedTraitTests.Show.Replace("pub ", "") + """
+    struct User: Show { name: string, @Hide password: string, tries: int = 0 }
+    enum Shape: Show { Dot, Circle(int), Rect(w: int, h: int) }
+    User(name: "ada", password: "x", tries: 3) -> u
+    u >> show >> print
+    u >> reset >> print
+    Rect(w: 2, h: 3) >> show >> print
+    Dot >> show >> print
+    """,
     // JSON keys renamed, fields left out at their defaults or skipped
     """
     use std.json
