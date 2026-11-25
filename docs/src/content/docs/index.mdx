@@ -1,0 +1,45 @@
+---
+title: Fors
+description: A small programming language where data flows left to right.
+template: splash
+hero:
+  tagline: A small programming language where data flows left to right, like the rapids it is named after.
+  actions:
+    - text: Get started
+      link: /start/getting-started/
+      icon: right-arrow
+    - text: Read the guide
+      link: /guide/flow/
+      variant: minimal
+---
+
+import { Card, CardGrid } from '@astrojs/starlight/components';
+
+```fors
+use std.lists
+use std.strings
+
+"the quick brown fox jumps over the lazy dog"
+  >> strings.words
+  >> for word { "{word} has {word >> length} letters" }
+  >> lists.take(3)
+  >> for line { line >> print }
+```
+
+<CardGrid>
+	<Card title="Flow" icon="right-arrow">
+		Values move through a chain of stages with `>>`, and names go at the end with `->`, so code
+		reads in the order it runs.
+	</Card>
+	<Card title="Values, not objects" icon="puzzle">
+		Lists, maps and structs have value semantics: changing a copy never changes the original.
+		Bindings are immutable unless marked `mut`.
+	</Card>
+	<Card title="Errors are values" icon="warning">
+		`Result`, optionals, `?` and `?>>` make failure part of the flow instead of an exception.
+	</Card>
+	<Card title="Native or interpreted" icon="rocket">
+		`fors run` builds a native executable through LLVM, and falls back to its own virtual
+		machine when it can't.
+	</Card>
+</CardGrid>
