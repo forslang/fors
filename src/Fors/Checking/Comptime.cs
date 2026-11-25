@@ -33,6 +33,7 @@ internal sealed class ComptimeExpander(
   Func<Expression, string?> reflectMember,
   Func<Expression, TypeSymbol?> typeNamed,
   Func<TypeSymbol, IReadOnlyList<FieldValue>?> fieldsOf,
+  Func<TypeSymbol, IReadOnlyList<ComptimeStruct>> attributesOf,
   List<Diagnostic> diagnostics)
 {
   private static int _nextOrdinal = 2_000_000;
@@ -201,6 +202,12 @@ internal sealed class ComptimeExpander(
         return new PlainValue(field.Attributes.Any(a => a.Definition == attribute.Definition));
       case ("attribute", [FieldValue field, TypeValue { Type: StructTypeSymbol attribute }]):
         return field.Attributes.FirstOrDefault(a => a.Definition == attribute.Definition)
+               ?? (ComptimeValue)new PlainValue(null);
+      // a struct's or enum's own attributes: `@Table(name: "users") struct User`
+      case ("has", [TypeValue { Type: var type }, TypeValue { Type: StructTypeSymbol attribute }]):
+        return new PlainValue(attributesOf(type).Any(a => a.Definition == attribute.Definition));
+      case ("attribute", [TypeValue { Type: var type }, TypeValue { Type: StructTypeSymbol attribute }]):
+        return attributesOf(type).FirstOrDefault(a => a.Definition == attribute.Definition)
                ?? (ComptimeValue)new PlainValue(null);
       case ("get", _):
         // the field read, not a value: see Expression

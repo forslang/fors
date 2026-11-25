@@ -144,6 +144,57 @@ public sealed class ComptimeTests : IDisposable
     Assert.Empty(result.Warnings);
   }
 
+  [Fact]
+  public void AStructsOwnAttributes_AreRead()
+  {
+    Assert.Equal("users\n(none)\n", Run("""
+      use std.reflect
+      struct Table { name: string }
+      fn table[T](value: T): string {
+        if reflect.attribute(T, Table) -> t { t.name } else { "(none)" }
+      }
+      @Table(name: "users")
+      struct User { id: int }
+      struct Note { text: string }
+      User(id: 1) >> table >> print
+      Note(text: "") >> table >> print
+      """));
+  }
+
+  [Fact]
+  public void AReflectingBody_IsCheckedBeforeItIsCalled()
+  {
+    var errors = Errors(Validation.Replace("problems >> push(Problem(field: field.name, message: \"can't be blank\")) => problems",
+      "problems >> pushh(1) => problems"));
+
+    Assert.Equal(["'pushh' is not defined"], errors);
+  }
+
+  [Fact]
+  public void AMistakeSeenInEveryCopy_IsReportedOnce()
+  {
+    var errors = Errors(Validation.Replace("\"can't be blank\"", "1 + \"x\"") + """
+      struct A { @NotBlank a: string }
+      struct B { @NotBlank b: string }
+      A(a: "") >> check >> print
+      B(b: "") >> check >> print
+      """);
+
+    Assert.Single(errors, e => e == "expected int, found string");
+  }
+
+  [Fact]
+  public void AReflectingBody_HasItsNamesForTheEditor()
+  {
+    var source = Validation + "struct S { @NotBlank s: string }\nS(s: \"x\") >> check >> print";
+    var analysis = Pipeline.Analyze(source);
+    var at = source.IndexOf("[] -> mut problems", StringComparison.Ordinal) + "[] -> mut ".Length;
+
+    var problems = Assert.Single(analysis.Symbols, s => s.Span.Start.Index == at);
+    Assert.Equal("problems", problems.Name);
+    Assert.Equal("[Problem]", problems.Type);
+  }
+
   [Theory]
   [InlineData("fn f[T](v: T) { reflect.fields(T) >> for field { field >> print } }\nstruct P { x: int }\nP(x: 1) >> f",
     "a field from std.reflect.fields only exists while compiling: read its name, or the field with std.reflect.get")]

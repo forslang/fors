@@ -34,6 +34,11 @@ internal partial class TypeChecker
   // While a copy's body is checked: what its type parameters stand for.
   private Dictionary<string, TypeSymbol>? _concreteTypes;
 
+  // While a reflecting function's body is checked as written: its
+  // reflection is unknown, and its calls to other reflecting functions are
+  // for its copies to make.
+  private bool _inReflectingBody;
+
   // The copies made, for the compilers to compile with the file's functions.
   internal IReadOnlyList<FunctionDeclaration> Copies => [.. _copies.Select(c => c.Copy)];
 
@@ -88,6 +93,11 @@ internal partial class TypeChecker
   private void QueueComptimeCall(CallExpression e, FunctionDeclaration function, FunctionTypeSymbol signature,
     Dictionary<string, TypeSymbol> bindings)
   {
+    if (_inReflectingBody)
+    {
+      return;
+    }
+
     if (_comptimeFunctions.Contains(function))
     {
       _comptimeCalls.Add((e, function, signature, bindings, this, null));
@@ -226,7 +236,7 @@ internal partial class TypeChecker
     }
 
     var problems = new List<Diagnostic>();
-    var expander = new ComptimeExpander(ReflectMember, TypeNamed, FieldsOf, problems);
+    var expander = new ComptimeExpander(ReflectMember, TypeNamed, FieldsOf, AttributesOf, problems);
     var copy = expander.Expand(function, types, $"{function.Name}·{_copies.Count + 1}");
     foreach (var problem in problems)
     {
@@ -315,6 +325,15 @@ internal partial class TypeChecker
         declared.TryGetValue(f.Name, out var field) ? [.. field.Attributes.Select(AttributeValue).OfType<ComptimeStruct>()] : [])),
     ];
   }
+
+  // A struct's or an enum's own attributes.
+  private static IReadOnlyList<ComptimeStruct> AttributesOf(TypeSymbol type) =>
+    type switch
+    {
+      StructTypeSymbol s => [.. s.Definition.Declaration.Attributes.Select(AttributeValue).OfType<ComptimeStruct>()],
+      EnumTypeSymbol e => [.. e.Definition.Declaration.Attributes.Select(AttributeValue).OfType<ComptimeStruct>()],
+      _ => [],
+    };
 
   // The structs attributes name, as their files' checkers found them, so a
   // copy made elsewhere can read them.

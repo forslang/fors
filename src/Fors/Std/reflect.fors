@@ -18,12 +18,14 @@ native fn fields(type: unknown): [unknown]
 # SignUp; a field's name too.
 native fn name(type: unknown): string
 
-# Whether the field has an attribute of the struct `attribute`:
-# `field >> std.reflect.has(NotBlank)`.
+# Whether the field (or a struct or enum, given as a type) has an attribute
+# of the struct `attribute`: `field >> std.reflect.has(NotBlank)`,
+# `std.reflect.has(T, Table)`.
 native fn has(field: unknown, attribute: unknown): bool
 
-# The field's attribute of the struct `attribute`, or none, to read field by
-# field: `if field >> std.reflect.attribute(Range) -> range { … range.min … }`.
+# The field's (or a struct's or enum's) attribute of the struct `attribute`,
+# or none, to read field by field:
+# `if field >> std.reflect.attribute(Range) -> range { … range.min … }`.
 native fn attribute(field: unknown, attribute: unknown): unknown
 
 # The field read from the value: `value >> std.reflect.get(field)`, which in

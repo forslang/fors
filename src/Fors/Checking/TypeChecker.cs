@@ -329,12 +329,11 @@ internal partial class TypeChecker(
     for (var i = 0; i < _program.Functions.Count; i++)
     {
       var function = _program.Functions[i];
-      if (_comptimeFunctions.Contains(function))
-      {
-        // checked in each copy made for a type (see TypeChecker.Comptime)
-        continue;
-      }
-
+      // a reflecting function is checked as written too, its reflection
+      // giving unknown, so what doesn't depend on T is checked (and the
+      // editor sees it) before it is called; each copy is checked fully
+      // (see TypeChecker.Comptime)
+      _inReflectingBody = _comptimeFunctions.Contains(function);
       _currentFunction = functionVariables[i];
       _typeParameters = TypeParameterNames(function.TypeParameters);
       EnterConstraints(function);
@@ -342,6 +341,7 @@ internal partial class TypeChecker(
       _constraints = [];
       _typeParameters = NoTypeParameters;
       _currentFunction = null;
+      _inReflectingBody = false;
     }
 
     CheckImplBodies();
@@ -861,7 +861,20 @@ internal partial class TypeChecker(
       {
         if (Lookup(e.Name) is not { } variable)
         {
-          return FindCase(e.Name) is { } info ? CheckCaseName(info, e.Span, null) : TypeSymbol.Unknown;
+          if (FindCase(e.Name) is { } info)
+          {
+            return CheckCaseName(info, e.Span, null);
+          }
+
+          // the compiler, which reports names that aren't there, only sees a
+          // reflecting function's copies
+          if (_inReflectingBody && !_typeParameters.Contains(e.Name) && TypeNamed(e) is null
+              && !_moduleAliases.ContainsKey(e.Name) && e.Name != Runtime.Modules.Root)
+          {
+            _diagnostics.Report($"'{e.Name}' is not defined", e.Span);
+          }
+
+          return TypeSymbol.Unknown;
         }
 
         if (IsFreeForType(e.Name) && FindCase(e.Name) is { } shadowing)
@@ -1193,7 +1206,7 @@ internal partial class TypeChecker(
   private TypeSymbol CheckCall(CallExpression e, TypeSymbol? expected = null)
   {
     // worked out in a copy made for a type, never left for the program
-    if (ReflectMember(e.Callee) is { } member)
+    if (ReflectMember(e.Callee) is { } member && !_inReflectingBody)
     {
       _diagnostics.Report($"std.reflect.{member} works only while compiling", e.Span,
         hint: "use it in a generic function, on its type parameter: std.reflect.fields(T)");

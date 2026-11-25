@@ -326,9 +326,13 @@ public static partial class Pipeline
   }
 
   // Diagnostics in the file itself first, then each module's, each by place.
+  // Each once: the same message at the same place comes from one mistake
+  // seen twice (a reflecting function's body is checked as written and in
+  // each copy made of it).
   private static IReadOnlyList<Diagnostic> Sorted(IEnumerable<Diagnostic> diagnostics) =>
   [
     .. diagnostics
+      .DistinctBy(d => (d.File, d.Span.Start.Index, d.Span.End.Index, d.Message, d.Severity))
       .OrderBy(d => d.File is null ? 0 : 1)
       .ThenBy(d => d.File, StringComparer.Ordinal)
       .ThenBy(d => d.Span.Start.Index)
