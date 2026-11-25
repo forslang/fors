@@ -1108,6 +1108,11 @@ internal partial class TypeChecker(
       CallExpression e => CheckCallExpected(e, expected),
       ParenthesizedExpression e => CheckExpression(e.Inner, expected),
       BlockExpression e => CheckBlock(e, expected),
+      // each branch gets the type wanted, as a block's last value does
+      IfExpression { Else: not null } e => CheckIf(e, expected),
+      // `from_json(j, p)?` where a T is wanted: the call is a Result of T
+      // (or a T? in a function giving an optional)
+      TryExpression e => CheckTry(e, TryWanted(expected)),
       // Each item gets its own expected type, so a lambda in a tuple is inferred.
       // a list's or map's items get the item type expected, so a lambda
       // among them takes its types from it
@@ -1714,7 +1719,7 @@ internal partial class TypeChecker(
     }
   }
 
-  private TypeSymbol CheckIf(IfExpression e)
+  private TypeSymbol CheckIf(IfExpression e, TypeSymbol? expected = null)
   {
     TypeSymbol thenType;
     if (e.Bind is { } bind)
@@ -1735,13 +1740,13 @@ internal partial class TypeChecker(
           notes: ["bind it with '->' on its own line instead"]);
       }
 
-      thenType = CheckInScope(bind, e.BindSpan!, inner, e.Then);
+      thenType = CheckInScope(bind, e.BindSpan!, inner, e.Then, expected: expected);
     }
     else
     {
       Expect(TypeSymbol.Bool, CheckExpression(e.Condition), e.Condition.Span);
       thenType = CheckNarrowed(Narrowings(e.Condition, whenTrue: true), e.Then.Span.End,
-        () => CheckExpression(e.Then));
+        () => CheckExpression(e.Then, expected));
     }
 
     // Without an else, a false condition gives none, so the if is optional.
@@ -1752,8 +1757,9 @@ internal partial class TypeChecker(
     }
 
     var elseType = e.Bind is not null
-      ? CheckExpression(e.Else)
-      : CheckNarrowed(Narrowings(e.Condition, whenTrue: false), e.Else.Span.End, () => CheckExpression(e.Else));
+      ? CheckExpression(e.Else, expected)
+      : CheckNarrowed(Narrowings(e.Condition, whenTrue: false), e.Else.Span.End,
+        () => CheckExpression(e.Else, expected));
     _ifEnds[e] = (thenType == TypeSymbol.Never, elseType == TypeSymbol.Never);
 
     // One type, a branch that never finishes giving the other's, or none in
@@ -2049,7 +2055,7 @@ internal partial class TypeChecker(
 
   // Checks the body with one variable around it, as for and then have.
   private TypeSymbol CheckInScope(string name, Span nameSpan, TypeSymbol type, BlockExpression body,
-    TuplePattern? pattern = null)
+    TuplePattern? pattern = null, TypeSymbol? expected = null)
   {
     PushScope([], body.Span.End);
     if (pattern is not null)
@@ -2061,7 +2067,7 @@ internal partial class TypeChecker(
       Declare(name, nameSpan, type, false);
     }
 
-    var bodyType = CheckExpression(body);
+    var bodyType = CheckExpression(body, expected);
     PopScope();
     return bodyType;
   }

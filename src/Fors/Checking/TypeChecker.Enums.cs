@@ -261,9 +261,26 @@ internal partial class TypeChecker
   // Result whose errors fit (or an optional); a lambda that infers its
   // return type counts the early return, as for `return`. At the top level
   // the compiler reports it.
-  private TypeSymbol CheckTry(TryExpression e)
+  // What the operand of a `?` is wanted to be when its value is wanted as
+  // `value`: a Result of it with the function's errors, or an optional.
+  private TypeSymbol? TryWanted(TypeSymbol? value)
   {
-    var operandType = CheckExpression(e.Operand);
+    if (value is null || value == TypeSymbol.Unknown)
+    {
+      return null;
+    }
+
+    if (IsPreludeResult(_returnType ?? TypeSymbol.Unknown) && _returnType is EnumTypeSymbol returns)
+    {
+      return new EnumTypeSymbol(returns.Definition, [value, returns.TypeArguments[1]]);
+    }
+
+    return _returnType is OptionalTypeSymbol ? TypeSymbol.Optional(value) : null;
+  }
+
+  private TypeSymbol CheckTry(TryExpression e, TypeSymbol? wanted = null)
+  {
+    var operandType = wanted is null ? CheckExpression(e.Operand) : CheckExpression(e.Operand, wanted);
     var question = new Span(e.Span.End with { Index = e.Span.End.Index - 1, Column = e.Span.End.Column - 1 },
       e.Span.End);
     if (operandType == TypeSymbol.Unknown || operandType == TypeSymbol.Never)
