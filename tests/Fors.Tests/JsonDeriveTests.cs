@@ -370,4 +370,63 @@ public class JsonDeriveTests
 
     Assert.Contains(Errors(source), d => d.Message == "can't tell which Jsonable 'decode' should use: the type of its T isn't known");
   }
+
+  private const string Keys = """
+    use std.json
+    enum Status: json.Jsonable { @json.Key(name: "active") Active, Banned }
+    struct User: json.Jsonable {
+      @json.Key(name: "userName") user_name: string
+      @json.Key(omit_default: true) message: string? = none
+      @json.Key(omit_default: true) tries: int = 0
+      @json.Key(skip: true) password_hash: string = ""
+      status: Status
+    }
+
+    """;
+
+  [Fact]
+  public void AKeyAttribute_RenamesOmitsAndSkips()
+  {
+    Assert.Equal("""
+      {"status":"active","userName":"ada"}
+      {"message":"hi","status":"Banned","tries":3,"userName":"bob"}
+      Ok(User(user_name: "cy", message: none, tries: 2, password_hash: "", status: Active))
+      Ok(User(user_name: "bob", message: "hi", tries: 3, password_hash: "", status: Banned))
+
+      """, Run(Keys + """
+      User(user_name: "ada", password_hash: "secret", status: Active) >> json.encode >> print
+      User(user_name: "bob", message: "hi", tries: 3, status: Banned, password_hash: "x") -> full
+      full >> json.encode >> print
+      "\{\"userName\": \"cy\", \"tries\": 2, \"password_hash\": \"hacked\", \"status\": \"active\"}" >> json.decode -> back: Result[User, json.JsonError]
+      back >> print
+      full >> json.encode >> json.decode -> again: Result[User, json.JsonError]
+      again >> print
+      """));
+  }
+
+  [Fact]
+  public void TheRenamedKey_IsTheOneRead()
+  {
+    var output = Run(Keys + """
+      "\{\"user_name\": \"x\", \"status\": \"Active\"}" >> json.decode -> wrong: Result[User, json.JsonError]
+      wrong >> print
+      """);
+
+    Assert.Contains("userName is missing", output);
+  }
+
+  [Theory]
+  [InlineData("struct P: json.Jsonable { @json.Key(skip: true) x: int }",
+    "'x' is skipped, so it needs a default to have a value when read back")]
+  [InlineData("struct P: json.Jsonable { @json.Key(omit_default: true) x: int }",
+    "'x' is left out when it equals its default, so it needs one")]
+  [InlineData("struct P: json.Jsonable { @json.Key(name: \"b\") a: int, b: int }",
+    "'a' and 'b' both use the JSON key \"b\"")]
+  [InlineData("enum E: json.Jsonable { @json.Key(name: \"B\") A, B }", "two cases of E are both \"B\" in JSON")]
+  [InlineData("enum E: json.Jsonable { @json.Key(skip: true) A, B }", "a case can only be given another name: @json.Key(name: \"…\")")]
+  [InlineData("struct P: json.Jsonable { @json.Key(nme: \"b\") a: int }", "Key has no field 'nme'")]
+  public void AWrongKeyAttribute_IsReported(string declaration, string message)
+  {
+    Assert.Contains(Errors("use std.json\n" + declaration), d => d.Message == message);
+  }
 }

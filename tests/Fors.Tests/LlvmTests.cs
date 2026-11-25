@@ -1575,6 +1575,22 @@ public sealed class LlvmTests : IDisposable
     Small >> labels >> print
     [call] >> print
     """,
+    // JSON keys renamed, fields left out at their defaults or skipped
+    """
+    use std.json
+    enum Status: json.Jsonable { @json.Key(name: "active") Active, Banned }
+    struct User: json.Jsonable {
+      @json.Key(name: "userName") user_name: string
+      @json.Key(omit_default: true) message: string? = none
+      @json.Key(omit_default: true) tries: int = 0
+      @json.Key(skip: true) password_hash: string = ""
+      status: Status
+    }
+    User(user_name: "ada", password_hash: "secret", status: Active) >> json.encode >> print
+    User(user_name: "bob", message: "hi", tries: 3, status: Banned) -> full
+    full >> json.encode >> json.decode -> again: Result[User, json.JsonError]
+    again >> print
+    """,
     // structs copying in each other's fields, and spreads making them
     """
     use std.json

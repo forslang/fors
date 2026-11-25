@@ -18,11 +18,14 @@ public static partial class Pipeline
 {
   private const string JsonTrait = "std.json.Jsonable";
 
+  private const string JsonKey = "std.json.Key";
+
   internal static ParseResult DeriveJsonable(ParseResult parsed)
   {
     var program = parsed.Program;
     var names = UsedPaths(program.Uses);
     bool IsJsonable(NamedType name) => ResolvedPath(name.Name, names) == JsonTrait;
+    bool IsKeyAttribute(AttributeNode attribute) => ResolvedPath(attribute.Name, names) == JsonKey;
 
     var structs = program.Structs.Where(s => s.Derives.Any(IsJsonable)).ToList();
     var enums = program.Enums.Where(e => e.Derives.Any(IsJsonable)).ToList();
@@ -52,7 +55,8 @@ public static partial class Pipeline
         continue;
       }
 
-      var writer = new DeriveWriter(derive.Name, aliases, notJsonable, diagnostics, Span.Empty(derive.Span.End));
+      var writer = new DeriveWriter(derive.Name, aliases, notJsonable, diagnostics, Span.Empty(derive.Span.End),
+        IsKeyAttribute, parsed.Tokens);
       if (writer.Struct(declaration) && writer.Parse() is { } impl)
       {
         impls.Add(impl);
@@ -67,7 +71,8 @@ public static partial class Pipeline
         continue;
       }
 
-      var writer = new DeriveWriter(derive.Name, aliases, notJsonable, diagnostics, Span.Empty(derive.Span.End));
+      var writer = new DeriveWriter(derive.Name, aliases, notJsonable, diagnostics, Span.Empty(derive.Span.End),
+        IsKeyAttribute, parsed.Tokens);
       if (writer.Enum(declaration) && writer.Parse() is { } impl)
       {
         impls.Add(impl);
@@ -146,7 +151,9 @@ public static partial class Pipeline
     Dictionary<string, TypeNode> aliases,
     HashSet<string> notJsonable,
     List<Diagnostic> diagnostics,
-    Span at)
+    Span at,
+    Func<AttributeNode, bool> isKey,
+    IReadOnlyList<Lexing.Token> tokens)
   {
     private const string Json = "std.json";
     private readonly StringBuilder _text = new();
@@ -160,22 +167,103 @@ public static partial class Pipeline
     // The code written from here on goes with this span.
     private void Place(Span span) => _places.Add((_text.Length, span));
 
+    // What `@json.Key(…)` before a field or case says, read from its
+    // literal values (the checker checks it as a Key).
+    private sealed record KeyOptions(string? Name, bool OmitDefault, bool Skip, AttributeNode? Attribute);
+
+    private KeyOptions Options(IReadOnlyList<AttributeNode> attributes)
+    {
+      if (attributes.FirstOrDefault(isKey) is not { } attribute)
+      {
+        return new KeyOptions(null, false, false, null);
+      }
+
+      var values = attribute.Arguments.OfType<NamedArgumentExpression>().ToDictionary(a => a.Name, a => a.Value);
+      return new KeyOptions(
+        values.GetValueOrDefault("name") is StringLiteralExpression name ? name.Value : null,
+        values.GetValueOrDefault("omit_default") is BoolLiteralExpression { Value: true },
+        values.GetValueOrDefault("skip") is BoolLiteralExpression { Value: true },
+        attribute);
+    }
+
+    // An expression's own text, from its tokens (a field's default).
+    private string SourceOf(Expression expression) => string.Join(" ", tokens
+      .Where(t => t.Kind is not (TokenKind.Terminator or TokenKind.Newline)
+                  && t.Span.Start.Index >= expression.Span.Start.Index && t.Span.End.Index <= expression.Span.End.Index
+                  && t.Span.Start.File == expression.Span.Start.File)
+      .Select(t => t.Text));
+
     public bool Struct(StructDeclaration declaration)
     {
       var name = declaration.Name;
-      Write($"impl {trait} for {name} {{\n");
-      Write($"fn to_json(_value: {name}): {Json}.Json {{\n{Json}.Object([\n");
+      var options = declaration.Fields.ToDictionary(f => f.Name, f => Options(f.Attributes));
       var ok = true;
+      var keys = new Dictionary<string, string>();
       foreach (var field in declaration.Fields)
+      {
+        var option = options[field.Name];
+        if ((option.OmitDefault || option.Skip) && field.Default is null)
+        {
+          diagnostics.Add(new Diagnostic(
+            option.Skip
+              ? $"'{field.Name}' is skipped, so it needs a default to have a value when read back"
+              : $"'{field.Name}' is left out when it equals its default, so it needs one",
+            option.Attribute!.Span, Hint: $"give it a default: {field.Name}: … = …"));
+          ok = false;
+        }
+
+        if (option.Skip)
+        {
+          continue;
+        }
+
+        var key = option.Name ?? field.Name;
+        if (!keys.TryAdd(key, field.Name))
+        {
+          diagnostics.Add(new Diagnostic($"'{keys[key]}' and '{field.Name}' both use the JSON key \"{key}\"",
+            option.Attribute?.Span ?? field.NameSpan, Hint: "give one another key: @json.Key(name: \"…\")"));
+          ok = false;
+        }
+      }
+
+      string KeyOf(FieldDeclaration field) => Quote(options[field.Name].Name ?? field.Name);
+
+      Write($"impl {trait} for {name} {{\n");
+      var written = declaration.Fields.Where(f => !options[f.Name].Skip).ToList();
+      var omitted = written.Where(f => options[f.Name].OmitDefault && f.Default is not null).ToList();
+      Write($"fn to_json(_value: {name}): {Json}.Json {{\n");
+      Write(omitted.Count == 0 ? $"{Json}.Object([\n" : "[\n");
+      foreach (var field in written.Except(omitted))
       {
         Place(Span.Empty(field.Type.Span.End));
         var encoded = Encode(field.Type, $"_value.{field.Name}", 0);
         ok &= encoded is not null;
-        Write($"{Quote(field.Name)}: {encoded},\n");
+        Write($"{KeyOf(field)}: {encoded},\n");
         Place(at);
       }
 
-      Write(declaration.Fields.Count == 0 ? ":])\n}\n" : "])\n}\n");
+      Write(written.Count == omitted.Count ? ":]" : "]");
+      if (omitted.Count == 0)
+      {
+        Write(")\n}\n");
+      }
+      else
+      {
+        // a field equal to its default is left out
+        Write($" -> mut _entries: [string: {Json}.Json]\n");
+        foreach (var field in omitted)
+        {
+          Place(Span.Empty(field.Type.Span.End));
+          var encoded = Encode(field.Type, $"_value.{field.Name}", 0);
+          ok &= encoded is not null;
+          Write($"if _value.{field.Name} != {SourceOf(field.Default!)} {{\n");
+          Write($"_entries >> set({KeyOf(field)}, {encoded}) => _entries\n}}\n");
+          Place(at);
+        }
+
+        Write($"{Json}.Object(_entries)\n}}\n");
+      }
+
       if (!ok)
       {
         return false;
@@ -194,10 +282,12 @@ public static partial class Pipeline
         }
 
         Place(Span.Empty(field.Type.Span.End));
-        arguments.Add($"{field.Name}: {DecodeField(field.Name, field.Type)}");
+        arguments.Add($"{field.Name}: {DecodeField(options[field.Name].Name ?? field.Name, field.Type)}");
         Place(at);
       }
 
+      // a skipped field keeps its default
+      defaults.RemoveAll(f => options[f.Name].Skip);
       var made = $"{name}({string.Join(", ", arguments)})";
       if (defaults.Count == 0)
       {
@@ -211,8 +301,8 @@ public static partial class Pipeline
       {
         Place(Span.Empty(field.Type.Span.End));
         var (j, p, value) = (Fresh("j"), Fresh("p"), Fresh("f"));
-        Write($"if {Json}.has_field(_fields, {Quote(field.Name)}) {{\n");
-        Write($"{Json}.field_of(_fields, {Quote(field.Name)}, _path)? -> ({j}, {p})\n");
+        Write($"if {Json}.has_field(_fields, {KeyOf(field)}) {{\n");
+        Write($"{Json}.field_of(_fields, {KeyOf(field)}, _path)? -> ({j}, {p})\n");
         Write($"({Decode(field.Type, j, p, 0)})? -> {value}\n");
         Write($"_result with({field.Name}: {value}) => _result\n}}\n");
         Place(at);
@@ -226,12 +316,34 @@ public static partial class Pipeline
     {
       var name = declaration.Name;
       var plain = declaration.Cases.All(c => c.Types.Count == 0);
+      var tags = new Dictionary<string, string>();
+      foreach (var @case in declaration.Cases)
+      {
+        var option = Options(@case.Attributes);
+        if (option.OmitDefault || option.Skip)
+        {
+          diagnostics.Add(new Diagnostic("a case can only be given another name: @json.Key(name: \"…\")",
+            option.Attribute!.Span));
+          return false;
+        }
+
+        var tag = option.Name ?? @case.Name;
+        if (tags.ContainsValue(tag))
+        {
+          diagnostics.Add(new Diagnostic($"two cases of {name} are both \"{tag}\" in JSON",
+            option.Attribute?.Span ?? @case.NameSpan));
+          return false;
+        }
+
+        tags[@case.Name] = tag;
+      }
+
       Write($"impl {trait} for {name} {{\n");
       Write($"fn to_json(_value: {name}): {Json}.Json {{\n_value >> match {{\n");
       var ok = true;
       foreach (var @case in declaration.Cases)
       {
-        var tag = $"{Json}.Text({Quote(@case.Name)})";
+        var tag = $"{Json}.Text({Quote(tags[@case.Name])})";
         if (plain)
         {
           Write($"{@case.Name} {{ {tag} }}\n");
@@ -273,7 +385,7 @@ public static partial class Pipeline
         Write($"{Json}.text_of(_json, _path)? -> _name\n_name >> match {{\n");
         foreach (var @case in declaration.Cases)
         {
-          Write($"{Quote(@case.Name)} {{ Ok({@case.Name}) }}\n");
+          Write($"{Quote(tags[@case.Name])} {{ Ok({@case.Name}) }}\n");
         }
 
         Write($"_ {{ Err({Json}.unknown_case(_path, _name, {Quote(name)})) }}\n}}\n}}\n}}\n");
@@ -285,7 +397,7 @@ public static partial class Pipeline
       Write($"{Json}.text_of(_tag, _tag_path)? -> _name\n_name >> match {{\n");
       foreach (var @case in declaration.Cases)
       {
-        Write($"{Quote(@case.Name)} {{\n");
+        Write($"{Quote(tags[@case.Name])} {{\n");
         var arguments = new List<string>();
         if (@case.ValueNames is { } names)
         {

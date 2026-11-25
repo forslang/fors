@@ -469,6 +469,13 @@ internal partial class TypeChecker(
   private void Warn(string message, Span span, bool unnecessary = false, string? hint = null,
     IReadOnlyList<string>? notes = null, IReadOnlyList<DiagnosticFix>? fixes = null)
   {
+    // code the compiler wrote (a derive, a copy made for a type) is no one's
+    // to change
+    if (span.IsDerived)
+    {
+      return;
+    }
+
     _warnings.Add(new Diagnostic(message, span, hint, null, notes, DiagnosticSeverity.Warning, unnecessary, fixes));
   }
 

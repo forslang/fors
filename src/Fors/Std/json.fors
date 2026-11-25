@@ -38,6 +38,19 @@ pub struct JsonError {
   column: int? = none
 }
 
+# How a derived Jsonable writes a field or a case, as an attribute before
+# it: `@json.Key(name: "createdAt") created_at: string` uses another key (or
+# for a case, another name); `@json.Key(omit_default: true)` leaves the field
+# out when it equals its default (`message: string? = none` is then left out
+# when none), and reads a missing one back as the default, as any defaulted
+# field is; `@json.Key(skip: true)` never writes the field and reads it back
+# as its default.
+pub struct Key {
+  name: string? = none
+  omit_default: bool = false
+  skip: bool = false
+}
+
 # What can turn into JSON and back: derive it for a struct or an enum
 # (`struct User: json.Jsonable { id: int, name: string }`), and `encode` and
 # `decode` work on it. A struct is an object with its fields' names as keys;
