@@ -192,7 +192,16 @@ site-search kbd {
 	color: var(--sl-color-white);
 }
 
-.sl-markdown-content h2 {
+/* Section headings underlined across the content's width: on the wrapper
+ * Starlight puts around a heading and its link icon, since the heading
+ * itself is only as wide as its text */
+.sl-markdown-content .sl-heading-wrapper.level-h2 {
+	padding-bottom: 0.5rem;
+	border-bottom: 1px solid var(--sl-color-hairline);
+	margin-top: 2.5rem;
+}
+
+.sl-markdown-content :not(.sl-heading-wrapper) > h2 {
 	padding-bottom: 0.5rem;
 	border-bottom: 1px solid var(--sl-color-hairline);
 	margin-top: 2.5rem;
