@@ -3,11 +3,80 @@ title: "Errors with Result"
 description: "Failures as values: Result, ? and ?>>."
 ---
 
-:::note[Not written yet]
-This page will cover:
+A function that can fail returns a `Result`: `Ok(value)` when it worked, `Err(error)` when it
+didn't. A failure is a value like any other, so it can't be ignored by accident: a `Result`
+thrown away unread is a compile error.
 
-- `Result[T, E]`, `Ok` and `Err`
-- `?` to pass an error on
-- `?>>` and `??` on results
-- runtime errors and `std.panics.recover`
-:::
+```fors
+fn divide(a: int, b: int): Result[int, string] {
+  if b == 0 { return Err("division by zero") }
+  Ok(a / b)
+}
+
+divide(10, 2) >> print
+divide(1, 0) >> print
+```
+
+```text title="Output"
+Ok(5)
+Err("division by zero")
+```
+
+## Handling one
+
+`match` handles both cases:
+
+```fors
+"42" >> parse_int >> match {
+  Ok(n) { "got {n}" }
+  Err(message) { "failed: {message}" }
+} >> print
+```
+
+```text title="Output"
+got 42
+```
+
+`??` gives the value, or a fallback for an `Err`, and `?>>` runs the next stage only on an `Ok`,
+passing an `Err` on:
+
+```fors
+fn double(n: int): int { n * 2 }
+
+"x" >> parse_int ?? 0 >> print
+"21" >> parse_int ?>> double >> print
+```
+
+```text title="Output"
+0
+Ok(42)
+```
+
+## Passing an error on: ?
+
+Inside a function returning a `Result`, `?` after a value gives the `Ok`'s value, or returns
+the `Err` from the function right away. Steps that can each fail read as a straight line:
+
+```fors
+fn sum_of(a: string, b: string): Result[int, string] {
+  a >> parse_int? -> x
+  b >> parse_int? -> y
+  Ok(x + y)
+}
+
+sum_of("2", "3") >> print
+sum_of("2", "three") >> print
+```
+
+```text title="Output"
+Ok(5)
+Err("can't convert \"three\" to int")
+```
+
+In a function returning an optional, `?` on an optional returns `none` the same way.
+
+## Runtime errors
+
+Some mistakes stop the program: an integer overflow, a division by zero, a failed `expect`.
+They are bugs rather than expected failures, so they aren't `Result`s. Where a program must
+survive one, such as a server handling a request, `std.panics.recover` contains it.

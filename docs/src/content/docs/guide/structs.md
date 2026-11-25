@@ -3,12 +3,105 @@ title: "Structs"
 description: "Records with named fields and value semantics."
 ---
 
-:::note[Not written yet]
-This page will cover:
+## Declaring and making
 
-- declaring and creating structs
-- defaults
-- `with` and updating fields
-- embedding with `..Other` and spreads
-- generic structs
-:::
+A struct has named fields, each with a type and maybe a default. It is made like a call, with
+every field named:
+
+```fors
+struct Point { x: int, y: int = 0 }
+
+Point(x: 3) -> p
+p >> print
+p.x >> print
+```
+
+```text title="Output"
+Point(x: 3, y: 0)
+3
+```
+
+Struct names start with a capital letter, which is how a type stands out from a function.
+Fields can be given in any order, and a struct prints as the code that makes it.
+
+## Changing a copy
+
+`with` makes a copy with some fields changed. The original stays as it was:
+
+```fors
+struct Point { x: int, y: int }
+
+Point(x: 1, y: 2) -> p
+p with(y: 5) -> moved
+
+p >> print
+moved >> print
+```
+
+```text title="Output"
+Point(x: 1, y: 2)
+Point(x: 1, y: 5)
+```
+
+On a `mut` variable, a field can be assigned directly; it means the same as a `with`:
+
+```fors
+struct Point { x: int, y: int }
+
+Point(x: 1, y: 2) -> mut p
+10 => p.x
+p >> print
+```
+
+```text title="Output"
+Point(x: 10, y: 2)
+```
+
+## Functions on structs
+
+There are no methods. A function takes the struct first, so the pipe reads like one:
+
+```fors
+struct Point { x: int, y: int }
+
+fn length_squared(p: Point): int { p.x * p.x + p.y * p.y }
+
+Point(x: 3, y: 4) >> length_squared >> print
+```
+
+```text title="Output"
+25
+```
+
+## Copying fields in
+
+`..Other` in a struct's declaration copies another struct's fields in. When making one, `..value`
+fills the fields from another struct value, and `without(…)` leaves fields out:
+
+```fors
+struct Article { id: int, title: string, body: string }
+struct Summary { ..Article without(body) }
+
+Article(id: 1, title: "Flow", body: "…") -> article
+Summary(..article without(body)) >> print
+```
+
+```text title="Output"
+Summary(id: 1, title: "Flow")
+```
+
+## Generic structs
+
+A struct can take type parameters, worked out from the values it is made with:
+
+```fors
+struct Box[T] { value: T }
+
+Box(value: 1) >> print
+Box(value: "a") >> print
+```
+
+```text title="Output"
+Box(value: 1)
+Box(value: "a")
+```

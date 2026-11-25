@@ -3,11 +3,107 @@ title: "Control flow"
 description: "if, else chains, for, while, break and continue."
 ---
 
-:::note[Not written yet]
-This page will cover:
+## if is an expression
 
-- `if` as an expression and `else` chains
-- `for` as map and filter
-- `while`, `break`, `break x` and `continue`
-- ranges, including `a..`
-:::
+`if` gives a value, so it can be bound or piped like any other:
+
+```fors
+7 -> n
+if n % 2 == 0 { "even" } else { "odd" } -> kind
+kind >> print
+```
+
+```text title="Output"
+odd
+```
+
+A chain of conditions is written `else condition {`, without another `if`:
+
+```fors
+fn size(n: int): string {
+  if n < 10 { "small" } else n < 100 { "medium" } else { "large" }
+}
+
+[5, 50, 500] >> for n { n >> size } >> print
+```
+
+```text title="Output"
+["small", "medium", "large"]
+```
+
+An `if` without an `else` gives `none` when its condition is false, so its value is
+[optional](/guide/optionals/).
+
+## for collects a list
+
+`for` comes after the collection it goes through, and gives a list of its block's values.
+`continue` leaves an item out, so `for` both maps and filters:
+
+```fors
+1..=10 >> for n {
+  if n % 3 != 0 { continue }
+  n * n
+} >> print
+```
+
+```text title="Output"
+[9, 36, 81]
+```
+
+`break` stops the loop with what it collected so far, and `break x` adds `x` as the last item
+first, which finds the first match:
+
+```fors
+[4, 8, 15, 16] >> for n {
+  if n % 2 == 1 { break n }
+} >> print
+```
+
+```text title="Output"
+[15]
+```
+
+A loop used only for what it does needs nothing special; its list is just not used:
+
+```fors
+["a", "b"] >> for letter { letter >> print }
+```
+
+```text title="Output"
+a
+b
+```
+
+## Ranges
+
+`a..b` is the ints from `a` up to, but not including, `b`, and `a..=b` includes `b`. A range is a
+value of its own: nothing is listed until it is used.
+
+```fors
+(1..4) >> print
+1..=3 >> for n { n * 2 } >> print
+```
+
+```text title="Output"
+1..4
+[2, 4, 6]
+```
+
+## while
+
+`while` repeats its block as long as its condition holds. It is a statement and has no value:
+
+```fors
+1 -> mut n
+while n < 100 {
+  n * 3 => n
+}
+
+n >> print
+```
+
+```text title="Output"
+243
+```
+
+`break` and `continue` work in `while` too.
