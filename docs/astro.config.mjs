@@ -51,8 +51,10 @@ export default defineConfig({
 					],
 				},
 				{
-					label: 'Reference',
-					items: [{ label: 'Standard library', slug: 'reference/standard-library' }],
+					// made by `fors doc src/content/docs/reference/std` from the standard library's doc comments
+					label: 'Standard library',
+					collapsed: true,
+					items: [{ autogenerate: { directory: 'reference/std' } }],
 				},
 			],
 		}),

@@ -321,7 +321,7 @@ pub fn decode[T: Jsonable](text: string): Result[T, JsonError] {
   from_json(value, "")
 }
 
-# For derived code: an array's items, each with where it is.
+# For writing Jsonable by hand: an array's items, each with where it is.
 pub fn items_of(json: Json, path: string): Result[[(Json, string)], JsonError] {
   json >> match {
     Array(items) { Ok(items >> lists.enumerate >> for (at, item) { (item, "{path}[{at}]") }) }
@@ -329,7 +329,7 @@ pub fn items_of(json: Json, path: string): Result[[(Json, string)], JsonError] {
   }
 }
 
-# For derived code: an object's fields by name, each with where it is.
+# For writing Jsonable by hand: an object's fields by name, each with where it is.
 pub fn fields_of(json: Json, path: string): Result[[string: (Json, string)], JsonError] {
   json >> match {
     Object(entries) {
@@ -339,16 +339,16 @@ pub fn fields_of(json: Json, path: string): Result[[string: (Json, string)], Jso
   }
 }
 
-# For derived code: whether the object has a field of that name.
+# For writing Jsonable by hand: whether the object has a field of that name.
 pub fn has_field(fields: [string: (Json, string)], name: string): bool { fields >> has(name) }
 
-# For derived code: an object's fields as (name, value, where) in name order.
+# For writing Jsonable by hand: an object's fields as (name, value, where) in name order.
 pub fn entries_of(json: Json, path: string): Result[[(string, Json, string)], JsonError] {
   json >> fields_of(path)? -> fields
   Ok(fields >> maps.entries >> for (key, (value, at)) { (key, value, at) })
 }
 
-# For derived code: an array of exactly `count` items, each with where it is.
+# For writing Jsonable by hand: an array of exactly `count` items, each with where it is.
 pub fn items_exactly(json: Json, path: string, count: int): Result[[(Json, string)], JsonError] {
   json >> items_of(path)? -> items
   if items >> length != count {
@@ -358,22 +358,22 @@ pub fn items_exactly(json: Json, path: string, count: int): Result[[(Json, strin
   Ok(items)
 }
 
-# For derived code: the item at `index`, which the caller knows is there.
+# For writing Jsonable by hand: the item at `index`, which the caller knows is there.
 pub fn nth(items: [(Json, string)], index: int): (Json, string) { items >> get(index) ?? (Null, "") }
 
-# For derived code: whether the JSON is null.
+# For writing Jsonable by hand: whether the JSON is null.
 pub fn is_null(json: Json): bool { json == Null }
 
-# For derived code: an object of these fields.
+# For writing Jsonable by hand: an object of these fields.
 pub fn object_of(entries: [(string, Json)]): Json { Object(entries >> maps.from_entries) }
 
-# For derived code: that the text at `path` names none of the enum's cases.
+# For writing Jsonable by hand: that the text at `path` names none of the enum's cases.
 pub fn unknown_case(path: string, name: string, type_name: string): JsonError {
   if path == "" { "" } else { "{path}: " } -> at
   problem("{at}{quote(name)} isn't a {type_name}")
 }
 
-# For derived code: every value by its key, or the first error.
+# For writing Jsonable by hand: every value by its key, or the first error.
 pub fn all_ok_entries[T](results: [(string, Result[T, JsonError])]): Result[[string: T], JsonError] {
   [:] -> mut values: [string: T]
   results >> for (key, result) {
@@ -384,7 +384,7 @@ pub fn all_ok_entries[T](results: [(string, Result[T, JsonError])]): Result[[str
   Ok(values)
 }
 
-# For derived code: the field of that name with where it is, or that it is
+# For writing Jsonable by hand: the field of that name with where it is, or that it is
 # missing.
 pub fn field_of(fields: [string: (Json, string)], name: string, path: string): Result[(Json, string), JsonError] {
   if fields >> has(name) {
@@ -394,12 +394,12 @@ pub fn field_of(fields: [string: (Json, string)], name: string, path: string): R
   }
 }
 
-# For derived code: text, or an error saying what it was instead.
+# For writing Jsonable by hand: text, or an error saying what it was instead.
 pub fn text_of(json: Json, path: string): Result[string, JsonError] {
   json >> match { Text(text) { Ok(text) } _ { Err(json >> mismatch(path, "text")) } }
 }
 
-# For derived code: every value, or the first error.
+# For writing Jsonable by hand: every value, or the first error.
 pub fn all_ok[T](results: [Result[T, JsonError]]): Result[[T], JsonError] {
   [] -> mut values: [T]
   results >> for result {
@@ -410,13 +410,13 @@ pub fn all_ok[T](results: [Result[T, JsonError]]): Result[[T], JsonError] {
   Ok(values)
 }
 
-# For derived code: an error that isn't about the text's place.
+# For writing Jsonable by hand: an error that isn't about the text's place.
 pub fn problem(message: string): JsonError { JsonError(message: message) }
 
-# For derived code: where a field of the value at `path` is.
+# For writing Jsonable by hand: where a field of the value at `path` is.
 pub fn place(path: string, name: string): string { if path == "" { name } else { "{path}.{name}" } }
 
-# For derived code: that the JSON at `path` isn't what was expected.
+# For writing Jsonable by hand: that the JSON at `path` isn't what was expected.
 pub fn mismatch(json: Json, path: string, expected: string): JsonError {
   if path == "" { "" } else { "{path}: " } -> at
   problem("{at}expected {expected}, found {json >> kind_name}")
