@@ -24,6 +24,23 @@ internal sealed class FunctionObject
   {
     public Chunk Chunk = chunk;
     public int Arity = arity;
+    public object? Origin;
+    public IReadOnlyList<string> CaptureNames = [];
+  }
+
+  // What it was compiled from (a FunctionDeclaration or LambdaExpression),
+  // and for a lambda the names of the values it copies, in order: for a
+  // value worked out while compiling to be made again in the program.
+  internal object? Origin
+  {
+    get => _code.Origin;
+    set => _code.Origin = value;
+  }
+
+  internal IReadOnlyList<string> CaptureNames
+  {
+    get => _code.CaptureNames;
+    set => _code.CaptureNames = value;
   }
 
   private readonly Code _code;

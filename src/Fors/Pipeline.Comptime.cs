@@ -116,15 +116,250 @@ public static partial class Pipeline
     // own copies of the standard functions it uses)
     var slots = chunk.GlobalKeys.Where(k => k.Value.Contains("value:comptime·", StringComparison.Ordinal))
       .ToDictionary(k => k.Value, k => k.Key);
+    // the run's functions held in globals, by their keys, to find them in
+    // the program again
+    var run = new ComptimeRun(chunk.GlobalKeys, new Dictionary<FunctionObject, string>(ReferenceEqualityComparer.Instance));
+    foreach (var (slot, key) in chunk.GlobalKeys)
+    {
+      if (slot < vm.Globals.Length && vm.Globals[slot].IsFunction && !key.Contains("value:", StringComparison.Ordinal))
+      {
+        run.Keys.TryAdd(vm.Globals[slot].AsFunction, key);
+      }
+    }
+
     for (var i = 0; i < expressions.Count; i++)
     {
       var key = slots.Keys.FirstOrDefault(k => k.EndsWith($"value:comptime·{i}#1", StringComparison.Ordinal));
       if (key is not null)
       {
-        ComptimeValues.Set(expressions[i], vm.Globals[slots[key]]);
+        var value = vm.Globals[slots[key]];
+        foreach (var function in FunctionsIn(value))
+        {
+          ComptimeRun.Of.AddOrUpdate(function, run);
+        }
+
+        ComptimeValues.Set(expressions[i], value);
       }
     }
   }
+
+  // The functions a value holds (not natives, which are the same objects
+  // in every compile).
+  internal static IEnumerable<FunctionObject> FunctionsIn(Value value)
+  {
+    var work = new Stack<Value>([value]);
+    while (work.TryPop(out var next))
+    {
+      if (next.IsFunction)
+      {
+        yield return next.AsFunction;
+        foreach (var captured in next.AsFunction.Captures)
+        {
+          work.Push(captured);
+        }
+      }
+      else if (next.IsList)
+      {
+        foreach (var item in next.AsList.ToArray())
+        {
+          work.Push(item);
+        }
+      }
+      else if (next.IsTuple)
+      {
+        foreach (var item in next.AsTuple)
+        {
+          work.Push(item);
+        }
+      }
+      else if (next.IsStruct)
+      {
+        foreach (var field in next.AsStruct.Fields)
+        {
+          work.Push(field);
+        }
+      }
+      else if (next.IsVariant)
+      {
+        foreach (var item in next.AsVariant.Values)
+        {
+          work.Push(item);
+        }
+      }
+      else if (next.IsMap)
+      {
+        foreach (var (_, item) in next.AsMap)
+        {
+          work.Push(item);
+        }
+      }
+    }
+  }
+
+  // After the final compile: each function a comptime value holds, from
+  // the run, made the program's own: a named function the program's
+  // function of the same key, a lambda its code with the run's global slots
+  // moved to the program's (as a hot reload moves them), its copied values
+  // made the same way.
+  private static void RelinkComptimeFunctions(Chunk program, DiagnosticBag bag, Span at)
+  {
+    var registered = HotProgram.Registered(program);
+    var slots = new Dictionary<string, int>();
+    foreach (var (slot, key) in program.GlobalKeys)
+    {
+      slots.TryAdd(key, slot);
+    }
+
+    var relinked = new Dictionary<FunctionObject, FunctionObject>(ReferenceEqualityComparer.Instance);
+    var seen = new HashSet<Chunk>(ReferenceEqualityComparer.Instance);
+    string? missing = null;
+
+    FunctionObject Function(FunctionObject function)
+    {
+      if (!ComptimeRun.Of.TryGetValue(function, out var run))
+      {
+        return function;
+      }
+
+      if (relinked.TryGetValue(function, out var known))
+      {
+        return known;
+      }
+
+      if (run.Keys.TryGetValue(function, out var key))
+      {
+        if (registered.TryGetValue(key, out var own))
+        {
+          return relinked[function] = own;
+        }
+
+        missing ??= key;
+        return function;
+      }
+
+      var chunk = new Chunk();
+      var made = new FunctionObject(function.Name, function.Arity, chunk)
+      {
+        Origin = function.Origin, CaptureNames = function.CaptureNames,
+      };
+      relinked[function] = made;
+      var code = function.Chunk;
+      for (var i = 0; i < code.Count; i++)
+      {
+        var instruction = code.Instructions[i];
+        var operand = instruction.Operand;
+        if (instruction.Op is OpCode.GetGlobal or OpCode.SetGlobal && run.GlobalKeys.TryGetValue(operand, out var global))
+        {
+          if (slots.TryGetValue(global, out var slot))
+          {
+            operand = slot;
+          }
+          else
+          {
+            missing ??= global;
+          }
+        }
+
+        chunk.Add(instruction.Op, code.Spans[i], operand);
+      }
+
+      foreach (var constant in code.Constants)
+      {
+        if (constant.IsFunction)
+        {
+          ComptimeRun.Of.AddOrUpdate(constant.AsFunction, run);
+        }
+
+        chunk.AddConstant(Made(constant));
+      }
+
+      var captures = function.Captures.Select(Made).ToArray();
+      return relinked[function] = captures.Length == 0 ? made : made.WithCaptures(captures);
+    }
+
+    Value Made(Value value)
+    {
+      if (value.IsFunction)
+      {
+        return Value.Function(Function(value.AsFunction));
+      }
+
+      if (!FunctionsIn(value).Any(f => ComptimeRun.Of.TryGetValue(f, out _)))
+      {
+        return value;
+      }
+
+      if (value.IsList)
+      {
+        return Value.List([.. value.AsList.ToArray().Select(Made)]);
+      }
+
+      if (value.IsTuple)
+      {
+        return Value.Tuple([.. value.AsTuple.Select(Made)]);
+      }
+
+      if (value.IsStruct)
+      {
+        return Value.Struct(value.AsStruct.Shape, [.. value.AsStruct.Fields.Select(Made)]);
+      }
+
+      if (value.IsVariant)
+      {
+        return Value.Variant(value.AsVariant.Shape, [.. value.AsVariant.Values.Select(Made)]);
+      }
+
+      if (value.IsMap)
+      {
+        var map = value.AsMap;
+        foreach (var (key, item) in map)
+        {
+          map = map.SetItem(key, Made(item));
+        }
+
+        return Value.Map(map);
+      }
+
+      return value;
+    }
+
+    void Walk(Chunk chunk)
+    {
+      if (!seen.Add(chunk))
+      {
+        return;
+      }
+
+      for (var i = 0; i < chunk.Constants.Count; i++)
+      {
+        var constant = chunk.Constants[i];
+        var made = Made(constant);
+        if (!made.Equals(constant) || (constant.IsFunction && !ReferenceEquals(made.AsFunction, constant.AsFunction)))
+        {
+          chunk.SetConstant(i, made);
+        }
+
+        if (made.IsFunction)
+        {
+          Walk(made.AsFunction.Chunk);
+        }
+      }
+    }
+
+    Walk(program);
+    if (missing is not null)
+    {
+      bag.Report($"a function in a comptime value uses '{missing[(missing.LastIndexOf(':') + 1)..]}', "
+                 + "which the program doesn't have", at);
+    }
+  }
+}
+
+// A comptime run's global keys, and the functions it held in globals by
+// their keys; each function a comptime value holds points to its run.
+internal sealed record ComptimeRun(IReadOnlyDictionary<int, string> GlobalKeys, Dictionary<FunctionObject, string> Keys)
+{
+  public static readonly ConditionalWeakTable<FunctionObject, ComptimeRun> Of = new();
 }
 
 // What each comptime expression was worked out to, for the compilers.

@@ -130,6 +130,8 @@ internal sealed partial class LlvmEmitter
 
         return MakeStruct(structType, fields);
       }
+      case FunctionTypeSymbol functionType:
+        return FunctionConstant(value, functionType, span);
       case EnumTypeSymbol enumType:
       {
         var variant = value.AsVariant;
@@ -156,6 +158,50 @@ internal sealed partial class LlvmEmitter
         }
 
         return MakeCase(enumType, info, values);
+      }
+      default:
+        return null;
+    }
+  }
+
+  // A function a comptime value holds: one of the program's own functions
+  // by its declaration, or a lambda written in the same file made again
+  // here, the values it copied bound around it as locals.
+  private V? FunctionConstant(Value value, FunctionTypeSymbol type, Span span)
+  {
+    if (!value.IsFunction)
+    {
+      return null;
+    }
+
+    var function = value.AsFunction;
+    switch (function.Origin)
+    {
+      case FunctionDeclaration declaration when declaration.TypeParameters.Count == 0
+                                                && inputs.Signatures.ContainsKey(TypeChecker.AsCompiled(declaration)):
+        return FunctionValue(declaration.Name,
+          Instance(TypeChecker.AsCompiled(declaration), type.Parameters, type.ReturnType));
+      case LambdaExpression lambda when lambda.Span.Start.File == span.Start.File
+                                        && function.CaptureNames.Count == function.Captures.Count:
+      {
+        var used = TypeChecker.Descendants(lambda.Body).OfType<NameExpression>().ToList();
+        PushScope();
+        for (var i = 0; i < function.CaptureNames.Count; i++)
+        {
+          var name = function.CaptureNames[i];
+          if (used.FirstOrDefault(n => n.Name == name) is not { } use || TypeOf(use) is not { } capturedType
+              || Constant(function.Captures[i], capturedType, span) is not { } captured)
+          {
+            PopScope();
+            return null;
+          }
+
+          Store(Local(name, capturedType), captured);
+        }
+
+        var made = EmitClosure(lambda.Parameters, lambda.Body, type, self: null);
+        PopScope();
+        return made;
       }
       default:
         return null;

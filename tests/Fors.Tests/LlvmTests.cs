@@ -1505,6 +1505,10 @@ public sealed class LlvmTests : IDisposable
     mixed >> print
     ps >> print
     (comptime fib(5)) + 3 >> print
+    fn adder(k: int): fn(int): int { fn(x: int): int { x + k } }
+    struct Op { name: string, run: fn(int): int }
+    comptime [Op(name: "fib", run: fib), Op(name: "add", run: adder(answer))] -> ops
+    ops >> for op { "{op.name}: {10 >> op.run}" } >> print
     """,
     // functions copied per type, reading the type's fields and attributes
     """

@@ -1059,6 +1059,11 @@ public static partial class Pipeline
 
     // compiled even with errors, since the compiler finds some of its own
     var (compiled, compiler) = CompileAll(modulePath => checkedPrograms[modulePath].Program, program);
+    if (comptime.Count > 0 && !bag.Any() && !SkipComptime)
+    {
+      RelinkComptimeFunctions(compiled, bag, comptime[0].Span);
+    }
+
     if (bag.Any())
     {
       chunk = null;

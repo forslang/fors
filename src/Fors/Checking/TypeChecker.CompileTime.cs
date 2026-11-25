@@ -40,7 +40,7 @@ internal partial class TypeChecker
       if (Unkeepable(Resolve(type)) is { } what)
       {
         _diagnostics.Report($"a comptime value can't hold {what} (yet)", e.Span,
-          hint: "work out data while compiling: numbers, text, lists, maps, sets, tuples, structs and enums");
+          hint: "work out data while compiling: numbers, text, lists, maps, sets, tuples, structs, enums and functions");
       }
     }
 
@@ -50,7 +50,6 @@ internal partial class TypeChecker
   // What in a type can't become a constant of the program.
   private static string? Unkeepable(TypeSymbol type) => type switch
   {
-    FunctionTypeSymbol => "a function",
     _ when type == TypeSymbol.Handle => "a task or channel",
     _ when type == TypeSymbol.Bytes => "bytes",
     ListTypeSymbol t => Unkeepable(t.Element),

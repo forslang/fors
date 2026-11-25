@@ -86,6 +86,39 @@ public sealed class CompileTimeTests : IDisposable
     Assert.Equal("6765\n", Run(Fib + "fn answer(): int { comptime fib(20) }\nanswer() >> print"));
   }
 
+  private const string Functions = """
+    use std.lists
+    fn double(n: int): int { n * 2 }
+    fn square(n: int): int { n * n }
+    fn adder(k: int): fn(int): int { fn(x: int): int { x + k } }
+    struct Op { name: string, run: fn(int): int }
+    comptime [double, square] -> named
+    comptime 10 >> adder -> add_ten
+    comptime [Op(name: "inc", run: fn(x: int): int { x + 1 }), Op(name: "chain", run: fn(x: int): int { x * 3 >> double })] -> ops
+    comptime ["a": adder(1), "b": square] -> table
+    named >> lists.map(fn(f: fn(int): int): int { 5 >> f }) >> print
+    5 >> add_ten >> print
+    ops >> for op { "{op.name}: {4 >> op.run}" } >> print
+    (table >> get_or("a", double))(7) >> print
+    (comptime adder(100))(1) >> print
+    named >> print
+
+    """;
+
+  [Fact]
+  public void Functions_AreComptimeValues()
+  {
+    Assert.Equal("""
+      [10, 25]
+      15
+      ["inc: 5", "chain: 24"]
+      8
+      101
+      [<fn double>, <fn square>]
+
+      """, Run(Functions));
+  }
+
   [Fact]
   public void AFile_IsReadWhileCompiling()
   {
@@ -120,7 +153,7 @@ public sealed class CompileTimeTests : IDisposable
   [Theory]
   [InlineData("fn f(n: int): int { comptime n + 1 }\n1 >> f >> print", "'n' isn't known while compiling")]
   [InlineData("5 -> x\ncomptime x + 1 -> y\ny >> print", "'x' isn't known while compiling")]
-  [InlineData("comptime fn(n: int): int { n } -> f", "a comptime value can't hold a function (yet)")]
+  [InlineData("comptime [1] >> bytes -> b", "a comptime value can't hold bytes (yet)")]
   public void WhatDoesntExistWhileCompiling_IsAnError(string source, string message)
   {
     Assert.Contains(message, Errors(source));

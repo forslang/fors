@@ -276,7 +276,7 @@ internal partial class Compiler
     {
       var declaration = standard.Declaration;
       var fnObj = new FunctionObject(declaration.Name, declaration.Parameters.Count + DictionaryCount(declaration),
-        new Chunk());
+        new Chunk()) { Origin = declaration };
       var slot = _globalCount;
       _globalCount++;
       _chunk.GlobalKeys[slot] = $"std:{standard.Module}.{declaration.Name}";
@@ -315,7 +315,10 @@ internal partial class Compiler
       else
       {
         var chunk = new Chunk();
-        var fnObj = new FunctionObject(func.Name, func.Parameters.Count + DictionaryCount(func), chunk);
+        var fnObj = new FunctionObject(func.Name, func.Parameters.Count + DictionaryCount(func), chunk)
+        {
+          Origin = func,
+        };
         var slot = _globalCount;
         _globalCount++;
         _chunk.GlobalKeys[slot] = $"{HotKeyPrefix}fn:{func.Name}";
@@ -1330,9 +1333,10 @@ internal partial class Compiler
   // a declared function.
   private void CompileLambda(LambdaExpression e)
   {
-    var function = new FunctionObject("lambda", e.Parameters.Count, new Chunk());
+    var function = new FunctionObject("lambda", e.Parameters.Count, new Chunk()) { Origin = e };
     var compiler = InnerCompiler(function.Chunk);
     compiler.CompileFunction(e.Parameters, e.ReturnType, e.Body, e.Span, inferReturn: true);
+    function.CaptureNames = [.. compiler._captures];
     MakeClosure(compiler, function, e.Span, "lambda");
   }
 

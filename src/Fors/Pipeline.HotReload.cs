@@ -227,7 +227,7 @@ public sealed class HotProgram
 
   // The functions the code registers as globals (a function constant
   // stored straight into a function's slot), by their keys.
-  private static Dictionary<string, FunctionObject> Registered(Chunk chunk)
+  internal static Dictionary<string, FunctionObject> Registered(Chunk chunk)
   {
     var registered = new Dictionary<string, FunctionObject>();
     var code = chunk.Instructions;
