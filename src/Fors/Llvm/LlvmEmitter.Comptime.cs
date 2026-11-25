@@ -18,7 +18,9 @@ internal sealed partial class LlvmEmitter
       return Unsupported("comptime", e.Span);
     }
 
-    return Constant(value, TypeOf(e), e.Span) ?? Unsupported("this comptime value", e.Span);
+    return TypeOf(e) is { } type && Constant(value, type, e.Span) is { } made
+      ? made
+      : Unsupported("this comptime value", e.Span);
   }
 
   private V? Constant(Value value, TypeSymbol type, Span span)

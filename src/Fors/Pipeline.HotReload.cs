@@ -188,8 +188,8 @@ public sealed class HotProgram
       }
 
       _nextSlot += added.Count;
-      _skeleton = skeleton!;
-      _bodies = bodies;
+      _skeleton = skeleton ?? _skeleton;
+      _bodies = bodies ?? _bodies;
     });
     return new HotReloadResult(true, null, [], warnings, changed);
   }

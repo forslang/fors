@@ -59,13 +59,105 @@ pub struct Key {
 # under `"values"`, an array, when they have none). Ints, floats, text,
 # bools, `Json` itself, lists, optionals (`null` for none) and maps with
 # text keys of them are Jsonable too.
+#
+# Deriving it uses the default bodies below, written in Fors: each reads
+# its type's fields or cases while compiling (std.reflect) and is copied
+# for each type that derives it.
 pub trait Jsonable {
   # The value as JSON.
-  fn to_json(value: Self): Json
+  fn to_json(value: Self): Json {
+    if std.reflect.kind(Self) == "struct" {
+      [:] -> mut entries: [string: Json]
+      std.reflect.fields(Self) >> for field {
+        std.reflect.attribute(field, Key) ?? Key() -> key
+        if key.skip { continue }
+        value >> std.reflect.get(field) -> item
+        if key.omit_default && std.reflect.has_default(field) {
+          if item == std.reflect.default(field) { continue }
+        }
+
+        entries >> set(key.name ?? field.name, item >> to_json) => entries
+      }
+
+      Object(entries)
+    } else {
+      value >> std.reflect.each_case(Self, fn(c) {
+        std.reflect.attribute(c, Key) ?? Key() -> key
+        key.name ?? c.name -> name
+        if std.reflect.is_plain(Self) {
+          Text(name)
+        } else std.reflect.named(c) {
+          std.reflect.values(c) >> for v { (v.name, value >> std.reflect.get(v) >> to_json) } -> pairs
+          Object((pairs ++ [("type", Text(name))]) >> maps.from_entries)
+        } else std.reflect.count(c) == 0 {
+          Object(["type": Text(name)])
+        } else {
+          std.reflect.values(c) >> for v { value >> std.reflect.get(v) >> to_json } -> items
+          Object(["type": Text(name), "values": Array(items)])
+        }
+      })
+    }
+  }
 
   # The value the JSON holds, or why it doesn't hold one; `path` says where
   # it is (`users[2].id`), for the error, "" at the top.
-  fn from_json(json: Json, path: string): Result[Self, JsonError]
+  fn from_json(json: Json, path: string): Result[Self, JsonError] {
+    if std.reflect.kind(Self) == "struct" {
+      fields_of(json, path)? -> fields
+      Ok(std.reflect.make(Self, fn(field) {
+        std.reflect.attribute(field, Key) ?? Key() -> key
+        key.name ?? field.name -> name
+        if key.skip {
+          std.reflect.default(field)
+        } else std.reflect.has_default(field) && !has_field(fields, name) {
+          std.reflect.default(field)
+        } else std.reflect.is_optional(field.type) && !has_field(fields, name) {
+          none
+        } else {
+          field_of(fields, name, path)? -> (j, p)
+          from_json(j, p)?
+        }
+      }))
+    } else std.reflect.is_plain(Self) {
+      text_of(json, path)? -> name
+      std.reflect.cases(Self) >> for c {
+        std.reflect.attribute(c, Key) ?? Key() -> key
+        if name == (key.name ?? c.name) { return Ok(std.reflect.make(c, fn(_v) { none })) }
+      }
+
+      Err(unknown_case(path, name, std.reflect.name(Self)))
+    } else {
+      fields_of(json, path)? -> fields
+      field_of(fields, "type", path)? -> (tag, tag_path)
+      text_of(tag, tag_path)? -> name
+      std.reflect.cases(Self) >> for c {
+        std.reflect.attribute(c, Key) ?? Key() -> key
+        if name == (key.name ?? c.name) {
+          if std.reflect.named(c) {
+            return Ok(std.reflect.make(c, fn(v) {
+              if std.reflect.is_optional(v.type) && !has_field(fields, v.name) {
+                none
+              } else {
+                field_of(fields, v.name, path)? -> (j, p)
+                from_json(j, p)?
+              }
+            }))
+          } else std.reflect.count(c) == 0 {
+            return Ok(std.reflect.make(c, fn(_v) { none }))
+          } else {
+            field_of(fields, "values", path)? -> (j, p)
+            items_exactly(j, p, std.reflect.count(c))? -> items
+            return Ok(std.reflect.make(c, fn(v) {
+              nth(items, v.index) -> (ij, ip)
+              from_json(ij, ip)?
+            }))
+          }
+        }
+      }
+
+      Err(unknown_case(tag_path, name, std.reflect.name(Self)))
+    }
+  }
 }
 
 impl Jsonable for int {

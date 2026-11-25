@@ -1,5 +1,3 @@
-using System.Text;
-using Fors.Lexing;
 using Fors.Parsing;
 using Fors.Syntax;
 
@@ -59,11 +57,12 @@ public static partial class Pipeline
         continue;
       }
 
-      var writer = new DeriveWriter(derive.Name, aliases, notJsonable, diagnostics, Span.Empty(derive.Span.End),
-        IsKeyAttribute, parsed.Tokens);
-      if (writer.Struct(declaration) && writer.Parse() is { } impl)
+      // the writer only checks the fields now: Jsonable's default bodies
+      // are the derive (see Std/json.fors)
+      var writer = new DeriveWriter(derive.Name, aliases, notJsonable, diagnostics, IsKeyAttribute);
+      if (writer.Struct(declaration))
       {
-        impls.Add(impl);
+        impls.Add(DerivedImpl(derive, declaration.Name));
       }
     }
 
@@ -75,11 +74,10 @@ public static partial class Pipeline
         continue;
       }
 
-      var writer = new DeriveWriter(derive.Name, aliases, notJsonable, diagnostics, Span.Empty(derive.Span.End),
-        IsKeyAttribute, parsed.Tokens);
-      if (writer.Enum(declaration) && writer.Parse() is { } impl)
+      var writer = new DeriveWriter(derive.Name, aliases, notJsonable, diagnostics, IsKeyAttribute);
+      if (writer.Enum(declaration))
       {
-        impls.Add(impl);
+        impls.Add(DerivedImpl(derive, declaration.Name));
       }
     }
 
@@ -108,8 +106,12 @@ public static partial class Pipeline
   }
 
   // `struct P: Show`: `impl Show for P {}`, at the derive.
-  private static ImplDeclaration DerivedImpl(NamedType derive, string name) =>
-    new(derive, new NamedType(name, Span.Empty(derive.Span.End)), [], derive.Span) { IsDerived = true };
+  private static ImplDeclaration DerivedImpl(NamedType derive, string name)
+  {
+    // the type the editor never sees (a derived span)
+    var at = derive.Span.End with { Derived = 1 };
+    return new ImplDeclaration(derive, new NamedType(name, new Span(at, at)), [], derive.Span) { IsDerived = true };
+  }
 
   private static bool Refused(IReadOnlyList<TypeParameter> typeParameters, string name, NamedType derive,
     List<Diagnostic> diagnostics)
@@ -165,29 +167,17 @@ public static partial class Pipeline
     return dot < 0 ? full : full + name[dot..];
   }
 
-  // Writes one impl as Fors text, each piece remembering the span its
-  // tokens get, and parses it.
+  // Checks a Jsonable derive's fields (or cases' values) and its
+  // `@json.Key` attributes before the derive's impl is made, so a type that
+  // can't be JSON is reported at the field rather than inside Jsonable's
+  // default bodies, which write and read the value (see Std/json.fors).
   private sealed class DeriveWriter(
     string trait,
     Dictionary<string, TypeNode> aliases,
     HashSet<string> notJsonable,
     List<Diagnostic> diagnostics,
-    Span at,
-    Func<AttributeNode, bool> isKey,
-    IReadOnlyList<Lexing.Token> tokens)
+    Func<AttributeNode, bool> isKey)
   {
-    private const string Json = "std.json";
-    private readonly StringBuilder _text = new();
-    private readonly List<(int Start, Span Span)> _places = [(0, at)];
-    private int _names;
-
-    private string Fresh(string prefix) => $"_{prefix}{++_names}";
-
-    private void Write(string text) => _text.Append(text);
-
-    // The code written from here on goes with this span.
-    private void Place(Span span) => _places.Add((_text.Length, span));
-
     // What `@json.Key(…)` before a field or case says, read from its
     // literal values (the checker checks it as a Key).
     private sealed record KeyOptions(string? Name, bool OmitDefault, bool Skip, AttributeNode? Attribute);
@@ -207,22 +197,13 @@ public static partial class Pipeline
         attribute);
     }
 
-    // An expression's own text, from its tokens (a field's default).
-    private string SourceOf(Expression expression) => string.Join(" ", tokens
-      .Where(t => t.Kind is not (TokenKind.Terminator or TokenKind.Newline)
-                  && t.Span.Start.Index >= expression.Span.Start.Index && t.Span.End.Index <= expression.Span.End.Index
-                  && t.Span.Start.File == expression.Span.Start.File)
-      .Select(t => t.Text));
-
     public bool Struct(StructDeclaration declaration)
     {
-      var name = declaration.Name;
-      var options = declaration.Fields.ToDictionary(f => f.Name, f => Options(f.Attributes));
       var ok = true;
       var keys = new Dictionary<string, string>();
       foreach (var field in declaration.Fields)
       {
-        var option = options[field.Name];
+        var option = Options(field.Attributes);
         if ((option.OmitDefault || option.Skip) && field.Default is null)
         {
           diagnostics.Add(new Diagnostic(
@@ -245,99 +226,17 @@ public static partial class Pipeline
             option.Attribute?.Span ?? field.NameSpan, Hint: "give one another key: @json.Key(name: \"…\")"));
           ok = false;
         }
+
+        ok &= Check(field.Type);
       }
 
-      string KeyOf(FieldDeclaration field) => Quote(options[field.Name].Name ?? field.Name);
-
-      Write($"impl {trait} for {name} {{\n");
-      var written = declaration.Fields.Where(f => !options[f.Name].Skip).ToList();
-      var omitted = written.Where(f => options[f.Name].OmitDefault && f.Default is not null).ToList();
-      Write($"fn to_json(_value: {name}): {Json}.Json {{\n");
-      Write(omitted.Count == 0 ? $"{Json}.Object([\n" : "[\n");
-      foreach (var field in written.Except(omitted))
-      {
-        Place(Span.Empty(field.Type.Span.End));
-        var encoded = Encode(field.Type, $"_value.{field.Name}", 0);
-        ok &= encoded is not null;
-        Write($"{KeyOf(field)}: {encoded},\n");
-        Place(at);
-      }
-
-      Write(written.Count == omitted.Count ? ":]" : "]");
-      if (omitted.Count == 0)
-      {
-        Write(")\n}\n");
-      }
-      else
-      {
-        // a field equal to its default is left out
-        Write($" -> mut _entries: [string: {Json}.Json]\n");
-        foreach (var field in omitted)
-        {
-          Place(Span.Empty(field.Type.Span.End));
-          var encoded = Encode(field.Type, $"_value.{field.Name}", 0);
-          ok &= encoded is not null;
-          Write($"if _value.{field.Name} != {SourceOf(field.Default!)} {{\n");
-          Write($"_entries >> set({KeyOf(field)}, {encoded}) => _entries\n}}\n");
-          Place(at);
-        }
-
-        Write($"{Json}.Object(_entries)\n}}\n");
-      }
-
-      if (!ok)
-      {
-        return false;
-      }
-
-      Write($"fn from_json(_json: {Json}.Json, _path: string): Result[{name}, {Json}.JsonError] {{\n");
-      Write($"{Json}.fields_of(_json, _path)? -> _fields\n");
-      var arguments = new List<string>();
-      var defaults = new List<FieldDeclaration>();
-      foreach (var field in declaration.Fields)
-      {
-        if (field.Default is not null)
-        {
-          defaults.Add(field);
-          continue;
-        }
-
-        Place(Span.Empty(field.Type.Span.End));
-        arguments.Add($"{field.Name}: {DecodeField(options[field.Name].Name ?? field.Name, field.Type)}");
-        Place(at);
-      }
-
-      // a skipped field keeps its default
-      defaults.RemoveAll(f => options[f.Name].Skip);
-      var made = $"{name}({string.Join(", ", arguments)})";
-      if (defaults.Count == 0)
-      {
-        Write($"Ok({made})\n}}\n}}\n");
-        return true;
-      }
-
-      // A field with a default keeps it when the JSON leaves the field out.
-      Write($"{made} -> mut _result\n");
-      foreach (var field in defaults)
-      {
-        Place(Span.Empty(field.Type.Span.End));
-        var (j, p, value) = (Fresh("j"), Fresh("p"), Fresh("f"));
-        Write($"if {Json}.has_field(_fields, {KeyOf(field)}) {{\n");
-        Write($"{Json}.field_of(_fields, {KeyOf(field)}, _path)? -> ({j}, {p})\n");
-        Write($"({Decode(field.Type, j, p, 0)})? -> {value}\n");
-        Write($"_result with({field.Name}: {value}) => _result\n}}\n");
-        Place(at);
-      }
-
-      Write("Ok(_result)\n}\n}\n");
-      return true;
+      return ok;
     }
 
     public bool Enum(EnumDeclaration declaration)
     {
-      var name = declaration.Name;
-      var plain = declaration.Cases.All(c => c.Types.Count == 0);
-      var tags = new Dictionary<string, string>();
+      var tags = new HashSet<string>();
+      var ok = true;
       foreach (var @case in declaration.Cases)
       {
         var option = Options(@case.Attributes);
@@ -348,242 +247,49 @@ public static partial class Pipeline
           return false;
         }
 
-        var tag = option.Name ?? @case.Name;
-        if (tags.ContainsValue(tag))
+        if (!tags.Add(option.Name ?? @case.Name))
         {
-          diagnostics.Add(new Diagnostic($"two cases of {name} are both \"{tag}\" in JSON",
+          diagnostics.Add(new Diagnostic($"two cases of {declaration.Name} are both \"{option.Name ?? @case.Name}\" in JSON",
             option.Attribute?.Span ?? @case.NameSpan));
           return false;
         }
 
-        tags[@case.Name] = tag;
+        foreach (var type in @case.Types)
+        {
+          ok &= Check(type);
+        }
       }
 
-      Write($"impl {trait} for {name} {{\n");
-      Write($"fn to_json(_value: {name}): {Json}.Json {{\n_value >> match {{\n");
-      var ok = true;
-      foreach (var @case in declaration.Cases)
-      {
-        var tag = $"{Json}.Text({Quote(tags[@case.Name])})";
-        if (plain)
-        {
-          Write($"{@case.Name} {{ {tag} }}\n");
-          continue;
-        }
-
-        var values = @case.Types.Select(_ => Fresh("v")).ToList();
-        var pattern = @case.Types.Count == 0 ? @case.Name
-          : @case.ValueNames is { } named
-            ? $"{@case.Name}({string.Join(", ", named.Select((n, i) => $"{n.Text}: {values[i]}"))})"
-            : $"{@case.Name}({string.Join(", ", values)})";
-        Write($"{pattern} {{ {Json}.Object([\"type\": {tag},\n");
-        if (@case.ValueNames is null && @case.Types.Count > 0)
-        {
-          Write($"\"values\": {Json}.Array([\n");
-        }
-
-        for (var i = 0; i < @case.Types.Count; i++)
-        {
-          Place(Span.Empty(@case.Types[i].Span.End));
-          var one = Encode(@case.Types[i], values[i], 0);
-          ok &= one is not null;
-          Write(@case.ValueNames is { } names ? $"{Quote(names[i].Text)}: {one},\n" : $"{one},\n");
-          Place(at);
-        }
-
-        Write(@case.ValueNames is null && @case.Types.Count > 0 ? "]),\n]) }\n" : "]) }\n");
-      }
-
-      Write("}\n}\n");
-      if (!ok)
-      {
-        return false;
-      }
-
-      Write($"fn from_json(_json: {Json}.Json, _path: string): Result[{name}, {Json}.JsonError] {{\n");
-      if (plain)
-      {
-        Write($"{Json}.text_of(_json, _path)? -> _name\n_name >> match {{\n");
-        foreach (var @case in declaration.Cases)
-        {
-          Write($"{Quote(tags[@case.Name])} {{ Ok({@case.Name}) }}\n");
-        }
-
-        Write($"_ {{ Err({Json}.unknown_case(_path, _name, {Quote(name)})) }}\n}}\n}}\n}}\n");
-        return true;
-      }
-
-      Write($"{Json}.fields_of(_json, _path)? -> _fields\n");
-      Write($"{Json}.field_of(_fields, \"type\", _path)? -> (_tag, _tag_path)\n");
-      Write($"{Json}.text_of(_tag, _tag_path)? -> _name\n_name >> match {{\n");
-      foreach (var @case in declaration.Cases)
-      {
-        Write($"{Quote(tags[@case.Name])} {{\n");
-        var arguments = new List<string>();
-        if (@case.ValueNames is { } names)
-        {
-          for (var i = 0; i < names.Count; i++)
-          {
-            Place(Span.Empty(@case.Types[i].Span.End));
-            arguments.Add($"{names[i].Text}: {DecodeField(names[i].Text, @case.Types[i])}");
-            Place(at);
-          }
-        }
-        else if (@case.Types.Count > 0)
-        {
-          var (j, p, items) = (Fresh("j"), Fresh("p"), Fresh("items"));
-          Write($"{Json}.field_of(_fields, \"values\", _path)? -> ({j}, {p})\n");
-          Write($"{Json}.items_exactly({j}, {p}, {@case.Types.Count})? -> {items}\n");
-          for (var i = 0; i < @case.Types.Count; i++)
-          {
-            Place(Span.Empty(@case.Types[i].Span.End));
-            var (ij, ip, value) = (Fresh("j"), Fresh("p"), Fresh("f"));
-            Write($"{Json}.nth({items}, {i}) -> ({ij}, {ip})\n");
-            Write($"({Decode(@case.Types[i], ij, ip, 0)})? -> {value}\n");
-            arguments.Add(value);
-            Place(at);
-          }
-        }
-
-        Write(@case.Types.Count == 0 ? $"Ok({@case.Name})\n}}\n" : $"Ok({@case.Name}({string.Join(", ", arguments)}))\n}}\n");
-      }
-
-      Write($"_ {{ Err({Json}.unknown_case(_tag_path, _name, {Quote(name)})) }}\n}}\n}}\n}}\n");
-      return true;
+      return ok;
     }
 
-    // Writes the statements reading a field by name and gives the name of
-    // its value: a field that is optional may be left out (none), any
-    // other must be there.
-    private string DecodeField(string field, TypeNode type)
-    {
-      var (j, p, value) = (Fresh("j"), Fresh("p"), Fresh("f"));
-      if (Resolved(type) is OptionalType)
-      {
-        var result = Fresh("r");
-        Write($"(if {Json}.has_field(_fields, {Quote(field)}) {{\n");
-        Write($"{Json}.field_of(_fields, {Quote(field)}, _path)? -> ({j}, {p})\n");
-        Write($"{Decode(type, j, p, 0)}\n}} else {{ Ok(none) }}) -> {result}: Result[{Printer.Print(type)}, {Json}.JsonError]\n");
-        Write($"{result}? -> {value}\n");
-        return value;
-      }
-
-      Write($"{Json}.field_of(_fields, {Quote(field)}, _path)? -> ({j}, {p})\n");
-      Write($"({Decode(type, j, p, 0)})? -> {value}\n");
-      return value;
-    }
-
-    // The JSON for `value`, of the type as written, or null when the type
-    // can't be JSON (reported).
-    private string? Encode(TypeNode written, string value, int depth)
+    // Whether a field's type can be JSON, reported at it when not.
+    private bool Check(TypeNode written)
     {
       var type = Resolved(written);
       switch (type)
       {
         case OptionalType t:
-        {
-          var inner = Fresh("u");
-          return Encode(t.Inner, inner, depth + 1) is { } encoded
-            ? $"(if {value} -> {inner} {{ {encoded} }} else {{ {Json}.Null }})"
-            : null;
-        }
+          return Check(t.Inner);
         case ListType t:
-          return EncodeItems(t.Element, value, depth);
+          return Check(t.Element);
         case NamedType { Name: "Set", Arguments: [var element] }:
-          return EncodeItems(element, value, depth);
+          return Check(element);
         case MapType t:
-        {
-          if (!TextKeys(t))
-          {
-            return null;
-          }
-
-          var (key, item) = (Fresh("k"), Fresh("x"));
-          return Encode(t.Value, item, depth + 1) is { } encoded
-            ? $"{Json}.object_of(std.maps.entries({value}) >> for ({key}, {item}) {{ ({key}, {encoded}) }})"
-            : null;
-        }
+          return TextKeys(t) && Check(t.Value);
         case TupleType t:
-        {
-          var tuple = Fresh("t");
-          var items = t.Elements.Select((e, i) => Encode(e, $"{tuple}.{i}", depth + 1)).ToList();
-          return items.All(i => i is not null)
-            ? $"{{ {value} -> {tuple}\n{Json}.Array([{string.Join(", ", items)}]) }}"
-            : null;
-        }
+          return t.Elements.Select(Check).ToList().All(ok => ok);
         case NamedType { Arguments: null or [] } t when notJsonable.Contains(t.Name):
           diagnostics.Add(new Diagnostic($"{t.Name} isn't Jsonable", t.Span,
             Hint: $"derive it where it is declared: {t.Name}: {trait}"));
-          return null;
+          return false;
         case NamedType t when Supported(t):
-          return $"{Json}.to_json({value})";
+          return true;
         default:
-          return Unsupported(written);
+          diagnostics.Add(new Diagnostic($"{Printer.Print(type)} can't be turned into JSON", type.Span,
+            Hint: "leave it out of the type, or write impl json.Jsonable by hand"));
+          return false;
       }
-    }
-
-    private string? EncodeItems(TypeNode element, string value, int depth)
-    {
-      var item = Fresh("x");
-      return Encode(element, item, depth + 1) is { } encoded
-        ? $"{Json}.Array({value} >> for {item} {{ {encoded} }})"
-        : null;
-    }
-
-    // A Result of the type as written, read from the JSON `json` at `path`
-    // (both names). Only called for types Encode accepted.
-    private string Decode(TypeNode written, string json, string path, int depth)
-    {
-      var type = Resolved(written);
-      var text = Printer.Print(type);
-      switch (type)
-      {
-        case OptionalType t:
-        {
-          var result = Fresh("o");
-          return $"{{ (if {Json}.is_null({json}) {{ none }} else {{ ({Decode(t.Inner, json, path, depth + 1)})? }}) -> {result}: {text}\nOk({result}) }}";
-        }
-        case ListType t:
-          return DecodeItems(t.Element, json, path, depth);
-        case NamedType { Name: "Set", Arguments: [var element] }:
-        {
-          var list = Fresh("l");
-          return $"{{ ({DecodeItems(element, json, path, depth)})? -> {list}\nOk(Set({list})) }}";
-        }
-        case MapType t:
-        {
-          var (entries, key, item, at) = (Fresh("es"), Fresh("k"), Fresh("j"), Fresh("p"));
-          return $"{{ {Json}.entries_of({json}, {path})? -> {entries}\n"
-                 + $"{Json}.all_ok_entries({entries} >> for ({key}, {item}, {at}) {{ ({key}, {Decode(t.Value, item, at, depth + 1)}) }}) }}";
-        }
-        case TupleType t:
-        {
-          var items = Fresh("items");
-          var code = new StringBuilder($"{{ {Json}.items_exactly({json}, {path}, {t.Elements.Count})? -> {items}\n");
-          var values = new List<string>();
-          for (var i = 0; i < t.Elements.Count; i++)
-          {
-            var (j, p, value) = (Fresh("j"), Fresh("p"), Fresh("f"));
-            code.Append($"{Json}.nth({items}, {i}) -> ({j}, {p})\n");
-            code.Append($"({Decode(t.Elements[i], j, p, depth + 1)})? -> {value}\n");
-            values.Add(value);
-          }
-
-          return code.Append($"Ok(({string.Join(", ", values)})) }}").ToString();
-        }
-        default:
-        {
-          var result = Fresh("r");
-          return $"{{ {Json}.from_json({json}, {path}) -> {result}: Result[{text}, {Json}.JsonError]\n{result} }}";
-        }
-      }
-    }
-
-    private string DecodeItems(TypeNode element, string json, string path, int depth)
-    {
-      var (items, item, at) = (Fresh("is"), Fresh("j"), Fresh("p"));
-      return $"{{ {Json}.items_of({json}, {path})? -> {items}\n"
-             + $"{Json}.all_ok({items} >> for ({item}, {at}) {{ {Decode(element, item, at, depth + 1)} }}) }}";
     }
 
     // A type alias of the file without type parameters stands for its type.
@@ -612,36 +318,5 @@ public static partial class Pipeline
 
     private static bool Supported(NamedType type) =>
       type.Name is not ("range" or "bytes" or "handle" or "none" or "unknown" or "never" or "Self");
-
-    private string? Unsupported(TypeNode type)
-    {
-      diagnostics.Add(new Diagnostic($"{Printer.Print(type)} can't be turned into JSON", type.Span,
-        Hint: "leave it out of the type, or write impl json.Jsonable by hand"));
-      return null;
-    }
-
-    private static string Quote(string text) => $"\"{text}\"";
-
-    public ImplDeclaration? Parse()
-    {
-      var source = _text.ToString();
-      var bag = new DiagnosticBag();
-      var raw = new Lexer(source, bag).Tokenize().Tokens;
-      var placed = raw.Select((t, i) =>
-      {
-        var place = PlaceOf(t.Span.Start.Index).Start with { Derived = i + 1 };
-        return t with { Span = new Span(place, place) };
-      }).ToList();
-      var program = new Parser(Terminators.Insert(placed), bag).Parse();
-      if (bag.Any() || program.Impls.Count != 1)
-      {
-        throw new System.Diagnostics.UnreachableException(
-          $"derived code doesn't parse: {string.Join("; ", bag.Select(d => d.Message))}\n{source}");
-      }
-
-      return program.Impls[0] with { IsDerived = true };
-    }
-
-    private Span PlaceOf(int index) => _places.Last(p => p.Start <= index).Span;
   }
 }

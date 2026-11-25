@@ -224,8 +224,31 @@ internal partial class TypeChecker : IComptimeHost
         _concreteTypes = types;
         // what a copy reads, the function it was made from reads
         _currentFunction = Globals.GetValueOrDefault(function.Name) ?? Globals[copy.Name];
+        // an impl's copy reports at the derive that asked for it, as the
+        // file deriving it sees it
+        var site = _implCopySites.GetValueOrDefault(copy);
+        var bag = _diagnostics;
+        if (site.Requester is not null)
+        {
+          _diagnostics = new DiagnosticBag();
+          _copyRequester = site.Requester;
+        }
+
         CheckFunctionBody(copy.Parameters, (FunctionTypeSymbol)TypeSymbol.Substitute(signature, types), copy.Body,
           copy.ReturnType, $"'{function.Name}'");
+        if (site.Requester is not null)
+        {
+          foreach (var problem in _diagnostics)
+          {
+            bag.Report(problem.Message, site.At, hint: problem.Hint,
+              related: [.. problem.RelatedLabels, new DiagnosticLabel(problem.Span, $"in {site.Trait}'s default body")],
+              notes: problem.NoteLines);
+          }
+
+          _diagnostics = bag;
+          _copyRequester = null;
+        }
+
         _currentFunction = null;
         _concreteTypes = null;
         _constraints = [];
@@ -329,7 +352,16 @@ internal partial class TypeChecker : IComptimeHost
   // A default body copied for an impl's type: an impl function of this
   // module (compiled with its impls, so every file reaches it as it reaches
   // an impl's function), checked with Self as the type.
-  private FunctionDeclaration ImplCopyFor(FunctionDeclaration defaultBody, FunctionTypeSymbol signature, TypeSymbol type)
+  // Where each impl copy was asked for (the derive), and by which file's
+  // checker: what goes wrong in it is reported there.
+  private readonly Dictionary<FunctionDeclaration, (TypeChecker Requester, Span At, string Trait)> _implCopySites =
+    new(ReferenceEqualityComparer.Instance);
+
+  // While an impl copy is checked: the file that asked for it.
+  private TypeChecker? _copyRequester;
+
+  private FunctionDeclaration ImplCopyFor(FunctionDeclaration defaultBody, FunctionTypeSymbol signature, TypeSymbol type,
+    TypeChecker requester, Span at, string trait)
   {
     if (_implCopies.FirstOrDefault(c => ReferenceEquals(c.Default, defaultBody) && c.Type == type) is { Copy: { } known })
     {
@@ -348,6 +380,7 @@ internal partial class TypeChecker : IComptimeHost
     }
 
     _implCopies.Add((defaultBody, type, copy));
+    _implCopySites[copy] = (requester, at, trait);
     _functionSignatures[copy] = (FunctionTypeSymbol)TypeSymbol.Substitute(signature, types);
     _copiesToCheck.Add((copy, defaultBody, signature, types));
     _defaultImplFunctions.Add(copy);
@@ -380,6 +413,12 @@ internal partial class TypeChecker : IComptimeHost
       {
         var name = HiddenTypeNames.For(info, info.Name);
         _caseTable[name] = info;
+        return name;
+      }
+      case EnumDefinition definition:
+      {
+        var name = HiddenTypeNames.For(definition, definition.Name);
+        _enumTable[name] = definition;
         return name;
       }
       default:

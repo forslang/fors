@@ -866,7 +866,8 @@ internal partial class TypeChecker
           // type, by the trait's own module, and is the impl's function
           if (ReflectsWhileCompiling(defaultBody) && OwnerOf(trait) is { } owner)
           {
-            functions[i] = owner.ImplCopyFor(defaultBody, trait.Functions[i].Signature, type);
+            functions[i] = owner.ImplCopyFor(defaultBody, trait.Functions[i].Signature, type, this, impl.Trait.Span,
+              trait.Name);
             if (owner != this)
             {
               _ownersToFinish.Add(owner);
@@ -1154,6 +1155,12 @@ internal partial class TypeChecker
 
     if (!bindings.TryGetValue("Self", out var self) || self == TypeSymbol.Unknown)
     {
+      // a reflecting body as written: each copy knows the type
+      if (_inReflectingBody)
+      {
+        return variable.Type;
+      }
+
       _diagnostics.Report($"can't tell which '{e.Name}' this is", e.Span,
         hint: $"call it in a lambda, fn(x) {{ x >> {e.Name} }}, or where its type is known");
       return variable.Type;
@@ -1174,6 +1181,11 @@ internal partial class TypeChecker
     var name = trait.Functions[info.Index].Name;
     if (self == TypeSymbol.Unknown || self == TypeSymbol.Never)
     {
+      if (_inReflectingBody)
+      {
+        return null;
+      }
+
       _diagnostics.Report($"can't tell which '{name}' this is: the type it is for isn't known", span,
         hint: "give the value a type, such as with a bind's annotation: -> x: Point");
       return null;
@@ -1216,10 +1228,12 @@ internal partial class TypeChecker
   // only the trait's module or the type's can, use a type that has it.
   private string ImplHint(TraitDefinition trait, TypeSymbol type)
   {
-    var mayWrite = _program.Traits.Contains(trait.Declaration) || type switch
+    // in a derive's copy, as the file deriving it sees it
+    var program = _copyRequester?._program ?? _program;
+    var mayWrite = program.Traits.Contains(trait.Declaration) || type switch
     {
-      StructTypeSymbol s => _program.Structs.Contains(s.Definition.Declaration),
-      EnumTypeSymbol e => _program.Enums.Contains(e.Definition.Declaration),
+      StructTypeSymbol s => program.Structs.Contains(s.Definition.Declaration),
+      EnumTypeSymbol e => program.Enums.Contains(e.Definition.Declaration),
       _ => false,
     };
     return mayWrite

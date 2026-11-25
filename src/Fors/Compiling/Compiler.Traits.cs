@@ -80,6 +80,15 @@ internal partial class Compiler
         EmitConstant(Value.Function(fnObj), function.Span);
         Emit(OpCode.SetGlobal, function.Span, slot);
         _implFunctions.Add((fnObj, function));
+        if (PendingImplSlots.TryGetValue(function, out var pending))
+        {
+          foreach (var (chunk, at) in pending)
+          {
+            chunk.SetOperand(at, slot);
+          }
+
+          PendingImplSlots.Remove(function);
+        }
       }
     }
 
@@ -155,6 +164,16 @@ internal partial class Compiler
   private static int DictionaryCount(FunctionDeclaration function) =>
     function.TypeParameters.Sum(t => t.Constraints.Count(c => c.Name != "Ordered"));
 
+  // Uses of an impl function before its file registers it, by the
+  // function: each a chunk and its GetGlobal to fill in.
+  private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<FunctionDeclaration,
+    List<(Chunk Chunk, int Index)>> PendingImplSlots = new();
+
+  // The prelude's impl functions, which no file compiles as its own.
+  private static bool IsStandard(FunctionDeclaration function) =>
+    function.Span.IsHidden || function.Span.Start.File is { } file && Pipeline.IsStandardLibraryFile(file)
+                              && Path.GetFileName(file) == "prelude.fors";
+
   // The standard library's impl functions (zero for int), compiled the
   // first time a program uses them and kept as constants.
   private Dictionary<FunctionDeclaration, FunctionObject> _standardImplFunctions =
@@ -165,6 +184,16 @@ internal partial class Compiler
     if (_implSlots.TryGetValue(function, out var global))
     {
       EmitGlobal(function.Name, global, span);
+      return;
+    }
+
+    // an impl function of a file compiled later (a module's copy of a
+    // derive calling the program's own impl): its global, filled in when
+    // that file registers it
+    if (!IsStandard(function))
+    {
+      Emit(OpCode.GetGlobal, span, 0);
+      PendingImplSlots.GetOrCreateValue(function).Add((_chunk, _chunk.Count - 1));
       return;
     }
 

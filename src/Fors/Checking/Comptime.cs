@@ -391,9 +391,9 @@ internal sealed class ComptimeExpander(IComptimeHost host, List<Diagnostic> diag
       case ("name", [ParameterValue parameter]):
         return new PlainValue(parameter.Name);
       // a field's, case's, function's or parameter's attributes
-      case ("has", [var owner, TypeValue { Type: StructTypeSymbol attribute }]) when AttributesOn(owner) is { } list:
+      case ("has", [{ } owner, TypeValue { Type: StructTypeSymbol attribute }]) when AttributesOn(owner) is { } list:
         return new PlainValue(list.Any(a => a.Definition == attribute.Definition));
-      case ("attribute", [var owner, TypeValue { Type: StructTypeSymbol attribute }]) when AttributesOn(owner) is { } list:
+      case ("attribute", [{ } owner, TypeValue { Type: StructTypeSymbol attribute }]) when AttributesOn(owner) is { } list:
         return list.FirstOrDefault(a => a.Definition == attribute.Definition) ?? (ComptimeValue)new PlainValue(null);
       // a struct's or enum's own attributes: `@Table(name: "users") struct User`
       case ("has", [TypeValue { Type: var type }, TypeValue { Type: StructTypeSymbol attribute }]):
@@ -435,9 +435,8 @@ internal sealed class ComptimeExpander(IComptimeHost host, List<Diagnostic> diag
         switch (Evaluate(target))
         {
           case TypeValue { Type: StructTypeSymbol type } when host.FieldsOf(type) is { } fields:
-            return new CallExpression(new NameExpression(host.HiddenName(type.Definition), span),
-              [.. fields.Select(f => (Expression)new NamedArgumentExpression(f.Name, span, Inline(each, parameter.Name, f), span))],
-              span);
+            return Made(new NameExpression(host.HiddenName(type.Definition), span),
+              [.. fields.Select(f => (f.Name, f.Type, (ComptimeValue)f))], each, parameter.Name, named: true, span);
           case CaseValue made:
           {
             var callee = new NameExpression(host.HiddenName(made.Info), span);
@@ -447,11 +446,8 @@ internal sealed class ComptimeExpander(IComptimeHost host, List<Diagnostic> diag
             }
 
             var values = (ComptimeList)Reflect("values", new CallExpression(e.Callee, [target], e.Span))!;
-            return new CallExpression(callee, [
-              .. values.Items.Cast<CaseFieldValue>().Select(Expression (v) => made.Info.Declaration.ValueNames is null
-                ? Inline(each, parameter.Name, v)
-                : new NamedArgumentExpression(v.Name, span, Inline(each, parameter.Name, v), span)),
-            ], span);
+            return Made(callee, [.. values.Items.Cast<CaseFieldValue>().Select(v => (v.Name, v.Type, (ComptimeValue)v))],
+              each, parameter.Name, named: made.Info.Declaration.ValueNames is not null, span);
           }
           case var other:
             diagnostics.Add(new Diagnostic(
@@ -475,20 +471,104 @@ internal sealed class ComptimeExpander(IComptimeHost host, List<Diagnostic> diag
           var types = enumType.ValueTypes(@case.Info);
           var names = @case.Info.Declaration.ValueNames;
           var bindings = types.Select((_, i) => $"_case·{_ordinal}·{@case.Info.Index}·{i}").ToList();
-          var pattern = new CasePattern(hidden, span, types.Count == 0 ? null
+          // each arm and name with spans of its own: what is kept per span
+          // (a name's declared type) mustn't be shared between them
+          Span Fresh()
+          {
+            var ordinal = Interlocked.Increment(ref _nextOrdinal);
+            return new Span(e.Span.Start with { Derived = ordinal }, e.Span.End with { Derived = ordinal });
+          }
+
+          var armSpan = Fresh();
+          var pattern = new CasePattern(hidden, armSpan, types.Count == 0 ? null
             : names is null
-              ? [.. bindings.Select(b => (Pattern)new BindingPattern(b, span))]
-              : [.. bindings.Select((b, i) => (Pattern)new NamedPattern(names[i].Text, span, new BindingPattern(b, span), span))],
-            span);
+              ? [.. bindings.Select(b => (Pattern)new BindingPattern(b, Fresh()))]
+              : [.. bindings.Select((b, i) => (Pattern)new NamedPattern(names[i].Text, armSpan, new BindingPattern(b, Fresh()), armSpan))],
+            armSpan);
           for (var i = 0; i < bindings.Count; i++)
           {
             _caseBindings[(@case.Info, i)] = bindings[i];
           }
 
-          arms.Add(new MatchArm(pattern, Inline(each, parameter.Name, @case), span));
+          arms.Add(new MatchArm(pattern, Inline(each, parameter.Name, @case), armSpan));
         }
 
         return new MatchExpression(Expression(matched), span, arms, span);
+      }
+      default:
+        return null;
+    }
+  }
+
+  // A struct or case made of the function's body written out for each of
+  // its fields or values, each bound to a local first (with its type), so
+  // a `?` leaving partway through leaves nothing half made.
+  private BlockExpression Made(Expression callee, IReadOnlyList<(string Name, TypeSymbol Type, ComptimeValue Item)> parts,
+    LambdaExpression each, string parameter, bool named, Span span)
+  {
+    var statements = new List<Statement>();
+    var arguments = new List<Expression>();
+    foreach (var (name, type, item) in parts)
+    {
+      var local = $"_made·{Interlocked.Increment(ref _nextOrdinal)}";
+      var at = Fresh(span);
+      statements.Add(new BindStatement(Inline(each, parameter, item), local, at, false, at, TypeNodeOf(type, at)));
+      var read = new NameExpression(local, at);
+      arguments.Add(named ? new NamedArgumentExpression(name, span, read, span) : read);
+    }
+
+    statements.Add(new ExpressionStatement(new CallExpression(callee, arguments, span), span));
+    return new BlockExpression(statements, span);
+  }
+
+  private static Span Fresh(Span span)
+  {
+    var ordinal = Interlocked.Increment(ref _nextOrdinal);
+    return new Span(span.Start with { Derived = ordinal }, span.End with { Derived = ordinal });
+  }
+
+  // A type written out, the program's structs and enums by hidden names;
+  // null for one that can't be (it is then inferred).
+  private TypeNode? TypeNodeOf(TypeSymbol type, Span at)
+  {
+    TypeNode? Of(TypeSymbol t) => TypeNodeOf(t, at);
+    switch (type)
+    {
+      case PrimitiveTypeSymbol primitive when primitive != TypeSymbol.Unknown && primitive != TypeSymbol.Never:
+        return new NamedType(primitive.Name, at);
+      case ListTypeSymbol t:
+        return Of(t.Element) is { } element ? new ListType(element, at) : null;
+      case SetTypeSymbol t:
+        return Of(t.Element) is { } item ? new NamedType("Set", at, [item]) : null;
+      case MapTypeSymbol t:
+        return Of(t.Key) is { } key && Of(t.Value) is { } value ? new MapType(key, value, at) : null;
+      case OptionalTypeSymbol t:
+        return Of(t.Inner) is { } inner ? new OptionalType(inner, at) : null;
+      case TupleTypeSymbol t:
+      {
+        var elements = t.Elements.Select(Of).ToList();
+        return elements.All(e => e is not null) ? new TupleType(elements!, at) : null;
+      }
+      case FunctionTypeSymbol t:
+      {
+        var parameters = t.Parameters.Select(Of).ToList();
+        return parameters.All(p => p is not null) && Of(t.ReturnType) is { } returns
+          ? new FunctionType(parameters!, returns, at)
+          : null;
+      }
+      case StructTypeSymbol t:
+      {
+        var arguments = t.TypeArguments.Select(Of).ToList();
+        return arguments.All(a => a is not null)
+          ? new NamedType(host.HiddenName(t.Definition), at, arguments.Count == 0 ? null : [.. arguments.OfType<TypeNode>()])
+          : null;
+      }
+      case EnumTypeSymbol t:
+      {
+        var arguments = t.TypeArguments.Select(Of).ToList();
+        return arguments.All(a => a is not null)
+          ? new NamedType(host.HiddenName(t.Definition), at, arguments.Count == 0 ? null : [.. arguments.OfType<TypeNode>()])
+          : null;
       }
       default:
         return null;
