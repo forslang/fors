@@ -337,7 +337,7 @@ public partial class RunCommand
       // run as `dotnet Fors.Cli.dll`: the assembly goes first
       if (Path.GetFileNameWithoutExtension(self).Equals("dotnet", StringComparison.OrdinalIgnoreCase))
       {
-        start.ArgumentList.Add(typeof(RunCommand).Assembly.Location);
+        start.ArgumentList.Add(Path.Combine(AppContext.BaseDirectory, $"{typeof(RunCommand).Assembly.GetName().Name}.dll"));
       }
 
       foreach (var argument in (string[])["run", hot ? "--hot-reload" : "--vm", path, "--", .. command._programArguments])
