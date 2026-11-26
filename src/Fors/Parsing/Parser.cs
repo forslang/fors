@@ -1068,13 +1068,27 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
   }
 
   // `_`, a name, a literal (a negative int too), or a case with patterns for
-  // its values; null, reported, when none starts here.
-  private Pattern? ParsePattern()
+  // its values; null, reported, when none starts here. With `alternatives`,
+  // several of them between `|`s, `Red | Green`, are an OrPattern; a `|` may
+  // end a line or start the next one.
+  private Pattern? ParsePattern(bool alternatives = true)
   {
     Enter();
     try
     {
-      return ParsePatternInner();
+      var first = ParsePatternInner();
+      if (first is null || !alternatives || !Check(TokenKind.Bar))
+      {
+        return first;
+      }
+
+      var all = new List<Pattern> { first };
+      while (Match(TokenKind.Bar))
+      {
+        all.Add(ParsePatternInner() ?? new WildcardPattern(Span.Empty(Previous().Span.End)));
+      }
+
+      return new OrPattern(all, Span.Join(first.Span, all[^1].Span));
     }
     finally
     {
@@ -1257,7 +1271,7 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
   // to a value that doesn't fit. The `(` is the next token.
   private TuplePattern ParseTupleTarget()
   {
-    var pattern = (TuplePattern)ParsePattern()!;
+    var pattern = (TuplePattern)ParsePattern(alternatives: false)!;
     CheckTupleTarget(pattern);
     return pattern;
   }
@@ -1316,7 +1330,7 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
           CheckTupleTarget(inner);
           break;
         case BindingPattern { Name: var name } when name.Contains('.'):
-        case CasePattern or LiteralPattern or ListPattern:
+        case CasePattern or LiteralPattern or ListPattern or OrPattern:
           ReportError("only names, '_' and tuples of them take a tuple apart here; use a match for anything else",
             element.Span);
           break;
@@ -2219,7 +2233,9 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
       {
         ReportError(Check(TokenKind.Equal)
           ? "unexpected '='. Use '->' to bind, '=>' to reassign or '==' to compare"
-          : "expected end of line", Peek().Span);
+          : Check(TokenKind.Bar)
+            ? "unexpected '|': write '||' for 'or' (a single '|' only separates a match arm's patterns)"
+            : "expected end of line", Peek().Span);
         Synchronize(stop);
       }
     }

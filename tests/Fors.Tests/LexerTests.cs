@@ -426,7 +426,6 @@ public class LexerTests
 
   [Theory]
   [InlineData("x &", "'&&'")]
-  [InlineData("x |", "'||'")]
   [InlineData("x ~", "'~'")]
   [InlineData("x $", "'$'")]
   public void UnexpectedCharacter_IsReportedWithHintAndBecomesAnErrorToken(string source, string expectedInMessage)
@@ -437,6 +436,17 @@ public class LexerTests
     Assert.Equal(SpanAt(2, 1, 3, 1), error.Span);
     Assert.Contains(expectedInMessage, error.Message);
     Assert.Equal(new Token(TokenKind.Error, source[2..], null, SpanAt(2, 1, 3, 1)), tokens[1]);
+  }
+
+  [Fact]
+  public void ALoneBar_IsAToken()
+  {
+    var (tokens, diagnostics) = LexWithDiagnostics("A | B || C");
+
+    Assert.Empty(diagnostics);
+    Assert.Equal(
+      [TokenKind.Identifier, TokenKind.Bar, TokenKind.Identifier, TokenKind.BarBar, TokenKind.Identifier, TokenKind.EOF],
+      tokens.Select(t => t.Kind));
   }
 
   [Fact]

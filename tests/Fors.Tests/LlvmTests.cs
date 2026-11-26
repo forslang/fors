@@ -1327,6 +1327,43 @@ public sealed class LlvmTests : IDisposable
     [] >> get(0) -> nothing: [int]?
     nothing >> match { none { "none" } [] { "empty" } _ { "more" } } >> print
     """,
+    // or-patterns: alternatives at the top and nested, names bound by
+    // every alternative (text and lists, so their references are counted),
+    // literals in the jump table's place, and none among them
+    """
+    enum Name { Plain(text: string), Alias(of: string, short: string), Anonymous }
+    fn label(n: Name): string {
+      n >> match {
+        Plain(text: s) | Alias(of: _, short: s) { "name {s}" }
+        Anonymous { "nobody" }
+      }
+    }
+    [Plain(text: "ada"), Alias(of: "grace", short: "g"), Anonymous] >> std.lists.map(label) >> print
+    fn ends(xs: [string]): string {
+      xs >> match {
+        ["x", ..rest] | [..rest, "x"] { "x and {rest}" }
+        [] | [_] { "short" }
+        _ { "other" }
+      }
+    }
+    [["x", "a", "b"], ["a", "b", "x"], [], ["q"], ["a", "b"]] >> std.lists.map(ends) >> print
+    fn kind(n: int?): string {
+      n >> match {
+        none | 0 { "nothing" }
+        1 | 2 | 3 { "small" }
+        -1 | -2 { "negative" }
+        _ { "big" }
+      }
+    }
+    [none, 0, 2, -2, 9] >> std.lists.map(kind) >> print
+    fn pair(p: (Name, int)): int {
+      p >> match {
+        (Plain | Alias, 1 | 2) { 1 }
+        (_, n) { n }
+      }
+    }
+    [(Plain(text: "a"), 2), (Anonymous, 1), (Alias(of: "b", short: "c"), 7)] >> std.lists.map(pair) >> print
+    """,
     // std.panics.recover: a runtime error inside the work, at any depth,
     // through standard functions, a hand-written order inside sort and a
     // native that fails, is the Err, and everything the frames it left

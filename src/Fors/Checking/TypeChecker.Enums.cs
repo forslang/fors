@@ -596,13 +596,34 @@ internal partial class TypeChecker
       // After a `none` arm, a name sees the value without its none.
       var armValueType = noneCovered && valueType is OptionalTypeSymbol optional ? optional.Inner : valueType;
       var names = new List<(string Name, Span Span, TypeSymbol Type)>();
-      CheckPattern(arm.Pattern, arm.Pattern is BindingPattern ? armValueType : valueType, names);
-      noneCovered |= arm.Pattern is LiteralPattern { Value: NoneLiteralExpression };
+      if (OrPatterns.Count(arm.Pattern) > OrPatterns.MaxAlternatives)
+      {
+        _diagnostics.Report(
+          $"this pattern stands for more than {OrPatterns.MaxAlternatives} patterns once its '|'s are spread out",
+          arm.Pattern.Span, hint: "split it into several arms");
+      }
+
+      CheckPattern(arm.Pattern, valueType, names, armValueType);
+      noneCovered |= TopAlternatives(arm.Pattern).Any(a => a is LiteralPattern { Value: NoneLiteralExpression });
 
       PushScope([], arm.Body.Span.End);
       foreach (var (name, span, nameType) in names)
       {
         Declare(name, span, nameType, false);
+        // the name as written in the other alternatives (of nested ones
+        // too) is the same one
+        var places = new Stack<Span>([span]);
+        while (places.TryPop(out var place))
+        {
+          if (_alternateNames.Remove(place, out var others))
+          {
+            foreach (var other in others)
+            {
+              Record(other, name, _scopes[^1][name]);
+              places.Push(other);
+            }
+          }
+        }
       }
 
       var armType = CheckExpression(arm.Body, expected);
@@ -624,7 +645,7 @@ internal partial class TypeChecker
       }
     }
 
-    var (reached, missing) = MatchCoverage(valueType, [.. e.Arms.Select(a => a.Pattern)]);
+    var (reached, deadAlternatives, missing) = MatchCoverage(valueType, [.. e.Arms.Select(a => a.Pattern)]);
     for (var i = 0; i < e.Arms.Count; i++)
     {
       if (!reached[i])
@@ -632,6 +653,12 @@ internal partial class TypeChecker
         Warn("this arm is never reached: the arms above already cover what it matches", e.Arms[i].Pattern.Span,
           unnecessary: true);
       }
+    }
+
+    foreach (var span in deadAlternatives)
+    {
+      Warn("this alternative is never reached: the patterns before it already cover what it matches", span,
+        unnecessary: true);
     }
 
     if (valueType != TypeSymbol.Unknown && valueType != TypeSymbol.Never && missing.Count > 0)
@@ -650,9 +677,22 @@ internal partial class TypeChecker
   private static string JoinedWithAnd(IReadOnlyList<string> items) =>
     items.Count == 1 ? items[0] : $"{string.Join(", ", items.Take(items.Count - 1))} and {items[^1]}";
 
+  // The alternatives of a pattern at the top of an arm: `A | B` gives A and
+  // B, any other pattern itself.
+  private static IReadOnlyList<Pattern> TopAlternatives(Pattern pattern) =>
+    pattern is OrPattern or ? or.Alternatives : [pattern];
+
+  // For a name bound by every alternative of an or-pattern, where the first
+  // alternative binds it, the places the others do: recorded as uses of the
+  // one variable once it is declared, so the editor sees them as one name.
+  private readonly Dictionary<Span, List<Span>> _alternateNames = [];
+
   // Checks a pattern against the type of the value it is matched with,
-  // collecting the names it binds with their types.
-  private void CheckPattern(Pattern pattern, TypeSymbol type, List<(string Name, Span Span, TypeSymbol Type)> names)
+  // collecting the names it binds with their types. `narrowed`, for an arm's
+  // own pattern (and its alternatives), is the value as the arms above left
+  // it, without its none after a `none` arm, which a bare name binds.
+  private void CheckPattern(Pattern pattern, TypeSymbol type, List<(string Name, Span Span, TypeSymbol Type)> names,
+    TypeSymbol? narrowed = null)
   {
     switch (pattern)
     {
@@ -665,7 +705,10 @@ internal partial class TypeChecker
           break;
         }
 
-        names.Add((p.Name, p.Span, type));
+        names.Add((p.Name, p.Span, narrowed ?? type));
+        break;
+      case OrPattern p:
+        CheckAlternatives(p, type, names, narrowed);
         break;
       case LiteralPattern p:
         Expect(type, CheckExpression(p.Value), p.Span);
@@ -809,6 +852,66 @@ internal partial class TypeChecker
         // Only inside a case pattern, which handles it.
         CheckPattern(p.Pattern, type, names);
         break;
+    }
+  }
+
+  // Every alternative binds the same names with the same types, since the
+  // arm's body can't tell which one matched; the first alternative's are the
+  // names, and where the others bind them is kept for the editor.
+  private void CheckAlternatives(OrPattern p, TypeSymbol type, List<(string Name, Span Span, TypeSymbol Type)> names,
+    TypeSymbol? narrowed)
+  {
+    const string Hint = "every alternative of a '|' pattern binds the same names";
+    List<(string Name, Span Span, TypeSymbol Type)>? first = null;
+    foreach (var alternative in p.Alternatives)
+    {
+      var bound = new List<(string Name, Span Span, TypeSymbol Type)>();
+      CheckPattern(alternative, type, bound, narrowed);
+      if (first is null)
+      {
+        first = bound;
+        continue;
+      }
+
+      foreach (var (name, span, nameType) in bound)
+      {
+        if (first.FirstOrDefault(n => n.Name == name) is not { Name: not null } original)
+        {
+          _diagnostics.Report($"'{name}' isn't bound by the first alternative", span, hint: Hint);
+          continue;
+        }
+
+        var (shown, shownOriginal) = Shown(nameType, original.Type);
+        if (!TypeSymbol.IsAssignable(original.Type, nameType) || !TypeSymbol.IsAssignable(nameType, original.Type))
+        {
+          _diagnostics.Report($"'{name}' is {shown} here, but {shownOriginal} in the first alternative", span,
+            related: [new DiagnosticLabel(original.Span, $"'{name}' is {shownOriginal} here")]);
+        }
+
+        if (!_alternateNames.TryGetValue(original.Span, out var others))
+        {
+          _alternateNames[original.Span] = others = [];
+        }
+
+        others.Add(span);
+      }
+
+      foreach (var (name, _, _) in first.Where(n => bound.All(b => b.Name != n.Name)))
+      {
+        _diagnostics.Report($"this alternative doesn't bind '{name}', which the first one does", alternative.Span,
+          hint: Hint);
+      }
+    }
+
+    foreach (var bound in first ?? [])
+    {
+      if (names.Any(n => n.Name == bound.Name))
+      {
+        _diagnostics.Report($"'{bound.Name}' is bound twice in this pattern", bound.Span);
+        continue;
+      }
+
+      names.Add(bound);
     }
   }
 

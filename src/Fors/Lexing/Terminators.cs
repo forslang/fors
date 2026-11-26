@@ -93,6 +93,8 @@ static internal class Terminators
       TokenKind.Arrow => true,
       TokenKind.FatArrow => true,
       TokenKind.Else => true,
+      // a match arm's next alternative: `(Get, [])` then `| (Head, [])`
+      TokenKind.Bar => true,
       _ => false,
     };
   }

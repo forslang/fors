@@ -86,7 +86,6 @@ internal partial class Compiler
     }
   }
 
-
   // The first declaration of a case taking a name a function or global wants.
   private List<DiagnosticLabel>? CaseDefined(string name) =>
     _cases.TryGetValue(name, out var compiled) ? [new DiagnosticLabel(compiled.Declaration.NameSpan, "first defined here")] : null;
@@ -320,11 +319,14 @@ internal partial class Compiler
   // The value is a hidden local the arms test. Each arm's tests jump to the
   // next arm when they fail; then its names are bound to the values they
   // stand for, as locals, its body runs, they are dropped and it jumps to
-  // the end. Without an arm that fits anything, the end of the arms stops
-  // the program with NoMatch. When the first arms (MinSwitchArms or more)
-  // each test only a literal or a case, a MatchSwitch jumps straight to the
-  // body of the one that fits, and those arms emit no tests; a value none of
-  // them fits goes on to the other arms, tested in turn.
+  // the end. An arm with `|`s is its patterns spread out, each tested in
+  // turn: the first that fits pushes its values for the names, in the
+  // order the arm's first pattern binds them, and jumps to the body, which
+  // is written once. Without an arm that fits anything, the end of the arms
+  // stops the program with NoMatch. When the first arms (MinSwitchArms
+  // patterns or more) each test only literals or cases, a MatchSwitch jumps
+  // straight to the pattern that fits, and those arms emit no tests; a value
+  // none of them fits goes on to the other arms, tested in turn.
   private void CompileMatch(MatchExpression e)
   {
     var traced = IsTraced(e);
@@ -337,78 +339,136 @@ internal partial class Compiler
     var subject = _stackHeight - 1;
     var ends = new List<int>();
     var fitsAnything = false;
+    var alternatives = e.Arms.Select(a => OrPatterns.Expand(a.Pattern)).ToList();
 
+    // The arms at the start whose every pattern has a key, each key in the
+    // table once per pattern.
     var keys = new List<Value>();
-    foreach (var arm in e.Arms)
+    var switchedArms = 0;
+    foreach (var patterns in alternatives)
     {
-      if (!TrySwitchKey(arm.Pattern, out var key))
+      var armKeys = new List<Value>();
+      foreach (var pattern in patterns)
+      {
+        if (!TrySwitchKey(pattern, out var key))
+        {
+          break;
+        }
+
+        armKeys.Add(key);
+      }
+
+      if (armKeys.Count < patterns.Count)
       {
         break;
       }
 
-      keys.Add(key);
+      keys.AddRange(armKeys);
+      switchedArms++;
     }
 
-    var switched = keys.Count >= MinSwitchArms ? keys.Count : 0;
-    var armStarts = new List<int>();
+    if (keys.Count < MinSwitchArms)
+    {
+      switchedArms = 0;
+    }
+
+    var patternStarts = new List<int>();
     var rest = -1;
-    if (switched > 0)
+    if (switchedArms > 0)
     {
       // The pairs are data: added straight to the chunk, without Emit's
       // stack bookkeeping, since they never run.
-      Emit(OpCode.MatchSwitch, e.KeywordSpan, switched);
-      for (var i = 0; i < switched; i++)
+      var pairs = alternatives.Take(switchedArms).SelectMany(patterns => patterns).ToList();
+      Emit(OpCode.MatchSwitch, e.KeywordSpan, pairs.Count);
+      for (var i = 0; i < pairs.Count; i++)
       {
-        var span = e.Arms[i].Pattern.Span;
+        var span = pairs[i].Span;
         _chunk.Add(OpCode.Constant, span, _chunk.AddConstant(keys[i]));
-        armStarts.Add(_chunk.Add(OpCode.Jump, span));
+        patternStarts.Add(_chunk.Add(OpCode.Jump, span));
       }
 
       rest = Emit(OpCode.Jump, e.KeywordSpan);
     }
 
+    var pair = 0;
     for (var a = 0; a < e.Arms.Count; a++)
     {
       var arm = e.Arms[a];
+      var patterns = alternatives[a];
+      var switched = a < switchedArms;
+      if (a == switchedArms && rest >= 0)
+      {
+        _chunk.Patch(rest, _chunk.Count);
+      }
+
+      // the names, in the order the first pattern binds them
+      var names = new List<(string Name, Span Span)>();
+      foreach (var (name, span, _) in Bindings(patterns[0]))
+      {
+        names.Add((name, span));
+      }
+
+      var toBody = new List<int>();
       var fails = new List<int>();
-      if (a < switched)
+      for (var i = 0; i < patterns.Count; i++)
       {
-        _chunk.Patch(armStarts[a], _chunk.Count);
-      }
-      else
-      {
-        if (a == switched && rest >= 0)
+        var last = i == patterns.Count - 1;
+        fails = [];
+        if (switched)
         {
-          _chunk.Patch(rest, _chunk.Count);
-        }
-
-        CompileTest(arm.Pattern, subject, [], fails);
-        fitsAnything |= fails.Count == 0;
-      }
-
-      var bindings = new List<(string Name, Span Span, Step[]? Path)>();
-      CollectBindings(arm.Pattern, [], bindings);
-      var localStart = _locals.Count;
-      foreach (var (name, span, path) in bindings)
-      {
-        if (path is null)
-        {
-          EmitConstant(Value.None, span);
+          _chunk.Patch(patternStarts[pair++], _chunk.Count);
         }
         else
         {
-          EmitAccess(subject, path, span);
+          CompileTest(patterns[i], subject, [], fails);
+          fitsAnything |= fails.Count == 0;
         }
 
+        var paths = Bindings(patterns[i]);
+        foreach (var (name, span) in names)
+        {
+          // a name the checker found missing from this pattern is none
+          var path = paths.FirstOrDefault(b => b.Name == name).Path;
+          if (path is null)
+          {
+            EmitConstant(Value.None, span);
+          }
+          else
+          {
+            EmitAccess(subject, path, span);
+          }
+        }
+
+        if (!last)
+        {
+          toBody.Add(Emit(OpCode.Jump, arm.Span));
+          // the next pattern starts without these values
+          _stackHeight -= names.Count;
+          foreach (var fail in fails)
+          {
+            _chunk.Patch(fail, _chunk.Count);
+          }
+        }
+      }
+
+      foreach (var jump in toBody)
+      {
+        _chunk.Patch(jump, _chunk.Count);
+      }
+
+      var localStart = _locals.Count;
+      for (var i = 0; i < names.Count; i++)
+      {
+        var (name, span) = names[i];
         ReportIfModule(name, span);
-        _locals.Add(new Local(name, _stackHeight - 1, false, _blockDepth, span, "bound by the pattern"));
+        _locals.Add(new Local(name, _stackHeight - names.Count + i, false, _blockDepth, span, "bound by the pattern"));
       }
 
       CompileBlock(arm.Body);
       _locals.RemoveRange(localStart, _locals.Count - localStart);
-      if (bindings.Count > 0)
+      if (names.Count > 0)
       {
-        Emit(OpCode.PopUnder, arm.Span, bindings.Count);
+        Emit(OpCode.PopUnder, arm.Span, names.Count);
       }
 
       ends.Add(Emit(OpCode.Jump, arm.Span));
@@ -422,7 +482,7 @@ internal partial class Compiler
     }
 
     // every arm in the table: a value none of them fits ends here
-    if (switched == e.Arms.Count && rest >= 0)
+    if (switchedArms == e.Arms.Count && rest >= 0)
     {
       _chunk.Patch(rest, _chunk.Count);
     }
@@ -448,6 +508,13 @@ internal partial class Compiler
     {
       TraceStage(">>", e);
     }
+  }
+
+  private List<(string Name, Span Span, Step[]? Path)> Bindings(Pattern pattern)
+  {
+    var bindings = new List<(string Name, Span Span, Step[]? Path)>();
+    CollectBindings(pattern, [], bindings);
+    return bindings;
   }
 
   // Below this many arms, testing them in turn costs no more than the table.

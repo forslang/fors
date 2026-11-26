@@ -53,17 +53,44 @@ internal partial class TypeChecker
   private const string ListLengthKey = "list:";
 
   // The arms' coverage of a match on a value of type: for each arm whether
-  // it is reached, and the values none covers, written as patterns ("every
-  // int" for a whole type only `_` could cover).
-  private (bool[] Reached, List<string> Missing) MatchCoverage(TypeSymbol type, IReadOnlyList<Pattern> patterns)
+  // it is reached, the alternatives of reached arms that never are (`A | A`),
+  // and the values none covers, written as patterns ("every int" for a whole
+  // type only `_` could cover). An or-pattern is its patterns spread out,
+  // each a row of its own.
+  private (bool[] Reached, List<Span> DeadAlternatives, List<string> Missing) MatchCoverage(TypeSymbol type,
+    IReadOnlyList<Pattern> patterns)
   {
     var rows = new List<Shape[]>();
     var reached = new bool[patterns.Count];
+    var dead = new List<Span>();
     for (var i = 0; i < patterns.Count; i++)
     {
-      var row = new[] { ShapeOf(patterns[i], type) };
-      reached[i] = IsUseful(rows, row, [type]);
-      rows.Add(row);
+      var alternatives = TopAlternatives(patterns[i]);
+      var deadHere = new List<Span>();
+      foreach (var alternative in alternatives)
+      {
+        var spread = OrPatterns.Count(alternative) > OrPatterns.MaxAlternatives
+          ? [alternative]
+          : OrPatterns.Expand(alternative);
+        var useful = false;
+        foreach (var pattern in spread)
+        {
+          var row = new[] { ShapeOf(pattern, type) };
+          useful |= IsUseful(rows, row, [type]);
+          rows.Add(row);
+        }
+
+        reached[i] |= useful;
+        if (!useful)
+        {
+          deadHere.Add(alternative.Span);
+        }
+      }
+
+      if (reached[i] && alternatives.Count > 1)
+      {
+        dead.AddRange(deadHere);
+      }
     }
 
     // A match with no arms misses each constructor of a type that has a set
@@ -78,7 +105,7 @@ internal partial class TypeChecker
         : Written(w[0]))
       .Distinct()
       .ToList();
-    return (reached, missing);
+    return (reached, dead, missing);
   }
 
   // The constructors of a type, as far as they can be listed.

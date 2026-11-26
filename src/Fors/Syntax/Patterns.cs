@@ -38,3 +38,8 @@ public sealed record ListPattern(IReadOnlyList<Pattern> Prefix, RestPattern? Res
 // `..rest` or `..` in a list pattern: the items between the patterns before
 // and after it, bound as a list to Name (null for a bare `..`).
 public sealed record RestPattern(string? Name, Span NameSpan, Span Span);
+
+// `Red | Green`, `(Get, []) | (Head, [])`: a value matching any of the
+// alternatives, tried in order. Every alternative binds the same names, with
+// the same types, so the arm's body sees them whichever one matched.
+public sealed record OrPattern(IReadOnlyList<Pattern> Alternatives, Span Span) : Pattern(Span);

@@ -295,10 +295,9 @@ internal sealed partial class LlvmEmitter
     foreach (var arm in e.Arms)
     {
       var next = NewLabel("arm.next");
-      Test(value, arm.Pattern, next);
       PushScope();
       _blockDepth++;
-      Bind(value, arm.Pattern);
+      MatchArm(value, OrPatterns.Expand(arm.Pattern), next);
       var result = DiscardIfVoid(EmitBlock(arm.Body, used: !IsVoid(type)), type);
       result = Coerce(result, type, arm.Body.Span);
       _blockDepth--;
@@ -326,6 +325,51 @@ internal sealed partial class LlvmEmitter
     PopScope();
     return joined;
   }
+
+  // An arm's patterns, its `|`s spread out, tested in turn: the first that
+  // fits binds the arm's names and goes on to the body, which comes next;
+  // when none does, it branches to `next`. The first pattern makes the
+  // names' variables, the others store into them.
+  private void MatchArm(V value, IReadOnlyList<Pattern> patterns, string next)
+  {
+    if (patterns.Count == 1)
+    {
+      Test(value, patterns[0], next);
+      Bind(value, patterns[0]);
+      return;
+    }
+
+    var body = NewLabel("arm.body");
+    for (var i = 0; i < patterns.Count; i++)
+    {
+      var last = i == patterns.Count - 1;
+      var fail = last ? next : NewLabel("arm.or");
+      Test(value, patterns[i], fail);
+      if (i == 0)
+      {
+        var before = new HashSet<string>(_scopes[^1].Keys);
+        Bind(value, patterns[0]);
+        _bindInto = _scopes[^1].Where(v => !before.Contains(v.Key)).ToDictionary(v => v.Key, v => v.Value);
+      }
+      else
+      {
+        Bind(value, patterns[i]);
+      }
+
+      Terminate($"br label %{body}");
+      if (!last)
+      {
+        StartBlock(fail);
+      }
+    }
+
+    _bindInto = null;
+    StartBlock(body);
+  }
+
+  // While an arm's later patterns are bound: the variables its first
+  // pattern made, which they store into.
+  private Dictionary<string, Variable>? _bindInto;
 
   // Branches to `fail` unless the value fits the pattern. The value is
   // only looked at, never released.
@@ -439,9 +483,10 @@ internal sealed partial class LlvmEmitter
     {
       case BindingPattern binding:
       {
-        var type = Declared(binding.Span) ?? value.Type;
+        var target = _bindInto?.GetValueOrDefault(binding.Name);
+        var type = target?.Type ?? Declared(binding.Span) ?? value.Type;
         Retain(value);
-        Store(Local(binding.Name, type), Coerce(value, type, binding.Span));
+        Store(target ?? Local(binding.Name, type), Coerce(value, type, binding.Span));
         return;
       }
       case WildcardPattern or LiteralPattern:
@@ -479,8 +524,9 @@ internal sealed partial class LlvmEmitter
           var sliced = Temp();
           Emit($"{sliced} = call ptr @fors_list_slice(ptr {value.Ir}, i64 {list.Prefix.Count}, i64 {end}, " +
                $"ptr {Desc(listType.Element)})");
-          var type = Declared(rest.NameSpan) ?? value.Type;
-          Store(Local(name, type), Coerce(new V(sliced, listType), type, rest.NameSpan));
+          var target = _bindInto?.GetValueOrDefault(name);
+          var type = target?.Type ?? Declared(rest.NameSpan) ?? value.Type;
+          Store(target ?? Local(name, type), Coerce(new V(sliced, listType), type, rest.NameSpan));
         }
 
         return;

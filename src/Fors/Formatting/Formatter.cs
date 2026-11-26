@@ -368,7 +368,7 @@ internal sealed class Formatter(string source, IReadOnlyList<Token> tokens, IRea
 
   private static bool ContinuesFlow(TokenKind kind) =>
     kind is TokenKind.Pipe or TokenKind.QuestionPipe or TokenKind.QuestionQuestion or TokenKind.Arrow
-      or TokenKind.FatArrow;
+      or TokenKind.FatArrow or TokenKind.Bar;
 
   // A line's tokens with one space or none between each pair. A `use`
   // line's `{…}` list, the `{` right after a dot, has no spaces inside its

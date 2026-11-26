@@ -47,6 +47,8 @@ public enum TokenKind
   EqualEqual,
   AmpAmp,
   BarBar,
+  // `|` between a match arm's alternatives: `Red | Green { … }`.
+  Bar,
   Bang,
   Percent,
   PlusPlus,

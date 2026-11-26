@@ -86,6 +86,59 @@ fn first_and_rest(items: [int]): string {
 ["empty", "just 1", "1, then [2, 3]"]
 ```
 
+### Several patterns for one arm
+
+`|` between patterns makes one arm for all of them. They are tried in order, and the arm's body
+runs for whichever fits first:
+
+```fors
+enum Method { Get, Head, Post, Delete }
+
+fn route(method: Method, path: [string]): string {
+  (method, path) >> match {
+    (Get | Head, []) { "home" }
+    (Get | Head, ["articles", ..]) | (Get, ["authors", _]) { "app" }
+    (Post | Delete, ["articles", id]) { "change {id}" }
+    _ { "not found" }
+  }
+}
+
+route(Head, []) >> print
+route(Get, ["authors", "ada"]) >> print
+route(Delete, ["articles", "7"]) >> print
+route(Post, ["authors", "ada"]) >> print
+```
+
+```text title="Output"
+home
+app
+change 7
+not found
+```
+
+`|` can stand inside other patterns, as `Get | Head` does above. Every pattern of an arm binds the
+same names with the same types, since the body can't tell which one matched:
+
+```fors
+enum Shape { Circle(radius: int), Square(side: int), Rect(width: int, height: int) }
+
+fn longest_side(shape: Shape): int {
+  shape >> match {
+    Circle(radius: n) | Square(side: n) { n }
+    Rect(width, height) { if width > height { width } else { height } }
+  }
+}
+
+[Circle(radius: 2), Square(side: 3), Rect(width: 4, height: 5)] >> for s { s >> longest_side } >> print
+```
+
+```text title="Output"
+[2, 3, 5]
+```
+
+A long list of patterns can go over several lines, with the `|` at the end of a line or at the
+start of the next. A pattern the ones before it already cover is a warning, as an arm is.
+
 ## Result is an enum
 
 The standard library's `Result` is an ordinary enum with two cases, `Ok` and `Err`. See

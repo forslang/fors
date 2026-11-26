@@ -795,6 +795,8 @@ internal sealed class ComptimeExpander(IComptimeHost host, List<Diagnostic> diag
         return p with { NameSpan = Map(p.NameSpan), Pattern = Pattern(p.Pattern), Span = Map(p.Span) };
       case TuplePattern p:
         return p with { Elements = [.. p.Elements.Select(Pattern)], Span = Map(p.Span) };
+      case OrPattern p:
+        return p with { Alternatives = [.. p.Alternatives.Select(Pattern)], Span = Map(p.Span) };
       case ListPattern p:
         if (p.Rest?.Name is { } rest)
         {

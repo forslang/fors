@@ -196,7 +196,7 @@ internal class Lexer(string source, DiagnosticBag diagnostics, string? file = nu
           break;
         case '|':
           if (Match('|')) AddToken(TokenKind.BarBar);
-          else ReportError("unexpected '|' (did you mean '||'?)");
+          else AddToken(TokenKind.Bar);
           break;
         case '.':
           if (Match('.'))
