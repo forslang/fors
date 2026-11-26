@@ -1327,6 +1327,57 @@ public sealed class LlvmTests : IDisposable
     [] >> get(0) -> nothing: [int]?
     nothing >> match { none { "none" } [] { "empty" } _ { "more" } } >> print
     """,
+    // bounded channels and select: a sender waiting for room, the first
+    // ready choice, a closed channel, an after, a select loop in a task
+    """
+    use std.tasks
+    use std.time.durations
+    tasks.bounded(2) -> (out, inbox)
+    tasks.scope(fn(scope) {
+      scope >> tasks.spawn(fn() {
+        1..=50 >> for n { out >> tasks.send("item {n}") }
+        out >> tasks.close
+      }) -> _
+      inbox >> for item { item } >> length
+    }) >> print
+    fn lists(): (tasks.Sender[[int]], tasks.Receiver[[int]]) { tasks.channel() }
+    lists() -> (a_out, a_in)
+    lists() -> (b_out, b_in)
+    b_out >> tasks.send([1, 2])
+    tasks.select([
+      a_in >> tasks.on(fn(m) { m ?? [] }),
+      b_in >> tasks.on(fn(m) { m ?? [0] }),
+    ]) >> print
+    a_out >> tasks.close
+    tasks.select([a_in >> tasks.on(fn(m) { m ?? [-1] })]) >> print
+    tasks.select([
+      b_in >> tasks.on(fn(_) { "message" }),
+      tasks.after(durations.milliseconds(2), fn() { "waited" }),
+    ]) >> print
+    enum Event { Job(string), Stop }
+    tasks.channel() -> (jobs, queue)
+    fn stops(): (tasks.Sender[none], tasks.Receiver[none]) { tasks.channel() }
+    stops() -> (stop, stopped)
+    tasks.scope(fn(scope) {
+      scope >> tasks.spawn(fn() {
+        [] -> mut done: [string]
+        while true {
+          tasks.select([
+            queue >> tasks.on(fn(job) { if job -> j { Job(j) } else { Stop } }),
+            stopped >> tasks.on(fn(_) { Stop }),
+          ]) >> match {
+            Job(j) { done >> push(j) => done }
+            Stop { break }
+          }
+        }
+        done
+      }) -> worker
+      ["a", "b", "c"] >> for j { jobs >> tasks.send(j) }
+      jobs >> tasks.close
+      worker >> tasks.wait
+    }) >> print
+    stop >> tasks.close
+    """,
     // derives for generic types: conditional impls getting their trait's
     // default bodies, Jsonable's (copied once for the type) and plain ones
     """

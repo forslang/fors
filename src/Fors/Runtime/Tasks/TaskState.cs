@@ -63,8 +63,16 @@ internal sealed class Channel
 
   public bool Closed { get; set; }
 
-  // Tasks waiting to receive.
+  // At most this many messages (0 for no limit): sending waits while full.
+  public int Capacity { get; init; }
+
+  public bool Full => Capacity > 0 && Messages.Count >= Capacity;
+
+  // Tasks waiting to receive (or for any of several channels).
   public List<TaskState> Receivers { get; } = [];
+
+  // Tasks waiting for room to send.
+  public List<TaskState> Senders { get; } = [];
 }
 
 // Thrown at a waiting point of a cancelled task, ending it; never a

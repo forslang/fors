@@ -391,13 +391,19 @@ internal static class SystemCalls
       TaskRuntime.Cancel(arguments[0]);
       return Value.None;
     }),
-    Native("channel_new", 0, (_, _) => TaskRuntime.NewChannel()),
+    Native("channel_new", 1, (_, arguments) => TaskRuntime.NewChannel(arguments[0].AsInt)),
     Native("channel_send", 2, (context, arguments) =>
     {
       context.Tasks.Send(arguments[0], arguments[1]);
       return Value.None;
     }),
     Native("channel_receive", 1, (context, arguments) => context.Tasks.Receive(arguments[0])),
+    Native("channel_try_receive", 1, (context, arguments) => context.Tasks.TryReceive(arguments[0])),
+    Native("channel_wait_any", 2, (context, arguments) =>
+    {
+      context.Tasks.WaitAny(arguments[0], arguments[1].AsInt);
+      return Value.None;
+    }),
     Native("channel_close", 1, (context, arguments) =>
     {
       context.Tasks.Close(arguments[0]);

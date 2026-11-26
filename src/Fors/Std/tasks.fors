@@ -14,7 +14,14 @@
 # Tasks talk through channels: what is sent is copied, so tasks share
 # nothing that changes. A task can't use the program's mut globals; state
 # shared between tasks lives in a task that owns it, which others send
-# messages to.
+# messages to. `select` waits for whichever of several channels has a
+# message first, or for a time to pass:
+#
+#     tasks.select([
+#       jobs >> tasks.on(fn(job) { Work(job) }),
+#       stop >> tasks.on(fn(_) { Stop }),
+#       tasks.after(durations.seconds(5), fn() { Idle }),
+#     ])
 
 use std.seqs
 use std.time.durations
@@ -97,14 +104,28 @@ pub fn timeout[T](limit: durations.Duration, work: fn(): T): T? {
 }
 
 # A new channel: messages sent to its `Sender` come out of its `Receiver`
-# in the order sent. `tasks.channel() -> (sender, receiver)`.
+# in the order sent. `tasks.channel() -> (sender, receiver)`. It holds any
+# number of messages, so sending never waits; see `bounded`.
 pub fn channel[T](): (Sender[T], Receiver[T]) {
-  std.system.channel_new() -> handle
+  std.system.channel_new(0) -> handle
   (Sender(handle: handle), Receiver(handle: handle))
 }
 
-# Sends a copy of the message; it never waits. Sending on a closed channel
-# is an error.
+# A new channel holding at most `capacity` messages: sending waits while it
+# is full, until a receiver takes one, so a fast sender can't run ahead of
+# its receivers. `tasks.bounded(100) -> (jobs, queue)`.
+pub fn bounded[T](capacity: int): (Sender[T], Receiver[T]) {
+  if capacity < 1 {
+    std.system.fail("a bounded channel holds at least one message, not {capacity}")
+  }
+
+  std.system.channel_new(capacity) -> handle
+  (Sender(handle: handle), Receiver(handle: handle))
+}
+
+# Sends a copy of the message. It never waits on a channel from `channel`;
+# on a full one from `bounded` it waits for room. Sending on a closed
+# channel is an error.
 pub fn send[T](sender: Sender[T], message: T) {
   std.system.channel_send(sender.handle, message)
 }
@@ -137,4 +158,74 @@ pub fn ask[T, M](sender: Sender[M], make: fn(Sender[T]): M): T {
   sender >> send(reply >> make)
   std.system.channel_receive(answer.handle) -> got: [T]
   std.system.item(got, 0)
+}
+
+# Something `select` waits for, giving an `R` when it is chosen: a message
+# on a channel (`on`) or a time passing (`after`).
+pub struct Choice[R] {
+  channel: handle?
+  # how long an `after` waits, in nanoseconds
+  wait: int = -1
+  # the value when chosen, as a list of one; empty when not ready yet
+  take: fn(): [R]
+}
+
+# A message on the receiver's channel, given to `run`; none when the
+# channel is closed and empty, which is ready at once from then on.
+pub fn on[T, R](receiver: Receiver[T], run: fn(T?): R): Choice[R] {
+  receiver.handle -> channel
+  Choice(channel: channel, take: fn(): [R] {
+    std.system.channel_try_receive(channel) -> got: [T]?
+    if got -> messages {
+      if messages >> length == 0 { [run(none)] } else { [run(std.system.item(messages, 0))] }
+    } else {
+      []
+    }
+  })
+}
+
+# The time given passing, counted from when `select` starts waiting, with
+# nothing else ready by then.
+pub fn after[R](wait: durations.Duration, run: fn(): R): Choice[R] {
+  Choice(channel: none, wait: std.math.max(wait.nanoseconds, 0), take: fn(): [R] { [run()] })
+}
+
+# Waits until one of the choices is ready and gives its value: the first in
+# the list with a message (or a closed channel), or, when none has one by
+# then, the `after` with the shortest wait. A waiting point.
+pub fn select[R](choices: [Choice[R]]): R {
+  if choices >> length == 0 {
+    std.system.fail("tasks.select needs something to wait for")
+  }
+
+  std.system.monotonic_nanoseconds() -> start
+  choices >> for choice { if choice.channel == none { choice.wait } } >> std.lists.min -> soonest
+  choices >> for choice { choice.channel } -> channels
+  while true {
+    choices >> for choice {
+      if choice.channel != none {
+        choice.take() -> got
+        if got >> length > 0 {
+          return std.system.item(got, 0)
+        }
+      }
+    }
+
+    std.system.monotonic_nanoseconds() - start -> waited
+    if soonest -> limit {
+      if waited >= limit {
+        choices >> for choice {
+          if choice.channel == none && choice.wait == limit {
+            return std.system.item(choice.take(), 0)
+          }
+        }
+      }
+
+      std.system.channel_wait_any(channels, limit - waited)
+    } else {
+      std.system.channel_wait_any(channels, -1)
+    }
+  }
+
+  std.system.fail("tasks.select stopped waiting without a choice")
 }

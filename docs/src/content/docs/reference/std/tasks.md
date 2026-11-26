@@ -28,7 +28,14 @@ socket.
 Tasks talk through channels: what is sent is copied, so tasks share
 nothing that changes. A task can't use the program's mut globals; state
 shared between tasks lives in a task that owns it, which others send
-messages to.
+messages to. `select` waits for whichever of several channels has a
+message first, or for a time to pass:
+
+    tasks.select([
+      jobs >> tasks.on(fn(job) { Work(job) }),
+      stop >> tasks.on(fn(_) { Stop }),
+      tasks.after(durations.seconds(5), fn() { Idle }),
+    ])
 
 ## Types
 
@@ -71,6 +78,21 @@ struct Receiver[T] {
 ```
 
 The receiving end of a channel of `T`s.
+
+### Choice
+
+```fors
+struct Choice[R] {
+  channel: handle?
+  # how long an `after` waits, in nanoseconds
+  wait: int = -1
+  # the value when chosen, as a list of one; empty when not ready yet
+  take: fn(): [R]
+}
+```
+
+Something `select` waits for, giving an `R` when it is chosen: a message
+on a channel (`on`) or a time passing (`after`).
 
 ## Functions
 
@@ -144,7 +166,18 @@ fn channel[T](): (Sender[T], Receiver[T])
 ```
 
 A new channel: messages sent to its `Sender` come out of its `Receiver`
-in the order sent. `tasks.channel() -> (sender, receiver)`.
+in the order sent. `tasks.channel() -> (sender, receiver)`. It holds any
+number of messages, so sending never waits; see `bounded`.
+
+### bounded
+
+```fors
+fn bounded[T](capacity: int): (Sender[T], Receiver[T])
+```
+
+A new channel holding at most `capacity` messages: sending waits while it
+is full, until a receiver takes one, so a fast sender can't run ahead of
+its receivers. `tasks.bounded(100) -> (jobs, queue)`.
 
 ### send
 
@@ -152,8 +185,9 @@ in the order sent. `tasks.channel() -> (sender, receiver)`.
 fn send[T](sender: Sender[T], message: T)
 ```
 
-Sends a copy of the message; it never waits. Sending on a closed channel
-is an error.
+Sends a copy of the message. It never waits on a channel from `channel`;
+on a full one from `bounded` it waits for room. Sending on a closed
+channel is an error.
 
 ### receive
 
@@ -189,3 +223,31 @@ fn ask[T, M](sender: Sender[M], make: fn(Sender[T]): M): T
 
 Sends a request made with a channel for the answer, and waits for the
 answer: `counter >> tasks.ask(fn(reply) { Count(reply: reply) }) -> hits`.
+
+### on
+
+```fors
+fn on[T, R](receiver: Receiver[T], run: fn(T?): R): Choice[R]
+```
+
+A message on the receiver's channel, given to `run`; none when the
+channel is closed and empty, which is ready at once from then on.
+
+### after
+
+```fors
+fn after[R](wait: durations.Duration, run: fn(): R): Choice[R]
+```
+
+The time given passing, counted from when `select` starts waiting, with
+nothing else ready by then.
+
+### select
+
+```fors
+fn select[R](choices: [Choice[R]]): R
+```
+
+Waits until one of the choices is ready and gives its value: the first in
+the list with a message (or a closed channel), or, when none has one by
+then, the `after` with the shortest wait. A waiting point.

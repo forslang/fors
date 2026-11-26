@@ -1222,7 +1222,27 @@ impl Drop for Message {
 struct ChannelState {
     messages: VecDeque<Message>,
     closed: bool,
+    /// At most this many messages (0 for no limit): sending waits while full.
+    capacity: usize,
+    /// Tasks waiting to receive, or for any of several channels.
     receivers: Vec<Arc<Task>>,
+    /// Tasks waiting for room to send.
+    senders: Vec<Arc<Task>>,
+}
+
+impl ChannelState {
+    fn full(&self) -> bool {
+        self.capacity > 0 && self.messages.len() >= self.capacity
+    }
+
+    /// The next message, with the senders waiting for the room it makes
+    /// (for the caller to wake).
+    fn take(&mut self) -> (Option<Message>, Vec<Arc<Task>>) {
+        match self.messages.pop_front() {
+            Some(message) => (Some(message), std::mem::take(&mut self.senders)),
+            None => (None, Vec::new()),
+        }
+    }
 }
 
 /// A channel: messages sent and not yet received, in order.
@@ -1230,14 +1250,17 @@ pub struct Channel {
     state: Guarded<ChannelState>,
 }
 
-/// A new channel, one handle for both its ends.
+/// A new channel, one handle for both its ends, holding at most `capacity`
+/// messages (0 for no limit).
 #[unsafe(no_mangle)]
-pub extern "C" fn fors_channel_new() -> *mut Handle {
+pub extern "C" fn fors_channel_new(capacity: i64) -> *mut Handle {
     handle(Target::Channel(Arc::new(Channel {
         state: Guarded::new(ChannelState {
             messages: VecDeque::new(),
             closed: false,
+            capacity: capacity.max(0) as usize,
             receivers: Vec::new(),
+            senders: Vec::new(),
         }),
     })))
 }
@@ -1274,6 +1297,22 @@ pub unsafe extern "C" fn fors_channel_send(
         size: size as usize,
         release,
     };
+    // a full bounded channel: wait for room (or for it to close)
+    let me = current();
+    let waited = wait_until(&me, true, |held| {
+        let state = channel.state.get(held);
+        if !state.full() || state.closed {
+            return true;
+        }
+        state.senders.push(me.clone());
+        false
+    });
+    if let Err(stop) = waited {
+        drop(message);
+        raise(stopped(stop));
+        return;
+    }
+
     let mut held = lock();
     let state = channel.state.get(&held);
     if state.closed {
@@ -1314,10 +1353,103 @@ pub unsafe extern "C" fn fors_channel_receive(channel: *const Handle) -> *mut u8
         return std::ptr::null_mut();
     }
 
-    let held = lock();
-    match channel.state.get(&held).messages.pop_front() {
+    let mut held = lock();
+    let (message, senders) = channel.state.get(&held).take();
+    for sender in &senders {
+        wake(sender, &mut held);
+    }
+    match message {
         Some(mut message) => std::mem::replace(&mut message.data, std::ptr::null_mut()),
         None => std::ptr::null_mut(),
+    }
+}
+
+/// The next message without waiting: its block (the receiver's to free),
+/// with `got` set to 0; or null, with `got` 1 while the channel is open and
+/// empty and 2 once it is closed and empty.
+///
+/// # Safety
+///
+/// `channel` must be a channel's handle and `got` writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn fors_channel_try_receive(
+    channel: *const Handle,
+    got: *mut i64,
+) -> *mut u8 {
+    // SAFETY: the caller guarantees a channel's handle
+    let channel = unsafe { self::channel(channel) };
+    let mut held = lock();
+    let state = channel.state.get(&held);
+    let closed = state.closed;
+    let (message, senders) = state.take();
+    for sender in &senders {
+        wake(sender, &mut held);
+    }
+    let (data, outcome) = match message {
+        Some(mut message) => (
+            std::mem::replace(&mut message.data, std::ptr::null_mut()),
+            0,
+        ),
+        None => (std::ptr::null_mut(), if closed { 2 } else { 1 }),
+    };
+    // SAFETY: the caller guarantees `got` is writable
+    unsafe { *got = outcome };
+    data
+}
+
+/// Waits until one of the `count` channels at `channels` has a message or is
+/// closed, or `nanoseconds` pass (negative: no limit); a waiting point.
+///
+/// # Safety
+///
+/// `channels` must point at `count` channels' handles.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn fors_channel_wait_any(
+    channels: *const *const Handle,
+    count: i64,
+    nanoseconds: i64,
+) {
+    let channels: Vec<&Arc<Channel>> = (0..count.max(0) as usize)
+        // SAFETY: the caller guarantees `count` channels' handles there
+        .map(|i| unsafe { self::channel(*channels.add(i)) })
+        .collect();
+    let me = current();
+    let timer =
+        (nanoseconds >= 0).then(|| start_timer(&me, Duration::from_nanos(nanoseconds as u64)));
+    let waited = wait_until(&me, true, |held| {
+        if timer
+            .as_ref()
+            .is_some_and(|t| t.fired.load(Ordering::Relaxed))
+        {
+            return true;
+        }
+        if channels.iter().any(|c| {
+            let state = c.state.get(held);
+            !state.messages.is_empty() || state.closed
+        }) {
+            return true;
+        }
+        for channel in &channels {
+            channel.state.get(held).receivers.push(me.clone());
+        }
+        false
+    });
+    if let Some(entry) = &timer {
+        stop_timer(entry);
+    }
+    // the channels that didn't wake this task still list it
+    {
+        let held = lock();
+        for channel in &channels {
+            channel
+                .state
+                .get(&held)
+                .receivers
+                .retain(|t| !Arc::ptr_eq(t, &me));
+        }
+    }
+    if let Err(stop) = waited {
+        raise(stopped(stop));
     }
 }
 
@@ -1334,8 +1466,9 @@ pub unsafe extern "C" fn fors_channel_close(channel: *const Handle) {
     let state = channel.state.get(&held);
     state.closed = true;
     let receivers = std::mem::take(&mut state.receivers);
-    for receiver in &receivers {
-        wake(receiver, &mut held);
+    let senders = std::mem::take(&mut state.senders);
+    for task in receivers.iter().chain(&senders) {
+        wake(task, &mut held);
     }
 }
 

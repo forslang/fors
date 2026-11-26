@@ -154,6 +154,87 @@ took too long
 `tasks.cancel` cancels a task. A cancelled task stops at its next waiting point: waiting for a
 task or a message, a sleep, a socket.
 
+## Bounded channels
+
+`tasks.channel()` holds any number of messages, so a fast sender can run far ahead of its
+receivers. `tasks.bounded(capacity)` holds at most that many: `send` waits while it is full, until
+a receiver takes one.
+
+```fors
+use std.tasks
+
+tasks.bounded(2) -> (out, inbox)
+
+tasks.scope(fn(scope) {
+  scope >> tasks.spawn(fn() {
+    1..=4 >> for n {
+      out >> tasks.send(n)
+      "sent {n}" >> print
+    }
+    out >> tasks.close
+  }) -> _
+  inbox >> for n { "got {n}" >> print }
+}) -> _
+```
+
+```text title="Output"
+sent 1
+sent 2
+got 1
+got 2
+sent 3
+sent 4
+got 3
+got 4
+```
+
+The sender gets two messages ahead, then waits for room.
+
+## Waiting on several channels
+
+`tasks.select` waits until one of several things is ready and gives what its function gives:
+`tasks.on` a message on a receiver (none once its channel is closed and empty), and
+`tasks.after` a time passing with nothing else ready. The first ready one in the list is chosen.
+
+```fors
+use std.tasks
+use std.time.durations
+
+enum Event { Job(int), Stop, Idle }
+
+tasks.channel() -> (jobs, queue)
+tasks.channel() -> (stop, stopped)
+
+tasks.scope(fn(scope) {
+  scope >> tasks.spawn(fn() {
+    0 -> mut total
+    while true {
+      tasks.select([
+        queue >> tasks.on(fn(job) { if job -> n { Job(n) } else { Stop } }),
+        stopped >> tasks.on(fn(_) { Stop }),
+        tasks.after(durations.seconds(1), fn() { Idle }),
+      ]) >> match {
+        Job(n) { total + n => total }
+        Idle { "nothing to do" >> print }
+        Stop { break }
+      }
+    }
+    total
+  }) -> worker
+
+  1..=3 >> for n { jobs >> tasks.send(n) }
+  stop >> tasks.send(none)
+  worker >> tasks.wait
+}) >> print
+```
+
+```text title="Output"
+6
+```
+
+The jobs come first in the list, so the ones already sent are taken before the stop. Each
+choice gives the same type, so an enum is the usual way to tell them apart.
+
 ## Why tasks can't use mut globals
 
 In a program that runs tasks, code a task could run can't read or change a `mut` global:
@@ -186,4 +267,4 @@ wake one, that is a runtime error rather than a hang:
 
 ## Not yet
 
-- Bounded channels, and waiting on several channels at once.
+- Waiting to send in `select` (only receiving and time can be waited for there).

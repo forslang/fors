@@ -112,8 +112,10 @@ native fn task_wait_for(task: handle, nanoseconds: int): bool
 # Cancels the task: it stops at its next waiting point.
 native fn task_cancel(task: handle): none
 
-# A new channel, the same handle for its sending and its receiving end.
-native fn channel_new(): handle
+# A new channel, the same handle for its sending and its receiving end,
+# holding at most `capacity` messages (0 for no limit), so that sending
+# waits while it is full.
+native fn channel_new(capacity: int): handle
 
 # Sends a message; sending on a closed channel is an error.
 native fn channel_send[T](channel: handle, message: T): none
@@ -121,6 +123,15 @@ native fn channel_send[T](channel: handle, message: T): none
 # The next message as a list of one, waiting for it; an empty list once the
 # channel is closed and every message has been received.
 native fn channel_receive[T](channel: handle): [T]
+
+# The next message if one is there, without waiting: a list of one; an empty
+# list once the channel is closed and every message has been received; none
+# while it is open and empty.
+native fn channel_try_receive[T](channel: handle): [T]?
+
+# Waits until one of the channels has a message or is closed, or for at most
+# `nanoseconds` (-1 for no limit), whichever comes first; a waiting point.
+native fn channel_wait_any(channels: [handle], nanoseconds: int): none
 
 # Closes the channel: no more messages, and receivers stop once the ones
 # sent are read.

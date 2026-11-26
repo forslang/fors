@@ -216,11 +216,20 @@ internal sealed class TaskRuntime(Scheduler scheduler, TaskState task, VirtualMa
     other.Cancel.Cancel();
   }
 
-  public static Value NewChannel() => Value.FromHandle(new Handle("channel", new Channel()));
+  public static Value NewChannel(long capacity) =>
+    Value.FromHandle(new Handle("channel", new Channel { Capacity = (int)Math.Clamp(capacity, 0, int.MaxValue) }));
 
+  // Sends a message, waiting for room on a full bounded channel; sending on
+  // a closed one (also one closed while waiting) is an error.
   public void Send(Value channelHandle, Value message)
   {
     var channel = Target<Channel>(channelHandle, "channel");
+    if (channel.Capacity > 0)
+    {
+      Scheduler.WaitUntil(Task, () => !channel.Full || channel.Closed,
+        watch: () => channel.Senders.Add(Task), unwatch: () => channel.Senders.Remove(Task));
+    }
+
     lock (Scheduler.Lock)
     {
       if (channel.Closed)
@@ -229,10 +238,7 @@ internal sealed class TaskRuntime(Scheduler scheduler, TaskState task, VirtualMa
       }
 
       channel.Messages.Enqueue(message);
-      foreach (var receiver in channel.Receivers)
-      {
-        Scheduler.Wake(receiver);
-      }
+      WakeAll(channel.Receivers);
     }
   }
 
@@ -245,8 +251,51 @@ internal sealed class TaskRuntime(Scheduler scheduler, TaskState task, VirtualMa
       watch: () => channel.Receivers.Add(Task), unwatch: () => channel.Receivers.Remove(Task));
     lock (Scheduler.Lock)
     {
-      return channel.Messages.TryDequeue(out var message) ? Value.List([message]) : Value.List([]);
+      return Taken(channel) ?? Value.List([]);
     }
+  }
+
+  // The next message without waiting: a list of one, an empty list once the
+  // channel is closed and empty, none while it is open and empty.
+  public Value TryReceive(Value channelHandle)
+  {
+    var channel = Target<Channel>(channelHandle, "channel");
+    lock (Scheduler.Lock)
+    {
+      return Taken(channel) ?? (channel.Closed ? Value.List([]) : Value.None);
+    }
+  }
+
+  // Under the lock: the next message as a list of one, making room for a
+  // waiting sender; null when there is none.
+  private Value? Taken(Channel channel)
+  {
+    if (!channel.Messages.TryDequeue(out var message))
+    {
+      return null;
+    }
+
+    WakeAll(channel.Senders);
+    return Value.List([message]);
+  }
+
+  // Waits until one of the channels has a message or is closed, or the time
+  // given passes (negative: no limit); a waiting point.
+  public void WaitAny(Value channelHandles, long nanoseconds)
+  {
+    var channels = new List<Channel>();
+    foreach (var handle in channelHandles.AsList)
+    {
+      channels.Add(Target<Channel>(handle, "channel"));
+    }
+
+    var timedOut = false;
+    using var timer = nanoseconds >= 0
+      ? Scheduler.WakeLater(Task, TimeSpan.FromTicks(nanoseconds / 100), () => timedOut = true)
+      : null;
+    Scheduler.WaitUntil(Task, () => timedOut || channels.Any(c => c.Messages.Count > 0 || c.Closed),
+      watch: () => channels.ForEach(c => c.Receivers.Add(Task)),
+      unwatch: () => channels.ForEach(c => c.Receivers.Remove(Task)));
   }
 
   public void Close(Value channelHandle)
@@ -255,10 +304,16 @@ internal sealed class TaskRuntime(Scheduler scheduler, TaskState task, VirtualMa
     lock (Scheduler.Lock)
     {
       channel.Closed = true;
-      foreach (var receiver in channel.Receivers)
-      {
-        Scheduler.Wake(receiver);
-      }
+      WakeAll(channel.Receivers);
+      WakeAll(channel.Senders);
+    }
+  }
+
+  private void WakeAll(List<TaskState> tasks)
+  {
+    foreach (var task in tasks)
+    {
+      Scheduler.Wake(task);
     }
   }
 

@@ -28,9 +28,11 @@ internal sealed partial class LlvmEmitter
     declare ptr @fors_task_wait(ptr)
     declare zeroext i1 @fors_task_wait_for(ptr, i64)
     declare void @fors_task_cancel(ptr)
-    declare ptr @fors_channel_new()
+    declare ptr @fors_channel_new(i64)
     declare void @fors_channel_send(ptr, ptr, i64, ptr)
     declare ptr @fors_channel_receive(ptr)
+    declare ptr @fors_channel_try_receive(ptr, ptr)
+    declare void @fors_channel_wait_any(ptr, i64, i64)
     declare void @fors_channel_close(ptr)
     declare ptr @fors_text_share(ptr, i1 zeroext)
     declare ptr @fors_list_share(ptr, i1 zeroext)
@@ -466,10 +468,10 @@ internal sealed partial class LlvmEmitter
         Emit($"call void @fors_task_cancel(ptr {task.Ir})");
         Release(task);
         return V.None;
-      case ("std.system.channel_new", []):
+      case ("std.system.channel_new", [var capacity]):
       {
         var channel = Temp();
-        Emit($"{channel} = call ptr @fors_channel_new()");
+        Emit($"{channel} = call ptr @fors_channel_new(i64 {capacity.Ir})");
         return new V(channel, TypeSymbol.Handle);
       }
       case ("std.system.channel_send", [var channel, var message]):
@@ -515,6 +517,59 @@ internal sealed partial class LlvmEmitter
         Emit($"call void @fors_free(ptr {data}, i64 {Math.Max(Layout(type).Size, 8)})");
         StartBlock(end);
         return new V(list, listType);
+      }
+      case ("std.system.channel_try_receive", [var channel]):
+      {
+        if (resultType is not OptionalTypeSymbol { Inner: ListTypeSymbol listType })
+        {
+          return Unsupported("this receive", e.Span);
+        }
+
+        // 0: a message, 1: none yet (none), 2: closed and empty ([])
+        var type = listType.Element;
+        var outcome = Alloca("i64", "outcome");
+        var data = Temp();
+        Emit($"{data} = call ptr @fors_channel_try_receive(ptr {channel.Ir}, ptr {outcome})");
+        Release(channel);
+        var state = Temp();
+        Emit($"{state} = load i64, ptr {outcome}");
+        var waiting = Temp();
+        Emit($"{waiting} = icmp eq i64 {state}, 1");
+        var nothing = NewLabel("nothing");
+        var made = NewLabel("made");
+        var end = NewLabel("end");
+        Terminate($"br i1 {waiting}, label %{nothing}, label %{made}");
+        StartBlock(nothing);
+        Terminate($"br label %{end}");
+        StartBlock(made);
+        var got = Temp();
+        Emit($"{got} = icmp eq i64 {state}, 0");
+        var length = Temp();
+        Emit($"{length} = select i1 {got}, i64 1, i64 0");
+        var list = Temp();
+        Emit($"{list} = call ptr @fors_list_new(ptr {Desc(type)}, i64 {length})");
+        var received = NewLabel("received");
+        var filled = NewLabel("filled");
+        Terminate($"br i1 {got}, label %{received}, label %{filled}");
+        StartBlock(received);
+        var value = LoadSlot(type, data);
+        Emit($"store {Ir(type)} {value.Ir}, ptr {ItemAddress(list, "0", type)}");
+        Emit($"call void @fors_free(ptr {data}, i64 {Math.Max(Layout(type).Size, 8)})");
+        StartBlock(filled);
+        Terminate($"br label %{end}");
+        StartBlock(end);
+        var result = Temp();
+        Emit($"{result} = phi ptr [ null, %{nothing} ], [ {list}, %{filled} ]");
+        return new V(result, resultType);
+      }
+      case ("std.system.channel_wait_any", [var channels, var nanoseconds]):
+      {
+        var length = LengthOf(channels.Ir);
+        var first = ItemAddress(channels.Ir, "0", TypeSymbol.Handle);
+        Emit($"call void @fors_channel_wait_any(ptr {first}, i64 {length}, i64 {nanoseconds.Ir})");
+        Release(channels);
+        CheckFailing();
+        return V.None;
       }
       case ("std.system.channel_close", [var channel]):
         Emit($"call void @fors_channel_close(ptr {channel.Ir})");

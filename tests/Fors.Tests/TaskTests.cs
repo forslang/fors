@@ -467,4 +467,148 @@ public class TaskTests
   {
     Assert.Equal("Sender(handle: <channel>)\n", Run("tasks.channel() -> (tx, rx)\ntx >> print"));
   }
+
+  // Bounded channels and select
+
+  // Sending on a full bounded channel waits for a receiver to make room,
+  // so the sender runs at most `capacity` messages ahead.
+  [Fact]
+  public void ABoundedChannel_MakesASenderWait()
+  {
+    Assert.Equal("sent 1\nsent 2\ngot 1\ngot 2\nsent 3\nsent 4\ngot 3\ngot 4\nsent 5\ngot 5\n[1, 2, 3, 4, 5]\n", Run("""
+      tasks.bounded(2) -> (out, inbox)
+      tasks.scope(fn(scope) {
+        scope >> tasks.spawn(fn() {
+          1..=5 >> for n {
+            out >> tasks.send(n)
+            "sent {n}" >> print
+          }
+          out >> tasks.close
+        }) -> _
+        inbox >> for n {
+          "got {n}" >> print
+          n
+        }
+      }) >> print
+      """));
+  }
+
+  [Fact]
+  public void ABoundedChannel_HoldsAtLeastOneMessage()
+  {
+    Assert.Equal("a bounded channel holds at least one message, not 0",
+      Fails("tasks.bounded(0) -> (out, inbox)").Message);
+  }
+
+  // A sender waiting on a full channel that nothing will read is a deadlock,
+  // and closing a channel stops a sender waiting on it with an error.
+  [Fact]
+  public void AFullChannelNothingReads_IsADeadlock()
+  {
+    Assert.Equal("every task is waiting for another, so none can go on (a deadlock)", Fails("""
+      tasks.bounded(1) -> (out, inbox)
+      out >> tasks.send(1)
+      out >> tasks.send(2)
+      """).Message);
+  }
+
+  [Fact]
+  public void Select_TakesTheFirstReadyChoiceInTheList()
+  {
+    Assert.Equal("b\n1\nclosed\n", Run("""
+      tasks.channel() -> (a_out, a_in)
+      tasks.channel() -> (b_out, b_in)
+      tasks.channel() -> (c_out, c_in)
+      b_out >> tasks.send("b")
+      c_out >> tasks.send(1)
+      tasks.select([
+        a_in >> tasks.on(fn(m) { m ?? "a closed" }),
+        b_in >> tasks.on(fn(m) { m ?? "b closed" }),
+      ]) >> print
+      tasks.select([
+        b_in >> tasks.on(fn(_) { 0 }),
+        c_in >> tasks.on(fn(n) { n ?? -1 }),
+      ]) >> print
+      a_out >> tasks.close
+      tasks.select([a_in >> tasks.on(fn(m) { m ?? "closed" })]) >> print
+      """));
+  }
+
+  [Fact]
+  public void Select_WaitsForAMessageFromAnotherTask()
+  {
+    Assert.Equal("late\n", Run("""
+      tasks.channel() -> (out, inbox)
+      tasks.channel() -> (never, unused)
+      tasks.scope(fn(scope) {
+        scope >> tasks.spawn(fn() {
+          durations.milliseconds(5) >> durations.sleep
+          out >> tasks.send("late")
+        }) -> _
+        tasks.select([
+          unused >> tasks.on(fn(_) { "wrong" }),
+          inbox >> tasks.on(fn(m) { m ?? "closed" }),
+        ])
+      }) >> print
+      never >> tasks.close
+      """));
+  }
+
+  [Fact]
+  public void Select_GivesTheSoonestAfter_WhenNothingIsReady()
+  {
+    Assert.Equal("short\nquick\n", Run("""
+      tasks.channel() -> (out, inbox)
+      tasks.select([
+        inbox >> tasks.on(fn(_) { "message" }),
+        tasks.after(durations.milliseconds(50), fn() { "long" }),
+        tasks.after(durations.milliseconds(5), fn() { "short" }),
+      ]) >> print
+      tasks.select([tasks.after(durations.milliseconds(1), fn() { "quick" })]) >> print
+      out >> tasks.close
+      """));
+  }
+
+  [Fact]
+  public void Select_WithNothingToWaitFor_IsAnError()
+  {
+    Assert.Equal("tasks.select needs something to wait for",
+      Fails("[] -> choices: [tasks.Choice[int]]\ntasks.select(choices) >> print").Message);
+  }
+
+  [Fact]
+  public void Select_InALoop_ServesSeveralChannelsUntilStopped()
+  {
+    Assert.Equal("(15, 2)\n", Run("""
+      enum Event { Job(int), Note, Stop }
+      tasks.channel() -> (jobs, queue)
+      tasks.channel() -> (notes, noted)
+      tasks.channel() -> (stop, stopped)
+      tasks.scope(fn(scope) {
+        scope >> tasks.spawn(fn() {
+          0 -> mut total
+          0 -> mut seen
+          while true {
+            tasks.select([
+              stopped >> tasks.on(fn(_) { Stop }),
+              queue >> tasks.on(fn(job) { Job(job ?? 0) }),
+              noted >> tasks.on(fn(_) { Note }),
+            ]) >> match {
+              Job(n) { total + n => total }
+              Note { seen + 1 => seen }
+              Stop { break }
+            }
+          }
+          (total, seen)
+        }) -> worker
+        1..=5 >> for n { jobs >> tasks.send(n) }
+        notes >> tasks.send(none)
+        notes >> tasks.send(none)
+        durations.milliseconds(5) >> durations.sleep
+        stop >> tasks.send(none)
+        worker >> tasks.wait
+      }) >> print
+      """));
+  }
 }
+

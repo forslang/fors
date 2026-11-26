@@ -879,6 +879,7 @@ internal class VirtualMachine
     "std.system.tcp_read_all", "std.system.tcp_write", "std.system.tcp_close", "std.system.task_scope",
     "std.system.task_spawn", "std.system.task_wait", "std.system.task_wait_for", "std.system.task_cancel",
     "std.system.channel_new", "std.system.channel_send", "std.system.channel_receive", "std.system.channel_close",
+    "std.system.channel_try_receive", "std.system.channel_wait_any",
   ];
 
   // Calls the native in calleeSlot with the values above it, puts its result
