@@ -318,8 +318,10 @@ a 303, or a 301 or 302 after anything but a GET, goes on as a GET without
 the body; a 307 or 308 keeps the method and body. A 404 or 500 is a
 response, not an error: the Err is for getting no response (a host that
 isn't found, a refused connection, a certificate that isn't trusted, no
-answer within 30 seconds). Each call is a connection of its own, closed
-after it.
+answer within 30 seconds). A connection is left open for the next call to
+the same host and port when it can be, and used again by a GET, HEAD,
+PUT, DELETE or OPTIONS call, which is sent again on a new connection if
+the old one turns out closed.
 
 ### query
 

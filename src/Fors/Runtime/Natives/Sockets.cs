@@ -36,6 +36,47 @@ internal static class Sockets
 
   private static long _next = 1;
 
+  // Idle client connections by key (`https://host:port`), oldest first,
+  // with when each was parked.
+  private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, List<(long Id, long Since)>>
+    Parked = [];
+
+  private const int MaxParked = 8;
+
+  private const long ParkedFor = 30_000;
+
+  private static void Close(long id)
+  {
+    if (Connections.TryRemove(id, out var connection))
+    {
+      try
+      {
+        connection.Socket.Shutdown(SocketShutdown.Both);
+      }
+      catch (SocketException)
+      {
+        // the other side is gone already
+      }
+
+      connection.Stream.Dispose();
+      connection.Socket.Close();
+    }
+  }
+
+  // Whether an idle connection can take a request: nothing left unread, and
+  // the socket neither closed by the other side nor holding anything sent.
+  private static bool IsQuiet(Connection connection)
+  {
+    try
+    {
+      return connection.Buffer.Count == 0 && !connection.Socket.Poll(0, SelectMode.SelectRead);
+    }
+    catch (Exception exception) when (exception is SocketException or ObjectDisposedException)
+    {
+      return false;
+    }
+  }
+
   private static readonly UTF8Encoding StrictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
 
   public static readonly IReadOnlyList<NativeFunctionObject> Functions =
@@ -172,19 +213,59 @@ internal static class Sockets
     // Closing a connection twice, or one that failed, does nothing.
     Native("tcp_close", 1, (_, arguments) =>
     {
-      if (Connections.TryRemove(arguments[0].AsInt, out var connection))
-      {
-        try
-        {
-          connection.Socket.Shutdown(SocketShutdown.Both);
-        }
-        catch (SocketException)
-        {
-          // the other side is gone already
-        }
+      Close(arguments[0].AsInt);
+      return Value.None;
+    }),
 
-        connection.Stream.Dispose();
-        connection.Socket.Close();
+    // A client's connection left open for the next call to the same host
+    // (see std.http's exchange): parked under its key, at most 8 a key.
+    Native("tcp_park", 2, (_, arguments) =>
+    {
+      var id = arguments[0].AsInt;
+      var key = arguments[1].AsString;
+      if (!Connections.TryGetValue(id, out var connection) || connection.Buffer.Count > 0)
+      {
+        Close(id);
+        return Value.None;
+      }
+
+      var parked = Parked.GetOrAdd(key, _ => []);
+      lock (parked)
+      {
+        parked.Add((id, Environment.TickCount64));
+        while (parked.Count > MaxParked)
+        {
+          Close(parked[0].Id);
+          parked.RemoveAt(0);
+        }
+      }
+
+      return Value.None;
+    }),
+
+    // The most recently parked connection under the key that is still open
+    // and quiet; the others are closed on the way.
+    Native("tcp_unpark", 1, (_, arguments) =>
+    {
+      if (!Parked.TryGetValue(arguments[0].AsString, out var parked))
+      {
+        return Value.None;
+      }
+
+      lock (parked)
+      {
+        while (parked.Count > 0)
+        {
+          var (id, since) = parked[^1];
+          parked.RemoveAt(parked.Count - 1);
+          if (Environment.TickCount64 - since <= ParkedFor && Connections.TryGetValue(id, out var connection)
+                                                            && IsQuiet(connection))
+          {
+            return Value.Int(id);
+          }
+
+          Close(id);
+        }
       }
 
       return Value.None;

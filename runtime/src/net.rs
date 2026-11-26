@@ -674,6 +674,82 @@ pub extern "C" fn fors_sys_tcp_close(connection: i64) {
     }
 }
 
+/// Idle client connections by key (`https://host:port`), oldest first, with
+/// when each was parked.
+type Parked = HashMap<Vec<u8>, Vec<(i64, Instant)>>;
+
+static PARKED: LazyLock<Mutex<Parked>> = LazyLock::new(Mutex::default);
+
+const MAX_PARKED: usize = 8;
+
+const PARKED_FOR: Duration = Duration::from_secs(30);
+
+/// Whether an idle connection can take a request: nothing left unread, and
+/// its socket neither closed by the other side nor holding anything sent.
+fn is_quiet(connection: i64) -> bool {
+    let found = CONNECTIONS
+        .lock()
+        .expect("not poisoned")
+        .get(&connection)
+        .cloned();
+    let Some(found) = found else {
+        return false;
+    };
+    let connection = found.lock().expect("not poisoned");
+    if !connection.buffer.is_empty() {
+        return false;
+    }
+    let mut probe = [0u8; 1];
+    matches!(connection.socket.stream.peek(&mut probe), Err(error) if error.kind() == ErrorKind::WouldBlock)
+}
+
+/// `tcp_park`: leaves a client's connection open and idle under the key for
+/// `tcp_unpark`; one holding unread bytes is closed instead, and so are the
+/// oldest past eight for one key.
+///
+/// # Safety
+///
+/// `key` must point to a live text.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn fors_sys_tcp_park(connection: i64, key: *const Text) {
+    // SAFETY: the caller guarantees a live text
+    let key = unsafe { text::bytes(key) }.to_vec();
+    if !is_quiet(connection) {
+        fors_sys_tcp_close(connection);
+        return;
+    }
+    let mut parked = PARKED.lock().expect("not poisoned");
+    let waiting = parked.entry(key).or_default();
+    waiting.push((connection, Instant::now()));
+    while waiting.len() > MAX_PARKED {
+        let (oldest, _) = waiting.remove(0);
+        fors_sys_tcp_close(oldest);
+    }
+}
+
+/// `tcp_unpark`: the most recently parked connection under the key that is
+/// still open and quiet, or 0 for none; the others are closed on the way.
+///
+/// # Safety
+///
+/// `key` must point to a live text.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn fors_sys_tcp_unpark(key: *const Text) -> i64 {
+    // SAFETY: the caller guarantees a live text
+    let key = unsafe { text::bytes(key) };
+    let mut parked = PARKED.lock().expect("not poisoned");
+    let Some(waiting) = parked.get_mut(key) else {
+        return 0;
+    };
+    while let Some((connection, since)) = waiting.pop() {
+        if since.elapsed() <= PARKED_FOR && is_quiet(connection) {
+            return connection;
+        }
+        fors_sys_tcp_close(connection);
+    }
+    0
+}
+
 /// `percent_decode`: each `%XX` as the byte it names, read as UTF-8; null
 /// when a `%` isn't followed by two hex digits or the bytes aren't UTF-8.
 ///

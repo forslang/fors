@@ -41,6 +41,8 @@ internal sealed partial class LlvmEmitter
     declare ptr @fors_sys_tcp_read_exact(i64, i64, ptr, ptr)
     declare void @fors_sys_tcp_write(i64, ptr, ptr, ptr)
     declare void @fors_sys_tcp_close(i64)
+    declare void @fors_sys_tcp_park(i64, ptr)
+    declare i64 @fors_sys_tcp_unpark(ptr)
     declare ptr @fors_sys_percent_decode(ptr)
 
     """;
@@ -122,6 +124,20 @@ internal sealed partial class LlvmEmitter
       case ("std.system.tcp_close", [var connection]):
         Emit($"call void @fors_sys_tcp_close(i64 {connection.Ir})");
         return V.None;
+      case ("std.system.tcp_park", [var connection, var key]):
+        Emit($"call void @fors_sys_tcp_park(i64 {connection.Ir}, ptr {key.Ir})");
+        Release(key);
+        return V.None;
+      case ("std.system.tcp_unpark", [var key]):
+      {
+        var id = Temp();
+        Emit($"{id} = call i64 @fors_sys_tcp_unpark(ptr {key.Ir})");
+        Release(key);
+        var found = Temp();
+        Emit($"{found} = icmp sgt i64 {id}, 0");
+        var type = (OptionalTypeSymbol)TypeSymbol.Optional(TypeSymbol.Int);
+        return Branch(found, type, () => new V(id, TypeSymbol.Int), () => new V(Zero(type), type), span);
+      }
       case ("std.system.percent_decode", [var content]):
       {
         var decoded = Temp();

@@ -181,6 +181,107 @@ public class HttpClientTests : IDisposable
     return result.Replace("\r\n", "\n");
   }
 
+  // A connection is used again by the next GET (or HEAD, PUT, DELETE,
+  // OPTIONS) to the same host and port, while a POST takes a new one, which
+  // is then left open in turn (the most recent is used first); one the
+  // server says to close isn't kept, and the older one is used again.
+  [Theory]
+  [InlineData(true)]
+  [InlineData(false)]
+  public void Connections_AreUsedAgain(bool vm)
+  {
+    var keeping = new TcpListener(IPAddress.Loopback, 0);
+    keeping.Start();
+    var connections = 0;
+    var serving = new Thread(() =>
+    {
+      while (true)
+      {
+        TcpClient client;
+        try
+        {
+          client = keeping.AcceptTcpClient();
+        }
+        catch (Exception exception) when (exception is SocketException or ObjectDisposedException
+                                            or InvalidOperationException)
+        {
+          return;
+        }
+
+        var number = Interlocked.Increment(ref connections);
+        new Thread(() => KeepAnswering(client, number)) { IsBackground = true }.Start();
+      }
+    }) { IsBackground = true };
+    serving.Start();
+    try
+    {
+      var port = ((IPEndPoint)keeping.LocalEndpoint).Port;
+      var body = $$"""
+        "http://127.0.0.1:{{port}}" -> keep
+        "{keep}/a" >> http.get >> show >> print
+        "{keep}/b" >> http.get >> show >> print
+        "x" >> bytes >> http.post("{keep}/c", "text/plain") >> show >> print
+        "{keep}/d" >> http.get >> show >> print
+        "{keep}/close" >> http.get >> show >> print
+        "{keep}/e" >> http.get >> show >> print
+        """;
+
+      Assert.Equal(
+        "200 connection 1, request 1\n200 connection 1, request 2\n200 connection 2, request 1\n" +
+        "200 connection 2, request 2\n200 connection 2, request 3\n200 connection 1, request 3\n",
+        Run(body, vm));
+    }
+    finally
+    {
+      keeping.Stop();
+    }
+  }
+
+  // Answers each request on the connection with which connection and
+  // request it is, keeping the connection open, until a request for /close.
+  private static void KeepAnswering(TcpClient client, int number)
+  {
+    using (client)
+    {
+      var stream = client.GetStream();
+      try
+      {
+        for (var request = 1; ; request++)
+        {
+          var head = new List<byte>();
+          while (head.Count < 4 || !head[^4..].SequenceEqual("\r\n\r\n"u8.ToArray()))
+          {
+            var b = stream.ReadByte();
+            if (b < 0)
+            {
+              return;
+            }
+
+            head.Add((byte)b);
+          }
+
+          var lines = Encoding.UTF8.GetString([.. head]).Split("\r\n");
+          var length = lines.Where(l => l.StartsWith("content-length:", StringComparison.OrdinalIgnoreCase))
+            .Select(l => int.Parse(l[(l.IndexOf(':') + 1)..])).FirstOrDefault();
+          stream.ReadExactly(new byte[length]);
+          var close = lines[0].Split(' ')[1] == "/close";
+          var bytes = Encoding.UTF8.GetBytes($"connection {number}, request {request}");
+          stream.Write(Encoding.UTF8.GetBytes(
+            $"HTTP/1.1 200 OK\r\nContent-Length: {bytes.Length}\r\n{(close ? "Connection: close\r\n" : "")}\r\n"));
+          stream.Write(bytes);
+          if (close)
+          {
+            return;
+          }
+        }
+      }
+      catch (IOException)
+      {
+        // the client went away
+      }
+    }
+  }
+
   [Theory]
   [InlineData(true)]
   [InlineData(false)]

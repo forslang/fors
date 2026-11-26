@@ -80,6 +80,17 @@ native fn tcp_write(connection: int, data: bytes): Result[none, (string, string)
 # Closes the connection; closing it again does nothing.
 native fn tcp_close(connection: int): none
 
+# Leaves a client's connection open and idle under the key (such as
+# `https://example.com:443`) for `tcp_unpark` to take again; one that holds
+# unread bytes is closed instead, and so are the oldest past 8 for one key.
+native fn tcp_park(connection: int, key: string): none
+
+# An idle connection parked under the key, the most recently parked first;
+# none when there is none still open. One parked more than 30 seconds ago,
+# or that the other side has closed or sent something on, is closed and
+# skipped.
+native fn tcp_unpark(key: string): int?
+
 # The text with each `%XX` as the byte it names, read as UTF-8; none when a
 # `%` isn't followed by two hex digits, or the bytes aren't UTF-8.
 native fn percent_decode(text: string): string?
