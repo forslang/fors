@@ -186,11 +186,11 @@ routes() >> for line { line >> print }
 
 ## Where reflection works
 
-Reflection works only in code worked out while compiling. That means a generic function using
-its type parameter as a value (as `problems` does), a function that isn't generic (as `routes`
-is), a [comptime expression](../comptime/), or a trait's default body (see
-[writing your own derive](../traits/#writing-your-own-derive)). Calling `std.reflect` from
-top-level code isn't supported yet.
+Reflection works in code that can be worked out while compiling: a generic function using its
+type parameter as a value (as `problems` does), a function that isn't generic (as `routes` is),
+top-level code (`reflect.fields(User) >> for field { … }` at the top of a file), a
+[comptime expression](../comptime/), and a trait's default body (see
+[writing your own derive](../traits/#writing-your-own-derive)).
 
 A generic function that reflects needs its types known where it is called. Calling `problems`
 from another generic function, with a value of that function's own `U`, is an error:

@@ -179,6 +179,25 @@ internal sealed class ComptimeExpander(IComptimeHost host, List<Diagnostic> diag
       NameSpan = function.NameSpan, Span = function.Span,
     };
 
+  // A file's top-level code that reads something while compiling
+  // (`std.reflect.fields(Point) >> for field { … }`), worked out in its own
+  // place: its spans stay the written ones (only an unrolled loop's rounds
+  // get places of their own), so the editor still sees the code as written.
+  public List<Statement> ExpandTopLevel(IReadOnlyList<Statement> statements)
+  {
+    _ordinal = 0;
+    return Scoped(() =>
+    {
+      var expanded = new List<Statement>();
+      foreach (var statement in statements)
+      {
+        expanded.AddRange(Statement(statement));
+      }
+
+      return expanded;
+    });
+  }
+
   private Span Map(Span span) =>
     new(span.Start with { Derived = _ordinal }, span.End with { Derived = _ordinal });
 
@@ -878,7 +897,10 @@ internal sealed class ComptimeExpander(IComptimeHost host, List<Diagnostic> diag
       foreach (var item in list.Items)
       {
         var outer = (_ordinal, _loopsInRound, _roundJumps);
-        _ordinal = Interlocked.Increment(ref _nextOrdinal);
+        // each round has places of its own; code worked out in its written
+        // place (ordinal 0, top-level code) keeps them for its first round,
+        // so the editor sees the loop's body as written
+        _ordinal = _ordinal == 0 && rounds.Count == 0 ? 0 : Interlocked.Increment(ref _nextOrdinal);
         (_loopsInRound, _roundJumps) = (0, false);
         rounds.Add(Scoped(() =>
         {

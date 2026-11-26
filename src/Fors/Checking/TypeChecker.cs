@@ -318,8 +318,9 @@ internal partial class TypeChecker(
     CheckAllAttributes();
     RegisterImpls();
     FindComptimeFunctions();
+    _topLevel = ExpandTopLevel();
 
-    foreach (var statement in _program.Statements)
+    foreach (var statement in _topLevel)
     {
       CheckStatement(statement);
       ApplyGuard(statement);
@@ -815,10 +816,12 @@ internal partial class TypeChecker(
   // A function read only in its copies keeps an empty body, which would
   // mean nothing compiled as written.
   internal ProgramNode Program => _comptimeFunctions.Count == 0 && _copyUses.Count == 0 && _reflectingDefaults.Count == 0
+                                  && ReferenceEquals(_topLevel, _program.Statements)
     ? _program
     : _program with
     {
       Uses = [.. _program.Uses, .. _copyUses],
+      Statements = _topLevel,
       Traits =
       [
         .. _program.Traits.Select(t => t with

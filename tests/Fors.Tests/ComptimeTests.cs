@@ -304,13 +304,59 @@ public sealed class ComptimeTests : IDisposable
       """));
   }
 
+  // Top-level code that reflects is worked out in its own place, as a
+  // function that reflects is: a loop over fields unrolled, an attribute's
+  // test decided, a comptime value beside it.
+  [Fact]
+  public void TopLevelCode_CanReflect()
+  {
+    Assert.Equal("User\nname, age\nname = Ada\nage = 36\n[\"Dot\", \"Circle\"]\nname must not be blank\n[\"name 42\", \"age 42\"]\n", Run("""
+      use std.reflect
+      use std.strings
+      struct NotBlank {}
+      struct User { @NotBlank name: string, age: int = 0 }
+      enum Shape { Dot, Circle(radius: int) }
+      fn double(n: int): int { n * 2 }
+      reflect.name(User) >> print
+      reflect.fields(User) >> for field { field.name } -> names
+      names >> strings.join(", ") >> print
+      User(name: "Ada", age: 36) -> ada
+      reflect.fields(User) >> for field {
+        "{field.name} = {ada >> reflect.get(field)}" >> print
+      }
+      reflect.cases(Shape) >> for c { c.name } >> print
+      reflect.fields(User) >> for field {
+        if field >> reflect.has(NotBlank) { "{field.name} must not be blank" >> print }
+      }
+      comptime double(21) -> answer
+      reflect.fields(User) >> for field { "{field.name} {answer}" } >> print
+      """));
+  }
+
+  // The editor still sees top-level code that reflects as written.
+  [Fact]
+  public void TopLevelCodeThatReflects_KeepsItsPlacesForTheEditor()
+  {
+    const string source = """
+      use std.reflect
+      struct User { name: string }
+      User(name: "Ada") -> ada
+      reflect.fields(User) >> for field { ada >> reflect.get(field) >> print }
+      """;
+
+    var analysis = Pipeline.Analyze(source);
+    var uses = analysis.Symbols.Where(s => s.Name == "ada").ToList();
+    Assert.True(uses.Count >= 2, string.Join(", ", uses.Select(u => u.Span)));
+    Assert.All(uses, u => Assert.False(u.Span.Start.Derived != 0));
+  }
+
   [Theory]
   [InlineData("fn f[T](v: T) { reflect.fields(T) >> for field { field >> print } }\nstruct P { x: int }\nP(x: 1) >> f",
     "a field from std.reflect.fields only exists while compiling: read its name, or the field with std.reflect.get")]
   [InlineData("fn f[T](v: T) { reflect.fields(T) >> for field { } }\n5 >> f", "std.reflect.fields takes a struct, found int")]
   [InlineData("fn f[T](v: T) { reflect.fields(T) >> for field { } }\nfn g[U](u: U) { u >> f }\nstruct P { x: int }\nP(x: 1) >> g",
     "'f' reads its type while compiling, so it needs a known type here, not U")]
-  [InlineData("reflect.name(5) >> print", "std.reflect.name works only while compiling")]
+  [InlineData("reflect.name(5) >> print", "std.reflect.name needs values known while compiling here")]
   [InlineData("fn f[T](v: T): [string] { reflect.cases(T) >> for c { c.name } }\n5 >> f", "std.reflect.cases takes an enum, found int")]
   [InlineData("enum E { A }\nfn f[T](v: T): [string] { reflect.cases(T) >> for c { c } }\nA >> f",
     "a case from std.reflect.cases only exists while compiling: read its name or attributes")]

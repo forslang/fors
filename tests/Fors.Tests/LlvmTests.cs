@@ -1694,6 +1694,20 @@ public sealed class LlvmTests : IDisposable
       1..=100 >> for _ { done >> tasks.receive ?? 0 } >> std.lists.sum >> print
     })
     """,
+    // std.reflect in top-level code
+    """
+    use std.reflect
+    struct NotBlank {}
+    struct User { @NotBlank name: string, age: int = 0 }
+    enum Shape { Dot, Circle(radius: int) }
+    reflect.name(User) >> print
+    User(name: "Ada", age: 36) -> ada
+    reflect.fields(User) >> for field { "{field.name} = {ada >> reflect.get(field)}" } >> print
+    reflect.cases(Shape) >> for c { c.name } >> print
+    reflect.fields(User) >> for field {
+      if field >> reflect.has(NotBlank) { "{field.name} must not be blank" >> print }
+    }
+    """,
     // a for over a receiver
     """
     use std.tasks

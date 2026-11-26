@@ -73,6 +73,28 @@ internal partial class TypeChecker : IComptimeHost
   internal static FunctionDeclaration AsCompiled(FunctionDeclaration function) =>
     InPlaceBodies.TryGetValue(function, out var expanded) ? expanded : function;
 
+  // The top-level statements as checked and compiled: worked out in place
+  // when any reads something while compiling (`std.reflect.name(Point)`).
+  private IReadOnlyList<Statement> _topLevel = [];
+
+  private IReadOnlyList<Statement> ExpandTopLevel()
+  {
+    if (!_program.Statements.Any(statement =>
+          Descendants(statement).OfType<CallExpression>().Any(c => ReflectMember(c.Callee) is not null)))
+    {
+      return _program.Statements;
+    }
+
+    var problems = new List<Diagnostic>();
+    var expanded = Expander(problems).ExpandTopLevel(_program.Statements);
+    foreach (var problem in problems)
+    {
+      _diagnostics.Report(problem.Message, problem.Span, hint: problem.Hint);
+    }
+
+    return expanded;
+  }
+
   private void FindComptimeFunctions()
   {
     foreach (var function in _program.Functions)

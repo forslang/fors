@@ -98,4 +98,3 @@ never reused.
 
 - `fors run --watch` doesn't rebuild when a file read by comptime code changes; only Fors sources
   are watched.
-- `std.reflect` in top-level code (it works in a comptime expression's functions).

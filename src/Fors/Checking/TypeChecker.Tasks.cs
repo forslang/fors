@@ -106,7 +106,7 @@ internal partial class TypeChecker
   // bodies of impls and trait defaults, each with a label saying why.
   private IEnumerable<(object Root, DiagnosticLabel Label)> CodeTasksCouldRun(Dictionary<Span, CheckedSymbol> symbols)
   {
-    var everything = new List<object>(_program.Statements);
+    var everything = new List<object>(_topLevel);
     everything.AddRange(_program.Functions.Select(f => f.Body));
     everything.AddRange(_program.Impls.SelectMany(i => i.Functions).Select(f => f.Body));
     everything.AddRange(_program.Traits.SelectMany(t => t.Functions).Select(f => f.Default?.Body).OfType<object>());
