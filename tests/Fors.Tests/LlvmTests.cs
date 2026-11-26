@@ -1327,6 +1327,33 @@ public sealed class LlvmTests : IDisposable
     [] >> get(0) -> nothing: [int]?
     nothing >> match { none { "none" } [] { "empty" } _ { "more" } } >> print
     """,
+    // derives for generic types: conditional impls getting their trait's
+    // default bodies, Jsonable's (copied once for the type) and plain ones
+    """
+    use std.json
+    struct Article: json.Jsonable { title: string }
+    struct Page[T]: json.Jsonable { items: [T], total: int, next: T? = none }
+    enum Either[L, R]: json.Jsonable { Left(L), Right(value: R), Neither }
+    Page(items: [Article(title: "a")], total: 1) >> json.encode >> print
+    Page(items: [Page(items: [1, 2], total: 2)], total: 1) >> json.encode >> print
+    [Left(1), Right(value: "r"), Neither] -> eithers: [Either[int, string]]
+    eithers >> json.encode -> text
+    text >> print
+    text >> json.decode -> back: Result[[Either[int, string]], json.JsonError]
+    back >> print
+    "\{\"items\":[\{\"title\":\"x\"}],\"total\":3}" >> json.decode -> page: Result[Page[Article], json.JsonError]
+    page >> print
+    "\{\"items\":[\"no\"],\"total\":1}" >> json.decode -> bad: Result[Page[int], json.JsonError]
+    bad >> print
+    trait Named {
+      fn name(_value: Self): string { "thing" }
+      fn describe(value: Self): string { "a {value >> name}" }
+    }
+    struct Wrapper[T]: Named { inner: T }
+    impl Named for int { fn name(_value: int): string { "number" } }
+    fn twice[T: Named](value: T): string { (value >> describe) ++ ", " ++ (value >> describe) }
+    Wrapper(inner: Wrapper(inner: 1)) >> twice >> print
+    """,
     // or-patterns: alternatives at the top and nested, names bound by
     // every alternative (text and lists, so their references are counted),
     // literals in the jump table's place, and none among them

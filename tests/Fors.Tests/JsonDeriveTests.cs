@@ -216,13 +216,6 @@ public class JsonDeriveTests
     Assert.Equal(message, error.Message);
   }
 
-  [Fact]
-  public void AGenericType_CantDeriveIt()
-  {
-    var error = Assert.Single(Errors("use std.json\nstruct Box[T]: json.Jsonable { value: T }\n"));
-    Assert.Equal("Jsonable can't be derived for 'Box', which takes type parameters (yet)", error.Message);
-  }
-
   // The `use` the derive names counts as used.
   [Fact]
   public void TheUse_IsntUnused()

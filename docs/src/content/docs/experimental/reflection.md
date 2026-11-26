@@ -91,7 +91,8 @@ the attribute's value, or none when the field doesn't have it, so a binding `if`
 `strings.trim` is only written out for `name`, since the `NotBlank` branch is dropped for `age`.
 
 Other things to ask about a field: `reflect.has_default(field)` and `reflect.default(field)`. Of
-a type: `reflect.name(T)`, `reflect.kind(T)` (`"struct"`, `"enum"` or `"other"`), and
+a type: `reflect.name(T)` (a struct or enum as declared, without type arguments, as its values
+print: `"Page"` for a `Page[Article]`), `reflect.kind(T)` (`"struct"`, `"enum"` or `"other"`), and
 `reflect.has(T, A)` and `reflect.attribute(T, A)` for the type's own attributes.
 
 ## Enums

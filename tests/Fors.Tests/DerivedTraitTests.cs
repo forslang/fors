@@ -98,8 +98,6 @@ public sealed class DerivedTraitTests : IDisposable
     "Size can't be derived for P: 'size' has no default body")]
   [InlineData("use std.reflect\ntrait Make { fn made(v: Self): Self { reflect.make(Self, fn(f) { reflect.default(f) }) } }\nenum E: Make { A }",
     "std.reflect.make takes a struct's type or a case from std.reflect.cases, found E")]
-  [InlineData("trait T { fn t(v: Self): int { 1 } }\nstruct Box[X]: T { x: X }",
-    "T can't be derived for 'Box', which takes type parameters (yet)")]
   public void AWrongDerive_IsReported(string source, string message)
   {
     var errors = Pipeline.Compile(source).Diagnostics.Select(d => d.Message).ToList();

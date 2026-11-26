@@ -243,6 +243,21 @@ internal partial class TypeChecker : IComptimeHost
         _copiesToCheck.Remove((copy, function, signature, types));
         _typeParameters = TypeParameterNames(function.TypeParameters);
         EnterConstraints(function);
+        if (_implCopyConditions.TryGetValue(copy, out var conditions))
+        {
+          _typeParameters = new HashSet<string>([.. _typeParameters, .. conditions.Select(c => c.TypeParameter)]);
+          foreach (var (typeParameter, trait, written) in conditions)
+          {
+            if (!_constraints.TryGetValue(typeParameter, out var list))
+            {
+              list = [];
+              _constraints[typeParameter] = list;
+            }
+
+            list.Add((trait, written));
+          }
+        }
+
         _concreteTypes = types;
         // what a copy reads, the function it was made from reads
         _currentFunction = Globals.GetValueOrDefault(function.Name) ?? Globals[copy.Name];
@@ -382,8 +397,14 @@ internal partial class TypeChecker : IComptimeHost
   // While an impl copy is checked: the file that asked for it.
   private TypeChecker? _copyRequester;
 
+  // A conditional impl's copies: its type parameters with their traits.
+  private readonly Dictionary<FunctionDeclaration,
+      IReadOnlyList<(string TypeParameter, TraitDefinition Trait, string Written)>> _implCopyConditions =
+    new(ReferenceEqualityComparer.Instance);
+
   private FunctionDeclaration ImplCopyFor(FunctionDeclaration defaultBody, FunctionTypeSymbol signature, TypeSymbol type,
-    TypeChecker requester, Span at, string trait)
+    TypeChecker requester, Span at, string trait,
+    IReadOnlyList<(string TypeParameter, TraitDefinition Trait, string Written)> conditions)
   {
     if (_implCopies.FirstOrDefault(c => ReferenceEquals(c.Default, defaultBody) && c.Type == type) is { Copy: { } known })
     {
@@ -403,6 +424,18 @@ internal partial class TypeChecker : IComptimeHost
 
     _implCopies.Add((defaultBody, type, copy));
     _implCopySites[copy] = (requester, at, trait);
+    // for a conditional impl, Self holds its type parameters: the copy sees
+    // them, with their traits, and copies in their dictionaries
+    if (conditions.Count > 0)
+    {
+      _implCopyConditions[copy] = conditions;
+      var captures = conditions.Where(c => !SameTrait(c.Trait, _ordered))
+        .Select(c => Fors.TraitNames.DictionaryParameter(c.TypeParameter, c.Written)).ToList();
+      if (captures.Count > 0)
+      {
+        ImplCaptures.Set(copy, captures);
+      }
+    }
     _functionSignatures[copy] = (FunctionTypeSymbol)TypeSymbol.Substitute(signature, types);
     _copiesToCheck.Add((copy, defaultBody, signature, types));
     _defaultImplFunctions.Add(copy);

@@ -853,12 +853,15 @@ internal partial class TypeChecker
         }
       }
 
-      // What the impl leaves out, its trait's default bodies give (not yet
-      // for a conditional impl, whose dictionary is made where it is used).
+      // What the impl leaves out, its trait's default bodies give. A
+      // conditional impl's get its type parameters' dictionaries as its own
+      // functions do, as values they copy in (Ordered has none to pass).
+      var passed = conditions.Where(c => !SameTrait(c.Trait, _ordered)).ToList();
+      var captures = passed.Select(c => Fors.TraitNames.DictionaryParameter(c.TypeParameter, c.Written)).ToList();
       var defaultCalls = new List<CallExpression>();
       for (var i = 0; i < functions.Length; i++)
       {
-        if (functions[i] is null && impl.TypeParameters.Count == 0
+        if (functions[i] is null
             && trait.Declaration.Functions.FirstOrDefault(f => f.Name == trait.Functions[i].Name) is
               { Default: { } defaultBody } traitFunction)
         {
@@ -867,7 +870,7 @@ internal partial class TypeChecker
           if (ReflectsWhileCompiling(defaultBody) && OwnerOf(trait) is { } owner)
           {
             functions[i] = owner.ImplCopyFor(defaultBody, trait.Functions[i].Signature, type, this, impl.Trait.Span,
-              trait.Name);
+              trait.Name, conditions);
             if (owner != this)
             {
               _ownersToFinish.Add(owner);
@@ -880,6 +883,10 @@ internal partial class TypeChecker
           defaultCalls.Add(_defaultCalls[functions[i]!]);
           _functionSignatures[functions[i]!] =
             (FunctionTypeSymbol)TypeSymbol.Substitute(trait.Functions[i].Signature, selfBinding);
+          if (captures.Count > 0)
+          {
+            ImplCaptures.Set(functions[i]!, captures);
+          }
         }
       }
 
@@ -887,7 +894,12 @@ internal partial class TypeChecker
       {
         foreach (var call in defaultCalls)
         {
-          _traitDictionaries[call] = [new ImplDictionary([.. functions.Select(f => f!)])];
+          // the default gets this impl's dictionary for Self: for a
+          // conditional impl, made of the dictionaries it was given
+          _traitDictionaries[call] = impl.TypeParameters.Count == 0
+            ? [new ImplDictionary([.. functions.Select(f => f!)])]
+            : [new ConditionalImplDictionary([.. functions.Select(f => f!)],
+              [.. passed.Select(c => new ParameterDictionary(c.TypeParameter, c.Written))])];
         }
       }
 

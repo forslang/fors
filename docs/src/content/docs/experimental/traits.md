@@ -176,6 +176,30 @@ Ok(Article(title: "Flow", labels: ["intro"], draft: false))
 `@json.Key` is an [attribute](../reflection/) that changes a field's key. It can also leave a
 field out when it equals its default (`omit_default: true`) or never write it (`skip: true`).
 
+### Generic types
+
+A struct or enum with type parameters can derive a trait too. Each type parameter must then
+have the trait as well, as in Rust: `struct Page[T]: json.Jsonable` means
+`impl[T: json.Jsonable] json.Jsonable for Page[T] {}`, so a page of anything Jsonable is
+Jsonable:
+
+```fors
+use std.json
+
+struct Article: json.Jsonable { title: string }
+struct Page[T]: json.Jsonable { items: [T], total: int }
+
+Page(items: [Article(title: "Flow")], total: 1) >> json.encode >> print
+Page(items: [1, 2, 3], total: 3) >> json.encode >> print
+```
+
+```text title="Output"
+{"items":[{"title":"Flow"}],"total":1}
+{"items":[1,2,3],"total":3}
+```
+
+A `Page` of something that isn't Jsonable is a compile error where it is used.
+
 ## Writing your own derive
 
 A default body that reads `Self` while compiling is written out for each type that derives the
@@ -212,4 +236,3 @@ A mistake in a copy is reported at the derive, with the place in the default bod
 
 - Trait objects: a list holding values of different types that share a trait.
 - Associated types.
-- Deriving traits for generic types (`struct Box[T]: Show`).

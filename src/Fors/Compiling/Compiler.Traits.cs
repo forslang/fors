@@ -125,7 +125,13 @@ internal partial class Compiler
     foreach (var (fnObj, declaration) in _implFunctions)
     {
       Compiler compiler;
-      if (conditions.TryGetValue(declaration, out var names) && names.Count > 0)
+      // a function the checker made for a conditional impl from a default
+      if (!conditions.TryGetValue(declaration, out var names) && Checking.ImplCaptures.Of(declaration) is { } made)
+      {
+        names = [.. made];
+      }
+
+      if (names is { Count: > 0 })
       {
         var holder = FunctionCompiler(new Chunk());
         for (var i = 0; i < names.Count; i++)

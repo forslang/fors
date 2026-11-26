@@ -52,32 +52,22 @@ public static partial class Pipeline
     foreach (var declaration in structs)
     {
       var derive = declaration.Derives.First(IsJsonable);
-      if (Refused(declaration.TypeParameters, declaration.Name, derive, diagnostics))
-      {
-        continue;
-      }
-
       // the writer only checks the fields now: Jsonable's default bodies
       // are the derive (see Std/json.fors)
       var writer = new DeriveWriter(derive.Name, aliases, notJsonable, diagnostics, IsKeyAttribute);
       if (writer.Struct(declaration))
       {
-        impls.Add(DerivedImpl(derive, declaration.Name));
+        impls.Add(DerivedImpl(derive, declaration.Name, declaration.TypeParameters));
       }
     }
 
     foreach (var declaration in enums)
     {
       var derive = declaration.Derives.First(IsJsonable);
-      if (Refused(declaration.TypeParameters, declaration.Name, derive, diagnostics))
-      {
-        continue;
-      }
-
       var writer = new DeriveWriter(derive.Name, aliases, notJsonable, diagnostics, IsKeyAttribute);
       if (writer.Enum(declaration))
       {
-        impls.Add(DerivedImpl(derive, declaration.Name));
+        impls.Add(DerivedImpl(derive, declaration.Name, declaration.TypeParameters));
       }
     }
 
@@ -87,10 +77,7 @@ public static partial class Pipeline
         .Select(d => (d, e.Name, e.TypeParameters))));
     foreach (var (derive, name, typeParameters) in others)
     {
-      if (!Refused(typeParameters, name, derive, diagnostics))
-      {
-        impls.Add(DerivedImpl(derive, name));
-      }
+      impls.Add(DerivedImpl(derive, name, typeParameters));
     }
 
     return parsed with
@@ -105,26 +92,27 @@ public static partial class Pipeline
     };
   }
 
-  // `struct P: Show`: `impl Show for P {}`, at the derive.
-  private static ImplDeclaration DerivedImpl(NamedType derive, string name)
+  // `struct P: Show`: `impl Show for P {}`, at the derive. A type with type
+  // parameters gets a conditional impl in which each of them has the trait
+  // too (and the traits the type gives it), as Rust's derives do:
+  // `struct Page[T]: Show` is `impl[T: Show] Show for Page[T] {}`, so a
+  // Page of something that is Show is Show.
+  private static ImplDeclaration DerivedImpl(NamedType derive, string name, IReadOnlyList<TypeParameter> typeParameters)
   {
     // the type the editor never sees (a derived span)
     var at = derive.Span.End with { Derived = 1 };
-    return new ImplDeclaration(derive, new NamedType(name, new Span(at, at)), [], derive.Span) { IsDerived = true };
-  }
-
-  private static bool Refused(IReadOnlyList<TypeParameter> typeParameters, string name, NamedType derive,
-    List<Diagnostic> diagnostics)
-  {
-    if (typeParameters.Count == 0)
+    var span = new Span(at, at);
+    var arguments = typeParameters.Select(p => (TypeNode)new NamedType(p.Name, span)).ToList();
+    return new ImplDeclaration(derive, new NamedType(name, span, arguments.Count == 0 ? null : arguments), [],
+      derive.Span)
     {
-      return false;
-    }
-
-    var trait = derive.Name[(derive.Name.LastIndexOf('.') + 1)..];
-    diagnostics.Add(new Diagnostic($"{trait} can't be derived for '{name}', which takes type parameters (yet)",
-      derive.Span, Hint: $"write impl {derive.Name} for each of its types by hand"));
-    return true;
+      IsDerived = true,
+      TypeParameters = [.. typeParameters.Select(p => p with
+      {
+        Constraints = [.. p.Constraints, derive with { Span = span }],
+        Span = span,
+      })],
+    };
   }
 
   // Every name a `use` brings in, with the full path it stands for:

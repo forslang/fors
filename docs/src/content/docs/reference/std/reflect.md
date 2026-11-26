@@ -60,7 +60,9 @@ fn name(type: unknown): string
 ```
 
 The type's name: `std.reflect.name(T)` is "SignUp" in the copy for
-SignUp; a field's, case's, function's or parameter's name too.
+SignUp. A struct or enum is named as declared, without its type arguments,
+as its values print: "Page" for a Page[Article]. A field's, case's,
+function's or parameter's name too.
 
 ### has
 

@@ -366,6 +366,12 @@ internal sealed class ComptimeExpander(IComptimeHost host, List<Diagnostic> diag
 
         diagnostics.Add(new Diagnostic($"std.reflect.fields takes a struct, found {type}", e.Span));
         return new ComptimeList([]);
+      // a struct or enum as declared, as its values print: a derive for a
+      // generic type is written once, for Page[T]
+      case ("name", [TypeValue { Type: StructTypeSymbol type }]):
+        return new PlainValue(type.Definition.Name);
+      case ("name", [TypeValue { Type: EnumTypeSymbol type }]):
+        return new PlainValue(type.Definition.Name);
       case ("name", [TypeValue { Type: var type }]):
         return new PlainValue(type.ToString());
       case ("cases", [TypeValue { Type: var type }]):
@@ -555,6 +561,9 @@ internal sealed class ComptimeExpander(IComptimeHost host, List<Diagnostic> diag
     {
       case PrimitiveTypeSymbol primitive when primitive != TypeSymbol.Unknown && primitive != TypeSymbol.Never:
         return new NamedType(primitive.Name, at);
+      // a conditional impl's type parameter, in a default copied for it
+      case TypeParameterSymbol t:
+        return new NamedType(t.Name, at);
       case ListTypeSymbol t:
         return Of(t.Element) is { } element ? new ListType(element, at) : null;
       case SetTypeSymbol t:
