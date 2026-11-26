@@ -20,7 +20,9 @@ a runtime error in a handler is a 500 while the server goes on. Each
 connection is served by a task of its own, so requests are answered side
 by side (`serve_state` runs its handler one request at a time, the state
 going from one to the next). HTTP/1.1 with connections kept open between
-requests, no TLS (serve behind a proxy for that).
+requests and chunked request bodies read; a HEAD request is answered as
+the GET it asks about, without the body. No TLS (serve behind a proxy for
+that).
 
     use std.http
     use std.http.{Method, Request, Response}

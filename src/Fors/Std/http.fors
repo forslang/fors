@@ -6,7 +6,9 @@
 # connection is served by a task of its own, so requests are answered side
 # by side (`serve_state` runs its handler one request at a time, the state
 # going from one to the next). HTTP/1.1 with connections kept open between
-# requests, no TLS (serve behind a proxy for that).
+# requests and chunked request bodies read; a HEAD request is answered as
+# the GET it asks about, without the body. No TLS (serve behind a proxy for
+# that).
 #
 #     use std.http
 #     use std.http.{Method, Request, Response}
@@ -247,17 +249,19 @@ pub fn method(name: string): Method {
 }
 
 # A response as it is sent, closing the connection after it.
-pub fn written(response: Response): bytes { response >> written_as(false) }
+pub fn written(response: Response): bytes { response >> written_as(false, false) }
 
-# A response as it is sent, keeping the connection open after it or not.
-fn written_as(response: Response, keep: bool): bytes {
+# A response as it is sent, keeping the connection open after it or not;
+# for a HEAD request without its body (its length still said).
+fn written_as(response: Response, keep: bool, head: bool): bytes {
   response.headers
     >> set("content-length", response.body >> length >> string)
     >> set("connection", if keep { "keep-alive" } else { "close" })
     >> maps.entries
     >> for (name, value) { "{name}: {value}\r\n" }
     >> strings.join("") -> header_lines
-  ("HTTP/1.1 {response.status} {response.status >> status_text}\r\n{header_lines}\r\n" >> bytes) ++ response.body
+  if head { bytes("") } else { response.body } -> body
+  ("HTTP/1.1 {response.status} {response.status >> status_text}\r\n{header_lines}\r\n" >> bytes) ++ body
 }
 
 # Gets the URL, http or https: `"https://example.com" >> http.get`. A 404 or
@@ -533,14 +537,16 @@ fn converse(connection: int, answer: fn(Request): Response) {
   while true {
     connection >> read_request >> match {
       # after a request, a connection waiting quietly is closed quietly
-      Err(message) { if answered > 0 { break } else { (message >> bad_request, false) } }
+      Err(message) { if answered > 0 { break } else { (message >> bad_request, false, false) } }
       Ok(none) { break }
       Ok(found) {
         found ?? break -> (request, keep)
-        (request >> answer, keep && answered < 99)
+        # HEAD is answered as the GET it asks about, without the body
+        if request.method == Head { request with(method: Get) } else { request } >> answer -> response
+        (response, keep && answered < 99, request.method == Head)
       }
-    } -> (response, keep)
-    connection >> std.system.tcp_write(response >> written_as(keep)) -> _sent
+    } -> (response, keep, head)
+    connection >> std.system.tcp_write(response >> written_as(keep, head)) -> _sent
     answered + 1 => answered
     if !keep { break }
   }
@@ -583,12 +589,44 @@ fn read_request(connection: int): Result[(Request, bool)?, string] {
   head >> strings.lines >> lists.first ?? "" -> request_line
   request_line >> strings.ends_with("HTTP/1.1") && !(asked >> strings.contains("close")) -> by_default
   by_default || asked >> strings.contains("keep-alive") -> keep
+  if request.headers >> get_or("transfer-encoding", "") >> strings.lower >> strings.contains("chunked") {
+    connection >> read_chunked_body? -> chunked
+    return Ok((request with(body: chunked), keep))
+  }
+
   request.headers >> get_or("content-length", "0") >> parse_int ?? return Err("a malformed Content-Length") -> length
   if length < 0 || length > 10485760 { return Err("a body of {length} bytes is too large") }
   if length == 0 { return Ok((request, keep)) }
   connection >> std.system.tcp_read_exact(length) >> reason? -> body
   if body == none { return Err("the body ended early") }
   Ok((request with(body: body), keep))
+}
+
+# A request's chunked body: chunks of a hex size and its bytes, up to one of
+# size 0 and the trailer lines after it, at most 10 MB in all.
+fn read_chunked_body(connection: int): Result[bytes, string] {
+  bytes("") -> mut body
+  while true {
+    connection >> std.system.tcp_read_until("\r\n", 4096) >> reason? -> line
+    if line == none { return Err("the body ended early") }
+    line >> strings.split_once(";") ?? (line, "") -> (size_text, _)
+    size_text >> strings.trim >> hex_number ?? return Err("a malformed chunk size") -> size
+    if size == 0 {
+      while true {
+        connection >> std.system.tcp_read_until("\r\n", 4096) >> reason? -> trailer
+        if trailer == none || trailer == "\r\n" { break }
+      }
+
+      return Ok(body)
+    }
+
+    if (body >> length) + size > 10485760 { return Err("a body of more than 10485760 bytes is too large") }
+    connection >> std.system.tcp_read_exact(size) >> reason? ?? return Err("the body ended early") -> chunk
+    body ++ chunk => body
+    connection >> std.system.tcp_read_until("\r\n", 16) >> reason? -> _end
+  }
+
+  Ok(body)
 }
 
 # A request line and its headers, up to the blank line.

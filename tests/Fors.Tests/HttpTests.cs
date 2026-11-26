@@ -368,7 +368,8 @@ public class HttpTests : IDisposable
 
   // One response read off a connection that may stay open: its status
   // line, headers (names lower-cased) and body, read by its length.
-  private static async Task<(string Status, Dictionary<string, string> Headers, string Body)> ReadResponse(Stream stream)
+  private static async Task<(string Status, Dictionary<string, string> Headers, string Body)> ReadResponse(Stream stream,
+    bool headOnly = false)
   {
     var head = new List<byte>();
     var one = new byte[1];
@@ -385,9 +386,66 @@ public class HttpTests : IDisposable
     var lines = Encoding.UTF8.GetString([.. head]).Split("\r\n", StringSplitOptions.RemoveEmptyEntries);
     var headers = lines.Skip(1).Select(l => l.Split(':', 2))
       .ToDictionary(p => p[0].Trim().ToLowerInvariant(), p => p[1].Trim());
-    var body = new byte[int.Parse(headers["content-length"])];
+    var body = new byte[headOnly ? 0 : int.Parse(headers["content-length"])];
     await stream.ReadExactlyAsync(body);
     return (lines[0], headers, Encoding.UTF8.GetString(body));
+  }
+
+  // A HEAD request is answered as the GET it asks about, without the body
+  // (its length still said), and a chunked request body is read whole.
+  [Theory]
+  [InlineData(true)]
+  [InlineData(false)]
+  public async Task HeadAndChunkedBodies_AreHandled(bool vm)
+  {
+    var path = Path.Combine(_folder, "head.fors");
+    await File.WriteAllTextAsync(path, """
+      use std.http
+      use std.http.{Method, Request, Response}
+      fn route(request: Request): Response {
+        (request.method, request.segments) >> match {
+          (Get, ["hello"]) { "hello there" >> http.text }
+          (Post, ["echo"]) { "got {request >> http.body_text ?? "?"}" >> http.text }
+          _ { http.not_found() }
+        }
+      }
+      http.Server(port: 0) >> http.serve(route) >> print
+      """);
+    var cli = typeof(Fors.Cli.Commands.ForsCommand).Assembly.Location;
+    var start = new ProcessStartInfo("dotnet")
+    {
+      RedirectStandardOutput = true,
+      RedirectStandardError = true,
+      StandardErrorEncoding = Encoding.UTF8,
+    };
+    foreach (var argument in (string[])[cli, "run", .. vm ? ["--vm"] : Array.Empty<string>(), path])
+    {
+      start.ArgumentList.Add(argument);
+    }
+
+    using var process = Process.Start(start)!;
+    try
+    {
+      var port = await ListeningPort(process);
+      using var client = new TcpClient();
+      await client.ConnectAsync("127.0.0.1", port);
+      var stream = client.GetStream();
+
+      await stream.WriteAsync(Encoding.UTF8.GetBytes("HEAD /hello HTTP/1.1\r\nHost: x\r\n\r\n"));
+      var (status, headers, _) = await ReadResponse(stream, headOnly: true);
+      Assert.Equal(("HTTP/1.1 200 OK", "11"), (status, headers["content-length"]));
+
+      // no body followed it: the next response on the connection is whole
+      await stream.WriteAsync(Encoding.UTF8.GetBytes(
+        "POST /echo HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n" +
+        "6\r\nhello \r\n9;note=x\r\nin chunks\r\n0\r\nX-Trailer: 1\r\n\r\n"));
+      var (_, _, body) = await ReadResponse(stream);
+      Assert.Equal("got hello in chunks", body);
+    }
+    finally
+    {
+      process.Kill(entireProcessTree: true);
+    }
   }
 
   // An HTTP/1.1 connection stays open for the next request, until the
