@@ -1694,6 +1694,25 @@ public sealed class LlvmTests : IDisposable
       1..=100 >> for _ { done >> tasks.receive ?? 0 } >> std.lists.sum >> print
     })
     """,
+    // a for over a receiver
+    """
+    use std.tasks
+    tasks.channel() -> (jobs, inbox)
+    tasks.scope(fn(scope) {
+      scope >> tasks.spawn(fn() { inbox >> for n { n * 10 } }) -> worker
+      1..=3 >> for n { jobs >> tasks.send(n) }
+      jobs >> tasks.close
+      worker >> tasks.wait
+    }) >> print
+    tasks.channel() -> (out, letters)
+    ["a", "b", "c", "d"] >> for l { out >> tasks.send(l) }
+    out >> tasks.close
+    letters >> for l {
+      if l == "b" { continue }
+      if l == "d" { break }
+      l >> print
+    }
+    """,
     // tasks.ask with nothing written on its lambda: `T` comes from the case
     // the reply channel goes into
     """

@@ -121,8 +121,8 @@ pub fn close[T](sender: Sender[T]) {
   std.system.channel_close(sender.handle)
 }
 
-# The messages as a sequence, ending when the channel is closed and empty:
-# `queue >> tasks.messages >> for job { … }`.
+# The messages as a sequence, ending when the channel is closed and empty.
+# A `for` over a receiver reads them this way: `queue >> for job { … }`.
 pub fn messages[T](receiver: Receiver[T]): seqs.Seq[T] {
   seqs.Seq(pull: fn(): (T, seqs.Seq[T])? {
     std.system.channel_receive(receiver.handle) -> got: [T]

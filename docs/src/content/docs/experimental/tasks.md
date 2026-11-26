@@ -67,7 +67,7 @@ are values: a task gives back a `Result`.
 Tasks talk through channels. `tasks.channel()` gives a sender and a receiver. A message is a
 copy, so tasks never share anything that changes. `tasks.send` never waits.
 `tasks.receive` waits for the next message, and gives none once the channel is closed and
-empty. `tasks.messages` reads them as a sequence:
+empty. A `for` over a receiver reads every message until then:
 
 ```fors
 use std.tasks
@@ -77,7 +77,7 @@ tasks.channel() -> (jobs, inbox)
 tasks.scope(fn(scope) {
   scope >> tasks.spawn(fn() {
     0 -> mut total
-    inbox >> tasks.messages >> for n { total + n => total }
+    inbox >> for n { total + n => total }
     total
   }) -> worker
 
@@ -110,7 +110,7 @@ tasks.channel() -> (counter, inbox)
 tasks.scope(fn(scope) {
   scope >> tasks.spawn(fn() {
     0 -> mut hits
-    inbox >> tasks.messages >> for message {
+    inbox >> for message {
       message >> match {
         Hit { hits + 1 => hits }
         Count(reply) { reply >> tasks.send(hits) }
@@ -186,5 +186,4 @@ wake one, that is a runtime error rather than a hang:
 
 ## Not yet
 
-- A `for` directly over a receiver (write `inbox >> tasks.messages >> for m { … }`).
 - Bounded channels, and waiting on several channels at once.

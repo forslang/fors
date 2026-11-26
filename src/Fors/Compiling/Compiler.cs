@@ -1510,6 +1510,7 @@ internal partial class Compiler
 
   private void CompileFor(ForExpression e)
   {
+    e = Checking.ForRewrites.Of(e);
     if (SeqLoops.Contains(e))
     {
       CompileSeqFor(e);

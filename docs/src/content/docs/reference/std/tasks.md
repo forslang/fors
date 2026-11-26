@@ -178,8 +178,8 @@ Closes the channel: receivers stop once the messages sent are read.
 fn messages[T](receiver: Receiver[T]): seqs.Seq[T]
 ```
 
-The messages as a sequence, ending when the channel is closed and empty:
-`queue >> tasks.messages >> for job { … }`.
+The messages as a sequence, ending when the channel is closed and empty.
+A `for` over a receiver reads them this way: `queue >> for job { … }`.
 
 ### ask
 

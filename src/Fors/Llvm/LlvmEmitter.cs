@@ -1089,6 +1089,7 @@ internal sealed partial class LlvmEmitter(string file, NativeInputs inputs, Diag
   // return inside releases it.
   private V EmitFor(ForExpression loop, bool collect)
   {
+    loop = Checking.ForRewrites.Of(loop);
     PushScope();
     _blockDepth++;
     Variable? buffer = null;

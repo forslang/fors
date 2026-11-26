@@ -22,6 +22,35 @@ public class TaskTests
 
   // Running side by side
 
+  // A for over a receiver reads its messages until the channel is closed
+  // and empty, as a for over `tasks.messages(receiver)` does: continue and
+  // break work, and a pattern takes a message apart.
+  [Fact]
+  public void AForOverAReceiver_ReadsItsMessages()
+  {
+    Assert.Equal("[10, 20, 30]\na\nc\n3\n", Run("""
+      tasks.channel() -> (jobs, inbox)
+      tasks.scope(fn(scope) {
+        scope >> tasks.spawn(fn() { inbox >> for n { n * 10 } }) -> worker
+        1..=3 >> for n { jobs >> tasks.send(n) }
+        jobs >> tasks.close
+        worker >> tasks.wait
+      }) >> print
+      tasks.channel() -> (out, letters)
+      ["a", "b", "c", "d"] >> for l { out >> tasks.send(l) }
+      out >> tasks.close
+      letters >> for l {
+        if l == "b" { continue }
+        if l == "d" { break }
+        l >> print
+      }
+      tasks.channel() -> (pairs_out, pairs)
+      pairs_out >> tasks.send((1, 2))
+      pairs_out >> tasks.close
+      pairs >> for (a, b) { a + b } >> std.lists.sum >> print
+      """));
+  }
+
   [Fact]
   public void Map_GivesTheResultsInOrder()
   {

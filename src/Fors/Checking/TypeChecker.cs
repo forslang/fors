@@ -1031,10 +1031,27 @@ internal partial class TypeChecker(
       case ForExpression e:
       {
         var iterableType = CheckExpression(e.Iterable);
-        var itemType = ItemType(iterableType, e.Iterable.Span);
-        if (iterableType is StructTypeSymbol { Definition: var definition } && definition == SeqDefinition)
+        TypeSymbol itemType;
+        if (ReceiverItem(iterableType) is { } message)
         {
-          _seqLoops.Add(e);
+          // a channel's messages, read as `std.tasks.messages(receiver)`
+          // reads them, until the channel is closed and empty
+          var at = Generated(e.Iterable.Span.End);
+          var path = new FieldExpression(
+            new FieldExpression(new NameExpression(Runtime.Modules.Root, at), "tasks", at), "messages", at);
+          var rewritten = e with { Iterable = new CallExpression(path, [e.Iterable], at) };
+          CheckExpression(rewritten.Iterable);
+          ForRewrites.Set(e, rewritten);
+          _seqLoops.Add(rewritten);
+          itemType = message;
+        }
+        else
+        {
+          itemType = ItemType(iterableType, e.Iterable.Span);
+          if (iterableType is StructTypeSymbol { Definition: var definition } && definition == SeqDefinition)
+          {
+            _seqLoops.Add(e);
+          }
         }
 
         var breaks = new List<(TypeSymbol Type, Span Span)>();
@@ -1044,6 +1061,11 @@ internal partial class TypeChecker(
         _loopBreaks.Pop();
         var forType = new ListTypeSymbol(ForItemType(bodyType, ValueSpan(e.Body), breaks));
         RecordStage(e.Span, forType);
+        if (ForRewrites.Of(e) is var compiled && !ReferenceEquals(compiled, e))
+        {
+          Recorded(compiled, forType);
+        }
+
         return forType;
       }
       case ThenExpression e:
@@ -1718,6 +1740,16 @@ internal partial class TypeChecker(
     _imports.TryGetValue(SeqsModule, out var seqs) && seqs.Structs.TryGetValue("Seq", out var seq) ? seq : null;
 
   internal const string SeqsModule = "std.seqs";
+
+  // What a std.tasks Receiver carries, for a `for` over one; null for any
+  // other type.
+  private TypeSymbol? ReceiverItem(TypeSymbol type) =>
+    type is StructTypeSymbol { Definition: var definition, TypeArguments: [var message] }
+    && _imports.TryGetValue("std.tasks", out var tasks)
+    && tasks.Structs.TryGetValue("Receiver", out var receiver)
+    && ReferenceEquals(definition, receiver)
+      ? message
+      : null;
 
   // The fors over a lazy sequence, which the compiler reads one pull at a
   // time.
