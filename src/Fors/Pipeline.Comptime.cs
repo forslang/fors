@@ -66,6 +66,32 @@ public static partial class Pipeline
     return program with { Statements = statements };
   }
 
+  // The paths comptime code read (a file's contents, what a path is, a
+  // folder's names) in the compiles on this thread since the last
+  // TakeComptimeReads, from a run or from the cache, so `fors run --watch`
+  // can build again when one changes.
+  [ThreadStatic] private static HashSet<ComptimeRead>? _comptimeReads;
+
+  private static void NoteComptimeReads(IEnumerable<(string Kind, string Key)> facts)
+  {
+    _comptimeReads ??= [];
+    foreach (var (kind, key) in facts)
+    {
+      if (kind is "file" or "kind" or "dir")
+      {
+        _comptimeReads.Add(new ComptimeRead(kind == "dir", key));
+      }
+    }
+  }
+
+  // The paths comptime code read since the last call, forgotten after.
+  public static IReadOnlyList<ComptimeRead> TakeComptimeReads()
+  {
+    var reads = _comptimeReads?.OrderBy(r => r.Path, StringComparer.Ordinal).ToList() ?? [];
+    _comptimeReads = null;
+    return reads;
+  }
+
   private static void RunComptime(IReadOnlyList<ComptimeExpression> expressions, DiagnosticBag bag,
     List<Diagnostic> found, string? cacheFile, Func<Chunk> compile)
   {
@@ -97,7 +123,15 @@ public static partial class Pipeline
       failure = vm.Run();
     }, 256 * 1024 * 1024) { IsBackground = true };
     thread.Start();
-    if (!thread.Join(ComptimeLimit))
+    var finished = thread.Join(ComptimeLimit);
+    if (finished)
+    {
+      // what it read, whether or not it worked: a fix to a file it read is a
+      // reason to build again
+      NoteComptimeReads(inputs.Facts.Keys);
+    }
+
+    if (!finished)
     {
       bag.Report($"working this out while compiling took longer than {ComptimeLimit.TotalSeconds:0} seconds",
         expressions[0].Span);

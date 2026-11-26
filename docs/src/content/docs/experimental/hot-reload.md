@@ -19,6 +19,8 @@ saves counts as one change.
 
 - Only Fors sources count. A program writing its data or a log into its folder doesn't restart
   itself, and nothing under `build`, `bin`, `obj`, `node_modules` or a hidden folder is watched.
+- Files and folders the program's [comptime code](../comptime/) read while compiling count too,
+  wherever they are.
 - A version that doesn't compile shows its errors, and the watch waits for the next change.
 - When the program ends by itself, or with a runtime error, the watch waits for the next change
   too.
@@ -58,4 +60,3 @@ never waits takes the new code when it next does. Calls already running finish o
 
 - Hot reload of native executables.
 - Keeping values when a struct's fields change (today that restarts).
-- Watching files that [comptime code](../comptime/) reads.

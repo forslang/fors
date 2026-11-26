@@ -12,8 +12,9 @@ public partial class RunCommand
   // the program is made of, its .fors files and fors.project, not every
   // file (a program writing a log or its data in its own folder would
   // restart itself for ever), and none under the build folder, bin, obj,
-  // node_modules or hidden folders. A run on the VM is `fors run --vm` as
-  // the process.
+  // node_modules or hidden folders. Files and folders the program's comptime
+  // code read while compiling count too, wherever they are. A run on the VM
+  // is `fors run --vm` as the process.
   //
   // With `--hot` the process is `fors run --hot-reload`, which takes a
   // change to its functions itself while it runs (see RunHot), so the
@@ -31,6 +32,13 @@ public partial class RunCommand
     private readonly CancellationTokenSource _stop = new();
 
     private string? _lastChange;
+
+    // Watchers of the files and folders comptime code read in the last
+    // build, which count as the program's sources too; and whether one
+    // changed, which a hot program can't take by itself.
+    private readonly List<FileSystemWatcher> _readWatchers = [];
+
+    private volatile bool _readChanged;
 
     private static readonly HashSet<string> Skipped = ["build", "bin", "obj", "node_modules"];
 
@@ -111,6 +119,7 @@ public partial class RunCommand
         WatchNote($"{ConsoleWriter.FormatPath(_lastChange ?? path)} changed, restarting");
       }
 
+      WatchReads([]);
       return ExitCode.Success;
     }
 
@@ -134,6 +143,8 @@ public partial class RunCommand
 
       string? report = null;
       ProcessStartInfo? start = null;
+      _readChanged = false;
+      Pipeline.TakeComptimeReads();
       if (!vm)
       {
         var built = command.BuildNative(source, path, configuration);
@@ -156,6 +167,14 @@ public partial class RunCommand
       string? restart = null;
       if (start is null)
       {
+        // the VM's process compiles it again, so compile it here to learn
+        // what its comptime code reads (from the cache, after the first time)
+        Pipeline.Compile(source, SourceKind.Program, path);
+      }
+
+      WatchReads(Pipeline.TakeComptimeReads());
+      if (start is null)
+      {
         start = VmStart();
         if (hot)
         {
@@ -172,9 +191,16 @@ public partial class RunCommand
         {
           if (hot)
           {
-            // it takes changes itself, so it only needs stopping
+            // it takes changes itself, so it only needs stopping, or
+            // starting again when a file its comptime code read changes
             if (_stop.IsCancellationRequested)
             {
+              break;
+            }
+
+            if (_readChanged)
+            {
+              changed = true;
               break;
             }
 
@@ -232,6 +258,61 @@ public partial class RunCommand
         if (restart is not null)
         {
           File.Delete(restart);
+        }
+      }
+    }
+
+    // Watches what comptime code read: a file through its folder, a folder
+    // itself; a change counts as a change of the program's sources.
+    private void WatchReads(IReadOnlyList<ComptimeRead> reads)
+    {
+      foreach (var old in _readWatchers)
+      {
+        old.Dispose();
+      }
+
+      _readWatchers.Clear();
+      foreach (var read in reads.Where(r => !IsSource(_root, r.Path)))
+      {
+        var folder = read.IsFolder ? read.Path : Path.GetDirectoryName(read.Path);
+        if (folder is null || !Directory.Exists(folder))
+        {
+          continue;
+        }
+
+        var name = read.IsFolder ? null : Path.GetFileName(read.Path);
+        try
+        {
+          var watcher = new FileSystemWatcher(folder)
+          {
+            NotifyFilter = NotifyFilters.FileName | NotifyFilters.DirectoryName | NotifyFilters.LastWrite
+                           | NotifyFilters.Size,
+          };
+
+          void Changed(string file)
+          {
+            if (name is null || Path.GetFileName(file) == name)
+            {
+              _lastChange = read.Path;
+              _readChanged = true;
+              _changed.Release();
+            }
+          }
+
+          watcher.Changed += (_, e) => Changed(e.FullPath);
+          watcher.Created += (_, e) => Changed(e.FullPath);
+          watcher.Deleted += (_, e) => Changed(e.FullPath);
+          watcher.Renamed += (_, e) =>
+          {
+            Changed(e.OldFullPath);
+            Changed(e.FullPath);
+          };
+          watcher.EnableRaisingEvents = true;
+          _readWatchers.Add(watcher);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or ArgumentException)
+        {
+          // a folder it can't watch: changes there need a restart by hand
         }
       }
     }

@@ -63,7 +63,7 @@ text >> strings.lines >> print
 ```
 
 The file is read once, when compiling, and the built program doesn't need it to be there when it
-runs.
+runs. `fors run --watch` builds the program again when a file its comptime code read changes.
 
 ## What it may use
 
@@ -93,8 +93,3 @@ library and the Fors build. A program compiled again with nothing changed reuses
 running anything. The cache also records what each run read (each file's contents, environment
 variables), and a result is reused only while those read the same. A run that read the clock is
 never reused.
-
-## Not yet
-
-- `fors run --watch` doesn't rebuild when a file read by comptime code changes; only Fors sources
-  are watched.

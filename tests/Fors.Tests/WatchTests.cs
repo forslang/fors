@@ -60,6 +60,59 @@ public sealed class WatchTests : IDisposable
     }
   }
 
+  // A file the program's comptime code read is part of what it is made of:
+  // changing it builds the program again, though it isn't a source file.
+  [Theory]
+  [InlineData(true)]
+  [InlineData(false)]
+  public async Task AFileComptimeCodeRead_RestartsTheProgramWhenItChanges(bool vm)
+  {
+    if (!vm && NativeBuild.Unavailable() is not null)
+    {
+      return;
+    }
+
+    var main = Path.Combine(_folder, "main.fors");
+    var words = Path.Combine(_folder, "words.txt");
+    await File.WriteAllTextAsync(Path.Combine(_folder, "fors.project"), "Project(name: \"w\")");
+    await File.WriteAllTextAsync(words, "first");
+    await File.WriteAllTextAsync(main, """
+      use std.io.files
+      use std.time.durations
+      comptime files.read("words.txt") ?? "" -> text
+      text >> print
+      durations.seconds(60) >> durations.sleep
+
+      """);
+    var cli = typeof(Fors.Cli.Commands.ForsCommand).Assembly.Location;
+    var start = new ProcessStartInfo("dotnet")
+    {
+      RedirectStandardOutput = true,
+      RedirectStandardError = true,
+      StandardOutputEncoding = Encoding.UTF8,
+      WorkingDirectory = _folder,
+    };
+    start.Environment["FORS_CACHE"] = Path.Combine(_folder, "cache");
+    foreach (var argument in (string[])[cli, "run", "--watch", .. vm ? ["--vm"] : Array.Empty<string>()])
+    {
+      start.ArgumentList.Add(argument);
+    }
+
+    using var process = Process.Start(start)!;
+    process.ErrorDataReceived += (_, _) => { };
+    process.BeginErrorReadLine();
+    try
+    {
+      Assert.Equal("first", await NextLine(process));
+      await File.WriteAllTextAsync(words, "second");
+      Assert.Equal("second", await NextLine(process));
+    }
+    finally
+    {
+      process.Kill(entireProcessTree: true);
+    }
+  }
+
   // --hot: a changed function runs in the same run (the count goes on);
   // a change to the top-level code starts it again (the count starts over).
   [Fact]

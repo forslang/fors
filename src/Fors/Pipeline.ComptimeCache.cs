@@ -74,6 +74,7 @@ public static partial class Pipeline
         return false;
       }
 
+      var read = new List<(string Kind, string Key)>();
       for (var facts = reader.ReadInt32(); facts > 0; facts--)
       {
         var kind = reader.ReadString();
@@ -82,6 +83,8 @@ public static partial class Pipeline
         {
           return false;
         }
+
+        read.Add((kind, key));
       }
 
       for (var n = reader.ReadInt32(); n > 0; n--)
@@ -96,6 +99,7 @@ public static partial class Pipeline
         values[i] = ReadValue(reader);
       }
 
+      NoteComptimeReads(read);
       return true;
     }
     catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or EndOfStreamException
