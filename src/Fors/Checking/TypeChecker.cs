@@ -1188,21 +1188,30 @@ internal partial class TypeChecker(
 
   // The type the argument at `index` is expected to have, from the shape
   // or signature the call uses, with what the arguments before it give its
-  // type parameters; null when it isn't known yet.
-  private static TypeSymbol? ExpectedArgument(Variable? callee, TypeSymbol calleeType,
-    IReadOnlyList<TypeSymbol> before, int index, int count)
+  // type parameters; null when it isn't known yet. A type parameter of the
+  // callee that they don't tell is one of the call's holes (`holes`, made
+  // as needed), so a lambda's body can still tell it:
+  // `counter >> tasks.ask(fn(reply) { Count(reply: reply) })` learns `T`
+  // from the case `reply` goes into.
+  private TypeSymbol? ExpectedArgument(Variable? callee, TypeSymbol calleeType,
+    IReadOnlyList<TypeSymbol> before, int index, int count, Dictionary<string, TypeSymbol> holes)
   {
     FunctionTypeSymbol? signature = null;
+    // the type parameters that are the callee's own to infer (a local
+    // function's signature may also hold those of the function around it)
+    IReadOnlyCollection<string> own = [];
     if (callee is { Shapes: { Count: > 0 } shapes })
     {
       var shape = shapes.Count == 1 ? 0
         : before.Count == 0 || before[0] == TypeSymbol.Unknown ? -1
         : PickShape(shapes, before);
       signature = shape < 0 ? null : shapes[shape];
+      own = signature is null ? [] : [.. TypeParametersIn(signature)];
     }
-    else if (callee is { Function: not null, Signature: { } declared })
+    else if (callee is { Function: { } function, Signature: { } declared })
     {
       signature = declared;
+      own = TypeParameterNames(function.TypeParameters);
     }
     else if (calleeType is FunctionTypeSymbol c)
     {
@@ -1218,6 +1227,14 @@ internal partial class TypeChecker(
     for (var i = 0; i < before.Count; i++)
     {
       Unify(signature.Parameters[i], before[i], bindings);
+    }
+
+    foreach (var name in TypeParametersIn(signature.Parameters[index]))
+    {
+      if (own.Contains(name) && !bindings.ContainsKey(name))
+      {
+        bindings[name] = holes.TryGetValue(name, out var hole) ? hole : holes[name] = NewHole();
+      }
     }
 
     return TypeSymbol.Substitute(signature.Parameters[index], bindings);
@@ -1286,6 +1303,7 @@ internal partial class TypeChecker(
 
     // In order, so a lambda argument knows what the ones before it decided.
     var argumentTypes = new List<TypeSymbol>();
+    var holes = new Dictionary<string, TypeSymbol>();
     foreach (var argument in e.Arguments)
     {
       // A lambda, a case or a built-in used as a function, or a tuple
@@ -1299,7 +1317,7 @@ internal partial class TypeChecker(
                              || (bare is NameExpression or FieldExpression
                                  && NativeOf(bare) is { Shapes: not null, Declarations: not null })
                              || (bare is NameExpression g && Lookup(g.Name) is { Function.TypeParameters.Count: > 0 })
-        ? ExpectedArgument(callee, calleeType, argumentTypes, argumentTypes.Count, e.Arguments.Count)
+        ? ExpectedArgument(callee, calleeType, argumentTypes, argumentTypes.Count, e.Arguments.Count, holes)
         : null;
       argumentTypes.Add(CheckExpression(argument, argumentExpected));
     }

@@ -158,6 +158,26 @@ public class InferenceTests
     Assert.Equal("[unknown]", HintFor("[] -> mut xs\nxs >> print", "xs"));
   }
 
+  // A type parameter only a lambda argument can tell, through the type of
+  // its own parameter, is inferred from the lambda's body.
+  [Fact]
+  public void ATypeParameter_ToldByALambdasBody_IsInferred()
+  {
+    const string source = """
+      struct Box[T] { v: T? = none }
+      enum Msg { Count(reply: Box[int]) }
+      fn ask[T, M](make: fn(Box[T]): M): T? {
+        Box(v: none) >> make -> _
+        none
+      }
+      ask(fn(reply) { Count(reply: reply) }) -> seen
+      (seen ?? 0) ++ "x" >> print
+      """;
+
+    Assert.Equal("int?", TypeOf(source, "seen"));
+    Assert.Contains(Errors(source), e => e.Message == "expected string, list or bytes, found int");
+  }
+
   // Written `unknown`, a value is untyped on purpose, and nothing is
   // inferred for it.
   [Fact]

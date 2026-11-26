@@ -1694,6 +1694,28 @@ public sealed class LlvmTests : IDisposable
       1..=100 >> for _ { done >> tasks.receive ?? 0 } >> std.lists.sum >> print
     })
     """,
+    // tasks.ask with nothing written on its lambda: `T` comes from the case
+    // the reply channel goes into
+    """
+    use std.tasks
+    enum Counter { Hit, Count(reply: tasks.Sender[int]) }
+    tasks.channel() -> (counter, inbox)
+    tasks.scope(fn(scope) {
+      scope >> tasks.spawn(fn() {
+        0 -> mut hits
+        inbox >> tasks.messages >> for message {
+          message >> match {
+            Hit { hits + 1 => hits }
+            Count(reply) { reply >> tasks.send(hits) }
+          }
+        }
+      }) -> _
+      1..=3 >> for _ { counter >> tasks.send(Hit) }
+      counter >> tasks.ask(fn(reply) { Count(reply: reply) }) -> seen
+      counter >> tasks.close
+      seen
+    }) >> print
+    """,
     """
     use std.tasks
     use std.time.durations
