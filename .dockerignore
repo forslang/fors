@@ -1,0 +1,7 @@
+# Only the documentation site is built with Docker (docs/Dockerfile).
+*
+!docs
+!editors/vscode/syntaxes
+docs/node_modules
+docs/dist
+docs/.astro
