@@ -3,11 +3,198 @@ title: "Attributes and reflection"
 description: "Attributes on declarations, read while compiling with std.reflect."
 ---
 
-:::note[Not written yet]
-This page will cover:
-
-- `@Name(…)` attributes
-- `std.reflect.fields`, `cases`, `parameters`
-- `make` and `each_case`
-- a validation library as an example
+:::caution[Experimental]
+Attributes and `std.reflect` work on both backends, but what reflection can see and do is still
+growing.
 :::
+
+**Attributes** attach data to declarations. **Reflection** reads a type's fields, cases and
+attributes, so a library can handle any struct or enum without code written for each one. All of
+it happens while compiling: a function that reflects is written out for each type it is used
+with, so nothing is looked up when the program runs.
+
+## Attributes
+
+An attribute is a struct of your own, written with `@` before a declaration:
+
+```fors
+struct NotBlank {}
+struct Range { min: int = 0, max: int = 100 }
+
+struct User {
+  @NotBlank name: string
+  @Range(min: 13) age: int
+}
+
+User(name: "Ada", age: 36) >> print
+```
+
+```text title="Output"
+User(name: "Ada", age: 36)
+```
+
+An attribute is made like the struct it names, with every field named and any left-out field
+taking its default, so `@Range(min: 13)` has `max` 100. It may only hold values: text, numbers,
+lists, maps, tuples, structs and cases. Attributes go on structs, enums, fields, cases,
+functions, parameters, traits and their functions, impls, type aliases and tests. They change
+nothing by themselves; they are there for code that reads them.
+
+## Reading a type's fields
+
+`std.reflect` takes a type parameter as a value. `reflect.fields(T)` is the struct's fields in
+order, each with a `name` and a `type`, and `value >> reflect.get(field)` reads that field. A
+`for` over the fields is unrolled while compiling, one round per field, and an `if` whose
+condition is known while compiling keeps only the branch it takes. So each round only has the
+code that fits its field's type. Here is a small validation library:
+
+```fors
+use std.reflect
+use std.strings
+
+struct NotBlank {}
+struct Range { min: int = 0, max: int = 100 }
+
+fn problems[T](value: T): [string] {
+  [] -> mut found: [string]
+  reflect.fields(T) >> for field {
+    if field >> reflect.has(NotBlank) {
+      if value >> reflect.get(field) >> strings.trim == "" {
+        found >> push("{field.name} is blank") => found
+      }
+    }
+    if field >> reflect.attribute(Range) -> range {
+      value >> reflect.get(field) -> n
+      if n < range.min || n > range.max {
+        found >> push("{field.name} is outside {range.min}..={range.max}") => found
+      }
+    }
+  }
+  found
+}
+
+struct User {
+  @NotBlank name: string
+  @Range(min: 13) age: int
+}
+
+User(name: " ", age: 7) >> problems >> print
+User(name: "Ada", age: 36) >> problems >> print
+```
+
+```text title="Output"
+["name is blank", "age is outside 13..=100"]
+[]
+```
+
+`reflect.has(field, A)` says whether a field has an attribute. `reflect.attribute(field, A)` gives
+the attribute's value, or none when the field doesn't have it, so a binding `if` reads it.
+`strings.trim` is only written out for `name`, since the `NotBlank` branch is dropped for `age`.
+
+Other things to ask about a field: `reflect.has_default(field)` and `reflect.default(field)`. Of
+a type: `reflect.name(T)`, `reflect.kind(T)` (`"struct"`, `"enum"` or `"other"`), and
+`reflect.has(T, A)` and `reflect.attribute(T, A)` for the type's own attributes.
+
+## Enums
+
+`reflect.cases(T)` is an enum's cases, each with a `name`. `value >> reflect.each_case(T, fn(c) {
+… })` writes a `match` with an arm for every case, the function's body written out for each.
+Inside it, `reflect.values(c)` is the case's values, and `value >> reflect.get(v)` reads one:
+
+```fors
+use std.reflect
+use std.strings
+
+enum Shape { Dot, Circle(radius: int), Rect(w: int, h: int) }
+
+fn case_names[T](_value: T): string {
+  reflect.cases(T) >> for c { c.name } -> all
+  all >> strings.join(" | ")
+}
+
+fn label[T](value: T): string {
+  value >> reflect.each_case(T, fn(c) {
+    reflect.values(c) >> for v { "{v.name}={value >> reflect.get(v)}" } -> parts
+    "{c.name}({parts >> strings.join(", ")})"
+  })
+}
+
+Dot >> case_names >> print
+Rect(w: 2, h: 3) >> label >> print
+Circle(radius: 4) >> label >> print
+```
+
+```text title="Output"
+Dot | Circle | Rect
+Rect(w=2, h=3)
+Circle(radius=4)
+```
+
+## Making values
+
+`reflect.make(T, fn(field) { … })` makes a struct, each field the function's body written out for
+it. `reflect.make(c, fn(v) { … })` does the same for a case from `reflect.cases`. This one puts
+every field with a default back to it:
+
+```fors
+use std.reflect
+
+struct Settings { volume: int = 5, theme: string = "dark", name: string }
+
+fn reset[T](value: T): T {
+  reflect.make(T, fn(field) {
+    if reflect.has_default(field) { reflect.default(field) } else { value >> reflect.get(field) }
+  })
+}
+
+Settings(volume: 11, theme: "light", name: "desk") >> reset >> print
+```
+
+```text title="Output"
+Settings(volume: 5, theme: "dark", name: "desk")
+```
+
+## Functions
+
+A function the code names is a value reflection can read too. `reflect.attribute(f, A)` reads a
+function's attribute, and `reflect.parameters(f)` its parameters:
+
+```fors
+use std.reflect
+
+struct Route { path: string }
+
+@Route(path: "/users")
+fn list_users(): string { "ada, grace" }
+
+@Route(path: "/about")
+fn about(): string { "a small site" }
+
+fn routes(): [string] {
+  [list_users, about] >> for handler {
+    reflect.attribute(handler, Route) ?? Route(path: "?") -> route
+    "{route.path} -> {handler()}"
+  }
+}
+
+routes() >> for line { line >> print }
+```
+
+```text title="Output"
+/users -> ada, grace
+/about -> a small site
+```
+
+## Where reflection works
+
+Reflection works only in code worked out while compiling. That means a generic function using
+its type parameter as a value (as `problems` does), a function that isn't generic (as `routes`
+is), a [comptime expression](../comptime/), or a trait's default body (see
+[writing your own derive](../traits/#writing-your-own-derive)). Calling `std.reflect` from
+top-level code isn't supported yet.
+
+A generic function that reflects needs its types known where it is called. Calling `problems`
+from another generic function, with a value of that function's own `U`, is an error:
+`'problems' reads its type while compiling, so it needs a known type here, not U`.
+
+A `break` or `continue` inside an unrolled loop makes it a real loop over its rounds, so it means
+what it means in any `for`.

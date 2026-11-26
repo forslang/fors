@@ -1,14 +1,123 @@
 ---
 title: "The fors command"
-description: "new, run, build, test and fmt."
+description: "new, run, build, test, fmt and doc."
 ---
 
-:::note[Not written yet]
-This page will cover:
+`fors` is the whole toolchain: one command for making projects, running, building, testing and
+formatting. `fors --help` and `fors <command> --help` list every option.
 
-- `fors new`
-- `fors run` and its options
-- `fors build`, debug and release
-- `fors test`
-- `fors fmt`
-:::
+## fors new
+
+```sh
+fors new hello        # a new folder named hello
+fors new .            # the current folder, named after it
+fors new hello -o apps/hello
+```
+
+Makes a project: `fors.project`, a `main.fors` that prints a greeting, and a `.gitignore` for the
+`build/` folder. In a folder that already holds files, it only adds the ones missing and never
+overwrites anything. A folder that is a project already is refused.
+
+## fors run
+
+```sh
+fors run              # the project's main file
+fors run day1.fors    # a file
+fors run day1.fors input.txt
+fors run -- --verbose # arguments for the main file, after --
+```
+
+Builds the program as a native executable and runs it. Without a file, it runs the project's main
+file (`main.fors`, or `main:` in `fors.project`), found from the current folder or above. The
+program's arguments come after its file, or after `--` (always when one starts with `-`).
+
+If `clang` isn't installed, or the native backend doesn't support something the program uses,
+`fors run` runs it on Fors's virtual machine instead, with a note saying why. `--vm` asks for the
+VM directly.
+
+| Option | What it does |
+| --- | --- |
+| `--vm` | run on the virtual machine instead of building |
+| `-c debug` / `-c release` | how to build: debug (the default, quick to build) or release (optimized) |
+| `-w`, `--watch` | run again whenever a source file changes; see [watch and hot reload](../../experimental/hot-reload/) |
+| `--hot` | take changed functions while the program runs |
+| `--trace` | print every pipe stage's value as it runs, to stderr |
+| `--error-format short` | one line per error instead of a frame |
+| `--tokens`, `--ast`, `--bytecode` | print the compiler's view instead of running |
+
+### `--trace`
+
+`--trace` shows the flow: each stage of every pipe, with its place and the value it gave.
+
+```fors fragment
+use std.strings
+
+"a,b,c" >> strings.split(",") >> length -> n
+n >> print
+```
+
+```text title="Output (stderr)"
+3:1   "a,b,c"
+3:12  >> strings.split(",")  ["a", "b", "c"]
+3:34  >> length              3
+4:1   n                      3
+4:6   >> print               none
+```
+
+## fors build
+
+```sh
+fors build
+fors build -c release
+fors build tools/gen.fors -o gen
+```
+
+Builds a native executable without running it. Inside a project, executables go into its `build/`
+folder: `build/debug/<name>` or `build/release/<name>` for the main file, and other files at
+their path inside the project. Outside a project, the executable goes next to the source, and
+`-o` puts it exactly where you say.
+
+The runtime is compiled in, so the executable runs on its own, with nothing to install where it
+runs. Run through `fors run`, its runtime errors are shown in the same frames as the VM's; run on
+its own, it prints them one to a line, `file:line:column: error: …`.
+
+## fors test
+
+```sh
+fors test                     # every file under the current folder
+fors test day1.fors
+fors test -f "part 1"         # tests whose names hold the text
+fors test -f "part 1" --exact
+```
+
+Runs the `test` blocks of the files given, or of every `.fors` file in the folders given. Files
+without tests aren't compiled. Each test runs on its own, so one failing doesn't stop the others.
+A failed `assert_eq` shows both values with a `^` under the first difference. See
+[testing](../../guide/testing/).
+
+## fors fmt
+
+```sh
+fors fmt              # every file under the current folder
+fors fmt main.fors
+fors fmt --check      # list what isn't formatted, and fail if anything is
+```
+
+Formats Fors files in place. Indentation is two spaces per open bracket, spacing follows one set
+of rules, trailing comments on neighbouring lines line up, and `use` lines are sorted. Every
+line break you wrote is kept, so the shape of your code stays yours. A file with parse errors is
+left alone.
+
+## fors doc
+
+```sh
+fors doc docs/src/content/docs/reference/std
+```
+
+Writes the [standard library reference](../../reference/std/) as Markdown pages, from the
+standard library's own doc comments. It is how this site's reference is made.
+
+## Exit codes
+
+`0` when everything worked, `1` for errors in the program (or a failed test), `2` for a mistake
+on the command line. `fors run` exits with the program's own code, as given to `exit`.
