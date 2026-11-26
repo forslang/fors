@@ -99,7 +99,7 @@ a-b-c
 ## Numbers from text
 
 `int` reads a number and stops the program on text that isn't one. `parse_int` gives a
-[Result](/guide/errors/) instead, for text that may be wrong:
+[Result](../errors/) instead, for text that may be wrong:
 
 ```fors
 "42" >> int >> print

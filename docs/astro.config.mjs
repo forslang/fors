@@ -2,8 +2,14 @@
 import { defineConfig } from 'astro/config';
 import starlight from '@astrojs/starlight';
 
-// https://astro.build/config
+// The docs live under /docs on fors.sebastianvallin.se, leaving the root
+// free for a showcase site.
+const base = '/docs';
+
 export default defineConfig({
+	site: 'https://fors.sebastianvallin.se',
+	base,
+	trailingSlash: 'always',
 	integrations: [
 		starlight({
 			title: 'Fors',

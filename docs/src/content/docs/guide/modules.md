@@ -70,4 +70,4 @@ b
 ```
 
 `std` is reserved: `use strings` always means a file of your own, and `use std.strings` the
-standard one. See the [standard library reference](/reference/std/) for every module.
+standard one. See the [standard library reference](../../reference/std/) for every module.

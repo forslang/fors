@@ -77,7 +77,7 @@ brown has 5 letters
 ```
 
 Read it top to bottom: the text is split into words, each word becomes a line of text, the first
-three are kept, and each is printed. The [guide](/guide/flow/) explains each piece.
+three are kept, and each is printed. The [guide](../../guide/flow/) explains each piece.
 
 ## Test it
 
@@ -106,5 +106,5 @@ out.
 
 ## Next steps
 
-- Read the [guide](/guide/flow/), which teaches the language in order.
-- Set up [editor support](/tools/editor/) for highlighting, errors as you type, hover and completion.
+- Read the [guide](../../guide/flow/), which teaches the language in order.
+- Set up [editor support](../../tools/editor/) for highlighting, errors as you type, hover and completion.

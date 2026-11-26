@@ -108,7 +108,7 @@ Some stages are written after `>>` like a function, but are part of the language
 ```
 
 `match` picks what to do by the shape of the value; see
-[Enums and match](/guide/enums-and-match/).
+[Enums and match](../enums-and-match/).
 
 ## Putting the value elsewhere
 

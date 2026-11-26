@@ -32,7 +32,7 @@ fn size(n: int): string {
 ```
 
 An `if` without an `else` gives `none` when its condition is false, so its value is
-[optional](/guide/optionals/).
+[optional](../optionals/).
 
 ## for collects a list
 

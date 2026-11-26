@@ -185,7 +185,8 @@ public static partial class Pipeline
       .Append("| Module | What it is for |\n| --- | --- |\n");
     foreach (var (module, path, header) in modules)
     {
-      var link = $"/reference/std/{path[..^".md".Length]}/";
+      // relative, so the reference works under any base path (the site is at /docs)
+      var link = $"{path[..^".md".Length]}/";
       var name = module == "prelude" ? "Prelude" : $"`{module}`";
       page.Append($"| [{name}]({link}) | {FirstSentence(header).Replace("|", "\\|")} |\n");
     }

@@ -89,4 +89,4 @@ fn first_and_rest(items: [int]): string {
 ## Result is an enum
 
 The standard library's `Result` is an ordinary enum with two cases, `Ok` and `Err`. See
-[Errors with Result](/guide/errors/).
+[Errors with Result](../errors/).

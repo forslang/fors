@@ -4,7 +4,7 @@ description: "The collections and the functions that work on them."
 ---
 
 Every collection is a value: changing one gives a new one and leaves the old one as it was
-(see [Values and bindings](/guide/bindings/)). The basic operations are always available;
+(see [Values and bindings](../bindings/)). The basic operations are always available;
 helpers on a topic live in modules such as `std.lists`.
 
 ## Lists
