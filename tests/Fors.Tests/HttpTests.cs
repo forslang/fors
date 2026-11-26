@@ -362,10 +362,94 @@ public class HttpTests : IDisposable
     await client.ConnectAsync("127.0.0.1", port);
     var stream = client.GetStream();
     await stream.WriteAsync(Encoding.UTF8.GetBytes(request));
-    using var reader = new StreamReader(stream, Encoding.UTF8);
-    var response = await reader.ReadToEndAsync();
-    var head = response[..response.IndexOf("\r\n\r\n", StringComparison.Ordinal)];
-    var body = response[(head.Length + 4)..];
-    return $"{head.Split("\r\n")[0]}|{body}";
+    var (status, _, body) = await ReadResponse(stream);
+    return $"{status}|{body}";
+  }
+
+  // One response read off a connection that may stay open: its status
+  // line, headers (names lower-cased) and body, read by its length.
+  private static async Task<(string Status, Dictionary<string, string> Headers, string Body)> ReadResponse(Stream stream)
+  {
+    var head = new List<byte>();
+    var one = new byte[1];
+    while (!(head.Count >= 4 && head[^4] == '\r' && head[^3] == '\n' && head[^2] == '\r' && head[^1] == '\n'))
+    {
+      if (await stream.ReadAsync(one) == 0)
+      {
+        throw new EndOfStreamException("the connection ended in a response's head");
+      }
+
+      head.Add(one[0]);
+    }
+
+    var lines = Encoding.UTF8.GetString([.. head]).Split("\r\n", StringSplitOptions.RemoveEmptyEntries);
+    var headers = lines.Skip(1).Select(l => l.Split(':', 2))
+      .ToDictionary(p => p[0].Trim().ToLowerInvariant(), p => p[1].Trim());
+    var body = new byte[int.Parse(headers["content-length"])];
+    await stream.ReadExactlyAsync(body);
+    return (lines[0], headers, Encoding.UTF8.GetString(body));
+  }
+
+  // An HTTP/1.1 connection stays open for the next request, until the
+  // client asks to close it; an HTTP/1.0 one is closed after its response.
+  [Theory]
+  [InlineData(true)]
+  [InlineData(false)]
+  public async Task AConnection_IsKeptOpenBetweenRequests(bool vm)
+  {
+    var path = Path.Combine(_folder, "keep.fors");
+    await File.WriteAllTextAsync(path, """
+      use std.http
+      use std.http.{Request, Response}
+      fn route(request: Request): Response { "at {request.path}" >> http.text }
+      http.Server(port: 0) >> http.serve(route) >> print
+      """);
+    var cli = typeof(Fors.Cli.Commands.ForsCommand).Assembly.Location;
+    var start = new ProcessStartInfo("dotnet")
+    {
+      RedirectStandardOutput = true,
+      RedirectStandardError = true,
+      StandardErrorEncoding = Encoding.UTF8,
+    };
+    foreach (var argument in (string[])[cli, "run", .. vm ? ["--vm"] : Array.Empty<string>(), path])
+    {
+      start.ArgumentList.Add(argument);
+    }
+
+    using var process = Process.Start(start)!;
+    try
+    {
+      var port = await ListeningPort(process);
+      using (var client = new TcpClient())
+      {
+        await client.ConnectAsync("127.0.0.1", port);
+        var stream = client.GetStream();
+        foreach (var (target, last) in new (string, bool)[] { ("/a", false), ("/b", false), ("/c", true) })
+        {
+          var close = last ? "Connection: close\r\n" : "";
+          await stream.WriteAsync(Encoding.UTF8.GetBytes($"GET {target} HTTP/1.1\r\nHost: x\r\n{close}\r\n"));
+          var (status, headers, body) = await ReadResponse(stream);
+          Assert.Equal(("HTTP/1.1 200 OK", $"at {target}"), (status, body));
+          Assert.Equal(last ? "close" : "keep-alive", headers["connection"]);
+        }
+
+        // then the server closes it
+        Assert.Equal(0, await stream.ReadAsync(new byte[1]));
+      }
+
+      using (var old = new TcpClient())
+      {
+        await old.ConnectAsync("127.0.0.1", port);
+        var stream = old.GetStream();
+        await stream.WriteAsync(Encoding.UTF8.GetBytes("GET /old HTTP/1.0\r\n\r\n"));
+        var (_, headers, body) = await ReadResponse(stream);
+        Assert.Equal(("close", "at /old"), (headers["connection"], body));
+        Assert.Equal(0, await stream.ReadAsync(new byte[1]));
+      }
+    }
+    finally
+    {
+      process.Kill(entireProcessTree: true);
+    }
   }
 }

@@ -5,8 +5,8 @@
 # a runtime error in a handler is a 500 while the server goes on. Each
 # connection is served by a task of its own, so requests are answered side
 # by side (`serve_state` runs its handler one request at a time, the state
-# going from one to the next). HTTP/1.1, one request per connection, no
-# TLS (serve behind a proxy for that).
+# going from one to the next). HTTP/1.1 with connections kept open between
+# requests, no TLS (serve behind a proxy for that).
 #
 #     use std.http
 #     use std.http.{Method, Request, Response}
@@ -246,11 +246,14 @@ pub fn method(name: string): Method {
   }
 }
 
-# A response as it is sent.
-pub fn written(response: Response): bytes {
+# A response as it is sent, closing the connection after it.
+pub fn written(response: Response): bytes { response >> written_as(false) }
+
+# A response as it is sent, keeping the connection open after it or not.
+fn written_as(response: Response, keep: bool): bytes {
   response.headers
     >> set("content-length", response.body >> length >> string)
-    >> set("connection", "close")
+    >> set("connection", if keep { "keep-alive" } else { "close" })
     >> maps.entries
     >> for (name, value) { "{name}: {value}\r\n" }
     >> strings.join("") -> header_lines
@@ -501,42 +504,47 @@ fn listen(server: Server): Result[int, HttpError] {
   Ok(listener)
 }
 
-# One connection for `serve`: its request read, answered and the
-# connection closed.
+# One connection for `serve`: each request answered by the handler, a
+# runtime error in it as a 500.
 fn respond(connection: int, handler: fn(Request): Response) {
-  connection >> read_request >> match {
-    Err(message) { message >> bad_request }
-    Ok(none) {
-      connection >> std.system.tcp_close
-      return
+  connection >> converse(fn(request) {
+    fn() { request >> handler } >> panics.recover >> match {
+      Ok(answered) { answered }
+      Err(panic) { panic >> internal_error }
     }
-    Ok(found) {
-      found ?? return -> request
-      fn() { request >> handler } >> panics.recover >> match {
-        Ok(answered) { answered }
-        Err(panic) { panic >> internal_error }
-      }
-    }
-  } -> response
-  connection >> std.system.tcp_write(response >> written) -> _sent
-  connection >> std.system.tcp_close
+  })
 }
 
-# One connection for `serve_state`: its request read, answered by the task
-# keeping the state, and the connection closed.
+# One connection for `serve_state`: each request answered by the task
+# keeping the state.
 fn respond_through(connection: int, to_state: tasks.Sender[(Request, tasks.Sender[Response])]) {
-  connection >> read_request >> match {
-    Err(message) { message >> bad_request }
-    Ok(none) {
-      connection >> std.system.tcp_close
-      return
-    }
-    Ok(found) {
-      found ?? return -> request
-      to_state >> tasks.ask(fn(reply: tasks.Sender[Response]): (Request, tasks.Sender[Response]) { (request, reply) })
-    }
-  } -> response
-  connection >> std.system.tcp_write(response >> written) -> _sent
+  connection >> converse(fn(request) {
+    to_state >> tasks.ask(fn(reply: tasks.Sender[Response]): (Request, tasks.Sender[Response]) { (request, reply) })
+  })
+}
+
+# A connection's requests, each answered in turn, until the client says to
+# close it (an HTTP/1.0 one unless it asks to keep it), it closes it, it
+# waits longer than a read waits (ten seconds), or 100 requests have been
+# answered on it; then it is closed. A request that can't be read is
+# answered 400 and ends it.
+fn converse(connection: int, answer: fn(Request): Response) {
+  0 -> mut answered
+  while true {
+    connection >> read_request >> match {
+      # after a request, a connection waiting quietly is closed quietly
+      Err(message) { if answered > 0 { break } else { (message >> bad_request, false) } }
+      Ok(none) { break }
+      Ok(found) {
+        found ?? break -> (request, keep)
+        (request >> answer, keep && answered < 99)
+      }
+    } -> (response, keep)
+    connection >> std.system.tcp_write(response >> written_as(keep)) -> _sent
+    answered + 1 => answered
+    if !keep { break }
+  }
+
   connection >> std.system.tcp_close
 }
 
@@ -564,18 +572,23 @@ fn internal_error(panic: panics.Panic): Response {
   "internal server error" >> text >> with_status(500)
 }
 
-# The connection's request, none when it closed without one, or why it
+# The connection's next request and whether the client keeps the
+# connection open after it, none when it closed without one, or why it
 # isn't one.
-fn read_request(connection: int): Result[Request?, string] {
+fn read_request(connection: int): Result[(Request, bool)?, string] {
   connection >> std.system.tcp_read_until("\r\n\r\n", 65536) >> reason? -> head
   if head == none { return Ok(none) }
   head >> parse_head? -> request
+  request.headers >> get_or("connection", "") >> strings.lower -> asked
+  head >> strings.lines >> lists.first ?? "" -> request_line
+  request_line >> strings.ends_with("HTTP/1.1") && !(asked >> strings.contains("close")) -> by_default
+  by_default || asked >> strings.contains("keep-alive") -> keep
   request.headers >> get_or("content-length", "0") >> parse_int ?? return Err("a malformed Content-Length") -> length
   if length < 0 || length > 10485760 { return Err("a body of {length} bytes is too large") }
-  if length == 0 { return Ok(request) }
+  if length == 0 { return Ok((request, keep)) }
   connection >> std.system.tcp_read_exact(length) >> reason? -> body
   if body == none { return Err("the body ended early") }
-  Ok(request with(body: body))
+  Ok((request with(body: body), keep))
 }
 
 # A request line and its headers, up to the blank line.

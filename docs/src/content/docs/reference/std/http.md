@@ -19,8 +19,8 @@ gives a `Result[Request, Response]` (its Err the response to send), and
 a runtime error in a handler is a 500 while the server goes on. Each
 connection is served by a task of its own, so requests are answered side
 by side (`serve_state` runs its handler one request at a time, the state
-going from one to the next). HTTP/1.1, one request per connection, no
-TLS (serve behind a proxy for that).
+going from one to the next). HTTP/1.1 with connections kept open between
+requests, no TLS (serve behind a proxy for that).
 
     use std.http
     use std.http.{Method, Request, Response}
@@ -284,7 +284,7 @@ The method a request line names.
 fn written(response: Response): bytes
 ```
 
-A response as it is sent.
+A response as it is sent, closing the connection after it.
 
 ### get
 
