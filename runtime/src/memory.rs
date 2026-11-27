@@ -38,6 +38,7 @@ pub extern "C" fn fors_check_leaks() {
     }
 
     crate::tasks::settle();
+    crate::tasks::drop_frozen();
     let alive = ALIVE.load(Ordering::Relaxed);
     if alive != 0 {
         let objects = if alive == 1 {

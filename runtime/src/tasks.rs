@@ -912,7 +912,9 @@ pub unsafe extern "C" fn fors_handle_release(handle: *mut Handle) {
 }
 
 /// A handle for another task: the same handle, another reference to it
-/// (`freeze` false); nothing to do to freeze one, which is shared already.
+/// (`freeze` false); freezing one changes nothing in it, since it is shared
+/// already, but the frozen value holding it will never let it go, so it is
+/// remembered for [`drop_frozen`].
 ///
 /// # Safety
 ///
@@ -922,8 +924,49 @@ pub unsafe extern "C" fn fors_handle_share(handle: *mut Handle, freeze: bool) ->
     if !freeze {
         // SAFETY: the caller guarantees a live handle (or null)
         unsafe { fors_handle_retain(handle) };
+    } else if !handle.is_null() {
+        let mut frozen = FROZEN
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if !frozen.contains(&(handle as usize)) {
+            frozen.push(handle as usize);
+        }
     }
     handle
+}
+
+/// The handles frozen globals hold, which are never released.
+static FROZEN: Mutex<Vec<usize>> = Mutex::new(Vec::new());
+
+/// Gives up what the handles frozen globals hold (a channel's unread
+/// messages, a task's value) once the program has ended, so the leak check
+/// finds nothing left: the globals are constants that are never released,
+/// so neither are their handles. The handles themselves stay, as the
+/// globals do.
+pub fn drop_frozen() {
+    let frozen = std::mem::take(
+        &mut *FROZEN
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()),
+    );
+    let mut dropped: Vec<Message> = Vec::new();
+    let mut results: Vec<Slot> = Vec::new();
+    {
+        let held = lock();
+        for handle in frozen {
+            // SAFETY: a frozen handle is never released, so it is live
+            match unsafe { target(handle as *const Handle) } {
+                Target::Channel(channel) => {
+                    dropped.extend(channel.state.get(&held).messages.drain(..))
+                }
+                Target::Task(task) => results.extend(task.state.get(&held).result.take()),
+                Target::Scope(_) => {}
+            }
+        }
+    }
+    // released outside the lock: a value's release function may need it
+    drop(dropped);
+    drop(results);
 }
 
 /// Writes a handle as the VM shows one: `<task>`, `<scope>` or `<channel>`.

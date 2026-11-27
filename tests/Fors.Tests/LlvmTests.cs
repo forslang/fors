@@ -1437,7 +1437,8 @@ public sealed class LlvmTests : IDisposable
     nothing >> match { none { "none" } [] { "empty" } _ { "more" } } >> print
     """,
     // bounded channels and select: a sender waiting for room, the first
-    // ready choice, a closed channel, an after, a select loop in a task
+    // ready choice, a closed channel, an after, a select loop in a task,
+    // and a message left unread on a top-level channel (freed at the end)
     """
     use std.tasks
     use std.time.durations
@@ -1486,6 +1487,7 @@ public sealed class LlvmTests : IDisposable
       worker >> tasks.wait
     }) >> print
     stop >> tasks.close
+    b_out >> tasks.send([3, 4])
     """,
     // a message's type told only after the lambdas reading it: `??` gives
     // what the optional holds, and `then` keeps the optional
