@@ -117,8 +117,8 @@ internal partial class TypeChecker
           _ => null,
         };
         var notNone = e.Operator == BinaryOperator.NotEqual ? whenTrue : !whenTrue;
-        if (name is not null && notNone && Lookup(name.Name) is { Type: OptionalTypeSymbol optional } variable
-            && CanNarrow(name.Name, variable))
+        if (name is not null && notNone && Lookup(name.Name) is { } variable
+            && Seen(Resolve(variable.Type)) is OptionalTypeSymbol optional && CanNarrow(name.Name, variable))
         {
           var original = variable.NarrowedFrom ?? variable;
           result.Add((name.Name, original with { Type = optional.Inner, NarrowedFrom = original }));

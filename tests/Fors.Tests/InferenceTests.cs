@@ -178,6 +178,49 @@ public class InferenceTests
     Assert.Contains(Errors(source), e => e.Message == "expected string, list or bytes, found int");
   }
 
+  // A lambda's parameter that is an optional of a type not known yet stays
+  // an optional once the type is known: `??` gives what it holds, a name
+  // bound from it keeps its `?`, and the fallback is checked against the
+  // type when it is known.
+  [Fact]
+  public void AnOptionalOfATypeNotKnownYet_KeepsItsNone()
+  {
+    const string source = """
+      struct Box[T] { v: T? = none }
+      fn hold[T, R](box: Box[T], run: fn(T?): R): R { box.v >> run }
+      fn put[T](box: Box[T], v: T): Box[T] { box with(v: v) }
+      fn empty[T](): Box[T] { Box(v: none) }
+      empty() -> box
+      hold(box, fn(job) { job ?? "none" }) -> plain
+      hold(box, fn(job) { job >> then j { j } }) -> bound
+      box >> put("a") >> print
+      """;
+
+    Assert.Empty(Errors(source));
+    Assert.Equal("string", TypeOf(source, "plain"));
+    Assert.Equal("string?", TypeOf(source, "bound"));
+    Assert.Equal("string?", TypeOf(source, "j"));
+  }
+
+  [Fact]
+  public void AFallbackForATypeNotKnownYet_IsCheckedOnceItIsKnown()
+  {
+    const string source = """
+      struct Box[T] { v: T? = none }
+      fn hold[T, R](box: Box[T], run: fn(T?): R): R { box.v >> run }
+      fn put[T](box: Box[T], v: T): Box[T] { box with(v: v) }
+      fn empty[T](): Box[T] { Box(v: none) }
+      empty() -> box
+      hold(box, fn(job) { job ?? "none" }) >> print
+      box >> put(5) >> print
+      """;
+
+    var error = Assert.Single(Errors(source));
+
+    Assert.Equal("expected int, found string", error.Message);
+    Assert.Equal("\"none\"", source[error.Span.Start.Index..error.Span.End.Index]);
+  }
+
   // Written `unknown`, a value is untyped on purpose, and nothing is
   // inferred for it.
   [Fact]

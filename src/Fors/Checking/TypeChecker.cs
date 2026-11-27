@@ -350,6 +350,7 @@ internal partial class TypeChecker(
     CheckDefaultBodies();
     CheckTests();
     MakeComptimeCopies();
+    CheckPendingFallbacks();
     ResolvePendingDictionaries();
     FinishComptimeCalls();
     ResolveRecords();
@@ -1357,7 +1358,7 @@ internal partial class TypeChecker(
   // result is optional, since a none value skips the stage.
   private TypeSymbol CheckOptionalPipe(OptionalPipeExpression e)
   {
-    var valueType = CheckExpression(e.Value);
+    var valueType = Seen(CheckExpression(e.Value));
     if (IsPreludeResult(valueType))
     {
       return CheckResultPipe(e, (EnumTypeSymbol)valueType);
@@ -1800,7 +1801,7 @@ internal partial class TypeChecker(
     {
       // The condition is an optional value, and the then-branch sees it,
       // without its none, as the bound name.
-      var valueType = CheckExpression(e.Condition);
+      var valueType = Seen(CheckExpression(e.Condition));
       var inner = valueType switch
       {
         OptionalTypeSymbol optional => optional.Inner,
@@ -1879,6 +1880,23 @@ internal partial class TypeChecker(
   // never none can't be used, which is worth a warning.
   private TypeSymbol CheckFallback(BinaryExpression e, TypeSymbol left, TypeSymbol right)
   {
+    // An optional of a type not known yet: what it holds, its fallback
+    // checked once the type is known.
+    if (IsOptionalOfHole(left, out var hole))
+    {
+      if (right == TypeSymbol.None)
+      {
+        return left;
+      }
+
+      if (right != TypeSymbol.Never)
+      {
+        _pendingFallbacks.Add((hole, right, e.Right.Span));
+      }
+
+      return hole;
+    }
+
     if (left == TypeSymbol.Unknown)
     {
       return TypeSymbol.Unknown;
@@ -2215,6 +2233,11 @@ internal partial class TypeChecker(
   {
     // an empty list or map the body ends with takes the return type's items
     Infer(returnType, bodyType);
+    if (IsOptionalOfHole(bodyType, out var hole) && Resolve(returnType) is not OptionalTypeSymbol)
+    {
+      bodyType = hole;
+    }
+
     bodyType = Resolve(bodyType);
     if (TypeSymbol.IsAssignable(Resolve(returnType), bodyType))
     {
@@ -2256,7 +2279,10 @@ internal partial class TypeChecker(
     var known = candidates.FirstOrDefault(c => c.Type != TypeSymbol.Unknown && c.Type != TypeSymbol.Never);
     if (known.Type is null)
     {
-      return TypeSymbol.Unknown;
+      // a type not known yet stays one, so what the body turns out to give
+      // is what the lambda returns
+      return candidates.Select(c => c.Type).FirstOrDefault(t => IsHole(t) || IsOptionalOfHole(t, out _))
+             ?? TypeSymbol.Unknown;
     }
 
     // Joined, so a `none` (from a `?` or `return none`) next to an int makes
@@ -3032,6 +3058,13 @@ internal partial class TypeChecker(
   {
     Infer(expected, actual);
     expected = Resolve(expected);
+    // An optional of a type not known when it was read is as free as it
+    // was then, unless an optional is wanted
+    if (IsOptionalOfHole(actual, out var hole) && expected is not OptionalTypeSymbol)
+    {
+      actual = hole;
+    }
+
     actual = Resolve(actual);
     if (TypeSymbol.IsAssignable(expected, actual))
     {

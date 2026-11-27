@@ -32,6 +32,37 @@ internal partial class TypeChecker
 
   private bool IsHole(TypeSymbol type) => _holes.ContainsKey(type);
 
+  // An optional of a hole still open, as reading a value of that type gives
+  // it: an `unknown` of its own, as free as the hole, standing for the
+  // optional, so a name bound from it (`job >> then j`) or a recorded type
+  // becomes an optional again once the hole is filled. Kept both ways, one
+  // per hole, so it stays the same object.
+  private readonly Dictionary<TypeSymbol, TypeSymbol> _optionalHoles = new(ReferenceEqualityComparer.Instance);
+  private readonly Dictionary<TypeSymbol, TypeSymbol> _optionalOfHole = new(ReferenceEqualityComparer.Instance);
+
+  private TypeSymbol OptionalOfHole(TypeSymbol hole)
+  {
+    if (!_optionalOfHole.TryGetValue(hole, out var optional))
+    {
+      optional = new PrimitiveTypeSymbol("unknown");
+      _optionalOfHole[hole] = optional;
+      _optionalHoles[optional] = hole;
+    }
+
+    return optional;
+  }
+
+  // The type as an optional, when it is an optional of an open hole: for
+  // what takes an optional apart (`if x -> y`, `?`, `?>>`, a match's none
+  // arm, narrowing), which then sees the hole inside.
+  private TypeSymbol Seen(TypeSymbol type) =>
+    IsOptionalOfHole(type, out var hole) ? new OptionalTypeSymbol(hole) : type;
+
+  // The hole an optional of an open hole stands for an optional of, when
+  // the type is one.
+  private bool IsOptionalOfHole(TypeSymbol type, out TypeSymbol hole) =>
+    _optionalHoles.TryGetValue(type, out hole!);
+
   // A hole that is still open, after following what filled holes stand for.
   private bool IsOpenHole(TypeSymbol type) => IsHole(type) && _holes[type] is null;
 
@@ -50,10 +81,15 @@ internal partial class TypeChecker
     {
       case PrimitiveTypeSymbol when _holes.TryGetValue(type, out var filled):
         return filled is null ? type : Resolve(filled);
+      case PrimitiveTypeSymbol when _optionalHoles.TryGetValue(type, out var of):
+      {
+        var inner = Resolve(of);
+        return IsOpenHole(inner) ? OptionalOfHole(inner) : TypeSymbol.Optional(inner);
+      }
       case OptionalTypeSymbol t:
       {
         var inner = Resolve(t.Inner);
-        return IsOpenHole(inner) ? inner : TypeSymbol.Optional(inner);
+        return IsOpenHole(inner) ? OptionalOfHole(inner) : TypeSymbol.Optional(inner);
       }
       case ListTypeSymbol t:
         return new ListTypeSymbol(Resolve(t.Element));
@@ -82,6 +118,21 @@ internal partial class TypeChecker
   {
     if (_holes.Count == 0)
     {
+      return;
+    }
+
+    // An optional of an open hole: an open hole on the other side is that
+    // optional; another optional, what they hold; anything else, the hole,
+    // as before it was told apart.
+    if (IsOptionalOfHole(Follow(expected), out var expectedHole))
+    {
+      InferOptionalOfHole(expectedHole, Follow(actual));
+      return;
+    }
+
+    if (IsOptionalOfHole(Follow(actual), out var actualHole))
+    {
+      InferOptionalOfHole(actualHole, Follow(expected));
       return;
     }
 
@@ -164,6 +215,18 @@ internal partial class TypeChecker
     }
   }
 
+  private void InferOptionalOfHole(TypeSymbol hole, TypeSymbol other)
+  {
+    if (IsOpenHole(other))
+    {
+      Fill(other, new OptionalTypeSymbol(hole));
+    }
+    else
+    {
+      Infer(hole, other is OptionalTypeSymbol o ? o.Inner : other);
+    }
+  }
+
   // A filled hole's type, followed until it is something else or an open
   // hole.
   private TypeSymbol Follow(TypeSymbol type)
@@ -191,6 +254,11 @@ internal partial class TypeChecker
   private bool Holds(TypeSymbol type, TypeSymbol hole)
   {
     type = Follow(type);
+    if (IsOptionalOfHole(type, out var of))
+    {
+      return Holds(of, hole);
+    }
+
     return ReferenceEquals(type, hole) || type switch
     {
       OptionalTypeSymbol t => Holds(t.Inner, hole),
@@ -234,6 +302,25 @@ internal partial class TypeChecker
     EnumTypeSymbol t => t.TypeArguments.SelectMany(TypeParametersIn),
     _ => [],
   };
+
+  // `x ?? fallback` where x is an optional of a hole still open: the
+  // fallback is checked against what the hole turns out to be, at the end,
+  // so it doesn't decide the type itself.
+  private readonly List<(TypeSymbol Hole, TypeSymbol Fallback, Span Span)> _pendingFallbacks = [];
+
+  private void CheckPendingFallbacks()
+  {
+    foreach (var (hole, fallback, span) in _pendingFallbacks)
+    {
+      var type = Resolve(hole);
+      if (!IsOpenHole(type) && !IsOptionalOfHole(type, out _))
+      {
+        Expect(type, Resolve(fallback), span);
+      }
+    }
+
+    _pendingFallbacks.Clear();
+  }
 
   // At the end of a check, every recorded type with what was inferred put
   // in, for hovers, hints, completion and the native backend.

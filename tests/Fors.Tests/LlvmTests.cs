@@ -1487,6 +1487,21 @@ public sealed class LlvmTests : IDisposable
     }) >> print
     stop >> tasks.close
     """,
+    // a message's type told only after the lambdas reading it: `??` gives
+    // what the optional holds, and `then` keeps the optional
+    """
+    use std.tasks
+    tasks.channel() -> (jobs, queue)
+    tasks.scope(fn(scope) {
+      scope >> tasks.spawn(fn() {
+        tasks.select([queue >> tasks.on(fn(job) { job ?? "none" })]) >> print
+        tasks.select([queue >> tasks.on(fn(job) { job >> then j { j ?? "gone" } })]) >> print
+      }) -> worker
+      jobs >> tasks.send("a")
+      jobs >> tasks.close
+      worker >> tasks.wait
+    })
+    """,
     // derives for generic types: conditional impls getting their trait's
     // default bodies, Jsonable's (copied once for the type) and plain ones
     """

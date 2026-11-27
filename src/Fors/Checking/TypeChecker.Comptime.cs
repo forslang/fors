@@ -299,6 +299,7 @@ internal partial class TypeChecker : IComptimeHost
   private void CheckCopies()
   {
     MakeComptimeCopies();
+    CheckPendingFallbacks();
     ResolvePendingDictionaries();
     FinishComptimeCalls();
     ResolveRecords();

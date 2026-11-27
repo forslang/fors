@@ -281,6 +281,13 @@ internal partial class TypeChecker
   private TypeSymbol CheckTry(TryExpression e, TypeSymbol? wanted = null)
   {
     var operandType = wanted is null ? CheckExpression(e.Operand) : CheckExpression(e.Operand, wanted);
+    // an optional of a type not known yet: what it holds, as free as an
+    // unknown value is here
+    if (IsOptionalOfHole(operandType, out var hole))
+    {
+      return hole;
+    }
+
     var question = new Span(e.Span.End with { Index = e.Span.End.Index - 1, Column = e.Span.End.Column - 1 },
       e.Span.End);
     if (operandType == TypeSymbol.Unknown || operandType == TypeSymbol.Never)
@@ -587,7 +594,7 @@ internal partial class TypeChecker
 
   private TypeSymbol CheckMatch(MatchExpression e, TypeSymbol? expected)
   {
-    var valueType = CheckExpression(e.Value);
+    var valueType = Seen(CheckExpression(e.Value));
     var type = TypeSymbol.Never;
     (TypeSymbol Type, Span Span)? first = null;
     var noneCovered = false;
