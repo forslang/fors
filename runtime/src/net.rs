@@ -394,6 +394,12 @@ fn connect_to(address: SocketAddr) -> std::io::Result<Arc<Socket>> {
     let socket = Arc::new(Socket::new(stream, CLIENT_TIMEOUT)?);
     let deadline = Some(Instant::now() + CLIENT_TIMEOUT);
     retry(&socket.source, true, deadline, || {
+        // Nothing is known until the socket is first writable (connected,
+        // or failed): on Windows a connection still being made already
+        // has its peer's address, so `peer_addr` alone would take it as made.
+        if socket.source.seen(true) == 0 {
+            return Err(std::io::Error::from(ErrorKind::WouldBlock));
+        }
         if let Some(error) = socket.stream.take_error()? {
             return Err(error);
         }
