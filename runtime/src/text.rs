@@ -33,14 +33,33 @@ const HEADER: usize = size_of::<Text>();
 /// The count of a literal, which retaining and releasing leave alone.
 const LITERAL: i64 = -1;
 
-/// The block of a text of `length` bytes.
+/// The block of a text of `length` bytes: its header and bytes, rounded up
+/// to a size class (see [`block_size`]).
 ///
 /// # Panics
 ///
 /// If the text would be larger than memory allows; with `panic = "abort"`
 /// the process stops.
 fn layout(length: usize) -> Layout {
-    Layout::from_size_align(HEADER + length, align_of::<Text>()).expect("a text fits in memory")
+    Layout::from_size_align(block_size(length), align_of::<Text>()).expect("a text fits in memory")
+}
+
+/// The size of the block holding a text of `length` bytes: the header and
+/// the bytes, rounded up to 16 bytes up to 256 (the pool's sizes, see
+/// `memory::allocate`), and above that to a quarter of the power of two
+/// below it, so a block is at most a quarter larger than it needs to be.
+/// A text's block size is always worked out from its length this way, so
+/// a text whose length grows within its block's size class still fits the
+/// block, which is what lets [`fors_text_append_owned`] add to a text in
+/// place; and the classes grow geometrically, so appending a byte at a time
+/// copies each byte a few times at most.
+fn block_size(length: usize) -> usize {
+    let size = HEADER.checked_add(length).expect("a text fits in memory");
+    if size <= 256 {
+        return size.div_ceil(16) * 16;
+    }
+    let step = (1usize << (usize::BITS - 1 - (size - 1).leading_zeros())) / 4;
+    size.div_ceil(step) * step
 }
 
 /// The bytes of a text.
@@ -199,6 +218,37 @@ pub unsafe extern "C" fn fors_text_release(text: *mut Text) {
             memory::release_block(text.cast::<u8>(), layout(length).size());
             memory::freed();
         }
+    }
+}
+
+/// `a ++ b` with `a` taken over: `b`'s bytes added after `a`'s in `a`'s own
+/// block when nothing else refers to `a` and its block's size class has
+/// room (see [`block_size`]); otherwise a new text, `a`'s reference given
+/// up. Bytes use the same block, so this serves `bytes ++ bytes` too.
+///
+/// # Safety
+///
+/// `a` and `b` must point to valid texts (see [`bytes`]), the caller giving
+/// up its reference to `a`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn fors_text_append_owned(a: *mut Text, b: *const Text) -> *mut Text {
+    // SAFETY: the caller guarantees both texts and hands `a` over
+    unsafe {
+        let length = (*a).length as usize;
+        let extra = (*b).length as usize;
+        if (*a).count == 1
+            && !std::ptr::eq(a, b)
+            && block_size(length + extra) == block_size(length)
+        {
+            let end = a.cast::<u8>().add(HEADER + length);
+            copy_nonoverlapping(b.cast::<u8>().add(HEADER), end, extra);
+            (*a).length = (length + extra) as i64;
+            return a;
+        }
+
+        let joined = make_joined(&[bytes(a), bytes(b)]);
+        fors_text_release(a);
+        joined
     }
 }
 

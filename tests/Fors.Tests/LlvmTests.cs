@@ -154,7 +154,7 @@ public sealed class LlvmTests : IDisposable
   [Fact]
   public void Joining_CallsTheRuntime()
   {
-    Assert.Contains("call ptr @fors_text_concat(ptr @text.0, ptr @text.1)", Ir("\"a\" ++ \"b\" >> print"));
+    Assert.Contains("call ptr @fors_text_append_owned(ptr @text.0, ptr @text.1)", Ir("\"a\" ++ \"b\" >> print"));
   }
 
   [Fact]
@@ -292,6 +292,38 @@ public sealed class LlvmTests : IDisposable
 
   public static TheoryData<string> Programs => new()
   {
+    // `++` adding in place to text, bytes and lists nothing else holds,
+    // across size classes, while values taken before keep what they had
+    """
+    fn build() {
+      "" -> mut text
+      bytes("") -> mut data
+      [] -> mut items: [string]
+      "" -> mut kept
+      0..300 >> for i {
+        text ++ "{i % 10}" => text
+        data ++ bytes([i % 256]) => data
+        items ++ ["{i}"] => items
+        if i == 17 { text -> copy
+          copy => kept }
+      }
+      text >> length >> print
+      text >> slice(0..12) >> print
+      kept >> print
+      data >> length >> print
+      data >> slice(250..256) >> print
+      items >> length >> print
+      items >> slice(298..300) >> print
+      text -> same
+      same ++ same >> length >> print
+      text >> length >> print
+      items ++ items >> length >> print
+      "é" -> mut word
+      0..5 >> for _ { word ++ "👋" => word }
+      word >> print
+    }
+    build()
+    """,
     // reads handed over before a return, in loops, branches and lambdas
     """
     fn grow(xs: [int], n: int): [int] {

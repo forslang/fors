@@ -221,6 +221,42 @@ pub unsafe extern "C" fn fors_list_concat(
     unsafe { joined(&[a, b], desc, 0) }
 }
 
+/// `a ++ b` with `a` taken over: `b`'s items (retained) added at the end of
+/// `a` in place when nothing else refers to it, growing it as `push` does;
+/// otherwise a new list, `a`'s reference given up.
+///
+/// # Safety
+///
+/// `a` and `b` must point to live lists whose items `desc` describes, the
+/// caller giving up its reference to `a`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn fors_list_concat_owned(
+    a: *mut List,
+    b: *const List,
+    desc: *const Desc,
+) -> *mut List {
+    // SAFETY: the caller guarantees both lists and hands `a` over
+    unsafe {
+        if (*a).count != 1 || (*a).desc != desc || std::ptr::eq(a, b) {
+            let joined = joined(&[a, b], desc, 0);
+            fors_list_release(a);
+            return joined;
+        }
+
+        let size = (*desc).size();
+        let extra = length(b);
+        let mut list = a;
+        for index in 0..extra {
+            list = with_room(list);
+            let item = slot(list, length(list));
+            copy_nonoverlapping(slot(b.cast_mut(), index), item, size);
+            ((*desc).retain)(item);
+            (*list).length += 1;
+        }
+        list
+    }
+}
+
 /// `xs >> push(x)`: a new list of the list's items and then the item at
 /// `item`, which is retained.
 ///

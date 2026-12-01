@@ -37,7 +37,8 @@ internal sealed partial class LlvmEmitter
       or "@fors_list_compare" or "@fors_list_write" or "@fors_list_slice" or "@fors_print_int"
       or "@fors_print_bool" or "@fors_print_text" or "@fors_print_error"
     || function.StartsWith("@fors_write_", StringComparison.Ordinal)
-    || function.StartsWith("@fors_text_", StringComparison.Ordinal) && function != "@fors_text_release";
+    || function.StartsWith("@fors_text_", StringComparison.Ordinal) && function is not "@fors_text_release"
+      and not "@fors_text_append_owned";
 
   private static string DropUselessPairs(string ir)
   {
