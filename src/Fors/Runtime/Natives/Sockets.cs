@@ -217,6 +217,26 @@ internal static class Sockets
       return Value.None;
     }),
 
+    // Whether reading the connection would return without waiting: bytes
+    // are buffered or have arrived, or the other side has closed it (a
+    // closed connection is pending too).
+    Native("tcp_pending", 1, (_, arguments) =>
+    {
+      if (!Connections.TryGetValue(arguments[0].AsInt, out var connection) || connection.Buffer.Count > 0)
+      {
+        return Value.Bool(true);
+      }
+
+      try
+      {
+        return Value.Bool(connection.Socket.Available > 0 || connection.Socket.Poll(0, SelectMode.SelectRead));
+      }
+      catch (Exception exception) when (exception is SocketException or ObjectDisposedException)
+      {
+        return Value.Bool(true);
+      }
+    }),
+
     // How long the connection's reads and writes wait from now on, in
     // milliseconds, 0 for no limit (as .NET takes it); one that is closed
     // is left alone.

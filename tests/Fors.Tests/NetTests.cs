@@ -145,6 +145,35 @@ public class NetTests : IDisposable
     Assert.Equal("timed out\n", Run(body, vm));
   }
 
+  // Pending: nothing yet, then bytes that have arrived (read or not), then
+  // nothing once they're read, then the other side closing it.
+  [Theory]
+  [InlineData(true)]
+  [InlineData(false)]
+  public void Pending_SaysWhetherAReadWouldWait(bool vm)
+  {
+    var body = """
+      fn settle() { durations.milliseconds(50) >> durations.sleep }
+      net.listen("127.0.0.1", 0) ?? exit(1) -> listener
+      net.connect("127.0.0.1", listener >> net.port) ?? exit(2) -> client
+      listener >> net.accept ?? exit(3) -> server
+      server >> net.pending >> print
+      "one\ntwo\n" >> net.write_text(client) ?? exit(4) -> _sent
+      settle()
+      server >> net.pending >> print
+      server >> net.read_line(100) ?? exit(5) -> _first
+      server >> net.pending >> print
+      server >> net.read_line(100) ?? exit(5) -> _second
+      server >> net.pending >> print
+      client >> net.close
+      settle()
+      server >> net.pending >> print
+      server >> net.close
+      """;
+
+    Assert.Equal("false\ntrue\ntrue\nfalse\ntrue\n", Run(body, vm));
+  }
+
   // Connecting where nothing listens, and listening where something does,
   // are errors of their own kinds.
   [Theory]

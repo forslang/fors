@@ -157,6 +157,18 @@ fn read_line(connection: Connection, limit: int): Result[string?, NetError]
 The next line the connection sends, without its line break (`\n` or
 `\r\n`); none when it ends first, `TooLarge` past `limit` bytes.
 
+### pending
+
+```fors
+fn pending(connection: Connection): bool
+```
+
+Whether reading the connection would return without waiting: bytes have
+arrived that nothing has read yet, or the other side has closed it. A
+server uses it to take every command a client has pipelined before
+answering any: `while connection >> net.pending { … }`. Bytes of a TLS
+connection not yet decrypted may not count.
+
 ### read_exact
 
 ```fors

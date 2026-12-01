@@ -123,6 +123,13 @@ pub fn read_line(connection: Connection, limit: int): Result[string?, NetError] 
   }
 }
 
+# Whether reading the connection would return without waiting: bytes have
+# arrived that nothing has read yet, or the other side has closed it. A
+# server uses it to take every command a client has pipelined before
+# answering any: `while connection >> net.pending { … }`. Bytes of a TLS
+# connection not yet decrypted may not count.
+pub fn pending(connection: Connection): bool { std.system.tcp_pending(connection.id) }
+
 # Exactly `count` bytes of what the connection sends; none when it ends
 # first.
 pub fn read_exact(connection: Connection, count: int): Result[bytes?, NetError] {

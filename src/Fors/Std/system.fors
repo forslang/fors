@@ -80,6 +80,10 @@ native fn tcp_write(connection: int, data: bytes): Result[none, (string, string)
 # Closes the connection; closing it again does nothing.
 native fn tcp_close(connection: int): none
 
+# Whether reading the connection would return without waiting: bytes are
+# buffered or have arrived, or the other side has closed it.
+native fn tcp_pending(connection: int): bool
+
 # How long the connection's reads and writes wait from now on, in
 # milliseconds; 0 for no limit. A closed connection is left alone.
 native fn tcp_set_timeout(connection: int, milliseconds: int): none

@@ -709,6 +709,27 @@ pub extern "C" fn fors_sys_tcp_close(connection: i64) {
     }
 }
 
+/// `tcp_pending`: whether reading the connection would return without
+/// waiting: bytes are buffered or have arrived, or the other side has
+/// closed it. A TLS connection's bytes still being decrypted aren't seen.
+#[unsafe(no_mangle)]
+pub extern "C" fn fors_sys_tcp_pending(connection: i64) -> bool {
+    let found = CONNECTIONS
+        .lock()
+        .expect("not poisoned")
+        .get(&connection)
+        .cloned();
+    let Some(found) = found else {
+        return true;
+    };
+    let connection = found.lock().expect("not poisoned");
+    if !connection.buffer.is_empty() {
+        return true;
+    }
+    let mut probe = [0u8; 1];
+    !matches!(connection.socket.stream.peek(&mut probe), Err(error) if error.kind() == ErrorKind::WouldBlock)
+}
+
 /// `tcp_set_timeout`: how long the connection's reads and writes wait from
 /// now on, in milliseconds, 0 for no limit; one there isn't is left alone.
 #[unsafe(no_mangle)]
