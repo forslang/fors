@@ -849,7 +849,7 @@ internal sealed partial class LlvmEmitter
     int BlockDepth,
     TypeSymbol Returns,
     LocalGroup? Group,
-    HashSet<NameExpression> LastUses,
+    Dictionary<NameExpression, bool> LastUses,
     List<int> Repeats);
 
   private FunctionState SaveState()
@@ -857,7 +857,7 @@ internal sealed partial class LlvmEmitter
     var state = new FunctionState(_f, _scopes, _owned, _loops, _piped, _inMain, _blockDepth, _returns, _group,
       _lastUses, _repeats);
     _group = null;
-    _lastUses = new HashSet<NameExpression>(ReferenceEqualityComparer.Instance);
+    _lastUses = new Dictionary<NameExpression, bool>(ReferenceEqualityComparer.Instance);
     _repeats = [];
     _scopes = [];
     _owned = [];

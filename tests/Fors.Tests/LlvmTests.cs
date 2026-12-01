@@ -91,6 +91,47 @@ public sealed class LlvmTests : IDisposable
     Assert.DoesNotContain("call ptr @fors_list_push(", ir);
   }
 
+  // A read inside code that leaves the function (a return's value, or a
+  // block ending in return) is the last one even though another read
+  // follows it in the text, so both hand the list over instead of retaining
+  // it; even in a loop, since the return leaves the loop too. A read that a
+  // loop inside the return's value repeats still retains.
+  [Fact]
+  public void AReadBeforeAReturn_HandsTheValueOver()
+  {
+    static string Body(string ir, string name) =>
+      ir.Split("\ndefine ").Single(f => f.Split('\n')[0].Contains($"@fors.{name}("));
+
+    var ir = Ir("""
+      fn grow(xs: [int], n: int): [int] {
+        if n > 100 { return xs >> push(0) }
+        xs >> push(n)
+      }
+      fn seek(xs: [int], n: int): [int] {
+        0 -> mut i
+        while i < n {
+          if i == 50 {
+            xs >> push(i) -> more
+            return more
+          }
+          i + 1 => i
+        }
+        xs
+      }
+      fn each(xs: [int], ys: [int]): [[int]] {
+        if ys == [] { return [] }
+        return ys >> for y { xs >> push(y) }
+      }
+      grow([1], 3) >> print
+      seek([1], 60) >> print
+      each([1], [2, 3]) >> print
+      """);
+
+    Assert.DoesNotContain("fors_list_retain", Body(ir, "grow"));
+    Assert.DoesNotContain("fors_list_retain", Body(ir, "seek"));
+    Assert.Contains("fors_list_retain", Body(ir, "each"));
+  }
+
   [Fact]
   public void ALiteral_IsAConstantWithTheHeaderOfAnyText()
   {
@@ -251,6 +292,38 @@ public sealed class LlvmTests : IDisposable
 
   public static TheoryData<string> Programs => new()
   {
+    // reads handed over before a return, in loops, branches and lambdas
+    """
+    fn grow(xs: [int], n: int): [int] {
+      if n > 3 { return xs >> push(0) }
+      xs >> push(n)
+    }
+    fn seek(m: [string: int], n: int): [string: int] {
+      0 -> mut i
+      while i < n {
+        if i == 5 { return m >> set("found", i) }
+        m >> set("k{i}", i) -> _ignored
+        i + 1 => i
+      }
+      m
+    }
+    fn each(xs: [int], ys: [int]): [[int]] {
+      if ys == [] { return [] }
+      return ys >> for y { xs >> push(y) }
+    }
+    fn inner(xs: [int]): [int] {
+      xs >> std.lists.map(fn(x) { if x > 1 { return x * 10 }
+        x }) -> ys
+      ys ++ xs
+    }
+    [1, 2] >> grow(9) >> print
+    [1, 2] >> grow(1) >> print
+    ["a": 1] >> seek(9) >> print
+    ["a": 1] >> seek(3) >> print
+    [1] >> each([2, 3]) >> print
+    [1] >> each([]) >> print
+    [1, 2, 3] >> inner >> print
+    """,
     "fn fib(n: int): int { if n < 2 { n } else { fib(n - 1) + fib(n - 2) } }\n20 >> fib >> print",
     "0 -> mut i\n0 -> mut sum\nwhile i < 1000 {\n  sum + i % 7 => sum\n  i + 1 => i\n}\nsum >> print",
     "0 -> mut sum\n0..1000 >> for i { sum + i % 7 => sum }\nsum >> print",

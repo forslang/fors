@@ -12,7 +12,11 @@ namespace Fors.Llvm;
 // where nothing can read the variable afterwards:
 // (a) the last read of a local in its function, unless a loop the local
 //     lives outside of runs the read again; reads in different branches of
-//     one `if` or `match` don't follow each other;
+//     one `if` or `match` don't follow each other, and nothing outside code
+//     that leaves the function (a `return`'s value, or a block ending in
+//     `return`) follows a read inside it, which a loop then can't run
+//     again either: `if … { return m >> set(k, v) }`, then `m >> set(k, w)`
+//     hands m over in both;
 // (b) the last read of x to run in `… => x`, whose old value is replaced
 //     right after; for a top-level variable only when the value calls
 //     nothing but the standard library, which can't read the program's
@@ -20,8 +24,9 @@ namespace Fors.Llvm;
 internal sealed partial class LlvmEmitter
 {
   // The reads of the function being written that are the last of their
-  // local, by reference.
-  private HashSet<NameExpression> _lastUses = new(ReferenceEqualityComparer.Instance);
+  // local, by reference, each with whether the function returns right
+  // after it (so no loop runs it again).
+  private Dictionary<NameExpression, bool> _lastUses = new(ReferenceEqualityComparer.Instance);
 
   // For each loop being written around the code, how many scopes were open
   // where it starts: a local of an earlier scope lives outside it.
@@ -36,7 +41,7 @@ internal sealed partial class LlvmEmitter
   // condition before its branches), not their place in the text: in
   // `x >> run >> run` the run written last is the outer call's, which runs
   // first.
-  private static HashSet<NameExpression> LastUses(IEnumerable<object> roots)
+  private static Dictionary<NameExpression, bool> LastUses(IEnumerable<object> roots)
   {
     var (order, parents) = EvaluationOrder(roots);
     var mentions = new Dictionary<string, List<(object Node, int At)>>();
@@ -63,21 +68,78 @@ internal sealed partial class LlvmEmitter
       list.Add((node, at));
     }
 
-    var last = new HashSet<NameExpression>(ReferenceEqualityComparer.Instance);
+    var last = new Dictionary<NameExpression, bool>(ReferenceEqualityComparer.Instance);
     foreach (var occurrences in mentions.Values)
     {
       foreach (var (node, at) in occurrences)
       {
-        if (node is NameExpression read
-            && occurrences.All(other => ReferenceEquals(other.Node, node) || other.At < at
-                                        || Exclusive(node, other.Node, parents)))
+        if (node is not NameExpression read)
         {
-          last.Add(read);
+          continue;
+        }
+
+        var (leaving, once) = Leaving(read, parents);
+        if (occurrences.All(other => ReferenceEquals(other.Node, node) || other.At < at
+                                     || Exclusive(node, other.Node, parents)
+                                     || (leaving is not null && !Inside(other.Node, leaving, parents))))
+        {
+          last[read] = once;
         }
       }
     }
 
     return last;
+  }
+
+  // The outermost code around the read that always leaves the function once
+  // the read has run (a `return`'s value, or a block whose last statement
+  // returns; null when there is none), and whether the read then runs only
+  // once: no loop lies between it and the innermost such code, which a
+  // loop around that code can't run again. A lambda's or a local
+  // function's `return` leaves only it, so the search stops there.
+  private static (object? Region, bool Once) Leaving(object read, Dictionary<object, object> parents)
+  {
+    object? found = null;
+    var looped = false;
+    var once = false;
+    for (var node = read; parents.TryGetValue(node, out var parent); node = parent)
+    {
+      switch (parent)
+      {
+        case LambdaExpression or LocalFunctionStatement or FunctionDeclaration:
+          return (found, once);
+        case ForExpression or WhileStatement:
+          looped = true;
+          break;
+        case ReturnStatement or JumpExpression { Jump: ReturnStatement }:
+        case BlockExpression
+        {
+          Statements: [.., ReturnStatement or ExpressionStatement { Expression: JumpExpression { Jump: ReturnStatement } }],
+        }:
+          once = found is null ? !looped : once;
+          found = parent;
+          break;
+      }
+    }
+
+    return (found, once);
+  }
+
+  // Whether the node lies inside (or is) the region.
+  private static bool Inside(object node, object region, Dictionary<object, object> parents)
+  {
+    for (var at = node; ; at = parents[at])
+    {
+      if (ReferenceEquals(at, region))
+      {
+        return true;
+      }
+
+      if (!parents.ContainsKey(at))
+      {
+        return false;
+      }
+    }
   }
 
   // Each node with when it runs, counted in the order the emitter writes
@@ -154,7 +216,8 @@ internal sealed partial class LlvmEmitter
   private V? Moved(NameExpression e)
   {
     var replaced = _replaced.Contains(e);
-    if (!replaced && !_lastUses.Contains(e))
+    var leaves = false;
+    if (!replaced && !_lastUses.TryGetValue(e, out leaves))
     {
       return null;
     }
@@ -176,7 +239,7 @@ internal sealed partial class LlvmEmitter
     }
 
     if (variable is null || !variable.Owned || !IsCounted(variable.Type)
-        || (!replaced && _repeats.Count > 0 && scope < _repeats.Max()))
+        || (!replaced && !leaves && _repeats.Count > 0 && scope < _repeats.Max()))
     {
       return null;
     }
