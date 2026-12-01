@@ -80,6 +80,10 @@ native fn tcp_write(connection: int, data: bytes): Result[none, (string, string)
 # Closes the connection; closing it again does nothing.
 native fn tcp_close(connection: int): none
 
+# How long the connection's reads and writes wait from now on, in
+# milliseconds; 0 for no limit. A closed connection is left alone.
+native fn tcp_set_timeout(connection: int, milliseconds: int): none
+
 # Leaves a client's connection open and idle under the key (such as
 # `https://example.com:443`) for `tcp_unpark` to take again; one that holds
 # unread bytes is closed instead, and so are the oldest past 8 for one key.

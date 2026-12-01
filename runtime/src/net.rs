@@ -20,7 +20,7 @@
 use std::collections::HashMap;
 use std::io::{ErrorKind, Read, Write};
 use std::net::{SocketAddr, ToSocketAddrs};
-use std::sync::atomic::{AtomicI64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicI64, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, OnceLock, Weak};
 use std::time::{Duration, Instant};
 
@@ -143,7 +143,8 @@ struct Socket {
     stream: TcpStream,
     source: Arc<IoSource>,
     token: Token,
-    timeout: Duration,
+    /// How long a read or write waits, in milliseconds; 0 for no limit.
+    timeout: AtomicU64,
 }
 
 impl Socket {
@@ -154,12 +155,15 @@ impl Socket {
             stream,
             source,
             token,
-            timeout,
+            timeout: AtomicU64::new(u64::try_from(timeout.as_millis()).unwrap_or(u64::MAX)),
         })
     }
 
     fn deadline(&self) -> Option<Instant> {
-        Some(Instant::now() + self.timeout)
+        match self.timeout.load(Ordering::Relaxed) {
+            0 => None,
+            millis => Some(Instant::now() + Duration::from_millis(millis)),
+        }
     }
 }
 
@@ -251,6 +255,11 @@ static LISTENERS: LazyLock<Mutex<HashMap<i64, Arc<Listener>>>> = LazyLock::new(M
 /// connection doesn't hold up the others.
 static CONNECTIONS: LazyLock<Mutex<HashMap<i64, Arc<Mutex<Connection>>>>> =
     LazyLock::new(Mutex::default);
+
+/// Plain connections' sockets, to write through without taking the
+/// connection's own lock, which a task waiting to read from it holds: so
+/// one task can send on a connection while another waits for what comes in.
+static WRITERS: LazyLock<Mutex<HashMap<i64, Arc<Mutex<Waiting>>>>> = LazyLock::new(Mutex::default);
 
 static NEXT: AtomicI64 = AtomicI64::new(1);
 
@@ -369,7 +378,7 @@ pub unsafe extern "C" fn fors_sys_tcp_accept(
         Ok(Connection::new(Box::new(Waiting(socket.clone())), socket))
     });
     match accepted {
-        Ok(connection) => keep(connection),
+        Ok(connection) => keep(connection, true),
         Err(error) => {
             // SAFETY: the caller guarantees both
             unsafe { io_failure(kind, detail, &error) };
@@ -378,9 +387,16 @@ pub unsafe extern "C" fn fors_sys_tcp_accept(
     }
 }
 
-/// Keeps a connection, giving its number.
-fn keep(connection: Connection) -> i64 {
+/// Keeps a connection, giving its number; a `plain` one (not TLS) can also
+/// be written to while it is being read.
+fn keep(connection: Connection, plain: bool) -> i64 {
     let id = NEXT.fetch_add(1, Ordering::Relaxed);
+    if plain {
+        WRITERS
+            .lock()
+            .expect("not poisoned")
+            .insert(id, Arc::new(Mutex::new(Waiting(connection.socket.clone()))));
+    }
     CONNECTIONS
         .lock()
         .expect("not poisoned")
@@ -447,10 +463,10 @@ fn connect(host: &str, port: i64) -> Result<Arc<Socket>, (&'static str, String)>
 fn open(host: &str, port: i64, secure: bool) -> Result<i64, (&'static str, String)> {
     let socket = connect(host, port)?;
     if !secure {
-        return Ok(keep(Connection::new(
-            Box::new(Waiting(socket.clone())),
-            socket,
-        )));
+        return Ok(keep(
+            Connection::new(Box::new(Waiting(socket.clone())), socket),
+            true,
+        ));
     }
     let name = ServerName::try_from(host.to_owned()).map_err(|error| ("tls", error.to_string()))?;
     let client = ClientConnection::new(CLIENT_CONFIG.clone(), name)
@@ -461,7 +477,7 @@ fn open(host: &str, port: i64, secure: bool) -> Result<i64, (&'static str, Strin
             .complete_io(&mut tls.sock)
             .map_err(|error| ("tls", error.to_string()))?;
     }
-    Ok(keep(Connection::new(Box::new(tls), socket)))
+    Ok(keep(Connection::new(Box::new(tls), socket), false))
 }
 
 /// `tcp_connect` (`secure` false) and `tls_connect` (true): a connection to
@@ -654,6 +670,18 @@ pub unsafe extern "C" fn fors_sys_tcp_write(
     // SAFETY: the caller guarantees a live text and both pointers
     unsafe {
         let bytes = text::bytes(content);
+        let writer = WRITERS
+            .lock()
+            .expect("not poisoned")
+            .get(&connection)
+            .cloned();
+        if let Some(writer) = writer {
+            let mut writer = writer.lock().expect("not poisoned");
+            if let Err(error) = writer.write_all(bytes) {
+                io_failure(kind, detail, &error);
+            }
+            return;
+        }
         with_connection(connection, kind, detail, |found| {
             found.stream.write_all(bytes)?;
             found.stream.flush()?;
@@ -666,6 +694,7 @@ pub unsafe extern "C" fn fors_sys_tcp_write(
 /// nothing.
 #[unsafe(no_mangle)]
 pub extern "C" fn fors_sys_tcp_close(connection: i64) {
+    WRITERS.lock().expect("not poisoned").remove(&connection);
     let found = CONNECTIONS
         .lock()
         .expect("not poisoned")
@@ -677,6 +706,26 @@ pub extern "C" fn fors_sys_tcp_close(connection: i64) {
             .socket
             .stream
             .shutdown(std::net::Shutdown::Both);
+    }
+}
+
+/// `tcp_set_timeout`: how long the connection's reads and writes wait from
+/// now on, in milliseconds, 0 for no limit; one there isn't is left alone.
+#[unsafe(no_mangle)]
+pub extern "C" fn fors_sys_tcp_set_timeout(connection: i64, milliseconds: i64) {
+    let found = CONNECTIONS
+        .lock()
+        .expect("not poisoned")
+        .get(&connection)
+        .cloned();
+    if let Some(found) = found {
+        let millis = u64::try_from(milliseconds).unwrap_or(0);
+        found
+            .lock()
+            .expect("not poisoned")
+            .socket
+            .timeout
+            .store(millis, Ordering::Relaxed);
     }
 }
 

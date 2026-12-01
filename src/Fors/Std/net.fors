@@ -1,0 +1,181 @@
+# Talking over TCP: listening for connections, connecting to a host, and
+# reading and writing what goes between. Each function gives a `Result`,
+# with a `NetError` saying why it couldn't.
+#
+# A server listens, accepts each connection and usually answers it in a
+# task of its own, so one slow client doesn't hold up the others:
+#
+# ```fors
+# net.listen("127.0.0.1", 6380)? -> listener
+# tasks.scope(fn(scope) {
+#   while true {
+#     listener >> net.accept ?? continue -> client
+#     scope >> tasks.spawn(fn() { client >> answer }) -> _task
+#   }
+# })
+# ```
+#
+# Reads and writes wait as long as it takes unless `set_timeout` says
+# otherwise, and one task can write to a connection while another waits to
+# read from it (on a TLS connection they take turns). `std.http` is built on
+# the same primitives, for HTTP.
+
+use std.time.durations
+
+# A socket listening for connections.
+pub struct Listener {
+  id: int
+}
+
+# A connection to the other side, to read from and write to until it is
+# closed.
+pub struct Connection {
+  id: int
+}
+
+# Why a connection couldn't be made or used, with what the system said.
+pub enum NetError {
+  # The port is taken already.
+  InUse(detail: string),
+  # The system doesn't allow it.
+  NotAllowed(detail: string),
+  # No host has that name.
+  NotFound(detail: string),
+  # Nothing listens there.
+  Refused(detail: string),
+  # The other side took longer than the timeout.
+  TimedOut(detail: string),
+  # More came before a delimiter than the limit allows.
+  TooLarge(detail: string),
+  # A secure connection couldn't be set up.
+  Tls(detail: string),
+  # Anything else.
+  Other(detail: string),
+}
+
+# Listens on the host (an address such as `127.0.0.1` or `0.0.0.0`, or a
+# name such as `localhost`) and port; port 0 asks the system for a free one,
+# which `port` gives.
+pub fn listen(host: string, port: int): Result[Listener, NetError] {
+  checked(std.system.tcp_listen(host, port)) ?>> then id { Listener(id: id) }
+}
+
+# The port the listener listens on.
+pub fn port(listener: Listener): int { std.system.tcp_port(listener.id) }
+
+# The next connection to the listener, waiting for one. Its reads and
+# writes wait as long as it takes.
+pub fn accept(listener: Listener): Result[Connection, NetError] {
+  checked(std.system.tcp_accept(listener.id)) ?>> then id {
+    std.system.tcp_set_timeout(id, 0)
+    Connection(id: id)
+  }
+}
+
+# A connection to the host and port, waiting at most thirty seconds for it.
+# Its reads and writes then wait as long as it takes.
+pub fn connect(host: string, port: int): Result[Connection, NetError] {
+  checked(std.system.tcp_connect(host, port)) ?>> then id {
+    std.system.tcp_set_timeout(id, 0)
+    Connection(id: id)
+  }
+}
+
+# A TLS connection to the host and port, its certificate checked against
+# the usual root certificates; read and written as any other.
+pub fn connect_tls(host: string, port: int): Result[Connection, NetError] {
+  checked(std.system.tls_connect(host, port)) ?>> then id {
+    std.system.tcp_set_timeout(id, 0)
+    Connection(id: id)
+  }
+}
+
+# How long the connection's reads and writes wait from now on before
+# failing with `TimedOut`; none for as long as it takes.
+pub fn set_timeout(connection: Connection, timeout: durations.Duration?) {
+  if timeout -> limit {
+    std.system.tcp_set_timeout(connection.id, std.math.max(1, limit >> durations.to_milliseconds))
+  } else {
+    std.system.tcp_set_timeout(connection.id, 0)
+  }
+}
+
+# What the connection sends up to and including the delimiter, as text;
+# none when it ends first, `TooLarge` when more than `limit` bytes come
+# before it.
+pub fn read_until(connection: Connection, delimiter: string, limit: int): Result[string?, NetError] {
+  checked(std.system.tcp_read_until(connection.id, delimiter, limit))
+}
+
+# The next line the connection sends, without its line break (`\n` or
+# `\r\n`); none when it ends first, `TooLarge` past `limit` bytes.
+pub fn read_line(connection: Connection, limit: int): Result[string?, NetError] {
+  read_until(connection, "\n", limit) ?>> then line {
+    if line -> found {
+      if found >> std.strings.ends_with("\r\n") {
+        found >> slice(0..(found >> length) - 2)
+      } else {
+        found >> slice(0..(found >> length) - 1)
+      }
+    } else {
+      none
+    }
+  }
+}
+
+# Exactly `count` bytes of what the connection sends; none when it ends
+# first.
+pub fn read_exact(connection: Connection, count: int): Result[bytes?, NetError] {
+  checked(std.system.tcp_read_exact(connection.id, count))
+}
+
+# Everything the connection sends until the other side closes it.
+pub fn read_all(connection: Connection): Result[bytes, NetError] {
+  checked(std.system.tcp_read_all(connection.id))
+}
+
+# Sends the bytes: `reply >> net.write(connection)`.
+pub fn write(data: bytes, connection: Connection): Result[none, NetError] {
+  checked(std.system.tcp_write(connection.id, data))
+}
+
+# Sends the text as UTF-8.
+pub fn write_text(text: string, connection: Connection): Result[none, NetError] {
+  text >> bytes >> write(connection)
+}
+
+# Closes the connection; closing it again does nothing.
+pub fn close(connection: Connection) { std.system.tcp_close(connection.id) }
+
+# The error in words, for a message.
+pub fn describe(error: NetError): string {
+  error >> match {
+    InUse(detail) { "already in use: {detail}" }
+    NotAllowed(detail) { "not allowed: {detail}" }
+    NotFound(detail) { "no such host: {detail}" }
+    Refused(detail) { "refused: {detail}" }
+    TimedOut(detail) { "timed out: {detail}" }
+    TooLarge(detail) { "too large: {detail}" }
+    Tls(detail) { "a secure connection failed: {detail}" }
+    Other(detail) { detail }
+  }
+}
+
+fn checked[T](result: Result[T, (string, string)]): Result[T, NetError] {
+  result >> match {
+    Ok(value) { Ok(value) }
+    Err((kind, detail)) {
+      kind >> match {
+        "in_use" { InUse(detail: detail) }
+        "not_allowed" { NotAllowed(detail: detail) }
+        "not_found" { NotFound(detail: detail) }
+        "refused" { Refused(detail: detail) }
+        "timed_out" { TimedOut(detail: detail) }
+        "too_large" { TooLarge(detail: detail) }
+        "tls" { Tls(detail: detail) }
+        _ { Other(detail: detail) }
+      } -> error
+      Err(error)
+    }
+  }
+}

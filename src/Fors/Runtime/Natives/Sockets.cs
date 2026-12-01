@@ -217,6 +217,21 @@ internal static class Sockets
       return Value.None;
     }),
 
+    // How long the connection's reads and writes wait from now on, in
+    // milliseconds, 0 for no limit (as .NET takes it); one that is closed
+    // is left alone.
+    Native("tcp_set_timeout", 2, (_, arguments) =>
+    {
+      if (Connections.TryGetValue(arguments[0].AsInt, out var connection))
+      {
+        var milliseconds = (int)Math.Clamp(arguments[1].AsInt, 0, int.MaxValue);
+        connection.Socket.ReceiveTimeout = milliseconds;
+        connection.Socket.SendTimeout = milliseconds;
+      }
+
+      return Value.None;
+    }),
+
     // A client's connection left open for the next call to the same host
     // (see std.http's exchange): parked under its key, at most 8 a key.
     Native("tcp_park", 2, (_, arguments) =>

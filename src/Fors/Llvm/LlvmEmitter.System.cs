@@ -41,6 +41,7 @@ internal sealed partial class LlvmEmitter
     declare ptr @fors_sys_tcp_read_exact(i64, i64, ptr, ptr)
     declare void @fors_sys_tcp_write(i64, ptr, ptr, ptr)
     declare void @fors_sys_tcp_close(i64)
+    declare void @fors_sys_tcp_set_timeout(i64, i64)
     declare void @fors_sys_tcp_park(i64, ptr)
     declare i64 @fors_sys_tcp_unpark(ptr)
     declare ptr @fors_sys_percent_decode(ptr)
@@ -123,6 +124,9 @@ internal sealed partial class LlvmEmitter
         }));
       case ("std.system.tcp_close", [var connection]):
         Emit($"call void @fors_sys_tcp_close(i64 {connection.Ir})");
+        return V.None;
+      case ("std.system.tcp_set_timeout", [var connection, var milliseconds]):
+        Emit($"call void @fors_sys_tcp_set_timeout(i64 {connection.Ir}, i64 {milliseconds.Ir})");
         return V.None;
       case ("std.system.tcp_park", [var connection, var key]):
         Emit($"call void @fors_sys_tcp_park(i64 {connection.Ir}, ptr {key.Ir})");

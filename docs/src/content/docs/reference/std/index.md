@@ -28,6 +28,7 @@ use std.strings
 | [`std.lists`](lists/) | Sorting, summing and transforming lists. |
 | [`std.maps`](maps/) | Views of a map's keys, values and entries. |
 | [`std.math`](math/) | Arithmetic on numbers: ints, and floats where it says so. |
+| [`std.net`](net/) | Talking over TCP: listening for connections, connecting to a host, and reading and writing what goes between. |
 | [`std.panics`](panics/) | Containing a runtime error at a boundary, such as a request, a job or a test. |
 | [`std.paths`](paths/) | Taking paths apart and putting them together, as text. |
 | [Prelude](prelude/) | Functions and types visible everywhere, without a `use`. |
