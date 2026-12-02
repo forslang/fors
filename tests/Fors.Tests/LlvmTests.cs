@@ -322,6 +322,23 @@ public sealed class LlvmTests : IDisposable
 
   public static TheoryData<string> Programs => new()
   {
+    // slicing a list nothing else holds cuts it in place, releasing what it
+    // leaves out; a list held elsewhere is copied and keeps its items
+    """
+    use std.lists
+    [1, 2, 3, 4, 5] -> held
+    held >> slice(1..3) -> part
+    [held, part] >> print
+    0..10 >> for i { "t{i}" } -> mut texts
+    texts >> slice(2..8) => texts
+    texts >> slice(0..(texts >> length) - 1) => texts
+    texts >> lists.drop(2) => texts
+    texts >> slice(5..9) >> print
+    texts >> print
+    0..1000 >> for i { [i] } -> mut queue
+    while queue >> length > 1 { queue >> lists.drop(1) => queue }
+    queue >> print
+    """,
     // a value handed over by a read that a later statement of its block
     // assigns again (maps.pop, then set back), and the cases that must keep
     // it: a jump between, a function reading the global between, a read in

@@ -351,6 +351,7 @@ internal sealed partial class LlvmEmitter(string file, NativeInputs inputs, Diag
     declare ptr @fors_list_push(ptr, ptr, ptr)
     declare ptr @fors_list_push_owned(ptr, ptr, ptr)
     declare ptr @fors_list_slice(ptr, i64, i64, ptr)
+    declare ptr @fors_list_slice_owned(ptr, i64, i64, ptr)
     declare void @fors_fail_text(ptr, i64, i64, i64, i64, i64) noreturn
     declare void @fors_recover_enter()
     declare zeroext i1 @fors_recover_leave(ptr, ptr, ptr, ptr)

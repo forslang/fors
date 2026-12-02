@@ -650,6 +650,51 @@ pub unsafe extern "C" fn fors_list_slice(
     }
 }
 
+/// `slice` on a list: the list (taken over) cut to the items from `start`
+/// up to `end` (clamped as `fors_list_slice` clamps them). When nothing else
+/// refers to it, it is cut in place: the items left out are released and
+/// the rest moved to the front, so `rest >> slice(0..n - 1)` is O(1);
+/// otherwise the items are copied and the reference taken over given up.
+///
+/// # Safety
+///
+/// `list` must point to a live list whose items `desc` describes, whose
+/// reference the caller gives up.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn fors_list_slice_owned(
+    list: *mut List,
+    start: i64,
+    end: i64,
+    desc: *const Desc,
+) -> *mut List {
+    // SAFETY: the caller hands over a live list
+    unsafe {
+        if (*list).count != 1 || (*list).desc != desc {
+            let sliced = fors_list_slice(list, start, end, desc);
+            fors_list_release(list);
+            return sliced;
+        }
+
+        let total = length(list);
+        let start = (start.max(0) as usize).min(total);
+        let end = (end.max(0) as usize).clamp(start, total);
+        for index in (0..start).chain(end..total) {
+            ((*desc).release)(slot(list, index));
+        }
+
+        if start > 0 {
+            std::ptr::copy(
+                slot(list, start),
+                slot(list, 0),
+                (end - start) * (*desc).size(),
+            );
+        }
+
+        (*list).length = (end - start) as i64;
+        list
+    }
+}
+
 /// `xs >> push(x) => xs`: the list (taken over) with the item at `item`
 /// added, which is retained. When nothing else refers to the list, it grows
 /// in place; otherwise it is copied, and the reference taken over given up.

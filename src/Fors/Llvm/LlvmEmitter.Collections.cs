@@ -253,10 +253,10 @@ internal sealed partial class LlvmEmitter
         Emit($"{message} = call ptr @fors_builder_finish(ptr {builder})");
         FailWith(message, span, list);
         StartBlock(ok);
+        // the list is taken over, so one nothing else holds is cut in place
         var sliced = Temp();
-        Emit($"{sliced} = call ptr @fors_list_slice(ptr {list.Ir}, i64 {start.Ir}, i64 {end.Ir}, " +
+        Emit($"{sliced} = call ptr @fors_list_slice_owned(ptr {list.Ir}, i64 {start.Ir}, i64 {end.Ir}, " +
              $"ptr {Desc(type.Element)})");
-        Release(list);
         return new V(sliced, type);
       }
       case ("has", [var range, var number]) when range.Type == TypeSymbol.Range && number.Type == TypeSymbol.Int:
