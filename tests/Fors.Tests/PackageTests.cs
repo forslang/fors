@@ -293,6 +293,37 @@ public sealed class PackageTests : IDisposable
       """.ReplaceLineEndings("\n"), edited);
   }
 
+  [Theory]
+  [InlineData("Project(\n  name: \"app\",\n  dependencies: [\n    \"a\": Dependency(path: \"a\"),\n    \"png\": Dependency(path: \"p\"),\n  ],\n)\n",
+    "Project(\n  name: \"app\",\n  dependencies: [\n    \"a\": Dependency(path: \"a\"),\n  ],\n)\n")]
+  [InlineData("Project(\n  name: \"app\",\n  dependencies: [\n    \"png\": Dependency(path: \"p\"),\n    \"a\": Dependency(path: \"a\"),\n  ],\n)\n",
+    "Project(\n  name: \"app\",\n  dependencies: [\n    \"a\": Dependency(path: \"a\"),\n  ],\n)\n")]
+  [InlineData("Project(name: \"app\", dependencies: [\"a\": Dependency(path: \"a\"), \"png\": Dependency(path: \"p\")])\n",
+    "Project(name: \"app\", dependencies: [\"a\": Dependency(path: \"a\")])\n")]
+  [InlineData("Project(name: \"app\", dependencies: [\"png\": Dependency(path: \"p\"), \"a\": Dependency(path: \"a\")])\n",
+    "Project(name: \"app\", dependencies: [\"a\": Dependency(path: \"a\")])\n")]
+  [InlineData("Project(\n  name: \"app\",\n  dependencies: [\n    \"png\": Dependency(path: \"p\"),\n  ],\n)\n",
+    "Project(\n  name: \"app\",\n)\n")]
+  [InlineData("Project(name: \"app\", dependencies: [\"png\": Dependency(path: \"p\")])\n",
+    "Project(name: \"app\")\n")]
+  [InlineData("Project(\n  dependencies: [\"png\": Dependency(path: \"p\")],\n  name: \"app\",\n)\n",
+    "Project(\n  name: \"app\",\n)\n")]
+  public void RemovingADependency_LeavesTheRestAsWritten(string text, string expected)
+  {
+    var edited = PackageCommands.WithoutDependency(text, "png");
+
+    Assert.Equal(expected, edited);
+    Assert.Empty(Pipeline.ReadProject(edited!).Diagnostics);
+  }
+
+  [Fact]
+  public void RemovingAnUnknownDependency_ChangesNothing()
+  {
+    Assert.Null(PackageCommands.WithoutDependency("Project(name: \"app\")\n", "png"));
+    var app = App("\"a\": Dependency(path: \"../a\")");
+    Assert.Equal(ExitCode.Failure, RemoveCommand.Remove(app, Project(app), ["png"]));
+  }
+
   [Fact]
   public void AVersion_IsChangedInPlace()
   {
@@ -564,6 +595,29 @@ public sealed class PackageTests : IDisposable
 
     Directory.Delete(Packages.CacheOverride!, recursive: true);
     Assert.False(Fetch(app));
+  }
+
+  [Fact]
+  public void Removing_TakesAPackageOutOfEverything()
+  {
+    if (!HasGit)
+    {
+      return;
+    }
+
+    var url = Repository("png", "v1.0.0", ("lib.fors", "pub fn width(): int { 4 }\n"));
+    Write("util/lib.fors", "pub fn n(): int { 1 }\n");
+    var app = App($"\"png\": Dependency(git: \"{url}\", version: \"1.0.0\"), \"util\": Dependency(path: \"../util\")");
+    Assert.True(Fetch(app));
+
+    Assert.Equal(ExitCode.Success, RemoveCommand.Remove(app, Project(app), ["png"]));
+
+    Assert.Equal(["util"], Project(app).Dependencies.Select(d => d.Name));
+    Assert.False(Directory.Exists(Path.Combine(app, ".fors", "packages", "png")));
+    Assert.Equal(["util"], Pipeline.ReadLock(File.ReadAllText(Path.Combine(app, Pipeline.LockFileName)))!.Select(p => p.Name));
+
+    Assert.Equal(ExitCode.Success, RemoveCommand.Remove(app, Project(app), ["util"]));
+    Assert.Equal("Project(name: \"app\")\n", File.ReadAllText(Path.Combine(app, Pipeline.ProjectFileName)));
   }
 
   [Fact]

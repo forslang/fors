@@ -87,7 +87,8 @@ Project(
 )
 ```
 
-`fors add` writes the entry for you, taking a repository's latest version:
+`fors add` writes the entry for you, taking a repository's latest version, and `fors remove`
+takes one out again:
 
 ```sh
 fors add https://github.com/someone/fors-png

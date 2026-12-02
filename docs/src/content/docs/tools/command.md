@@ -129,6 +129,15 @@ fors add ../util --name tools                     # used as pkg.tools
 Adds a package to `fors.project` and fetches it. It is named after the package's own project
 name (`-` becomes `_`) unless `--name` says otherwise.
 
+## fors remove
+
+```sh
+fors remove png
+```
+
+Takes packages out of `fors.project` (and `dependencies` with them when none are left), then
+removes them from `.fors/packages` and `fors.lock`.
+
 ## fors fetch
 
 ```sh

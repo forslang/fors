@@ -89,6 +89,51 @@ public class UpdateCommand : Command
   }
 }
 
+// `fors remove <names…>`: takes packages out of fors.project, then
+// fetches, which removes them from .fors/packages and fors.lock.
+public class RemoveCommand : Command
+{
+  private readonly Argument<string[]> _names = new("names")
+  {
+    Description = "the packages to remove",
+    Arity = ArgumentArity.OneOrMore,
+  };
+
+  public RemoveCommand() : base("remove", "takes packages out of the project")
+  {
+    Add(_names);
+    SetAction(result => PackageCommands.Here() is var (root, project)
+      ? Remove(root, project, result.GetValue(_names) ?? [])
+      : ExitCode.Failure);
+  }
+
+  public static int Remove(string root, ProjectFile project, string[] names)
+  {
+    if (names.FirstOrDefault(n => project.Dependencies.All(d => d.Name != n)) is { } unknown)
+    {
+      return ConsoleWriter.Fail($"this project has no dependency named '{unknown}'");
+    }
+
+    var projectPath = Path.Combine(root, Pipeline.ProjectFileName);
+    var text = File.ReadAllText(projectPath);
+    foreach (var name in names.Distinct())
+    {
+      if (PackageCommands.WithoutDependency(text, name) is not { } edited)
+      {
+        return ConsoleWriter.Fail($"can't take {name} out of {Pipeline.ProjectFileName}");
+      }
+
+      text = edited;
+    }
+
+    File.WriteAllText(projectPath, text);
+    var updated = Pipeline.ReadProject(text);
+    return updated.Diagnostics.Count == 0 && Packages.Fetch(root, updated, Console.Out)
+      ? ExitCode.Success
+      : ExitCode.Failure;
+  }
+}
+
 // `fors add <repository or folder>`: adds a dependency to fors.project
 // and fetches it. A repository gets its latest version tag unless
 // --version says otherwise; the name is the package's own (from its
@@ -282,6 +327,91 @@ public static class PackageCommands
 
     var formatted = Pipeline.Format(edited);
     return formatted.Diagnostics.Count == 0 ? formatted.Text : edited;
+  }
+
+  // The project file's text without the dependency `name`, and without
+  // `dependencies` at all when it was the last one; formatted.
+  public static string? WithoutDependency(string text, string name)
+  {
+    var parsed = Pipeline.Parse(text);
+    if (parsed.Program.Statements is not [ExpressionStatement { Expression: CallExpression call }]
+        || call.Arguments.OfType<NamedArgumentExpression>().FirstOrDefault(a => a.Name == "dependencies") is not
+          { Value: MapLiteralExpression map } dependencies
+        || map.Entries.FirstOrDefault(e => e.Key is StringLiteralExpression { Value: var key } && key == name) is not
+          { } entry)
+    {
+      return null;
+    }
+
+    var edited = map.Entries.Count == 1
+      ? Cut(text, dependencies.Span.Start.Index, dependencies.Span.End.Index)
+      : Cut(text, entry.Key.Span.Start.Index, entry.Value.Span.End.Index);
+    var formatted = Pipeline.Format(edited);
+    return formatted.Diagnostics.Count == 0 ? formatted.Text : edited;
+  }
+
+  // The text without what lies from `start` to `end`, with the comma after
+  // it, and its whole line when nothing else is on it; otherwise the comma
+  // before it when it was the last item.
+  private static string Cut(string text, int start, int end)
+  {
+    var after = end;
+    while (after < text.Length && text[after] is ' ' or '\t')
+    {
+      after++;
+    }
+
+    var comma = after < text.Length && text[after] == ',';
+    if (comma)
+    {
+      end = after + 1;
+    }
+
+    var lineStart = start;
+    while (lineStart > 0 && text[lineStart - 1] is ' ' or '\t')
+    {
+      lineStart--;
+    }
+
+    var lineEnd = end;
+    while (lineEnd < text.Length && text[lineEnd] is ' ' or '\t')
+    {
+      lineEnd++;
+    }
+
+    var alone = (lineStart == 0 || text[lineStart - 1] == '\n')
+                && (lineEnd == text.Length || text[lineEnd] is '\n' or '\r');
+    if (alone)
+    {
+      if (lineEnd < text.Length && text[lineEnd] == '\r')
+      {
+        lineEnd++;
+      }
+
+      if (lineEnd < text.Length && text[lineEnd] == '\n')
+      {
+        lineEnd++;
+      }
+
+      return text[..lineStart] + text[lineEnd..];
+    }
+
+    if (!comma)
+    {
+      // the last item on a line of several: the comma before it goes too
+      var before = start;
+      while (before > 0 && char.IsWhiteSpace(text[before - 1]))
+      {
+        before--;
+      }
+
+      if (before > 0 && text[before - 1] == ',')
+      {
+        start = before - 1;
+      }
+    }
+
+    return text[..start] + text[end..];
   }
 
   // The project file's text with the dependency `name`'s version changed.
