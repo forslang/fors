@@ -1,6 +1,6 @@
 ---
 title: "The fors command"
-description: "new, run, build, test, fmt and doc."
+description: "new, run, build, test, fmt, doc and the package commands."
 ---
 
 `fors` is the whole toolchain: one command for making projects, running, building, testing and
@@ -116,6 +116,38 @@ fors doc docs/src/content/docs/reference/std
 
 Writes the [standard library reference](../../reference/std/) as Markdown pages, from the
 standard library's own doc comments. It is how this site's reference is made.
+
+## fors add
+
+```sh
+fors add https://github.com/someone/fors-png      # its latest version
+fors add https://github.com/someone/fors-png --version 1.0.0
+fors add ../util                                  # a folder, used as it is
+fors add ../util --name tools                     # used as pkg.tools
+```
+
+Adds a package to `fors.project` and fetches it. It is named after the package's own project
+name (`-` becomes `_`) unless `--name` says otherwise.
+
+## fors fetch
+
+```sh
+fors fetch
+```
+
+Fetches the project's packages exactly as `fors.lock` says, and chooses and locks any that are
+new. After deleting `.fors/`, it brings back the same packages. `fors run`, `build` and `test`
+do this by themselves when something is missing.
+
+## fors update
+
+```sh
+fors update           # every Git package
+fors update png       # just png
+```
+
+Moves the project's Git dependencies to their repositories' latest versions in `fors.project`,
+then fetches them.
 
 ## Exit codes
 

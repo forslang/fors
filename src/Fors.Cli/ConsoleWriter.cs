@@ -55,6 +55,33 @@ public static class ConsoleWriter
     Console.Out.WriteLine(here ? "run it with: fors run" : $"run it with: cd {shown} && fors run");
   }
 
+  // A status line, its verb green and bold on a terminal: `fetching png
+  // 1.2.0 from …`, or with a lead word before it, `packages ready in …`.
+  public static void WriteStatus(TextWriter writer, string verb, string rest) => WriteStatus(writer, null, verb, rest);
+
+  public static void WriteStatus(TextWriter writer, string? lead, string verb, string rest)
+  {
+    var terminal = (writer == Console.Out && !Console.IsOutputRedirected)
+                   || (writer == Console.Error && !Console.IsErrorRedirected);
+    if (lead is not null)
+    {
+      writer.Write($"{lead} ");
+    }
+
+    if (terminal)
+    {
+      Console.ForegroundColor = ConsoleColor.Green;
+      writer.Write($"\e[1m{verb}\e[22m");
+      Console.ResetColor();
+    }
+    else
+    {
+      writer.Write(verb);
+    }
+
+    writer.WriteLine($" {rest}");
+  }
+
   // A note to stderr, such as why a program runs on the VM.
   public static void WriteNote(string message)
   {

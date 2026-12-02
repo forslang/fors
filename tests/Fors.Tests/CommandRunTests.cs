@@ -62,7 +62,8 @@ public sealed class CommandRunTests : IDisposable
     var main = Path.Combine(folder, "main.fors");
     Assert.Empty(Pipeline.Run(File.ReadAllText(main), output, path: main));
     Assert.Equal("Hello from demo!\n", output.ToString());
-    Assert.Equal("# Built programs\n/build/\n", File.ReadAllText(Path.Combine(folder, ".gitignore")));
+    Assert.Equal("# Built programs\n/build/\n# Fetched packages (fors.lock says which)\n/.fors/\n",
+      File.ReadAllText(Path.Combine(folder, ".gitignore")));
   }
 
   [Fact]

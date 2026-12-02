@@ -10,7 +10,10 @@ public static class ProjectCheck
   // The project around a source file, read and checked: its root folder and
   // its file, or null outside a project. False (after showing the errors)
   // when the project file is broken.
-  public static bool TryRead(string sourcePath, ErrorFormat format, out (string Root, ProjectFile File)? project)
+  // With `fetch`, the project's packages are fetched first when something
+  // is missing (to stderr, so a program's output stays its own).
+  public static bool TryRead(string sourcePath, ErrorFormat format, out (string Root, ProjectFile File)? project,
+    bool fetch = true)
   {
     project = null;
     if (Pipeline.FindProject(sourcePath) is not { } projectPath)
@@ -26,7 +29,13 @@ public static class ProjectCheck
       return false;
     }
 
-    project = (Path.GetDirectoryName(projectPath)!, file);
+    var root = Path.GetDirectoryName(projectPath)!;
+    if (fetch && !Packages.IsUpToDate(root, file) && !Packages.Fetch(root, file, Console.Error))
+    {
+      return false;
+    }
+
+    project = (root, file);
     return true;
   }
 

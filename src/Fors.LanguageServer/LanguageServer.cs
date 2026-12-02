@@ -374,6 +374,13 @@ internal partial class LanguageServer(MessageTransport transport, TextWriter log
   // The request being answered, whose file's modules the analysis uses.
   private string? _requestUri;
 
+  // The packages the project of the document asked about has fetched, from
+  // its fors.lock.
+  private IReadOnlyList<string> PackageNames() =>
+    _requestUri is not null && PathOf(_requestUri) is { } path
+      ? Pipeline.PackageNames(Pipeline.ModuleRoot(path))
+      : [];
+
   // A project file is analysed as one: Project and its fields.
   private AnalysisResult Analyze(string text) =>
     _requestUri is not null && IsProjectFile(_requestUri)
@@ -1176,6 +1183,7 @@ internal partial class LanguageServer(MessageTransport transport, TextWriter log
         .. analysis.Cases.Select(c => new CompletionItem(c.Name, CompletionItemKind.EnumMember, c.Detail,
           c.Documentation == "" ? null : new MarkupContent(c.Documentation))),
         new("std", CompletionItemKind.Module),
+        .. PackageNames().Take(1).Select(_ => new CompletionItem(Pipeline.PackageRoot, CompletionItemKind.Module)),
         .. Pipeline.Builtins.Where(b => b.Module == null)
           .Select(BuiltinItem),
         .. keywords.Select(k => new CompletionItem(k, CompletionItemKind.Keyword)),
@@ -1228,6 +1236,11 @@ internal partial class LanguageServer(MessageTransport transport, TextWriter log
 
     var prefix = Resolve(path[..dot], UsedNames(program.Uses));
     var modulePrefix = $"{prefix}.";
+    if (prefix == Pipeline.PackageRoot)
+    {
+      return [.. PackageNames().Select(n => new CompletionItem(n, CompletionItemKind.Module))];
+    }
+
     return
     [
       .. Pipeline.Builtins.Where(b => b.Module == prefix)

@@ -3251,6 +3251,21 @@ public class LanguageServerTests
   }
 
   [Fact]
+  public void CompletionAfterPkg_OffersTheFetchedPackages()
+  {
+    using var folder = new TempFolder();
+    folder.Write("fors.project", "Project(name: \"app\")\n");
+    folder.Write("fors.lock", "[png]\npath = ../png\n\n[json]\npath = ../json\n");
+    var main = TempFolder.UriOf(folder.Write("main.fors", ""));
+
+    var items = CompletionsIn(Run(Initialize, DidOpen("use pkg.", main), CompletionRequest(0, 8, main)));
+    var general = CompletionsIn(Run(Initialize, DidOpen("p", main), CompletionRequest(0, 1, main)));
+
+    Assert.Equal(["json", "png"], items.Select(i => i.GetProperty("label").GetString()));
+    Assert.Contains(general, i => i.GetProperty("label").GetString() == "pkg");
+  }
+
+  [Fact]
   public void AnOpenModulesUnsavedText_IsUsed_AndChangingItChecksItsUsersAgain()
   {
     using var folder = new TempFolder();

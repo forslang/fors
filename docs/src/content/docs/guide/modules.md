@@ -1,6 +1,6 @@
 ---
 title: "Modules and projects"
-description: "Files as modules, use, pub and fors.project."
+description: "Files as modules, use, pub, fors.project and packages."
 ---
 
 ## Projects
@@ -71,3 +71,47 @@ b
 
 `std` is reserved: `use strings` always means a file of your own, and `use std.strings` the
 standard one. See the [standard library reference](../../reference/std/) for every module.
+
+## Packages
+
+A package is another project your project uses: a Git repository, or a folder on your
+computer. List them in `fors.project` under the names your code uses them by:
+
+```fors fragment
+Project(
+  name: "shop",
+  dependencies: [
+    "png": Dependency(git: "https://github.com/someone/fors-png", version: "1.2.0"),
+    "util": Dependency(path: "../util"),
+  ],
+)
+```
+
+`fors add` writes the entry for you, taking a repository's latest version:
+
+```sh
+fors add https://github.com/someone/fors-png
+fors add ../util
+```
+
+Packages live under the root `pkg`, as the standard library lives under `std`, so a package
+can never clash with a module of your own:
+
+```fors fragment
+use pkg.png               # the package's lib.fors
+use pkg.png.crc           # its crc.fors
+use crc                   # your own crc.fors
+```
+
+`use pkg.png` loads the file named by the package's `lib:` in its own `fors.project`,
+`lib.fors` unless it says otherwise. Inside a package, `use crc` means the package's own module.
+
+`fors run`, `build` and `test` fetch whatever is missing before they compile. Git packages are
+copied into `.fors/packages/` in your project, which belongs in `.gitignore` (`fors new` puts
+it there); a path package is used where it is, so changes to it show at once. The exact
+versions are written to `fors.lock`, with each package's commit. Commit `fors.lock` with the
+project, and everyone who builds it gets the same code.
+
+When packages ask for different versions of one package, the highest wins. A version is a
+Git tag, `1.2.0` or `v1.2.0`. A path dependency in your own `fors.project` wins over
+everything, so you can work on a package in place while the others still use it.

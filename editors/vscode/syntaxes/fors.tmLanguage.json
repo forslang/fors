@@ -205,6 +205,10 @@
         {
           "name": "variable.language.std.fors",
           "match": "\\bstd\\b"
+        },
+        {
+          "name": "variable.language.pkg.fors",
+          "match": "\\bpkg\\b(?=\\s*\\.)"
         }
       ]
     },

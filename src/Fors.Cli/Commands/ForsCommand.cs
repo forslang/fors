@@ -13,6 +13,9 @@ public class ForsCommand : RootCommand
     Add(new FmtCommand());
     Add(new TestCommand());
     Add(new DocCommand());
+    Add(new FetchCommand());
+    Add(new UpdateCommand());
+    Add(new AddCommand());
   }
 
   // The usage errors of a parsed command line: System.CommandLine's own and

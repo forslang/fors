@@ -1,0 +1,564 @@
+using System.Diagnostics;
+using Fors.Cli;
+using Fors.Cli.Commands;
+
+namespace Fors.Tests;
+
+// Packages: dependencies in fors.project, `use pkg.<name>`, fors.lock, and
+// fetching from Git (local repositories here, so nothing goes over the
+// network). Each test works in a fresh folder, with its own cache.
+public sealed class PackageTests : IDisposable
+{
+  private readonly string _folder = Path.Combine(Path.GetTempPath(), $"fors-packages-{Guid.NewGuid():N}");
+
+  public PackageTests()
+  {
+    Directory.CreateDirectory(_folder);
+    Packages.CacheOverride = Path.Combine(_folder, "cache");
+  }
+
+  public void Dispose()
+  {
+    Packages.CacheOverride = null;
+    foreach (var file in Directory.EnumerateFiles(_folder, "*", SearchOption.AllDirectories))
+    {
+      File.SetAttributes(file, FileAttributes.Normal);
+    }
+
+    Directory.Delete(_folder, recursive: true);
+  }
+
+  private string Write(string name, string source)
+  {
+    var path = Path.Combine(_folder, name);
+    Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+    File.WriteAllText(path, source);
+    return path;
+  }
+
+  private string In(string name) => Path.Combine(_folder, name);
+
+  private static string Runs(string path)
+  {
+    var output = new StringWriter { NewLine = "\n" };
+    var errors = Pipeline.Run(File.ReadAllText(path), output, path: path);
+    Assert.Empty(errors);
+    return output.ToString();
+  }
+
+  private static IReadOnlyList<Diagnostic> Errors(string path) =>
+    Pipeline.Run(File.ReadAllText(path), new StringWriter(), path: path);
+
+  private static ProjectFile Project(string root)
+  {
+    var project = Pipeline.ReadProject(File.ReadAllText(Path.Combine(root, Pipeline.ProjectFileName)));
+    Assert.Empty(project.Diagnostics);
+    return project;
+  }
+
+  // ---- the project file ----
+
+  [Fact]
+  public void TheProjectFile_ListsDependencies()
+  {
+    var project = Pipeline.ReadProject("""
+      Project(
+        name: "app",
+        lib: "app.fors",
+        dependencies: [
+          "png": Dependency(git: "https://example.com/png", version: "1.2.0"),
+          "util": Dependency(path: "../util"),
+        ],
+      )
+      """);
+
+    Assert.Empty(project.Diagnostics);
+    Assert.Equal("app.fors", project.Lib);
+    Assert.Equal(
+      [new DependencyInfo("png", "https://example.com/png", "1.2.0", null), new DependencyInfo("util", null, null, "../util")],
+      project.Dependencies.OrderBy(d => d.Name));
+  }
+
+  [Fact]
+  public void AProjectWithoutDependencies_HasNone()
+  {
+    var project = Pipeline.ReadProject("Project(name: \"app\")");
+    Assert.Empty(project.Dependencies);
+    Assert.Equal("lib.fors", project.Lib);
+  }
+
+  [Theory]
+  [InlineData("\"my-png\": Dependency(path: \"x\")", "'my-png' can't be a package's name")]
+  [InlineData("\"png\": Dependency(path: \"x\", git: \"y\")", "a dependency comes from git or from a path, not both")]
+  [InlineData("\"png\": Dependency()", "a dependency needs git: or path:")]
+  [InlineData("\"png\": Dependency(git: \"y\")", "a git dependency needs a version")]
+  [InlineData("\"png\": Dependency(git: \"y\", version: \"one\")", "'one' isn't a version")]
+  [InlineData("\"png\": Dependency(path: \"x\", version: \"1.0.0\")",
+    "a path dependency is used as it is, so it takes no version")]
+  [InlineData("\"png\": Dependency(path: \"\")", "a dependency's git: or path: can't be empty")]
+  public void ABadDependency_IsAnError(string entry, string message)
+  {
+    var project = Pipeline.ReadProject($"Project(name: \"app\", dependencies: [{entry}])");
+    Assert.Equal(message, Assert.Single(project.Diagnostics).Message);
+  }
+
+  [Fact]
+  public void Versions_OrderByTheirNumbers()
+  {
+    Assert.Equal(new PackageVersion(1, 2, 0), PackageVersion.Parse("v1.2"));
+    Assert.Equal(new PackageVersion(3, 0, 0), PackageVersion.Parse("3"));
+    Assert.True(PackageVersion.Parse("1.10.0")!.CompareTo(PackageVersion.Parse("1.9.9")) > 0);
+    Assert.Null(PackageVersion.Parse("1.x"));
+    Assert.Null(PackageVersion.Parse("1.2.3.4"));
+    Assert.Null(PackageVersion.Parse(""));
+    Assert.Equal("1.2.0", PackageVersion.Parse("v1.2")!.ToString());
+  }
+
+  [Fact]
+  public void TheLockFile_ReadsBackWhatWasWritten()
+  {
+    Pipeline.LockedPackage[] packages =
+    [
+      new("util", null, null, null, "../util"),
+      new("png", "1.2.0", "https://example.com/png", "abc123", null),
+    ];
+
+    var text = Pipeline.WriteLock(packages);
+
+    Assert.Equal(packages.OrderBy(p => p.Name), Pipeline.ReadLock(text));
+    Assert.StartsWith("# Written by 'fors fetch'", text);
+    Assert.Null(Pipeline.ReadLock("[png]\nnonsense\n"));
+  }
+
+  // ---- using packages ----
+
+  // A project app/ using the package in png/ by its path, its lock written
+  // by hand.
+  private string PathPackage()
+  {
+    Write("png/fors.project", "Project(name: \"png\")\n");
+    Write("png/lib.fors", "use crc\npub fn checksum(n: int): int { crc.mix(n) + 1 }\n");
+    Write("png/crc.fors", "pub fn mix(n: int): int { n * 31 }\n");
+    Write("app/fors.project", "Project(name: \"app\", dependencies: [\"png\": Dependency(path: \"../png\")])\n");
+    Write("app/fors.lock", "[png]\npath = ../png\n");
+    return In("app");
+  }
+
+  [Fact]
+  public void APackage_IsUsedThroughPkg()
+  {
+    var app = PathPackage();
+    var main = Write("app/main.fors", "use pkg.png\npng.checksum(2) >> print\n");
+
+    Assert.Equal("63\n", Runs(main));
+  }
+
+  [Fact]
+  public void APackagesModules_AreApartFromTheProjectsOwn()
+  {
+    PathPackage();
+    Write("app/crc.fors", "pub fn mix(_n: int): int { 0 }\n");
+    var main = Write("app/main.fors", """
+      use pkg.png
+      use pkg.png.crc -> theirs
+      use crc
+      png.checksum(2) >> print
+      theirs.mix(3) >> print
+      crc.mix(3) >> print
+      """);
+
+    Assert.Equal("63\n93\n0\n", Runs(main));
+  }
+
+  [Fact]
+  public void APackage_UsesItsOwnPackages()
+  {
+    Write("mathx/lib.fors", "pub fn triple(n: int): int { n * 3 }\n");
+    Write("png/lib.fors", "use pkg.mathx\npub fn checksum(n: int): int { mathx.triple(n) }\n");
+    Write("app/fors.project", "Project(name: \"app\")\n");
+    Write("app/fors.lock", "[mathx]\npath = ../mathx\n\n[png]\npath = ../png\n");
+    var main = Write("app/main.fors", "use pkg.png\npng.checksum(5) >> print\n");
+
+    Assert.Equal("15\n", Runs(main));
+  }
+
+  [Fact]
+  public void APackagesLib_IsWhatItsProjectFileSays()
+  {
+    Write("png/fors.project", "Project(name: \"png\", lib: \"png.fors\")\n");
+    Write("png/png.fors", "pub fn width(): int { 4 }\n");
+    Write("app/fors.project", "Project(name: \"app\")\n");
+    Write("app/fors.lock", "[png]\npath = ../png\n");
+    var main = Write("app/main.fors", "use pkg.png.{width}\nwidth() >> print\n");
+
+    Assert.Equal("4\n", Runs(main));
+  }
+
+  [Fact]
+  public void APackagesWarnings_AreNotTheProgramsOwn()
+  {
+    Write("png/lib.fors", "pub fn width(unused: int): int { 4 }\n");
+    Write("app/fors.project", "Project(name: \"app\")\n");
+    Write("app/fors.lock", "[png]\npath = ../png\n");
+    var main = Write("app/main.fors", "use pkg.png\npng.width(1) >> print\n");
+
+    Assert.Empty(Pipeline.Compile(File.ReadAllText(main), path: main).Warnings);
+  }
+
+  [Fact]
+  public void AnUnknownPackage_SaysHowToAddIt()
+  {
+    Write("app/fors.project", "Project(name: \"app\")\n");
+    var main = Write("app/main.fors", "use pkg.nope\n");
+
+    var error = Assert.Single(Errors(main));
+    Assert.Equal("there is no package 'nope'", error.Message);
+    Assert.Equal("add 'nope' to the dependencies in fors.project; fors run and fors fetch fetch it", error.Hint);
+  }
+
+  [Fact]
+  public void PkgAlone_IsNoModule()
+  {
+    Write("app/fors.project", "Project(name: \"app\")\n");
+    var main = Write("app/main.fors", "use pkg\n");
+
+    Assert.Contains(Errors(main), e => e.Message == "'pkg' isn't a module");
+  }
+
+  [Fact]
+  public void AMissingModuleOfAPackage_IsNamed()
+  {
+    PathPackage();
+    var main = Write("app/main.fors", "use pkg.png.nothing.here\n");
+
+    var error = Assert.Single(Errors(main));
+    Assert.Equal("package png has no nothing.fors", error.Hint);
+  }
+
+  // ---- editing the project file ----
+
+  [Theory]
+  [InlineData("Project(name: \"app\")\n")]
+  [InlineData("Project(name: \"app\", dependencies: [:])\n")]
+  [InlineData("Project(\n  name: \"app\",\n  dependencies: [\n    \"a\": Dependency(path: \"a\"),\n  ],\n)\n")]
+  [InlineData("Project(\n  name: \"app\",\n  dependencies: [\"a\": Dependency(path: \"a\")],\n)\n")]
+  public void AddingADependency_KeepsTheProjectFileValid(string text)
+  {
+    var edited = PackageCommands.WithDependency(text, "png", "Dependency(path: \"../png\")");
+
+    var project = Pipeline.ReadProject(edited!);
+    Assert.Empty(project.Diagnostics);
+    Assert.Contains(project.Dependencies, d => d is { Name: "png", Path: "../png" });
+    Assert.Equal(text.Contains("\"a\""), project.Dependencies.Any(d => d.Name == "a"));
+    Assert.Equal(edited, Pipeline.Format(edited!).Text);
+  }
+
+  [Fact]
+  public void AOneLineProject_GetsAnArgumentPerLine()
+  {
+    var edited = PackageCommands.WithDependency("Project(name: \"app\")\n", "png", "Dependency(path: \"../png\")");
+
+    Assert.Equal("""
+      Project(
+        name: "app",
+        dependencies: [
+          "png": Dependency(path: "../png"),
+        ],
+      )
+
+      """.ReplaceLineEndings("\n"), edited);
+  }
+
+  [Fact]
+  public void AVersion_IsChangedInPlace()
+  {
+    var text = "Project(name: \"app\", dependencies: [\"png\": Dependency(git: \"x\", version: \"1.0.0\")]) # mine\n";
+
+    Assert.Equal(text.Replace("1.0.0", "1.2.0"), PackageCommands.WithVersion(text, "png", "1.2.0"));
+    Assert.Null(PackageCommands.WithVersion(text, "other", "1.2.0"));
+  }
+
+  // ---- fetching from Git ----
+
+  private static readonly bool HasGit = Probe();
+
+  private static bool Probe()
+  {
+    try
+    {
+      return Git(Path.GetTempPath(), "--version").Length > 0;
+    }
+    catch (Exception)
+    {
+      return false;
+    }
+  }
+
+  private static string Git(string folder, params string[] arguments)
+  {
+    var start = new ProcessStartInfo("git")
+    {
+      WorkingDirectory = folder,
+      RedirectStandardOutput = true,
+      RedirectStandardError = true,
+    };
+    foreach (var argument in (string[])
+             ["-c", "user.name=test", "-c", "user.email=test@example.com", "-c", "core.autocrlf=false", .. arguments])
+    {
+      start.ArgumentList.Add(argument);
+    }
+
+    using var process = Process.Start(start)!;
+    var output = process.StandardOutput.ReadToEnd();
+    process.StandardError.ReadToEnd();
+    process.WaitForExit();
+    Assert.True(process.ExitCode == 0, $"git {string.Join(' ', arguments)} failed");
+    return output;
+  }
+
+  // A repository holding the files given, tagged with the version; gives
+  // its URL.
+  private string Repository(string name, string tag, params (string Name, string Text)[] files)
+  {
+    var folder = In($"repos/{name}");
+    if (!Directory.Exists(Path.Combine(folder, ".git")))
+    {
+      Directory.CreateDirectory(folder);
+      Git(folder, "init", "-q", "-b", "main");
+    }
+
+    foreach (var (file, text) in files)
+    {
+      Write($"repos/{name}/{file}", text);
+    }
+
+    Git(folder, "add", "-A");
+    Git(folder, "commit", "-q", "-m", tag, "--allow-empty");
+    Git(folder, "tag", "-f", tag);
+    return new Uri(folder).AbsoluteUri;
+  }
+
+  private string App(string dependencies = "")
+  {
+    Write("app/fors.project", $"Project(name: \"app\"{(dependencies == "" ? "" : $", dependencies: [{dependencies}]")})\n");
+    return In("app");
+  }
+
+  private static bool Fetch(string root) => Packages.Fetch(root, Project(root), new StringWriter());
+
+  [Fact]
+  public void Adding_AGitPackage_FetchesAndLocksIt()
+  {
+    if (!HasGit)
+    {
+      return;
+    }
+
+    var url = Repository("png", "v1.0.0", ("fors.project", "Project(name: \"fors-png\")\n"),
+      ("lib.fors", "pub fn width(): int { 4 }\n"));
+    var app = App();
+
+    Assert.Equal(ExitCode.Success, AddCommand.Add(app, Project(app), url, null, null));
+
+    // named after the package's own name, at its latest tag
+    var project = Project(app);
+    Assert.Equal([new DependencyInfo("fors_png", url, "1.0.0", null)], project.Dependencies);
+    var locked = Assert.Single(Pipeline.ReadLock(File.ReadAllText(Path.Combine(app, Pipeline.LockFileName)))!);
+    Assert.Equal(("fors_png", "1.0.0", url), (locked.Name, locked.Version, locked.Git));
+    Assert.Equal(40, locked.Commit!.Length);
+    var main = Write("app/main.fors", "use pkg.fors_png\nfors_png.width() >> print\n");
+    Assert.Equal("4\n", Runs(main));
+  }
+
+  [Fact]
+  public void DeletingDotFors_FetchesTheSameAgain()
+  {
+    if (!HasGit)
+    {
+      return;
+    }
+
+    var url = Repository("png", "v1.0.0", ("lib.fors", "pub fn width(): int { 4 }\n"));
+    var app = App($"\"png\": Dependency(git: \"{url}\", version: \"1.0.0\")");
+    Assert.True(Fetch(app));
+    var lockText = File.ReadAllText(Path.Combine(app, Pipeline.LockFileName));
+    var main = Write("app/main.fors", "use pkg.png\npng.width() >> print\n");
+
+    Directory.Delete(Path.Combine(app, ".fors"), recursive: true);
+    Assert.False(Packages.IsUpToDate(app, Project(app)));
+    // what run, build and test do before compiling
+    Assert.True(ProjectCheck.TryRead(main, ErrorFormat.Short, out _));
+
+    Assert.True(Packages.IsUpToDate(app, Project(app)));
+    Assert.Equal(lockText, File.ReadAllText(Path.Combine(app, Pipeline.LockFileName)));
+    Assert.Equal("4\n", Runs(main));
+  }
+
+  [Fact]
+  public void Updating_MovesToTheLatestVersion()
+  {
+    if (!HasGit)
+    {
+      return;
+    }
+
+    var url = Repository("png", "v1.0.0", ("lib.fors", "pub fn width(): int { 4 }\n"));
+    Repository("png", "v1.1.0", ("lib.fors", "pub fn width(): int { 8 }\n"));
+    var app = App($"\"png\": Dependency(git: \"{url}\", version: \"1.0.0\")");
+    var main = Write("app/main.fors", "use pkg.png\npng.width() >> print\n");
+    Assert.True(Fetch(app));
+    Assert.Equal("4\n", Runs(main));
+
+    Assert.Equal(ExitCode.Success, UpdateCommand.Update(app, Project(app), []));
+
+    Assert.Equal("1.1.0", Assert.Single(Project(app).Dependencies).Version);
+    Assert.Equal("8\n", Runs(main));
+  }
+
+  [Fact]
+  public void TheHighestVersionAskedFor_Wins()
+  {
+    if (!HasGit)
+    {
+      return;
+    }
+
+    var mathx = Repository("mathx", "v0.1.0", ("lib.fors", "pub fn n(): int { 1 }\n"));
+    Repository("mathx", "v0.2.0", ("lib.fors", "pub fn n(): int { 2 }\n"));
+    Repository("mathx", "v0.3.0", ("lib.fors", "pub fn n(): int { 3 }\n"));
+    var png = Repository("png", "v1.0.0",
+      ("fors.project", $"Project(name: \"png\", dependencies: [\"mathx\": Dependency(git: \"{mathx}\", version: \"0.2.0\")])\n"),
+      ("lib.fors", "use pkg.mathx\npub fn n(): int { mathx.n() }\n"));
+    var app = App($"\"png\": Dependency(git: \"{png}\", version: \"1.0.0\"), "
+                  + $"\"mathx\": Dependency(git: \"{mathx}\", version: \"0.1.0\")");
+
+    Assert.True(Fetch(app));
+
+    var main = Write("app/main.fors", "use pkg.png\npng.n() >> print\n");
+    Assert.Equal("2\n", Runs(main));
+    Assert.Contains(Pipeline.ReadLock(File.ReadAllText(Path.Combine(app, Pipeline.LockFileName)))!,
+      p => p is { Name: "mathx", Version: "0.2.0" });
+  }
+
+  [Fact]
+  public void TheProjectsOwnPath_WinsOverAPackagesGit()
+  {
+    if (!HasGit)
+    {
+      return;
+    }
+
+    var mathx = Repository("mathx", "v0.1.0", ("lib.fors", "pub fn n(): int { 1 }\n"));
+    var png = Repository("png", "v1.0.0",
+      ("fors.project", $"Project(name: \"png\", dependencies: [\"mathx\": Dependency(git: \"{mathx}\", version: \"0.1.0\")])\n"),
+      ("lib.fors", "use pkg.mathx\npub fn n(): int { mathx.n() }\n"));
+    Write("local/lib.fors", "pub fn n(): int { 99 }\n");
+    var app = App($"\"png\": Dependency(git: \"{png}\", version: \"1.0.0\"), "
+                  + "\"mathx\": Dependency(path: \"../local\")");
+
+    Assert.True(Fetch(app));
+
+    var main = Write("app/main.fors", "use pkg.png\npng.n() >> print\n");
+    Assert.Equal("99\n", Runs(main));
+  }
+
+  [Fact]
+  public void OnePackageFromTwoRepositories_IsAnError()
+  {
+    if (!HasGit)
+    {
+      return;
+    }
+
+    var one = Repository("one", "v1.0.0", ("lib.fors", "pub fn n(): int { 1 }\n"));
+    var two = Repository("two", "v1.0.0", ("lib.fors", "pub fn n(): int { 2 }\n"));
+    var png = Repository("png", "v1.0.0",
+      ("fors.project", $"Project(name: \"png\", dependencies: [\"mathx\": Dependency(git: \"{two}\", version: \"1.0.0\")])\n"),
+      ("lib.fors", "pub fn n(): int { 0 }\n"));
+    var app = App($"\"png\": Dependency(git: \"{png}\", version: \"1.0.0\"), "
+                  + $"\"mathx\": Dependency(git: \"{one}\", version: \"1.0.0\")");
+
+    Assert.False(Fetch(app));
+    Assert.False(File.Exists(Path.Combine(app, Pipeline.LockFileName)));
+  }
+
+  [Fact]
+  public void AGitPackagesPathDependency_IsAnError()
+  {
+    if (!HasGit)
+    {
+      return;
+    }
+
+    var png = Repository("png", "v1.0.0",
+      ("fors.project", "Project(name: \"png\", dependencies: [\"x\": Dependency(path: \"../x\")])\n"),
+      ("lib.fors", "pub fn n(): int { 0 }\n"));
+    var app = App($"\"png\": Dependency(git: \"{png}\", version: \"1.0.0\")");
+
+    Assert.False(Fetch(app));
+  }
+
+  [Fact]
+  public void AMissingVersion_IsAnError()
+  {
+    if (!HasGit)
+    {
+      return;
+    }
+
+    var png = Repository("png", "v1.0.0", ("lib.fors", "pub fn n(): int { 0 }\n"));
+    var app = App($"\"png\": Dependency(git: \"{png}\", version: \"2.0.0\")");
+
+    Assert.False(Fetch(app));
+  }
+
+  [Fact]
+  public void ALockedCommit_IsKeptWhenTheTagMoves()
+  {
+    if (!HasGit)
+    {
+      return;
+    }
+
+    var url = Repository("png", "v1.0.0", ("lib.fors", "pub fn width(): int { 4 }\n"));
+    var app = App($"\"png\": Dependency(git: \"{url}\", version: \"1.0.0\")");
+    var main = Write("app/main.fors", "use pkg.png\npng.width() >> print\n");
+    Assert.True(Fetch(app));
+
+    // the tag now names another commit: what is cached still counts...
+    Repository("png", "v1.0.0", ("lib.fors", "pub fn width(): int { 5 }\n"));
+    Directory.Delete(Path.Combine(app, ".fors"), recursive: true);
+    Assert.True(Fetch(app));
+    Assert.Equal("4\n", Runs(main));
+
+    // ...and without it, fetching refuses rather than take other code
+    Directory.Delete(Path.Combine(app, ".fors"), recursive: true);
+    foreach (var file in Directory.EnumerateFiles(Packages.CacheOverride!, "*", SearchOption.AllDirectories))
+    {
+      File.SetAttributes(file, FileAttributes.Normal);
+    }
+
+    Directory.Delete(Packages.CacheOverride!, recursive: true);
+    Assert.False(Fetch(app));
+  }
+
+  [Fact]
+  public void APackageNothingAsksForAnyMore_IsRemoved()
+  {
+    if (!HasGit)
+    {
+      return;
+    }
+
+    var url = Repository("png", "v1.0.0", ("lib.fors", "pub fn width(): int { 4 }\n"));
+    var app = App($"\"png\": Dependency(git: \"{url}\", version: \"1.0.0\")");
+    Assert.True(Fetch(app));
+    Assert.True(Directory.Exists(Path.Combine(app, ".fors", "packages", "png")));
+
+    App();
+    Assert.True(Fetch(app));
+
+    Assert.False(Directory.Exists(Path.Combine(app, ".fors", "packages", "png")));
+    Assert.Empty(Pipeline.ReadLock(File.ReadAllText(Path.Combine(app, Pipeline.LockFileName)))!);
+  }
+}
