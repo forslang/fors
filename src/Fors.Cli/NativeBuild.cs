@@ -6,7 +6,7 @@ namespace Fors.Cli;
 // A native build: the program as LLVM IR (a .ll file next to the
 // executable), the Rust runtime (built with cargo from its crate when Fors
 // runs from its repository, else the library shipped next to fors), and
-// both linked by clang into an executable. Linux and Windows (with the MSVC
+// both linked by clang into an executable. Linux, macOS and Windows (with the MSVC
 // toolchain).
 
 // What a native build gave: the executable; or why the program can't be
@@ -34,14 +34,20 @@ public static class NativeBuild
   // -fms-runtime-lib=dll links instead of clang's default, the static one.
   // --gc-sections drops the runtime's code a program never calls (TLS for a
   // program that makes no HTTPS call): a stripped hello world is about
-  // 350 KB rather than 3 MB. lld-link does the same on Windows by default.
+  // 350 KB rather than 3 MB. lld-link does the same on Windows by default,
+  // and Apple's linker with -dead_strip.
   private static readonly string[] LinuxLibraries =
     ["-lgcc_s", "-lutil", "-lrt", "-lpthread", "-lm", "-ldl", "-lc", "-Wl,--gc-sections"];
 
   private static readonly string[] WindowsLibraries =
     ["-fms-runtime-lib=dll", "-lkernel32", "-lntdll", "-luserenv", "-lws2_32", "-ldbghelp", "-lbcrypt", "-ladvapi32"];
 
-  public static bool IsSupported => OperatingSystem.IsLinux() || OperatingSystem.IsWindows();
+  private static readonly string[] MacLibraries = ["-liconv", "-lSystem", "-lc", "-lm", "-Wl,-dead_strip"];
+
+  public static bool IsSupported => OperatingSystem.IsLinux() || OperatingSystem.IsWindows() || OperatingSystem.IsMacOS();
+
+  private static string[] SystemLibraries =>
+    OperatingSystem.IsWindows() ? WindowsLibraries : OperatingSystem.IsMacOS() ? MacLibraries : LinuxLibraries;
 
   // The runtime's static library, named as cargo names it on this system.
   private static string LibraryName => OperatingSystem.IsWindows() ? "fors_runtime.lib" : "libfors_runtime.a";
@@ -59,7 +65,7 @@ public static class NativeBuild
   {
     if (!IsSupported)
     {
-      return "native builds only work on Linux and Windows so far";
+      return "native builds only work on Linux, macOS and Windows so far";
     }
 
     if (!OnPath("clang"))
@@ -306,7 +312,7 @@ public static class NativeBuild
     NativeConfiguration configuration) =>
   [
     .. LinkOptions(configuration), ir, library,
-    .. OperatingSystem.IsWindows() ? WindowsLibraries : LinuxLibraries, "-o", output,
+    .. SystemLibraries, "-o", output,
   ];
 
   // The runtime's library: from its crate, built with cargo (which does
