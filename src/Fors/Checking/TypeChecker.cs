@@ -2364,7 +2364,12 @@ internal partial class TypeChecker(
         if (name.Text != "")
         {
           _moduleAliases[name.Text] = path;
-          _useNames.TryAdd(name.Text, name.Span);
+          // a submodule's hidden alias (`http.client`) is used through its
+          // module's, and a module passed on is there for other files
+          if (!name.Text.Contains('.') && !use.PassesOnModule)
+          {
+            _useNames.TryAdd(name.Text, name.Span);
+          }
         }
       }
 
@@ -2675,13 +2680,22 @@ internal partial class TypeChecker(
   {
     var dot = path.IndexOf('.');
     var first = dot < 0 ? path : path[..dot];
-    if (!_moduleAliases.TryGetValue(first, out var full))
+    // the longest alias first: a submodule passed on (`http.client`)
+    for (var end = path.Length; end > 0; end = path.LastIndexOf('.', end - 1))
     {
-      return path;
+      if (_moduleAliases.TryGetValue(path[..end], out var full))
+      {
+        _usedUseNames.Add(first);
+        return full + path[end..];
+      }
+
+      if (end == 0 || path.LastIndexOf('.', end - 1) < 0)
+      {
+        break;
+      }
     }
 
-    _usedUseNames.Add(first);
-    return full + path[first.Length..];
+    return path;
   }
 
   // enums are the prelude's, which a native's types may name (Result).

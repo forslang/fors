@@ -179,7 +179,7 @@ public sealed class PackageTests : IDisposable
 
     var error = Assert.Single(Errors(main));
     Assert.Equal("'pkg.png' has no member 'crc'", error.Message);
-    Assert.Equal("only package png's lib file can be used from outside it: use pkg.png and the names it makes pub",
+    Assert.Equal("only package png's lib file can be used from outside it: use pkg.png, and what it makes pub or passes on with pub use",
       error.Hint);
   }
 
@@ -255,8 +255,83 @@ public sealed class PackageTests : IDisposable
     var main = Write("app/main.fors", "use pkg.png.nothing.here\n");
 
     var error = Assert.Single(Errors(main));
-    Assert.Equal("only package png's lib file can be used from outside it: use pkg.png and the names it makes pub",
+    Assert.Equal("only package png's lib file can be used from outside it: use pkg.png, and what it makes pub or passes on with pub use",
       error.Hint);
+  }
+
+  // A package passing on two of its modules whole, one renamed, and
+  // keeping a third to itself.
+  private string HttpPackage()
+  {
+    Write("http/lib.fors", "pub use client\npub use server -> serving\npub fn version(): string { \"1.0\" }\n");
+    Write("http/client.fors",
+      "use shared\npub struct Request { url: string }\npub fn get(url: string): string { \"GET {url} {shared.tag()}\" }\n");
+    Write("http/server.fors", "pub fn start(): string { \"serving\" }\n");
+    Write("http/shared.fors", "pub fn tag(): string { \"(shared)\" }\n");
+    Write("app/fors.project", "Project(name: \"app\")\n");
+    Write("app/fors.lock", "[http]\npath = ../http\n");
+    return In("app");
+  }
+
+  [Fact]
+  public void AModulePassedOnWhole_IsASubmodule()
+  {
+    HttpPackage();
+    var main = Write("app/main.fors", """
+      use pkg.http
+      use pkg.http.client
+      use pkg.http.client.get -> fetch
+      use pkg.http.{serving, version}
+      http.version() >> print
+      http.client.get("a") >> print
+      client.get("b") >> print
+      fetch("c") >> print
+      serving.start() >> print
+      http.serving.start() >> print
+      version() >> print
+      http.client.Request(url: "x").url >> print
+      """);
+
+    Assert.Equal("1.0\nGET a (shared)\nGET b (shared)\nGET c (shared)\nserving\nserving\n1.0\nx\n", Runs(main));
+    Assert.Empty(Pipeline.Compile(File.ReadAllText(main), path: main).Warnings);
+  }
+
+  [Fact]
+  public void AModuleNotPassedOn_StaysPrivate()
+  {
+    HttpPackage();
+    var main = Write("app/main.fors", "use pkg.http.shared\n");
+
+    Assert.Equal("'pkg.http' has no member 'shared'", Assert.Single(Errors(main)).Message);
+  }
+
+  [Fact]
+  public void TheProgramsOwnModules_PassModulesOnToo()
+  {
+    Write("common.fors", "pub use helpers\npub use deep.inner -> inner\npub fn n(): int { 1 }\n");
+    Write("helpers.fors", "pub fn double(x: int): int { x * 2 }\n");
+    Write("deep/inner.fors", "pub fn three(): int { 3 }\n");
+    var main = Write("main.fors", """
+      use common
+      use common.helpers.double
+      use common.{inner}
+      common.helpers.double(common.n()) >> print
+      double(5) >> print
+      inner.three() >> print
+      common.inner.three() >> print
+      """);
+
+    Assert.Equal("2\n10\n3\n3\n", Runs(main));
+    Assert.Empty(Pipeline.Compile(File.ReadAllText(main), path: main).Warnings);
+  }
+
+  [Fact]
+  public void PassingOnAStandardModuleWhole_IsStillAnError()
+  {
+    Write("common.fors", "pub use std.strings\n");
+    var main = Write("main.fors", "use common\n");
+
+    Assert.Contains(Errors(main), e => e.Message == "'pub use' passes on names, not a whole module");
   }
 
   // ---- editing the project file ----

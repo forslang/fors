@@ -15,8 +15,14 @@ public static partial class Pipeline
   // and its parsed source.
   internal sealed record LoadedModule(string Path, string File, string Source, ParseResult Parsed);
 
+  // Main is the main file with its uses of submodules other modules pass
+  // on (`pub use client`) written as uses of those modules (Exposed); null
+  // when nothing was loaded.
   internal sealed record LoadResult(IReadOnlyList<LoadedModule> Modules, IReadOnlyList<Diagnostic> Diagnostics,
-    string? Root);
+    string? Root)
+  {
+    public ParseResult? Main { get; init; }
+  }
 
   private static readonly LoadResult NothingLoaded = new([], [], null);
 
@@ -50,8 +56,13 @@ public static partial class Pipeline
       chain.Add(mainPath);
     }
 
+    // the modules each module passes on whole, by the name they are passed
+    // on under: `pub use client` in pkg.http's lib is "client" →
+    // "pkg·http.client"
+    var passed = new Dictionary<string, Dictionary<string, string>>();
+    var hidden = 0;
     Visit(main);
-    return new LoadResult(order, diagnostics, root);
+    return new LoadResult(order, diagnostics, root) { Main = Exposed(main) };
 
     void Visit(ParseResult file)
     {
@@ -103,12 +114,152 @@ public static partial class Pipeline
       chain.Add(modulePath);
       Visit(parsed);
       chain.RemoveAt(chain.Count - 1);
+      parsed = Exposed(PassOn(modulePath, parsed));
       // the modules it uses are in now, so the fields it copies from them
       var expanded = ExpandEmbeds(parsed, order);
       diagnostics.AddRange(expanded.Diagnostics.Skip(parsed.Diagnostics.Count));
       module = module with { Parsed = expanded };
       loaded[modulePath] = module;
       order.Add(module);
+    }
+
+    // Marks the module's `pub use` of whole modules it loaded as passing
+    // them on, and records them.
+    ParseResult PassOn(string modulePath, ParseResult parsed)
+    {
+      if (!parsed.Program.Uses.Any(u => u is { IsPublic: true, Items: null } && loaded.ContainsKey(Joined(u.Path))))
+      {
+        return parsed;
+      }
+
+      var mine = passed.GetValueOrDefault(modulePath) ?? (passed[modulePath] = []);
+      var uses = parsed.Program.Uses.Select(u =>
+      {
+        if (u is not { IsPublic: true, Items: null } || !loaded.ContainsKey(Joined(u.Path))
+                                                     || (u.Alias ?? u.Path[^1]).Text == "")
+        {
+          return u;
+        }
+
+        mine[(u.Alias ?? u.Path[^1]).Text] = Joined(u.Path);
+        return u with { PassesOnModule = true };
+      });
+      return parsed with { Program = parsed.Program with { Uses = [.. uses] } };
+    }
+
+    // A file's uses that reach a module passed on, written as uses of that
+    // module itself: `use pkg.http.client` is `use pkg·http.client`, an
+    // item of a `{…}` list naming one becomes a use of its own, and `use
+    // pkg.http` (named `http`) also gets a hidden `use pkg·http.client ->
+    // http.client`, so `http.client.get` finds it.
+    ParseResult Exposed(ParseResult file)
+    {
+      if (passed.Count == 0 || !file.Program.Uses.Any(IsOwnModule))
+      {
+        return file;
+      }
+
+      var uses = new List<UseDeclaration>();
+      var changed = false;
+      foreach (var use in file.Program.Uses)
+      {
+        if (!IsOwnModule(use))
+        {
+          uses.Add(use);
+          continue;
+        }
+
+        var through = Through(use);
+        changed |= !ReferenceEquals(through, use);
+        var path = Joined(through.Path);
+        if (through.Items is null)
+        {
+          uses.Add(through);
+          changed |= Hidden(path, (through.Alias ?? through.Path[^1]).Text, through, uses);
+          continue;
+        }
+
+        var exposed = passed.GetValueOrDefault(path);
+        var kept = new List<UseItem>();
+        foreach (var item in through.Items)
+        {
+          if (exposed?.GetValueOrDefault(item.Name.Text) is { } target)
+          {
+            var made = new UseDeclaration(Names(target, item.Name.Span), item.Alias ?? item.Name, null, through.Span);
+            uses.Add(made);
+            Hidden(target, (item.Alias ?? item.Name).Text, made, uses);
+            changed = true;
+          }
+          else
+          {
+            kept.Add(item);
+          }
+        }
+
+        if (kept.Count > 0)
+        {
+          uses.Add(kept.Count == through.Items.Count ? through : through with { Items = kept });
+        }
+      }
+
+      return changed ? file with { Program = file.Program with { Uses = uses } } : file;
+    }
+
+    // The use with the start of its path that reaches a module passed on
+    // written as that module's path, again for one passed on by it.
+    UseDeclaration Through(UseDeclaration use)
+    {
+      var path = use.Path.ToList();
+      var renamed = false;
+      for (var steps = 0; steps < 32; steps++)
+      {
+        var found = false;
+        for (var i = 1; i < path.Count; i++)
+        {
+          var prefix = Joined(path[..i]);
+          if (passed.GetValueOrDefault(prefix)?.GetValueOrDefault(path[i].Text) is not { } target)
+          {
+            continue;
+          }
+
+          renamed |= i == path.Count - 1;
+          path = [.. Names(target, path[0].Span), .. path[(i + 1)..]];
+          found = true;
+          break;
+        }
+
+        if (!found)
+        {
+          break;
+        }
+      }
+
+      if (path.Count == use.Path.Count && path.Zip(use.Path).All(p => ReferenceEquals(p.First, p.Second)))
+      {
+        return use;
+      }
+
+      // its last name was replaced: it keeps the name it was written with
+      return use with { Path = path, Alias = use.Alias ?? (renamed ? use.Path[^1] : null) };
+    }
+
+    // For a module used whole under `name`, a hidden use of each module it
+    // passes on, `name.client`, and theirs in turn.
+    bool Hidden(string module, string name, UseDeclaration from, List<UseDeclaration> uses)
+    {
+      if (name == "" || passed.GetValueOrDefault(module) is not { } exposed)
+      {
+        return false;
+      }
+
+      foreach (var (sub, target) in exposed)
+      {
+        var at = Span.Empty(from.Span.Start with { Derived = 2_000_000 + ++hidden });
+        uses.Add(new UseDeclaration(Names(target, at), new UseName($"{name}.{sub}", at), null, at));
+        Hidden(target, $"{name}.{sub}", uses[^1], uses);
+      }
+
+      return true;
     }
 
     // The module a `use` names, its file, and how many names of the path
@@ -124,6 +275,17 @@ public static partial class Pipeline
       if (use.Items is null && names.Count > 1 && FileFor(names[..^1]) is { } owner)
       {
         return (string.Join('.', names[..^1]), owner, names.Count - 1);
+      }
+
+      // A path through a module another passes on (`pkg.http.client.get`,
+      // `common.helpers.{x}`) starts with a module that is a file: loading
+      // it tells what it passes on, and Exposed writes the use again.
+      for (var length = names.Count - 1; length >= 1; length--)
+      {
+        if (FileFor(names[..length]) is { } start)
+        {
+          return (string.Join('.', names[..length]), start, length);
+        }
       }
 
       return null;
@@ -305,6 +467,12 @@ public static partial class Pipeline
       }
     }
   }
+
+  private static string Joined(IEnumerable<UseName> path) => string.Join('.', path.Select(p => p.Text));
+
+  // A module path as the names of a `use`, at one place.
+  private static List<UseName> Names(string modulePath, Span at) =>
+    [.. modulePath.Split('.').Select(n => new UseName(n, Span.Empty(at.Start)))];
 
   private static bool IsOwnModule(UseDeclaration use) =>
     use.Path.Count > 0 && use.Path[0].Text != Runtime.Modules.Root && use.Path.All(p => p.Text != "");

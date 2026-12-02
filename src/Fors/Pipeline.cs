@@ -186,7 +186,7 @@ public static partial class Pipeline
   {
     var parsed = ExpandNamespaceUses(Parse(source), RootOf(path));
     var loaded = LoadModules(parsed, path, readFile);
-    parsed = ExpandEmbeds(parsed, loaded.Modules);
+    parsed = ExpandEmbeds(loaded.Main ?? parsed, loaded.Modules);
     var types = new Dictionary<string, ModuleTypes>();
     foreach (var module in loaded.Modules)
     {
@@ -932,7 +932,7 @@ public static partial class Pipeline
     var parsed = ExpandNamespaceUses(Parse(source), RootOf(ownPath));
     warnings = [];
     var loaded = LoadModules(parsed, ownPath, readFile);
-    parsed = ExpandEmbeds(parsed, loaded.Modules);
+    parsed = ExpandEmbeds(loaded.Main ?? parsed, loaded.Modules);
     if (parsed.Diagnostics.Any() || loaded.Diagnostics.Any())
     {
       chunk = null;

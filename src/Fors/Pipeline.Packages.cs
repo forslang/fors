@@ -239,7 +239,7 @@ public static partial class Pipeline
 
   // Only a package's lib file is used from outside it.
   internal static string OutsideHint(string package) =>
-    $"only package {package}'s lib file can be used from outside it: use pkg.{package} and the names it makes pub";
+    $"only package {package}'s lib file can be used from outside it: use pkg.{package}, and what it makes pub or passes on with pub use";
 
   // The hint for a `use pkg.…` that names no module.
   internal static string PackageHint(string root, string path)

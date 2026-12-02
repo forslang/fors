@@ -116,14 +116,14 @@ public sealed class PubUseTests : IDisposable
   }
 
   [Fact]
-  public void PubUseOfAWholeModule_IsAnError()
+  public void PubUseOfAWholeModule_PassesItOnAsASubmodule()
   {
     Write("whole.fors", "pub use shared.text");
 
-    var (_, errors) = Run("use whole\n1 >> print");
+    var (output, errors) = Run("use whole\nuse whole.text.shout\nwhole.text.shout(\"a\") >> print\nshout(\"b\") >> print");
 
-    Assert.Contains(errors, e => e.MessageWithHint
-      == "'pub use' passes on names, not a whole module (list them: pub use shared.text.{…})");
+    Assert.Empty(errors);
+    Assert.Equal("a!\nb!\n", output);
   }
 
   [Fact]

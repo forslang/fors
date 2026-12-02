@@ -2090,7 +2090,8 @@ internal partial class Compiler
       }
 
       // A `pub use` passes names on; a whole module has none of its own to.
-      if (use is { IsPublic: true, Items: null } && (_imports.ContainsKey(whole) || _modules.ContainsKey(whole)))
+      if (use is { IsPublic: true, Items: null, PassesOnModule: false }
+          && (_imports.ContainsKey(whole) || _modules.ContainsKey(whole)))
       {
         _diagnostics.Report("'pub use' passes on names, not a whole module", Span.Join(use.Path[0].Span, use.Path[^1].Span),
           hint: $"list them: pub use {whole}.{{…}}");

@@ -52,6 +52,10 @@ A module can pass on names from another with `pub use`:
 pub use shared.text.{shout, Note}
 ```
 
+`pub use` with a whole module passes the module on, as a submodule: after `pub use helpers` in
+`common.fors`, a file can write `use common.helpers` or `common.helpers.double(…)`. A `->`
+gives it another name there.
+
 ## The standard library
 
 The standard library lives under `std`. The prelude (`print`, `length`, `get`, `push`, `Result`
@@ -118,6 +122,21 @@ pub fn encode(width: int, height: int, rgb: bytes): bytes { … }
 ```
 
 So a package can reorganise its own modules without breaking anyone using it.
+
+A bigger package can pass on whole modules the same way, which users reach as submodules:
+
+```fors fragment
+# lib.fors of an http package
+pub use client
+pub use server
+```
+
+```fors fragment
+use pkg.http.client            # or: use pkg.http, then http.client.get(…)
+client.get("https://example.com")
+```
+
+Modules the lib file doesn't pass on stay private to the package.
 
 `fors run`, `build` and `test` fetch whatever is missing before they compile. Git packages are
 copied into `.fors/packages/` in your project, which belongs in `.gitignore` (`fors new` puts

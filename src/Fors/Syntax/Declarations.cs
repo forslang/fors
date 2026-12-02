@@ -62,11 +62,22 @@ public sealed record UseDeclaration(
   // own, for the files that use it.
   public bool IsPublic { get; init; }
 
+  // `pub use client` of a whole module of the program's own: the module is
+  // passed on as a submodule (`use http.client`, `http.client.get`), which
+  // the loader sees to; set by it.
+  public bool PassesOnModule { get; init; }
+
   // The names a `pub use` passes on: each member's module, its name there
   // and the name it is given here (its rename, or itself). A whole module
-  // (`pub use common`) gives none, and is reported.
+  // (`pub use common`) gives none: one of the program's own is passed on
+  // by the loader, anything else is reported.
   public IEnumerable<(string Module, UseName Member, string Name)> Members()
   {
+    if (PassesOnModule)
+    {
+      yield break;
+    }
+
     var path = string.Join('.', Path.Select(p => p.Text));
     if (Items is not null)
     {
