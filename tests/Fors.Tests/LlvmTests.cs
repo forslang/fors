@@ -91,6 +91,36 @@ public sealed class LlvmTests : IDisposable
     Assert.DoesNotContain("call ptr @fors_list_push(", ir);
   }
 
+  // A read of a variable that a later statement of its block assigns again
+  // hands the value over, even inside a loop, so a map kept in a mut
+  // variable is changed in place: popped, changed and set back. A jump
+  // between the read and the assignment could leave the variable empty
+  // while it is still used (the next round reads it), so then the read
+  // retains.
+  [Theory]
+  [InlineData("", 2)]
+  [InlineData("if i == 3 { break }\n", 1)]
+  [InlineData("if i == 3 {\n  i + 1 => i\n  continue\n}\n", 1)]
+  public void AReadTheBlockOverwritesLater_HandsTheValueOver(string between, int handedOver)
+  {
+    var ir = Ir($$"""
+      use std.maps
+      fn run(n: int): int {
+        ["k": [0]] -> mut state
+        0 -> mut i
+        while i < n {
+          state >> maps.pop("k") -> (found, rest)
+          {{between}}rest >> set("k", (found ?? []) ++ [i]) => state
+          i + 1 => i
+        }
+        state >> get("k") ?>> length ?? 0
+      }
+      run(5) >> print
+      """);
+    var body = ir.Split("\ndefine ").Single(f => f.Split('\n')[0].Contains("@fors.run("));
+    Assert.Equal(handedOver, body.Split('\n').Count(line => line.Contains("store ptr null, ptr %v.state.")));
+  }
+
   // A read inside code that leaves the function (a return's value, or a
   // block ending in return) is the last one even though another read
   // follows it in the text, so both hand the list over instead of retaining
@@ -292,6 +322,59 @@ public sealed class LlvmTests : IDisposable
 
   public static TheoryData<string> Programs => new()
   {
+    // a value handed over by a read that a later statement of its block
+    // assigns again (maps.pop, then set back), and the cases that must keep
+    // it: a jump between, a function reading the global between, a read in
+    // a lambda, a mention between, a tuple assignment, a name bound again
+    """
+    use std.maps
+    ["k": [0]] -> mut db
+    fn peek(): int { db >> get("k") ?>> length ?? -1 }
+    0 -> mut i
+    while i < 20 {
+      db >> maps.pop("k") -> (found, rest)
+      rest >> set("k", (found ?? []) ++ [i]) => db
+      i + 1 => i
+    }
+    db >> print
+    0 => i
+    while true {
+      db >> maps.pop("k") -> (found, rest)
+      if i == 2 { break }
+      rest >> set("k", (found ?? []) ++ [i]) => db
+      i + 1 => i
+    }
+    db >> get("k") ?>> length >> print
+    db >> maps.pop("k") -> (found, rest)
+    peek() >> print
+    rest >> set("k", found ?? []) => db
+    db >> maps.pop("k") -> (later, kept)
+    fn() { db >> length }() >> print
+    kept >> set("k", later ?? []) => db
+    fn grow(start: [string: [int]], n: int): ([string: [int]], int) {
+      start -> mut state
+      0 -> mut sum
+      0 -> mut j
+      while j < n {
+        state >> maps.pop("a") -> (xs, rest)
+        (xs ?? []) >> length => sum
+        (rest >> set("a", (xs ?? []) ++ [j]), sum + j) => (state, sum)
+        j + 1 => j
+      }
+      state >> maps.pop("a") -> (xs, rest)
+      rest -> state
+      (state >> set("b", xs ?? []), sum)
+    }
+    grow(["a": [7]], 5) >> print
+    [1, 2] -> mut ys
+    ys ++ [3] -> zs
+    ys >> print
+    zs => ys
+    ys >> print
+    ["n": 1] >> maps.update("n", 0, fn(n) { n + 1 }) >> maps.update("m", 10, fn(n) { n * 2 }) >> print
+    ["x": [1]] >> maps.pop("x") >> print
+    ["x": [1]] >> maps.pop("y") >> print
+    """,
     // std.bits, every function, and CRC-32 written with them
     "use std.bits\n" + BitsTests.Crc32Program
     + "\n[12 >> bits.and(10), 12 >> bits.or(10), 12 >> bits.xor(10), bits.not(5), 1 >> bits.shift_left(63), "

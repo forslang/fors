@@ -750,23 +750,40 @@ internal sealed partial class LlvmEmitter
 
   // Calls
 
+  // What a call that makes a struct or an enum case makes: the struct's
+  // type, or the enum's type with the case; null for any other call.
+  private object? Creation(CallExpression e)
+  {
+    var resultType = TypeOf(e);
+    if (CalleeName(e.Callee) is not { } calleeName || (e.Callee is not FieldExpression
+                                                       && (Lookup(calleeName) is not null
+                                                           || _functions.ContainsKey(calleeName))))
+    {
+      return null;
+    }
+
+    if (resultType is StructTypeSymbol structType
+        && (structType.Name == calleeName
+            || HiddenTypeNames.Find(calleeName) is StructDefinition hidden
+            && hidden.Declaration == structType.Definition.Declaration))
+    {
+      return structType;
+    }
+
+    return resultType is EnumTypeSymbol enumType && FindCase(enumType, calleeName) is { } info
+      ? (enumType, info)
+      : null;
+  }
+
   private V EmitCall(CallExpression e)
   {
     var resultType = TypeOf(e);
-    if (CalleeName(e.Callee) is { } calleeName && (e.Callee is FieldExpression || Lookup(calleeName) is null
-                                                                                && !_functions.ContainsKey(calleeName)))
+    switch (Creation(e))
     {
-      if (resultType is StructTypeSymbol structType
-          && (structType.Name == calleeName
-              || HiddenTypeNames.Find(calleeName) is StructDefinition hidden && hidden.Declaration == structType.Definition.Declaration))
-      {
+      case StructTypeSymbol structType:
         return EmitStruct(structType, e.Arguments, e.Span);
-      }
-
-      if (resultType is EnumTypeSymbol enumType && FindCase(enumType, calleeName) is { } info)
-      {
+      case (EnumTypeSymbol enumType, EnumCaseInfo info):
         return EmitCase(enumType, info, e.Arguments, e.Span);
-      }
     }
 
     // a trait's function: the impl's for the type it is used with

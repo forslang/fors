@@ -92,6 +92,27 @@ counts >> print
 ["a": 2, "b": 1]
 ```
 
+`maps.update` does the same in one step: `counts >> maps.update(word, 0, fn(n) { n + 1 })`.
+
+A list, a text or a map kept in a map is changed by taking it out with `maps.pop`, changing it
+and setting it back. `pop` gives the value (none when the key is missing) and the map without it,
+so while the value changes, nothing else holds it, and a native build changes it in place instead
+of copying it. `maps.update` works this way too:
+
+```fors
+use std.maps
+
+["jobs": ["a"]] -> mut queues
+queues >> maps.pop("jobs") -> (jobs, rest)
+rest >> set("jobs", (jobs ?? []) ++ ["b"]) => queues
+
+queues >> print
+```
+
+```text title="Output"
+["jobs": ["a", "b"]]
+```
+
 ## Sets
 
 ```fors

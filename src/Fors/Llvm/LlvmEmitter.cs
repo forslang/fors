@@ -409,7 +409,7 @@ internal sealed partial class LlvmEmitter(string file, NativeInputs inputs, Diag
   private string EmitMain(IReadOnlyList<Statement> statements)
   {
     StartFunction(inMain: true, TypeSymbol.None);
-    _lastUses = LastUses([.. inputs.ModulePrograms.SelectMany(m => m.Statements), .. statements]);
+    FindMoves([.. inputs.ModulePrograms.SelectMany(m => m.Statements), .. statements]);
     var (name, length) = String(file);
     Emit($"call void @fors_set_file(ptr {name}, i64 {length})");
     SetFiles();
@@ -481,7 +481,7 @@ internal sealed partial class LlvmEmitter(string file, NativeInputs inputs, Diag
 
     var main = SaveState();
     StartFunction(inMain: true, TypeSymbol.None);
-    _lastUses = LastUses(program.Statements);
+    FindMoves(program.Statements);
     foreach (var statement in program.Statements)
     {
       EmitStatement(statement);
@@ -516,7 +516,7 @@ internal sealed partial class LlvmEmitter(string file, NativeInputs inputs, Diag
   private string EmitTest(TestDeclaration test, int index)
   {
     StartFunction(inMain: false, TypeSymbol.None);
-    _lastUses = LastUses([test.Body]);
+    FindMoves([test.Body]);
     var value = EmitBlock(test.Body, used: false);
     FinishBody(value, TypeSymbol.None, test.Body.Span);
     return $"define internal void @fors.test.{index}() {{\nentry:\n{BodyText()}}}\n\n";
@@ -549,7 +549,7 @@ internal sealed partial class LlvmEmitter(string file, NativeInputs inputs, Diag
   {
     var returns = function.Type.ReturnType;
     StartFunction(inMain: false, returns);
-    _lastUses = LastUses([declaration.Body]);
+    FindMoves([declaration.Body]);
     var parameters = new List<string>();
     for (var i = 0; i < declaration.Parameters.Count; i++)
     {

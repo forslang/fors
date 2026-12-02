@@ -30,7 +30,18 @@ fn from_entries[K, V](pairs: [(K, V)]): [K: V] {
 # the value there, or `fallback` when the key is missing: counting is
 # `counts >> maps.update(word, 0, fn(n) { n + 1 })`.
 fn update[K, V](entries: [K: V], key: K, fallback: V, change: fn(V): V): [K: V] {
-  entries >> set(key, entries >> get_or(key, fallback) >> change)
+  entries >> pop(key) -> (value, rest)
+  rest >> set(key, value ?? fallback >> change)
+}
+
+# Gives the value under `key`, or none when it is missing, and the map
+# without it: `queues >> maps.pop(name) -> (queue, rest)`. Changing a value
+# while the map still holds it means copying it, so to change a big list,
+# text or map kept in a map, pop it, change it and set it back:
+# `rest >> set(name, (queue ?? []) ++ [job]) => queues`.
+fn pop[K, V](entries: [K: V], key: K): (V?, [K: V]) {
+  entries >> get(key) -> value
+  (value, entries >> remove(key))
 }
 
 # Gives one map with the entries of both, `right`'s value winning where

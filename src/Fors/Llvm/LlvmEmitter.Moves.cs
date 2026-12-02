@@ -20,7 +20,13 @@ namespace Fors.Llvm;
 // (b) the last read of x to run in `… => x`, whose old value is replaced
 //     right after; for a top-level variable only when the value calls
 //     nothing but the standard library, which can't read the program's
-//     globals.
+//     globals;
+// (c) the last read of x in a statement whose block assigns x again in a
+//     later statement (`… => x`), when nothing between mentions x or can
+//     jump away (and, for a top-level variable, calls nothing but the
+//     standard library): the value x held is dead from that read on, so a
+//     loop keeping its state in a mut variable changes it in place:
+//     `state >> maps.pop(k) -> (v, rest)`, …, `rest >> set(k, w) => state`.
 internal sealed partial class LlvmEmitter
 {
   // The reads of the function being written that are the last of their
@@ -34,6 +40,173 @@ internal sealed partial class LlvmEmitter
 
   // The read an assignment's value hands over, while the value is written.
   private readonly HashSet<NameExpression> _replaced = new(ReferenceEqualityComparer.Instance);
+
+  // The reads of the function being written that a later statement of
+  // their block overwrites (rule (c)), each with whether it may hand a
+  // top-level variable over too.
+  private Dictionary<NameExpression, bool> _overwritten = new(ReferenceEqualityComparer.Instance);
+
+  // Works out which reads of the code (a function's body, or main's
+  // statements) hand their variable over.
+  private void FindMoves(IReadOnlyList<object> roots)
+  {
+    _lastUses = LastUses(roots);
+    _overwritten = OverwrittenReads(roots);
+  }
+
+  // Rule (c): for each statement `… => x` (or `… => (x, …)`), the last read
+  // of x in an earlier statement of the same block, when nothing between
+  // that read and the assignment mentions or binds x, or can jump out of
+  // the block (`break`, `return`, `?`, …) and leave x empty while it is
+  // still used.
+  private Dictionary<NameExpression, bool> OverwrittenReads(IReadOnlyList<object> roots)
+  {
+    var found = new Dictionary<NameExpression, bool>(ReferenceEqualityComparer.Instance);
+    var blocks = new List<IReadOnlyList<Statement>>();
+    if (roots.All(root => root is Statement))
+    {
+      blocks.Add(roots.Cast<Statement>().ToList());
+    }
+
+    foreach (var node in roots.SelectMany(Within))
+    {
+      if (node is BlockExpression block)
+      {
+        blocks.Add(block.Statements);
+      }
+    }
+
+    foreach (var block in blocks)
+    {
+      for (var j = 1; j < block.Count; j++)
+      {
+        var (value, names) = block[j] switch
+        {
+          AssignStatement { Fields: null or { Count: 0 } } a => (a.Value, [a.Name]),
+          TupleAssignStatement t => (t.Value, PatternNames(t.Targets).ToList()),
+          _ => ((Expression?)null, new List<string>()),
+        };
+        if (value is null || Jumps(value))
+        {
+          continue;
+        }
+
+        foreach (var name in names)
+        {
+          if (Within(value).Any(n => Mentions(n, name)))
+          {
+            continue;
+          }
+
+          for (var i = j - 1; i >= 0; i--)
+          {
+            var statement = block[i];
+            if (Binds(statement, name))
+            {
+              break;
+            }
+
+            var (order, parents) = EvaluationOrder([statement]);
+            var mentions = order.Keys.Where(n => Mentions(n, name)).ToList();
+            if (mentions.Count == 0)
+            {
+              if (Jumps(statement))
+              {
+                break;
+              }
+
+              continue;
+            }
+
+            if (mentions.MaxBy(n => order[n]) is NameExpression read
+                && !Above(read, parents).Any(n => n is LambdaExpression or LocalFunctionStatement
+                                                    or ForExpression or WhileStatement)
+                && !order.Keys.Any(n => order[n] > order[read] && IsJump(n)
+                                        && !Above(n, parents).Any(a => a is LambdaExpression
+                                                                       or LocalFunctionStatement)))
+            {
+              var between = block.Skip(i).Take(j - i).Cast<object>().Append(value);
+              found[read] = CallsOnlyStandardLibrary(between.SelectMany(Within).ToList());
+            }
+
+            break;
+          }
+        }
+      }
+    }
+
+    return found;
+
+    static bool Mentions(object node, string name) => node switch
+    {
+      NameExpression e => e.Name == name,
+      AssignStatement a => a.Name == name,
+      TupleAssignStatement t => PatternNames(t.Targets).Contains(name),
+      _ => false,
+    };
+
+    static bool Binds(Statement statement, string name) => statement switch
+    {
+      BindStatement b => b.Name == name,
+      TupleBindStatement t => PatternNames(t.Pattern).Contains(name),
+      LocalFunctionStatement f => f.Function.Name == name,
+      _ => false,
+    };
+
+    // whether code may leave the block early (a jump inside a lambda or
+    // local function leaves only it)
+    static bool Jumps(object node) => Outside(node).Any(IsJump);
+
+    static bool IsJump(object node) => node is BreakStatement or ContinueStatement or ReturnStatement
+      or JumpExpression or TryExpression;
+
+    static IEnumerable<object> Outside(object node)
+    {
+      yield return node;
+      if (node is LambdaExpression or LocalFunctionStatement)
+      {
+        yield break;
+      }
+
+      foreach (var child in TypeChecker.Children(node))
+      {
+        foreach (var inner in Outside(child))
+        {
+          yield return inner;
+        }
+      }
+    }
+
+    static IEnumerable<object> Above(object node, Dictionary<object, object> parents)
+    {
+      for (var at = node; parents.TryGetValue(at, out var parent); at = parent)
+      {
+        yield return parent;
+      }
+    }
+  }
+
+  // A node and everything inside it.
+  private static IEnumerable<object> Within(object node)
+  {
+    var stack = new Stack<object>([node]);
+    while (stack.Count > 0)
+    {
+      var at = stack.Pop();
+      yield return at;
+      foreach (var child in TypeChecker.Children(at))
+      {
+        stack.Push(child);
+      }
+    }
+  }
+
+  private static IEnumerable<string> PatternNames(Pattern pattern) => pattern switch
+  {
+    BindingPattern b => [b.Name],
+    TuplePattern t => t.Elements.SelectMany(PatternNames),
+    _ => [],
+  };
 
   // The last reads in the code of a function (or of main): those that no
   // other mention of the name can follow. Mentions are ordered as they run,
@@ -216,8 +389,9 @@ internal sealed partial class LlvmEmitter
   private V? Moved(NameExpression e)
   {
     var replaced = _replaced.Contains(e);
+    var overwritten = _overwritten.TryGetValue(e, out var anyVariable);
     var leaves = false;
-    if (!replaced && !_lastUses.TryGetValue(e, out leaves))
+    if (!replaced && !overwritten && !_lastUses.TryGetValue(e, out leaves))
     {
       return null;
     }
@@ -233,13 +407,13 @@ internal sealed partial class LlvmEmitter
       }
     }
 
-    if (variable is null && replaced)
+    if (variable is null && (replaced || (overwritten && anyVariable)))
     {
       variable = _globals.GetValueOrDefault(e.Name);
     }
 
     if (variable is null || !variable.Owned || !IsCounted(variable.Type)
-        || (!replaced && !leaves && _repeats.Count > 0 && scope < _repeats.Max()))
+        || (!replaced && !overwritten && !leaves && _repeats.Count > 0 && scope < _repeats.Max()))
     {
       return null;
     }
@@ -279,19 +453,8 @@ internal sealed partial class LlvmEmitter
     }
 
     // a top-level variable: nothing the value calls may read it while it is
-    // empty, so it may call only the standard library, and pass on no
-    // function but lambdas written there
-    var calls = nodes.OfType<CallExpression>().ToList();
-    if (calls.Any(c => !inputs.Natives.ContainsKey(c) || inputs.TraitTargets.ContainsKey(c.Callee)))
-    {
-      return null;
-    }
-
-    var callees = calls.Select(c => (object)c.Callee).ToHashSet(ReferenceEqualityComparer.Instance);
-    return nodes.OfType<Expression>().Any(n => n is NameExpression or FieldExpression && !callees.Contains(n)
-                                               && TypeOf(n) is FunctionTypeSymbol)
-      ? null
-      : chosen;
+    // empty
+    return CallsOnlyStandardLibrary(nodes) ? chosen : null;
 
     // the nodes above one, inside the value
     IEnumerable<object> Above(object node)
@@ -301,5 +464,21 @@ internal sealed partial class LlvmEmitter
         yield return parent;
       }
     }
+  }
+
+  // Whether the code calls nothing but the standard library, which can't
+  // read the program's globals, and passes on no function but lambdas
+  // written there; making a struct or a case reads nothing either.
+  private bool CallsOnlyStandardLibrary(IReadOnlyList<object> nodes)
+  {
+    var calls = nodes.OfType<CallExpression>().Where(c => Creation(c) is null).ToList();
+    if (calls.Any(c => !inputs.Natives.ContainsKey(c) || inputs.TraitTargets.ContainsKey(c.Callee)))
+    {
+      return false;
+    }
+
+    var callees = calls.Select(c => (object)c.Callee).ToHashSet(ReferenceEqualityComparer.Instance);
+    return !nodes.OfType<Expression>().Any(n => n is NameExpression or FieldExpression && !callees.Contains(n)
+                                                && TypeOf(n) is FunctionTypeSymbol);
   }
 }

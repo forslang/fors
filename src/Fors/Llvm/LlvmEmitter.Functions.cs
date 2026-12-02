@@ -466,7 +466,7 @@ internal sealed partial class LlvmEmitter
       var saved = SaveState();
       StartFunction(inMain: false, type.ReturnType);
       _group = group;
-      _lastUses = LastUses([function.Body]);
+      FindMoves([function.Body]);
       var incoming = new List<string> { "ptr %env" };
       for (var i = 0; i < function.Parameters.Count; i++)
       {
@@ -577,7 +577,7 @@ internal sealed partial class LlvmEmitter
 
     var saved = SaveState();
     StartFunction(inMain: false, type.ReturnType);
-    _lastUses = LastUses([e.Body]);
+    FindMoves([e.Body]);
     var incoming = new List<string> { "ptr %env" };
     for (var i = 0; i < e.Parameters.Count; i++)
     {
@@ -850,14 +850,16 @@ internal sealed partial class LlvmEmitter
     TypeSymbol Returns,
     LocalGroup? Group,
     Dictionary<NameExpression, bool> LastUses,
+    Dictionary<NameExpression, bool> Overwritten,
     List<int> Repeats);
 
   private FunctionState SaveState()
   {
     var state = new FunctionState(_f, _scopes, _owned, _loops, _piped, _inMain, _blockDepth, _returns, _group,
-      _lastUses, _repeats);
+      _lastUses, _overwritten, _repeats);
     _group = null;
     _lastUses = new Dictionary<NameExpression, bool>(ReferenceEqualityComparer.Instance);
+    _overwritten = new Dictionary<NameExpression, bool>(ReferenceEqualityComparer.Instance);
     _repeats = [];
     _scopes = [];
     _owned = [];
@@ -868,9 +870,9 @@ internal sealed partial class LlvmEmitter
 
   private void RestoreState(FunctionState state)
   {
-    (_f, _scopes, _owned, _loops, _piped, _inMain, _blockDepth, _returns, _group, _lastUses, _repeats) = (state.Body,
+    (_f, _scopes, _owned, _loops, _piped, _inMain, _blockDepth, _returns, _group, _lastUses, _overwritten, _repeats) = (state.Body,
       state.Scopes, state.Owned, state.Loops, state.Piped, state.InMain, state.BlockDepth, state.Returns, state.Group,
-      state.LastUses, state.Repeats);
+      state.LastUses, state.Overwritten, state.Repeats);
   }
 
   // Traits

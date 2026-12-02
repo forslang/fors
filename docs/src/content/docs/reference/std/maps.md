@@ -60,6 +60,18 @@ Gives the map with the value under `key` changed by `change`, which gets
 the value there, or `fallback` when the key is missing: counting is
 `counts >> maps.update(word, 0, fn(n) { n + 1 })`.
 
+### pop
+
+```fors
+fn pop[K, V](entries: [K: V], key: K): (V?, [K: V])
+```
+
+Gives the value under `key`, or none when it is missing, and the map
+without it: `queues >> maps.pop(name) -> (queue, rest)`. Changing a value
+while the map still holds it means copying it, so to change a big list,
+text or map kept in a map, pop it, change it and set it back:
+`rest >> set(name, (queue ?? []) ++ [job]) => queues`.
+
 ### merge
 
 ```fors

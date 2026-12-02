@@ -1449,12 +1449,12 @@ public class LanguageServerTests
 
   [Theory]
   [InlineData("std.strings.", new[] { "chars", "code", "contains", "count", "ends_with", "from_code", "index_of", "ints", "is_digit", "is_letter", "is_space", "join", "lines", "lower", "pad_left", "pad_right", "repeat", "replace", "reverse", "split", "split_once", "starts_with", "trim", "trim_end", "trim_start", "upper", "words" })]
-  [InlineData("std.maps.", new[] { "entries", "filter", "from_entries", "keys", "map_values", "merge", "update", "values" })]
+  [InlineData("std.maps.", new[] { "entries", "filter", "from_entries", "keys", "map_values", "merge", "pop", "update", "values" })]
   [InlineData("std.io.console.", new[] { "eprint", "read_all", "read_line" })]
   [InlineData("std.math.", new[] { "abs", "clamp", "gcd", "lcm", "max", "min", "mod", "pow", "sign", "sum_range" })]
   [InlineData("std.lists.", new[] { "all", "any", "chunks", "count", "drop", "drop_while", "enumerate", "filter", "find", "first", "flat_map", "flatten", "fold", "frequencies", "group_by", "index_of", "insert", "map", "max", "max_by", "min", "min_by", "partition", "product", "repeat", "reverse", "sort", "sort_by", "sum", "take", "take_while", "transpose", "unique", "unzip", "windows", "zip" })]
   [InlineData("x >> std.strings.", new[] { "chars", "code", "contains", "count", "ends_with", "from_code", "index_of", "ints", "is_digit", "is_letter", "is_space", "join", "lines", "lower", "pad_left", "pad_right", "repeat", "replace", "reverse", "split", "split_once", "starts_with", "trim", "trim_end", "trim_start", "upper", "words" })]
-  [InlineData("use std.maps.", new[] { "entries", "filter", "from_entries", "keys", "map_values", "merge", "update", "values" })]
+  [InlineData("use std.maps.", new[] { "entries", "filter", "from_entries", "keys", "map_values", "merge", "pop", "update", "values" })]
   public void CompletionAfterAModule_OffersItsMembers(string text, string[] expected)
   {
     var items = Complete(text, 0, text.Length);
@@ -1622,10 +1622,10 @@ public class LanguageServerTests
   [Theory]
   [InlineData("use std.math\nmath.", new[] { "abs", "clamp", "gcd", "lcm", "max", "min", "mod", "pow", "sign", "sum_range" })]
   [InlineData("use std.math\n-235 >> math.", new[] { "abs", "clamp", "gcd", "lcm", "max", "min", "mod", "pow", "sign", "sum_range" })]
-  [InlineData("use std.maps -> m\nm.", new[] { "entries", "filter", "from_entries", "keys", "map_values", "merge", "update", "values" })]
+  [InlineData("use std.maps -> m\nm.", new[] { "entries", "filter", "from_entries", "keys", "map_values", "merge", "pop", "update", "values" })]
   [InlineData("use std.strings -> str\n\"a\" >> str.", new[] { "chars", "code", "contains", "count", "ends_with", "from_code", "index_of", "ints", "is_digit", "is_letter", "is_space", "join", "lines", "lower", "pad_left", "pad_right", "repeat", "replace", "reverse", "split", "split_once", "starts_with", "trim", "trim_end", "trim_start", "upper", "words" })]
   [InlineData("use std.strings -> str\n\"a\" >> str.sp", new[] { "chars", "code", "contains", "count", "ends_with", "from_code", "index_of", "ints", "is_digit", "is_letter", "is_space", "join", "lines", "lower", "pad_left", "pad_right", "repeat", "replace", "reverse", "split", "split_once", "starts_with", "trim", "trim_end", "trim_start", "upper", "words" })]
-  [InlineData("use std.maps -> m\nfn f(): none { [:] >> m.", new[] { "entries", "filter", "from_entries", "keys", "map_values", "merge", "update", "values" })]
+  [InlineData("use std.maps -> m\nfn f(): none { [:] >> m.", new[] { "entries", "filter", "from_entries", "keys", "map_values", "merge", "pop", "update", "values" })]
   public void CompletionAfterAUsedModule_OffersItsMembers(string text, string[] expected)
   {
     Assert.Equal(expected, LabelsAtEnd(text));
@@ -1646,7 +1646,7 @@ public class LanguageServerTests
   [Theory]
   [InlineData("use std.strings.{", new[] { "chars", "code", "contains", "count", "ends_with", "from_code", "index_of", "ints", "is_digit", "is_letter", "is_space", "join", "lines", "lower", "pad_left", "pad_right", "repeat", "replace", "reverse", "split", "split_once", "starts_with", "trim", "trim_end", "trim_start", "upper", "words" })]
   [InlineData("use std.strings.{ split, tr", new[] { "chars", "code", "contains", "count", "ends_with", "from_code", "index_of", "ints", "is_digit", "is_letter", "is_space", "join", "lines", "lower", "pad_left", "pad_right", "repeat", "replace", "reverse", "split_once", "starts_with", "trim", "trim_end", "trim_start", "upper", "words" })]
-  [InlineData("  use std.maps.{", new[] { "entries", "filter", "from_entries", "keys", "map_values", "merge", "update", "values" })]
+  [InlineData("  use std.maps.{", new[] { "entries", "filter", "from_entries", "keys", "map_values", "merge", "pop", "update", "values" })]
   [InlineData("use std.nope.{", new string[0])]
   public void CompletionInAUseList_OffersTheModulesMembers(string text, string[] expected)
   {
