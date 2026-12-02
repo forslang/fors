@@ -302,6 +302,11 @@ internal sealed class Formatter(string source, IReadOnlyList<Token> tokens, IRea
     var open = new Stack<int>();
     // A line after one ending in `=` (`type F =`) continues it.
     var afterEqual = false;
+    // A line after one ending in a binary operator (`a ||`) continues the
+    // expression; a bracket it opens counts from the statement's own line,
+    // so an `if` whose condition goes over two lines has its body and `}`
+    // where they would be on one.
+    var afterOperator = false;
     for (var i = 0; i < lines.Count; i++)
     {
       var line = lines[i];
@@ -319,19 +324,21 @@ internal sealed class Formatter(string source, IReadOnlyList<Token> tokens, IRea
       else
       {
         indent = open.Count > 0 ? open.Peek() + 1 : 0;
-        if (ContinuesFlow(first.Kind) || afterEqual)
+        if (ContinuesFlow(first.Kind) || afterEqual || afterOperator)
         {
           indent++;
         }
       }
 
       indents[i] = indent;
+      var opensFrom = afterOperator && !IsClosing(first.Kind) ? indent - 1 : indent;
       afterEqual = line.Tokens[^1].Kind == TokenKind.Equal;
+      afterOperator = EndsWithOperator(line.Tokens[^1].Kind);
       foreach (var token in line.Tokens)
       {
         if (IsOpening(token.Kind))
         {
-          open.Push(indent);
+          open.Push(opensFrom);
         }
         else if (IsClosing(token.Kind) && open.Count > 0)
         {
@@ -365,6 +372,14 @@ internal sealed class Formatter(string source, IReadOnlyList<Token> tokens, IRea
 
   private static bool IsClosing(TokenKind kind) =>
     kind is TokenKind.RightBrace or TokenKind.RightParen or TokenKind.RightBracket;
+
+  // An operator that can't end an expression, so the next line continues it.
+  private static bool EndsWithOperator(TokenKind kind) =>
+    kind is TokenKind.BarBar or TokenKind.AmpAmp or TokenKind.EqualEqual or TokenKind.BangEqual
+      or TokenKind.Less or TokenKind.Greater or TokenKind.LessEqual or TokenKind.GreaterEqual
+      or TokenKind.Plus or TokenKind.Minus or TokenKind.Star or TokenKind.Slash or TokenKind.Percent
+      or TokenKind.PlusPlus or TokenKind.Bar or TokenKind.Pipe or TokenKind.QuestionPipe
+      or TokenKind.QuestionQuestion;
 
   private static bool ContinuesFlow(TokenKind kind) =>
     kind is TokenKind.Pipe or TokenKind.QuestionPipe or TokenKind.QuestionQuestion or TokenKind.Arrow

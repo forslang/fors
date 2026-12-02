@@ -267,4 +267,40 @@ public class FormatterTests
 
   private static string RepositoryRoot([CallerFilePath] string thisFile = "") =>
     Path.GetFullPath(Path.Combine(Path.GetDirectoryName(thisFile)!, "..", ".."));
+  [Fact]
+  public void ALineAfterABinaryOperator_ContinuesTheExpression()
+  {
+    Assert.Equal("""
+      fn f(a: bool, b: bool, c: bool): int {
+        if a ||
+          b ||
+          c {
+          1
+        } else {
+          2
+        }
+      }
+      1 +
+        2 >> print
+
+      """.ReplaceLineEndings("\n"),
+      Format("fn f(a: bool, b: bool, c: bool): int {\nif a ||\nb ||\nc {\n1\n} else {\n2\n}\n}\n1 +\n2 >> print\n"));
+  }
+
+  [Fact]
+  public void AContinuedLine_InsideABlock_KeepsTheBlocksIndentation()
+  {
+    Assert.Equal("""
+      [1, 2] >> for x {
+        x *
+          2
+      } -> ys
+      x >> match {
+        true |
+          false { 1 }
+      }
+
+      """.ReplaceLineEndings("\n"),
+      Format("[1, 2] >> for x {\nx *\n2\n} -> ys\nx >> match {\ntrue |\nfalse { 1 }\n}\n"));
+  }
 }
