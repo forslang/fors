@@ -5,7 +5,11 @@ namespace Fors;
 
 // Packages: other projects a project uses, by the names in its
 // `dependencies`. `use pkg.png` is the package png's lib file (lib.fors
-// unless its project file says otherwise), `use pkg.png.crc` its crc.fors.
+// unless its project file says otherwise), which is all of it others can
+// use: `use pkg.png.crc32` is a name the lib file makes pub or passes on
+// with `pub use`, never another of its modules. Inside the package, `use
+// crc` is its own crc.fors, as the module `pkg·png.crc`, a path no program
+// can write.
 // Which folder holds each package is in the lock file, fors.lock, next to
 // fors.project, which `fors fetch` writes: a Git package is copied into
 // .fors/packages/<name>, a path package is used where it is.
@@ -13,6 +17,9 @@ public static partial class Pipeline
 {
   public const string LockFileName = "fors.lock";
   public const string PackageRoot = "pkg";
+
+  // The first name of the paths of a package's own modules: `pkg·png`.
+  private static string InsideRoot(string package) => $"{PackageRoot}·{package}";
 
   // Where Git packages are copied, from the project's root.
   public static string PackagesFolder(string root) => Path.Combine(root, ".fors", "packages");
@@ -150,8 +157,20 @@ public static partial class Pipeline
 
   internal static bool HasPackage(string root, string name) => PackageFolders(root).ContainsKey(name);
 
-  internal static bool IsPackageModule(string modulePath) =>
-    modulePath.StartsWith($"{PackageRoot}.", StringComparison.Ordinal);
+  internal static bool IsPackageModule(string modulePath) => PackageOfModule(modulePath) is not null;
+
+  // The package a module belongs to: png for its lib, `pkg.png`, and for
+  // its own modules, `pkg·png.crc`.
+  internal static string? PackageOfModule(string modulePath)
+  {
+    var first = modulePath.Split('.')[0];
+    if (first == PackageRoot)
+    {
+      return modulePath.Split('.') is [_, var package, ..] ? package : null;
+    }
+
+    return first.StartsWith($"{PackageRoot}·", StringComparison.Ordinal) ? first[(PackageRoot.Length + 1)..] : null;
+  }
 
   private static readonly Dictionary<string, (DateTime Written, IReadOnlyDictionary<string, string> Folders)>
     FoldersCache = [];
@@ -176,21 +195,24 @@ public static partial class Pipeline
   }
 
   // A `use` path's folder to look in and the names left to find there: a
-  // package's folder for `pkg.<name>.…`, the root for anything else; null
-  // for a package the lock file doesn't list.
-  private static (string Folder, List<string> Names)? Locate(string root, List<string> names)
+  // package's folder for `pkg.<name>.…` (from outside it, so only its lib
+  // file) and `pkg·<name>.…` (from inside), the root for anything else;
+  // null for a package the lock file doesn't list.
+  private static (string Folder, List<string> Names, bool Outside)? Locate(string root, List<string> names)
   {
-    if (names[0] != PackageRoot)
+    if (names[0] == PackageRoot)
     {
-      return (root, names);
+      return names.Count >= 2 && PackageFolders(root).TryGetValue(names[1], out var folder)
+        ? (folder, names[2..], true)
+        : null;
     }
 
-    if (names.Count < 2 || !PackageFolders(root).TryGetValue(names[1], out var folder))
+    if (PackageOfModule(names[0]) is { } package)
     {
-      return null;
+      return PackageFolders(root).TryGetValue(package, out var folder) ? (folder, names[1..], false) : null;
     }
 
-    return (folder, names[2..]);
+    return (root, names, false);
   }
 
   // In a package's files, `use crc` means the package's own crc.fors, so
@@ -210,11 +232,14 @@ public static partial class Pipeline
         return u;
       }
 
-      var at = Span.Empty(u.Path[0].Span.Start);
-      return u with { Path = [new Syntax.UseName(PackageRoot, at), new Syntax.UseName(package, at), .. u.Path] };
+      return u with { Path = [new Syntax.UseName(InsideRoot(package), Span.Empty(u.Path[0].Span.Start)), .. u.Path] };
     });
     return parsed with { Program = parsed.Program with { Uses = [.. uses] } };
   }
+
+  // Only a package's lib file is used from outside it.
+  internal static string OutsideHint(string package) =>
+    $"only package {package}'s lib file can be used from outside it: use pkg.{package} and the names it makes pub";
 
   // The hint for a `use pkg.…` that names no module.
   internal static string PackageHint(string root, string path)
@@ -232,6 +257,6 @@ public static partial class Pipeline
 
     return names.Length == 2
       ? $"package {names[1]} has no {Path.GetFileName(PackageLib(folder))}"
-      : $"package {names[1]} has no {string.Join('/', names[2..])}.fors";
+      : OutsideHint(names[1]);
   }
 }

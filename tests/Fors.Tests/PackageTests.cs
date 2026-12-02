@@ -137,7 +137,7 @@ public sealed class PackageTests : IDisposable
   private string PathPackage()
   {
     Write("png/fors.project", "Project(name: \"png\")\n");
-    Write("png/lib.fors", "use crc\npub fn checksum(n: int): int { crc.mix(n) + 1 }\n");
+    Write("png/lib.fors", "use crc\npub use crc.{mix}\npub fn checksum(n: int): int { crc.mix(n) + 1 }\n");
     Write("png/crc.fors", "pub fn mix(n: int): int { n * 31 }\n");
     Write("app/fors.project", "Project(name: \"app\", dependencies: [\"png\": Dependency(path: \"../png\")])\n");
     Write("app/fors.lock", "[png]\npath = ../png\n");
@@ -160,14 +160,37 @@ public sealed class PackageTests : IDisposable
     Write("app/crc.fors", "pub fn mix(_n: int): int { 0 }\n");
     var main = Write("app/main.fors", """
       use pkg.png
-      use pkg.png.crc -> theirs
+      use pkg.png.mix -> theirs
       use crc
       png.checksum(2) >> print
-      theirs.mix(3) >> print
+      theirs(3) >> print
+      png.mix(3) >> print
       crc.mix(3) >> print
       """);
 
-    Assert.Equal("63\n93\n0\n", Runs(main));
+    Assert.Equal("63\n93\n93\n0\n", Runs(main));
+  }
+
+  [Fact]
+  public void APackagesOtherModules_CantBeUsedFromOutside()
+  {
+    PathPackage();
+    var main = Write("app/main.fors", "use pkg.png.crc\n");
+
+    var error = Assert.Single(Errors(main));
+    Assert.Equal("'pkg.png' has no member 'crc'", error.Message);
+    Assert.Equal("only package png's lib file can be used from outside it: use pkg.png and the names it makes pub",
+      error.Hint);
+  }
+
+  [Fact]
+  public void APackagesPrivateLibNames_CantBeUsed()
+  {
+    PathPackage();
+    Write("png/lib.fors", "pub fn checksum(n: int): int { n }\nfn helper(): int { 1 }\n");
+    var main = Write("app/main.fors", "use pkg.png\npng.helper() >> print\n");
+
+    Assert.Contains(Errors(main), e => e.Message.Contains("helper"));
   }
 
   [Fact]
@@ -232,7 +255,8 @@ public sealed class PackageTests : IDisposable
     var main = Write("app/main.fors", "use pkg.png.nothing.here\n");
 
     var error = Assert.Single(Errors(main));
-    Assert.Equal("package png has no nothing.fors", error.Hint);
+    Assert.Equal("only package png's lib file can be used from outside it: use pkg.png and the names it makes pub",
+      error.Hint);
   }
 
   // ---- editing the project file ----

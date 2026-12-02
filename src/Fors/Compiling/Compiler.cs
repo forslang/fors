@@ -2509,7 +2509,8 @@ internal partial class Compiler
   {
     if (!module.TryGetValue(member.Text, out var foundMember))
     {
-      _diagnostics.Report($"'{modulePath}' has no member '{member.Text}'", member.Span);
+      _diagnostics.Report($"'{modulePath}' has no member '{member.Text}'", member.Span,
+        hint: modulePath.Split('.') is [Pipeline.PackageRoot, var package] ? Pipeline.OutsideHint(package) : null);
       return;
     }
 

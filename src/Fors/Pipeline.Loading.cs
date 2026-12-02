@@ -60,7 +60,7 @@ public static partial class Pipeline
         if (root is not null && Resolve(use) is var (modulePath, path, length))
         {
           Load(modulePath, path, Span.Join(use.Path[0].Span, use.Path[length - 1].Span),
-            modulePath.StartsWith($"{PackageRoot}.", StringComparison.Ordinal) ? modulePath.Split('.')[1] : null);
+            PackageOfModule(modulePath));
         }
       }
 
@@ -134,7 +134,7 @@ public static partial class Pipeline
     // one file as two modules with two of each type.
     string? FileFor(List<string> names)
     {
-      if (Locate(root!, names) is not var (folder, rest))
+      if (Locate(root!, names) is not var (folder, rest, outside) || (outside && rest.Count > 0))
       {
         return null;
       }
@@ -225,7 +225,7 @@ public static partial class Pipeline
       return StandardLibrary.Modules.Any(m => m.IsNamespace && m.Path == dotted);
     }
 
-    if (root is null || Locate(root, names) is not var (folder, rest) || rest.Count == 0)
+    if (root is null || Locate(root, names) is not var (folder, rest, outside) || outside || rest.Count == 0)
     {
       return false;
     }

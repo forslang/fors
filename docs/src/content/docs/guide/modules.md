@@ -99,12 +99,24 @@ can never clash with a module of your own:
 
 ```fors fragment
 use pkg.png               # the package's lib.fors
-use pkg.png.crc           # its crc.fors
+use pkg.png.encode        # one name from it
 use crc                   # your own crc.fors
 ```
 
 `use pkg.png` loads the file named by the package's `lib:` in its own `fors.project`,
-`lib.fors` unless it says otherwise. Inside a package, `use crc` means the package's own module.
+`lib.fors` unless it says otherwise. That file is the package's whole API: what it marks `pub`
+can be used, and nothing else. A package can have as many modules as it likes inside, where
+`use crc` means its own crc.fors and `pub` lets its files share names, but code outside sees
+only the lib file. To offer a name from another of its modules, the lib file passes it on:
+
+```fors fragment
+# lib.fors of the png package
+use crc
+pub use crc.{crc32}
+pub fn encode(width: int, height: int, rgb: bytes): bytes { … }
+```
+
+So a package can reorganise its own modules without breaking anyone using it.
 
 `fors run`, `build` and `test` fetch whatever is missing before they compile. Git packages are
 copied into `.fors/packages/` in your project, which belongs in `.gitignore` (`fors new` puts
