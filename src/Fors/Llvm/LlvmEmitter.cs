@@ -359,6 +359,23 @@ internal sealed partial class LlvmEmitter(string file, NativeInputs inputs, Diag
     declare zeroext i1 @fors_list_equal(ptr, ptr)
     declare i64 @fors_list_compare(ptr, ptr)
     declare void @fors_list_write(ptr, ptr)
+    declare ptr @fors_tree_new(ptr)
+    declare void @fors_tree_retain(ptr)
+    declare void @fors_tree_release(ptr)
+    declare ptr @fors_tree_find(ptr, ptr, ptr)
+    declare ptr @fors_tree_set_owned(ptr, ptr, ptr, i1 zeroext)
+    declare ptr @fors_tree_remove_owned(ptr, ptr, ptr)
+    declare ptr @fors_tree_first(ptr)
+    declare ptr @fors_tree_last(ptr)
+    declare ptr @fors_tree_to_list(ptr)
+    declare ptr @fors_tree_from_sorted_owned(ptr)
+    declare ptr @fors_tree_from_list(ptr, ptr, ptr)
+    declare ptr @fors_tree_union(ptr, ptr, ptr)
+    declare ptr @fors_tree_filter(ptr, ptr, ptr, i1 zeroext)
+    declare zeroext i1 @fors_tree_is_subset(ptr, ptr, ptr)
+    declare zeroext i1 @fors_tree_equal(ptr, ptr)
+    declare i64 @fors_tree_compare(ptr, ptr)
+    declare void @fors_tree_write(ptr, ptr)
     declare ptr @fors_alloc(i64)
     declare void @fors_free(ptr, i64)
     declare void @fors_object_retain(ptr)
@@ -1125,10 +1142,12 @@ internal sealed partial class LlvmEmitter(string file, NativeInputs inputs, Diag
     else
     {
       var value = EmitExpression(loop.Iterable);
-      if (value.Type is SetTypeSymbol set)
+      if (!IsDead(value) && value.Type is SetTypeSymbol)
       {
-        // a set's items, in order
-        value = value with { Type = new ListTypeSymbol(set.Element) };
+        // a set's items, in order, as a list of its own
+        var items = TreeList(value);
+        Release(value);
+        value = items;
       }
 
       if (!IsDead(value))

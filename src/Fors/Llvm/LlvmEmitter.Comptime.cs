@@ -81,7 +81,7 @@ internal sealed partial class LlvmEmitter
           items.Add(made);
         }
 
-        return ListOf(items, (ListTypeSymbol)Underlying(set)) with { Type = set };
+        return TreeOfSorted(ListOf(items, (ListTypeSymbol)Underlying(set)), set);
       }
       case MapTypeSymbol map:
       {
@@ -97,7 +97,7 @@ internal sealed partial class LlvmEmitter
           entries.Add(TupleOf([k, v], entryType));
         }
 
-        return ListOf(entries, (ListTypeSymbol)Underlying(map)) with { Type = map };
+        return TreeOfSorted(ListOf(entries, (ListTypeSymbol)Underlying(map)), map);
       }
       case TupleTypeSymbol tuple:
       {

@@ -34,6 +34,8 @@
 //!   writes once per type.
 //! - [`list`]: what a list is at the boundary, its reference counting, and
 //!   making, joining, growing, comparing and writing lists.
+//! - [`tree`]: maps and sets, their items kept in order in sorted chunks,
+//!   so finding, adding and removing a key is O(log n) rather than O(n).
 //! - [`test`]: running one of a file's tests (`fors_test_index`,
 //!   `fors_test_passed`, `fors_test_assertion`) and reporting how it went.
 //! - [`stack`]: `fors_run_main`, which the compiled `main` calls to run
@@ -64,3 +66,4 @@ pub mod system;
 pub mod tasks;
 pub mod test;
 pub mod text;
+pub mod tree;

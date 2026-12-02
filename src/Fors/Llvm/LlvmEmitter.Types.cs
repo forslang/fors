@@ -218,10 +218,18 @@ internal sealed partial class LlvmEmitter
         && !HasUnknown(toList.Element)
         && (from, to) is (ListTypeSymbol, ListTypeSymbol) or (MapTypeSymbol, MapTypeSymbol) or (SetTypeSymbol, SetTypeSymbol))
     {
+      // a map's or a set's items as a list, converted, then a tree again
+      var items = from is ListTypeSymbol ? value : TreeList(value);
       var converted = Temp();
-      Emit($"{converted} = call ptr {ConvertList(fromList, toList, span)}(ptr {value.Ir})");
+      Emit($"{converted} = call ptr {ConvertList(fromList, toList, span)}(ptr {items.Ir})");
       Release(value);
-      return new V(converted, to);
+      if (from is ListTypeSymbol)
+      {
+        return new V(converted, to);
+      }
+
+      Release(items);
+      return TreeOfSorted(new V(converted, toList), to);
     }
 
     Discard(value);
@@ -465,6 +473,12 @@ internal sealed partial class LlvmEmitter
       return;
     }
 
+    if (Stripped(type) is MapTypeSymbol or SetTypeSymbol)
+    {
+      Emit($"call void @fors_tree_retain(ptr {value.Ir})");
+      return;
+    }
+
     switch (Underlying(Stripped(type)))
     {
       // bytes have text's block
@@ -496,6 +510,12 @@ internal sealed partial class LlvmEmitter
     var type = value.Type;
     if (!IsCounted(type) || value.Ir.StartsWith("@text.", StringComparison.Ordinal) || value.Ir == "null")
     {
+      return;
+    }
+
+    if (Stripped(type) is MapTypeSymbol or SetTypeSymbol)
+    {
+      Emit($"call void @fors_tree_release(ptr {value.Ir})");
       return;
     }
 
@@ -617,6 +637,12 @@ internal sealed partial class LlvmEmitter
   {
     var type = Underlying(a.Type);
     var result = Temp();
+    if (a.Type is MapTypeSymbol or SetTypeSymbol)
+    {
+      Emit($"{result} = call zeroext i1 @fors_tree_equal(ptr {a.Ir}, ptr {b.Ir})");
+      return result;
+    }
+
     switch (type)
     {
       case var _ when IsVoid(type):
@@ -666,6 +692,13 @@ internal sealed partial class LlvmEmitter
   {
     var type = Underlying(a.Type);
     var result = Temp();
+    if (a.Type is MapTypeSymbol or SetTypeSymbol)
+    {
+      Emit($"{result} = call i64 @fors_tree_compare(ptr {a.Ir}, ptr {b.Ir})");
+      CheckFailing();
+      return result;
+    }
+
     switch (type)
     {
       case var _ when IsVoid(type):
@@ -988,7 +1021,7 @@ internal sealed partial class LlvmEmitter
         return;
       case SetTypeSymbol:
         WriteBytes(builder, "Set(");
-        Emit($"call void @fors_list_write(ptr {builder}, ptr {value.Ir})");
+        Emit($"call void @fors_tree_write(ptr {builder}, ptr {value.Ir})");
         WriteBytes(builder, ")");
         return;
     }
@@ -1047,7 +1080,8 @@ internal sealed partial class LlvmEmitter
         {
           // `["a": 1, "b": 2]`, or `[:]` when empty
           var entry = new TupleTypeSymbol([map.Key, map.Value]);
-          var length = LengthOf("%v");
+          var entries = TreeList(v);
+          var length = LengthOf(entries.Ir);
           var empty = Temp();
           Emit($"{empty} = icmp eq i64 {length}, 0");
           var none = NewLabel("empty");
@@ -1079,7 +1113,7 @@ internal sealed partial class LlvmEmitter
           StartBlock(comma);
           WriteBytes("%builder", ", ");
           StartBlock(item);
-          var address = ItemAddress("%v", index, entry);
+          var address = ItemAddress(entries.Ir, index, entry);
           var pair = Temp();
           Emit($"{pair} = load {Ir(entry)}, ptr {address}");
           var pairValue = new V(pair, entry);
@@ -1093,6 +1127,7 @@ internal sealed partial class LlvmEmitter
           StartBlock(done);
           WriteBytes("%builder", "]");
           StartBlock(end);
+          Release(entries);
           break;
         }
         case StructTypeSymbol structType:

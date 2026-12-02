@@ -36,6 +36,7 @@ internal sealed partial class LlvmEmitter
     declare void @fors_channel_close(ptr)
     declare ptr @fors_text_share(ptr, i1 zeroext)
     declare ptr @fors_list_share(ptr, i1 zeroext)
+    declare ptr @fors_tree_share(ptr, i1 zeroext)
     declare void @fors_object_freeze(ptr)
 
     """;
@@ -67,6 +68,11 @@ internal sealed partial class LlvmEmitter
   private V WriteShare(V v, string freeze)
   {
     var type = v.Type;
+    if (Stripped(type) is MapTypeSymbol or SetTypeSymbol)
+    {
+      return Call("@fors_tree_share", v, freeze);
+    }
+
     switch (Underlying(Stripped(type)))
     {
       case var t when t == TypeSymbol.String || t == TypeSymbol.Bytes:

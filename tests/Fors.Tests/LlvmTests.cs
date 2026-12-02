@@ -322,6 +322,45 @@ public sealed class LlvmTests : IDisposable
 
   public static TheoryData<string> Programs => new()
   {
+    // maps and sets past one chunk (the runtime keeps their items in sorted
+    // chunks of up to 256): random inserts and removals, chunks emptied, a
+    // copy kept while the original changes, set operations, order and
+    // equality, maps as keys and in sets, min and max
+    """
+    use std.lists
+    use std.maps
+    use std.sets
+    fn random(i: int): int { (i * 1103515245 + 12345) % 2147483648 % 5000 }
+    [:] -> mut m: [int: string]
+    0..4000 >> for i { m >> set(random(i), "v{i}") => m }
+    m -> kept
+    0..4000 >> for i { if i % 3 == 0 { m >> remove(random(i)) => m } }
+    0..1000 >> for i { m >> remove(i) => m }
+    [m >> length, kept >> length] >> print
+    m >> maps.entries >> lists.take(3) >> print
+    kept >> maps.keys >> std.lists.drop(2990) >> print
+    m >> get(4999) >> print
+    m >> get(17) >> print
+    kept >> get_or(17, "none") >> print
+    (m == kept) >> print
+    ((kept >> maps.entries >> std.lists.reverse >> maps.from_entries) == kept) >> print
+    (m >> maps.entries < kept >> maps.entries) >> print
+    0..3000 >> for i { random(i * 7) } >> Set -> mut a
+    1000..4000 >> for i { i } >> Set -> b
+    [a >> length, b >> length] >> print
+    [a >> sets.union(b) >> length, a >> sets.intersection(b) >> length, a >> sets.difference(b) >> length] >> print
+    [a >> sets.min, a >> sets.max, Set([0]) >> remove(0) >> sets.min] >> print
+    (a >> sets.intersection(b) >> sets.is_subset(a)) >> print
+    0..3000 >> for i { a >> push(i * 2) => a }
+    a >> length >> print
+    0..1000 >> for i { a >> remove(i) => a }
+    (a >> length, a >> has(999), a >> has(1000)) >> print
+    a >> for x { if x > 5990 { x } } >> print
+    [Set([3, 1]): "x", Set([1, 2]): "y"] -> by_set
+    by_set >> print
+    by_set >> get(Set([1, 3])) >> print
+    Set([["b": 2], ["a": 1], ["b": 2]]) >> print
+    """,
     // slicing a list nothing else holds cuts it in place, releasing what it
     // leaves out; a list held elsewhere is copied and keeps its items
     """

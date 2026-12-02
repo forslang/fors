@@ -25,13 +25,13 @@ use crate::memory;
 #[repr(C)]
 pub struct List {
     /// References to the list.
-    count: i64,
+    pub(crate) count: i64,
     /// How many items follow the header.
-    length: i64,
+    pub(crate) length: i64,
     /// How many items the block has room for.
     capacity: i64,
     /// What the items are.
-    desc: *const Desc,
+    pub(crate) desc: *const Desc,
 }
 
 /// Where a list's items start, counted from the header.
@@ -52,7 +52,7 @@ fn layout(capacity: usize, size: usize) -> Layout {
 }
 
 /// A new list of `length` items, all zero bytes for now, its count 1.
-fn make(desc: *const Desc, length: usize) -> *mut List {
+pub(crate) fn make(desc: *const Desc, length: usize) -> *mut List {
     // SAFETY: the compiled code passes a descriptor that lives as long as
     // the program
     let size = unsafe { (*desc).size() };
@@ -84,7 +84,7 @@ fn make(desc: *const Desc, length: usize) -> *mut List {
 /// # Safety
 ///
 /// `list` must point to a live list with room for more than `index` items.
-unsafe fn slot(list: *const List, index: usize) -> *mut u8 {
+pub(crate) unsafe fn slot(list: *const List, index: usize) -> *mut u8 {
     // SAFETY: the caller guarantees the item is inside the list's block
     unsafe {
         let size = (*(*list).desc).size();
@@ -97,7 +97,7 @@ unsafe fn slot(list: *const List, index: usize) -> *mut u8 {
 /// # Safety
 ///
 /// `list` must point to a live list.
-unsafe fn length(list: *const List) -> usize {
+pub(crate) unsafe fn length(list: *const List) -> usize {
     // SAFETY: the caller guarantees a live list
     unsafe { (*list).length as usize }
 }
@@ -183,7 +183,7 @@ pub unsafe extern "C" fn fors_list_release(list: *mut List) {
 /// # Safety
 ///
 /// Each part must point to a live list whose items `desc` describes.
-unsafe fn joined(parts: &[*const List], desc: *const Desc, extra: usize) -> *mut List {
+pub(crate) unsafe fn joined(parts: &[*const List], desc: *const Desc, extra: usize) -> *mut List {
     // SAFETY: the caller guarantees live lists of these items
     unsafe {
         let total = parts.iter().map(|&part| length(part)).sum::<usize>() + extra;

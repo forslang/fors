@@ -4,13 +4,16 @@ using Fors.Syntax;
 namespace Fors.Llvm;
 
 // Maps, sets and the natives the standard library's own functions lean on.
-// A map is held as its entries in key order and a set as its items in
-// order, lists underneath (Underlying); what is done to them is written in
-// Fors, in std.system (map_find, map_set, set_add, …), compiled into the
-// program as any standard function is.
+// A map (its entries, each a `(key, value)` tuple) and a set (its items) are
+// held in the runtime's trees (tree.rs): items in key order, in sorted
+// chunks, so finding, adding and removing a key is O(log n), in place when
+// nothing else holds the tree. Keys are compared through the key type's key
+// order (SlotKeyCompare). Code that reads a map's or a set's items in order
+// (`entries`, `to_list`, a `for` over a set, printing a map) reads a list the
+// tree makes of them (TreeList).
 internal sealed partial class LlvmEmitter
 {
-  // `["a": 1, "b": 2]`: from an empty list, each entry set in its place.
+  // `["a": 1, "b": 2]`: from an empty map, each entry set in its place.
   private V EmitMap(MapLiteralExpression e)
   {
     if (TypeOf(e) is not MapTypeSymbol type)
@@ -18,10 +21,10 @@ internal sealed partial class LlvmEmitter
       return Unsupported("this map", e.Span);
     }
 
-    var entries = (ListTypeSymbol)Underlying(type);
+    var entryType = (TupleTypeSymbol)((ListTypeSymbol)Underlying(type)).Element;
     var empty = Temp();
-    Emit($"{empty} = call ptr @fors_list_new(ptr {Desc(entries.Element)}, i64 0)");
-    var map = new V(empty, entries);
+    Emit($"{empty} = call ptr @fors_tree_new(ptr {Desc(entryType)})");
+    var map = new V(empty, type);
     // keys that are all plain literals were compared when compiling
     var checkKeys = !e.Entries.All(entry => entry.Key is IntLiteralExpression or FloatLiteralExpression
       or StringLiteralExpression or BoolLiteralExpression or NoneLiteralExpression);
@@ -37,29 +40,127 @@ internal sealed partial class LlvmEmitter
       EnsureKey(key, e.Span);
       if (checkKeys && !ReferenceEquals(entry, e.Entries[0]))
       {
-        EnsureNewKey(map, key, entries, e.Span);
+        EnsureNewKey(map, key, e.Span);
       }
 
-      map = CallSystem("map_set", [map, key, value], entries, entry.Span);
+      map = TreeSet(map, TupleOf([key, value], entryType), replace: true);
     }
 
-    return map with { Type = type };
+    return map;
   }
 
   // A key a map literal already holds is a runtime error, as on the VM,
   // naming the key written first.
-  private void EnsureNewKey(V map, V key, ListTypeSymbol entries, Span span)
+  private void EnsureNewKey(V map, V key, Span span)
   {
-    Retain(map);
     Retain(key);
-    var at = CallSystem("map_find", [map, key], TypeSymbol.Int, span);
-    FailWithIf(Found(at).Ir, b =>
+    var item = TreeFind(map, key, span);
+    var found = Temp();
+    Emit($"{found} = icmp ne ptr {item}, null");
+    FailWithIf(found, b =>
     {
       WriteBytes(b, "duplicate key ");
-      var entry = LoadItem(ItemAddress(map.Ir, at.Ir, entries.Element), entries.Element);
-      Write(b, ExtractItem(entry, 0));
+      Write(b, LoadItem(item, KeyOf(map.Type)));
       WriteBytes(b, " in map literal");
     }, span);
+  }
+
+  // The type of a map's keys or a set's items.
+  private static TypeSymbol KeyOf(TypeSymbol type) => Stripped(type) switch
+  {
+    MapTypeSymbol map => map.Key,
+    SetTypeSymbol set => set.Element,
+    _ => throw new InvalidOperationException($"{type} is no map or set"),
+  };
+
+  // The type of a map's entries or a set's items, as the tree holds them.
+  private static TypeSymbol ItemOf(TypeSymbol type) => ((ListTypeSymbol)Underlying(Stripped(type))).Element;
+
+  // The address of the item of a map or set whose key is `key`, or null;
+  // the key is released after, the tree kept.
+  private string TreeFind(V tree, V key, Span span)
+  {
+    var converted = Coerce(key, KeyOf(tree.Type), span);
+    var slot = Spill(converted);
+    var item = Temp();
+    Emit($"{item} = call ptr @fors_tree_find(ptr {tree.Ir}, ptr {slot}, ptr {SlotKeyCompare(KeyOf(tree.Type))})");
+    CheckFailing();
+    Release(converted);
+    return item;
+  }
+
+  // The map or set (taken over) with the item (taken over) put in its place:
+  // replacing one of the same key (a map's set), or not (a set's push).
+  private V TreeSet(V tree, V item, bool replace)
+  {
+    var slot = Spill(item);
+    var result = Temp();
+    Emit($"{result} = call ptr @fors_tree_set_owned(ptr {tree.Ir}, ptr {slot}, " +
+         $"ptr {SlotKeyCompare(KeyOf(tree.Type))}, i1 {(replace ? "1" : "0")})");
+    CheckFailing();
+    return new V(result, tree.Type);
+  }
+
+  // The map or set (taken over) without the item whose key is `key` (released
+  // after).
+  private V TreeRemove(V tree, V key, Span span)
+  {
+    var converted = Coerce(key, KeyOf(tree.Type), span);
+    var slot = Spill(converted);
+    var result = Temp();
+    Emit($"{result} = call ptr @fors_tree_remove_owned(ptr {tree.Ir}, ptr {slot}, " +
+         $"ptr {SlotKeyCompare(KeyOf(tree.Type))})");
+    CheckFailing();
+    Release(converted);
+    return new V(result, tree.Type);
+  }
+
+  // A map's entries or a set's items as a new list, in order; the tree kept.
+  private V TreeList(V tree)
+  {
+    var list = Temp();
+    Emit($"{list} = call ptr @fors_tree_to_list(ptr {tree.Ir})");
+    return new V(list, Underlying(Stripped(tree.Type)));
+  }
+
+  // A map or set of a list's items (taken over), which are in key order,
+  // each key once.
+  private V TreeOfSorted(V list, TypeSymbol type)
+  {
+    var tree = Temp();
+    Emit($"{tree} = call ptr @fors_tree_from_sorted_owned(ptr {list.Ir})");
+    return new V(tree, type);
+  }
+
+  // A map's or a set's item at the address (null for none), as an optional:
+  // the value for a map's entry, the item itself for a set's. The tree is
+  // released after.
+  private V TreeItem(V tree, string item, TypeSymbol? resultType, Span span)
+  {
+    var element = Stripped(tree.Type) is MapTypeSymbol map ? map.Value : KeyOf(tree.Type);
+    // a map or set of a type nothing told: natively only an empty one has
+    // items of it, so the item is none
+    if ((resultType as OptionalTypeSymbol ?? TypeSymbol.Optional(element)) is not OptionalTypeSymbol type)
+    {
+      Release(tree);
+      return V.None;
+    }
+
+    var present = Temp();
+    Emit($"{present} = icmp ne ptr {item}, null");
+    var result = Branch(present, type, () =>
+    {
+      if (Stripped(tree.Type) is not MapTypeSymbol)
+      {
+        return LoadItem(item, element);
+      }
+
+      var address = Temp();
+      Emit($"{address} = getelementptr inbounds {Ir(ItemOf(tree.Type))}, ptr {item}, i32 0, i32 1");
+      return LoadItem(address, element);
+    }, () => new V(Zero(type), type), span);
+    Release(tree);
+    return result;
   }
 
   // A function of std.system written in Fors, compiled in for the types
@@ -110,8 +211,6 @@ internal sealed partial class LlvmEmitter
     return new V(found, TypeSymbol.Int);
   }
 
-  // A map or set as the list it is held as.
-  private static V AsList(V value) => value with { Type = Underlying(value.Type) };
 
   // Functions compare by identity, so nothing holding one can be a map key
   // or a set's item: as on the VM, putting one in is a runtime error. Its
@@ -171,56 +270,78 @@ internal sealed partial class LlvmEmitter
     {
       // maps
       case ("get", [{ Type: MapTypeSymbol } map, var key]):
-        return CallSystem("map_get", [AsList(map), key], resultType, span);
+        return TreeItem(map, TreeFind(map, key, span), resultType, span);
       case ("get_or", [{ Type: MapTypeSymbol map } entries, var key, var fallback]):
-        return OrFallback(CallSystem("map_get", [AsList(entries), key], TypeSymbol.Optional(map.Value), span),
+        return OrFallback(TreeItem(entries, TreeFind(entries, key, span), TypeSymbol.Optional(map.Value), span),
           fallback, resultType ?? map.Value, span);
-      case ("has", [{ Type: MapTypeSymbol } map, var key]):
-        return Found(CallSystem("map_find", [AsList(map), key], TypeSymbol.Int, span));
+      case ("has", [{ Type: MapTypeSymbol or SetTypeSymbol } tree, var key]):
+      {
+        var item = TreeFind(tree, key, span);
+        var found = Temp();
+        Emit($"{found} = icmp ne ptr {item}, null");
+        Release(tree);
+        return new V(found, TypeSymbol.Bool);
+      }
       case ("set", [{ Type: MapTypeSymbol type } map, var key, var value]):
+      {
         EnsureKey(key, span);
-        return CallSystem("map_set", [AsList(map), key, value], Underlying(type), span) with { Type = type };
-      case ("remove", [{ Type: MapTypeSymbol type } map, var key]):
-        return CallSystem("map_remove", [AsList(map), key], Underlying(type), span) with { Type = type };
+        var entry = TupleOf([Coerce(key, type.Key, span), Coerce(value, type.Value, span)],
+          (TupleTypeSymbol)ItemOf(type));
+        return TreeSet(map, entry, replace: true);
+      }
+      case ("remove", [{ Type: MapTypeSymbol or SetTypeSymbol } tree, var key]):
+        return TreeRemove(tree, key, span);
       case ("length", [{ Type: MapTypeSymbol or SetTypeSymbol } collection]):
       {
         var length = LengthOf(collection.Ir);
         Release(collection);
         return new V(length, TypeSymbol.Int);
       }
-      case ("std.maps.entries", [{ Type: MapTypeSymbol } map]):
-        return AsList(map);
+      case ("std.maps.entries" or "std.sets.to_list", [{ Type: MapTypeSymbol or SetTypeSymbol } tree]):
+      {
+        var list = TreeList(tree);
+        Release(tree);
+        return list;
+      }
 
       // sets
       case ("Set" or "std.sets.from_list", [{ Type: ListTypeSymbol list } items]):
       {
-        var type = new SetTypeSymbol(list.Element);
         EnsureKeys(items, span);
-        return CallSystem("set_from_list", [items], Underlying(type), span) with { Type = type };
+        var set = Temp();
+        Emit($"{set} = call ptr @fors_tree_from_list(ptr {items.Ir}, ptr {Desc(list.Element)}, " +
+             $"ptr {SlotKeyCompare(list.Element)})");
+        CheckFailing();
+        Release(items);
+        return new V(set, new SetTypeSymbol(list.Element));
       }
-      case ("std.sets.to_list", [{ Type: SetTypeSymbol } set]):
-        return AsList(set);
-      case ("has", [{ Type: SetTypeSymbol } set, var item]):
-        return Found(CallSystem("set_find", [AsList(set), item], TypeSymbol.Int, span));
       case ("push", [{ Type: SetTypeSymbol type } set, var item]):
         EnsureKey(item, span);
-        return CallSystem("set_add", [AsList(set), item], Underlying(type), span) with { Type = type };
-      case ("remove", [{ Type: SetTypeSymbol type } set, var item]):
-        return CallSystem("set_remove", [AsList(set), item], Underlying(type), span) with { Type = type };
-      case ("std.sets.union" or "std.sets.intersection" or "std.sets.difference",
-        [{ Type: SetTypeSymbol type } set, var other]):
-        return CallSystem($"set_{name[(name.LastIndexOf('.') + 1)..]}", [AsList(set), AsList(other)], Underlying(type),
-          span) with { Type = type };
-      case ("std.sets.is_subset", [{ Type: SetTypeSymbol } set, var other]):
-        return CallSystem("set_is_subset", [AsList(set), AsList(other)], TypeSymbol.Bool, span);
-      case ("std.sets.min", [{ Type: SetTypeSymbol type } set]):
-        return ItemAt(AsList(set), (ListTypeSymbol)Underlying(type), "0", resultType, span);
-      case ("std.sets.max", [{ Type: SetTypeSymbol type } set]):
+        return TreeSet(set, Coerce(item, type.Element, span), replace: false);
+      case ("std.sets.union" or "std.sets.intersection" or "std.sets.difference" or "std.sets.is_subset",
+        [{ Type: SetTypeSymbol type } set, var given]):
       {
-        var length = LengthOf(set.Ir);
-        var index = Temp();
-        Emit($"{index} = sub i64 {length}, 1");
-        return ItemAt(AsList(set), (ListTypeSymbol)Underlying(type), index, resultType, span);
+        var other = Coerce(given, type, span);
+        var compare = SlotKeyCompare(type.Element);
+        var result = Temp();
+        Emit(name switch
+        {
+          "std.sets.union" => $"{result} = call ptr @fors_tree_union(ptr {set.Ir}, ptr {other.Ir}, ptr {compare})",
+          "std.sets.is_subset" =>
+            $"{result} = call zeroext i1 @fors_tree_is_subset(ptr {set.Ir}, ptr {other.Ir}, ptr {compare})",
+          _ => $"{result} = call ptr @fors_tree_filter(ptr {set.Ir}, ptr {other.Ir}, ptr {compare}, " +
+               $"i1 {(name == "std.sets.intersection" ? "1" : "0")})",
+        });
+        CheckFailing();
+        Release(set);
+        Release(other);
+        return new V(result, name == "std.sets.is_subset" ? TypeSymbol.Bool : type);
+      }
+      case ("std.sets.min" or "std.sets.max", [{ Type: SetTypeSymbol } set]):
+      {
+        var item = Temp();
+        Emit($"{item} = call ptr @fors_tree_{(name == "std.sets.min" ? "first" : "last")}(ptr {set.Ir})");
+        return TreeItem(set, item, resultType, span);
       }
 
       // lists
