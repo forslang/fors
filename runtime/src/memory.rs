@@ -33,7 +33,7 @@ pub(crate) fn freed() {
 /// on stderr and ends the program with exit code 1; otherwise does nothing.
 #[unsafe(no_mangle)]
 pub extern "C" fn fors_check_leaks() {
-    if std::env::var_os("FORS_CHECK_LEAKS").is_none() {
+    if std::env::var_os("FORS_CHECK_LEAKS").is_none() && !CHECK_LEAKS.load(Ordering::Relaxed) {
         return;
     }
 
@@ -46,9 +46,22 @@ pub extern "C" fn fors_check_leaks() {
         } else {
             "objects were"
         };
-        eprintln!("fors: {alive} {objects} never freed");
-        std::process::exit(1);
+        crate::host::write_to(
+            2,
+            format!("fors: {alive} {objects} never freed\n").as_bytes(),
+        );
+        crate::host::exit_with(1);
     }
+}
+
+/// Whether to check for leaks without `FORS_CHECK_LEAKS`: WebAssembly has
+/// no environment, so its loader asks with [`fors_set_check_leaks`].
+static CHECK_LEAKS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Asks [`fors_check_leaks`] to check, from a loader with no environment.
+#[unsafe(no_mangle)]
+pub extern "C" fn fors_set_check_leaks() {
+    CHECK_LEAKS.store(true, Ordering::Relaxed);
 }
 
 /// Small blocks are kept when freed, in a list per size (in steps of

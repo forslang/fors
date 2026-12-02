@@ -19,6 +19,7 @@ pub const STACK_SIZE: usize = 256 * 1024 * 1024;
 
 /// What is left below the limit, for the frames of the call that finds it
 /// passed, the runtime's own functions, and the compiler's helpers.
+#[cfg_attr(target_family = "wasm", allow(dead_code))]
 const MARGIN: usize = 4 * 1024 * 1024;
 
 /// The program's `main`, as the compiler writes it.
@@ -35,6 +36,7 @@ pub type Main = extern "C" fn(i32, *const *const std::ffi::c_char) -> i32;
 /// # Panics
 ///
 /// When the thread can't be started.
+#[cfg(not(target_family = "wasm"))]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn fors_run_main(
     body: Main,
@@ -59,4 +61,27 @@ pub unsafe extern "C" fn fors_run_main(
         .expect("the program's thread can be started")
         .join()
         .unwrap_or(1)
+}
+
+/// On WebAssembly the program's stack is the module's own: the linker puts
+/// it first in memory, [`WASM_STACK_SIZE`] bytes growing down to address 0,
+/// so the limit is the margin above 0, and there is no thread to start.
+#[cfg(target_family = "wasm")]
+pub const WASM_STACK_SIZE: usize = 32 * 1024 * 1024;
+
+/// Runs `body` on the module's own stack.
+///
+/// # Safety
+///
+/// As above.
+#[cfg(target_family = "wasm")]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn fors_run_main(
+    body: Main,
+    argc: i32,
+    argv: *const *const std::ffi::c_char,
+) -> i32 {
+    // SAFETY: the compiled program defines it
+    unsafe { fors_locals_set_stack_limit((WASM_STACK_SIZE / 8) as i64) };
+    body(argc, argv)
 }

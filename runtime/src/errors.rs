@@ -46,9 +46,9 @@ unsafe fn utf8<'a>(start: *const u8, length: usize) -> &'a str {
 /// As for `utf8` above: `file` points to `length` bytes of UTF-8 that can be
 /// read.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn fors_set_file(file: *const u8, length: usize) {
+pub unsafe extern "C" fn fors_set_file(file: *const u8, length: i64) {
     // SAFETY: the caller guarantees what # Safety above asks
-    let name = unsafe { utf8(file, length) };
+    let name = unsafe { utf8(file, length as usize) };
     let _ = FILE.set(name.to_owned());
 }
 
@@ -96,7 +96,7 @@ pub fn file_name(file: i64) -> &'static str {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn fors_fail(
     message: *const u8,
-    length: usize,
+    length: i64,
     file: i64,
     line: i64,
     column: i64,
@@ -104,7 +104,7 @@ pub unsafe extern "C" fn fors_fail(
     end_column: i64,
 ) {
     // SAFETY: the caller guarantees what # Safety above asks
-    let message = unsafe { utf8(message, length) };
+    let message = unsafe { utf8(message, length as usize) };
     let name = file_name(file);
     if crate::tasks::recovering() {
         crate::tasks::keep(crate::tasks::Failure::Error {
@@ -146,9 +146,12 @@ pub fn report_and_exit(
     if crate::test::running() {
         crate::test::report_failure(message, &place);
     } else if !crate::test::report_error(message, &place) {
-        eprintln!("{name}:{line}:{column}: error: {message}");
+        crate::host::write_to(
+            2,
+            format!("{name}:{line}:{column}: error: {message}\n").as_bytes(),
+        );
     }
-    std::process::exit(1)
+    crate::host::exit_with(1)
 }
 
 /// As [`fors_fail`], with a message the program made: a text (a
@@ -173,7 +176,7 @@ pub unsafe extern "C" fn fors_fail_text(
         let bytes = crate::text::bytes(message);
         fors_fail(
             bytes.as_ptr(),
-            bytes.len(),
+            bytes.len() as i64,
             file,
             line,
             column,

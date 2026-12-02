@@ -81,6 +81,29 @@ The runtime is compiled in, so the executable runs on its own, with nothing to i
 runs. Run through `fors run`, its runtime errors are shown in the same frames as the VM's; run on
 its own, it prints them one to a line, `file:line:column: error: …`.
 
+### WebAssembly
+
+```sh
+fors build --target wasm -c release
+fors run --target wasm            # builds, then runs it through Node
+```
+
+`--target wasm` builds a WebAssembly module instead, `<name>.wasm`, with a small loader next to
+it, `<name>.mjs`, which runs it in a browser or in Node: `node <name>.mjs`, or from a page:
+
+```js
+import { start } from "./demo.mjs";
+await start();                                 // what it prints goes to the console
+await start({ write: (stream, text) => … });   // or wherever you like (stream 2 is errors)
+```
+
+A program behaves exactly as it does natively, with two differences. WebAssembly has no
+operating system, so tasks and channels, sockets (`std.net`, `std.http`) are refused when it is
+built, while files, the environment, arguments and reading the console just aren't there. And
+the JavaScript engine's call stack is small (about a megabyte), so recursion thousands of levels
+deep ends in a stack overflow. It needs Rust's `wasm32-unknown-unknown` target to build from the
+repository (`rustup target add wasm32-unknown-unknown`).
+
 ## fors test
 
 ```sh

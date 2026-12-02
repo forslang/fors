@@ -9,7 +9,9 @@ description = "The runtime library linked into Fors programs compiled through LL
 # program's .ll file.
 crate-type = ["staticlib"]
 
-[dependencies]
+# Tasks (coroutines on threads), sockets and TLS need an operating system;
+# on WebAssembly (`fors build --target wasm`) the runtime has none of them.
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
 corosensei = "0.3.4"
 mio = { version = "1.2.5", features = ["net", "os-poll"] }
 # HTTPS for std.http's client: pure Rust, with Mozilla's root certificates,

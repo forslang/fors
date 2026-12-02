@@ -51,6 +51,8 @@ public partial class RunCommand : Command
 
   private readonly Option<string> _configuration = ConfigurationOption.Create(NativeConfiguration.Debug);
 
+  private readonly Option<string> _target = ConfigurationOption.CreateTarget();
+
   private readonly Option<bool> _watch = new("--watch", "-w")
   {
     Description = "run it again whenever a file of the project (or the file's folder) changes",
@@ -84,6 +86,7 @@ public partial class RunCommand : Command
     Add(_errorFormat);
     Add(_vm);
     Add(_configuration);
+    Add(_target);
     Add(_watch);
     Add(_hot);
     Add(_hotReload);
@@ -138,6 +141,8 @@ public partial class RunCommand : Command
 
     return dumpKind switch
     {
+      DumpKind.None when !result.GetValue(_vm) && !_tracing && result.GetValue(_target) == "wasm" =>
+        RunWasm(source, path, ConfigurationOption.Parse(result.GetValue(_configuration))),
       DumpKind.None when !result.GetValue(_vm) && !_tracing =>
         RunNative(source, path, ConfigurationOption.Parse(result.GetValue(_configuration))),
       DumpKind.None => RunSource(source, path),
@@ -332,6 +337,31 @@ public partial class RunCommand : Command
     return NativeBuild.TryBuild(path, source, output, true, _format, configuration, warningsFirst: true);
   }
 
+  // Built as WebAssembly (where `build --target wasm` puts it in a project,
+  // else in a cache folder), then run through Node.
+  private int RunWasm(string source, string path, NativeConfiguration configuration)
+  {
+    if (!ProjectCheck.TryRead(path, _format, out var project))
+    {
+      return ExitCode.Failure;
+    }
+
+    string? output = null;
+    if (project is { } found)
+    {
+      output = BuildCommand.OutputFor(path, found, configuration, out var clash);
+      if (clash is not null)
+      {
+        output = null;
+      }
+    }
+
+    output ??= Path.Combine(NativeBuild.CacheFolder(path, configuration), Path.GetFileNameWithoutExtension(path));
+    return WasmBuild.TryBuild(path, source, output, true, _format, configuration) is { } wasm
+      ? WasmBuild.RunInNode(wasm, _programArguments)
+      : ExitCode.Failure;
+  }
+
   private static string ReportPath() => Path.Combine(Path.GetTempPath(), $"fors-run-{Guid.NewGuid():N}");
 
   private ProcessStartInfo NativeStart(string executable, string report)
@@ -417,6 +447,12 @@ public partial class RunCommand : Command
 
   private void FlagValidator(CommandResult result)
   {
+    if (ConfigurationOption.MisplacedTarget(result, _target, _vm) is { } misplacedTarget)
+    {
+      result.AddError(misplacedTarget);
+      return;
+    }
+
     if (ConfigurationOption.Misplaced(result, _configuration, _vm) is { } misplaced)
     {
       result.AddError(misplaced);

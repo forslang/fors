@@ -8,12 +8,12 @@ use crate::text::{Text, bytes};
 
 #[unsafe(no_mangle)]
 pub extern "C" fn fors_print_int(value: i64) {
-    println!("{value}")
+    crate::host::write_to(1, format!("{value}\n").as_bytes());
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn fors_print_bool(value: bool) {
-    println!("{value}")
+    crate::host::write_to(1, if value { b"true\n" } else { b"false\n" });
 }
 
 /// Writes the text's bytes as they are, then `\n`.
@@ -29,6 +29,14 @@ pub extern "C" fn fors_print_bool(value: bool) {
 pub unsafe extern "C" fn fors_print_text(text: *const Text) {
     // SAFETY: the caller guarantees a valid text
     let content = unsafe { bytes(text) };
+    if cfg!(target_family = "wasm") {
+        let mut line = Vec::with_capacity(content.len() + 1);
+        line.extend_from_slice(content);
+        line.push(b'\n');
+        crate::host::write_to(1, &line);
+        return;
+    }
+
     let mut out = std::io::stdout().lock();
     out.write_all(content)
         .and_then(|()| out.write_all(b"\n"))
@@ -49,6 +57,11 @@ pub unsafe extern "C" fn fors_print_text(text: *const Text) {
 pub unsafe extern "C" fn fors_write_out(text: *const Text) {
     // SAFETY: the caller guarantees a valid text
     let content = unsafe { bytes(text) };
+    if cfg!(target_family = "wasm") {
+        crate::host::write_to(1, content);
+        return;
+    }
+
     let mut out = std::io::stdout().lock();
     out.write_all(content)
         .and_then(|()| out.flush())
@@ -64,6 +77,14 @@ pub unsafe extern "C" fn fors_write_out(text: *const Text) {
 pub unsafe extern "C" fn fors_print_error(text: *const Text) {
     // SAFETY: the caller guarantees a valid text
     let content = unsafe { bytes(text) };
+    if cfg!(target_family = "wasm") {
+        let mut line = Vec::with_capacity(content.len() + 1);
+        line.extend_from_slice(content);
+        line.push(b'\n');
+        crate::host::write_to(2, &line);
+        return;
+    }
+
     let mut out = crate::test::error_output();
     let _ = out.write_all(content).and_then(|()| out.write_all(b"\n"));
 }
@@ -74,5 +95,5 @@ pub unsafe extern "C" fn fors_print_error(text: *const Text) {
 pub extern "C" fn fors_exit(code: i64) -> ! {
     let _ = std::io::stdout().flush();
     crate::test::report_exit(code);
-    std::process::exit(code as i32)
+    crate::host::exit_with(code as i32)
 }

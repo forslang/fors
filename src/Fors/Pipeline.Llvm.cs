@@ -17,7 +17,7 @@ public static partial class Pipeline
   // sourceName is the source's path, as given, which runtime errors name.
   // With tests, an executable that runs the file's test whose number it is
   // given rather than its top-level code (see the runtime's test module).
-  public static LlvmResult EmitLlvm(string source, string sourceName, bool tests = false)
+  public static LlvmResult EmitLlvm(string source, string sourceName, bool tests = false, bool wasm = false)
   {
     var (program, checker, modules, warnings, diagnostics) = CheckProgramWithChecker(source, sourceName);
     if (program is null || checker is null)
@@ -26,7 +26,10 @@ public static partial class Pipeline
     }
 
     var bag = new DiagnosticBag();
-    var text = new LlvmEmitter(sourceName, NativeInputsFor(checker, modules, Path.GetFullPath(ModuleRoot(sourceName))), bag).Emit(program, tests);
+    var text = new LlvmEmitter(sourceName, NativeInputsFor(checker, modules, Path.GetFullPath(ModuleRoot(sourceName))), bag)
+    {
+      Wasm = wasm,
+    }.Emit(program, tests);
     return text is null
       ? new LlvmResult("", [.. bag.OrderBy(d => d.Span.Start.Index)], warnings, Refused: true)
       : new LlvmResult(text, [], warnings);

@@ -467,6 +467,20 @@ pub unsafe extern "C" fn fors_sys_write_error(content: *const Text) {
 /// start.
 #[unsafe(no_mangle)]
 pub extern "C" fn fors_sys_clock(which: i64) -> i64 {
+    clock(which)
+}
+
+#[cfg(target_family = "wasm")]
+fn clock(which: i64) -> i64 {
+    if which == 1 {
+        crate::host::monotonic_nanoseconds()
+    } else {
+        crate::host::clock_nanoseconds()
+    }
+}
+
+#[cfg(not(target_family = "wasm"))]
+fn clock(which: i64) -> i64 {
     static START: OnceLock<std::time::Instant> = OnceLock::new();
     if which == 1 {
         let start = START.get_or_init(std::time::Instant::now);
@@ -481,11 +495,13 @@ pub extern "C" fn fors_sys_clock(which: i64) -> i64 {
 /// The C library's broken-down time: nine ints, then on glibc the offset
 /// and the zone's name, which the extra room holds.
 #[repr(C)]
+#[cfg(not(target_family = "wasm"))]
 struct Tm {
     fields: [i32; 9],
     rest: [u64; 4],
 }
 
+#[cfg(not(target_family = "wasm"))]
 unsafe extern "C" {
     #[cfg(not(windows))]
     fn localtime_r(time: *const i64, result: *mut Tm) -> *mut Tm;
@@ -502,6 +518,16 @@ unsafe extern "C" {
 /// as if it were UTC, minus now. 0 when the C library can't tell.
 #[unsafe(no_mangle)]
 pub extern "C" fn fors_sys_utc_offset() -> i64 {
+    utc_offset()
+}
+
+#[cfg(target_family = "wasm")]
+fn utc_offset() -> i64 {
+    crate::host::utc_offset_seconds()
+}
+
+#[cfg(not(target_family = "wasm"))]
+fn utc_offset() -> i64 {
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |since| since.as_secs() as i64);

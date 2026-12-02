@@ -21,12 +21,15 @@ public class BuildCommand : Command
 
   private readonly Option<string> _configuration = ConfigurationOption.Create(NativeConfiguration.Debug);
 
+  private readonly Option<string> _target = ConfigurationOption.CreateTarget();
+
   public BuildCommand() : base("build", $"builds a {FileExtensions.Source} file into an executable")
   {
     Add(_file);
     Add(_output);
     Add(_errorFormat);
     Add(_configuration);
+    Add(_target);
     SetAction(Run);
 
     Validators.Add(FileValidator);
@@ -90,7 +93,9 @@ public class BuildCommand : Command
       return ConsoleWriter.Fail($"'{output}' is a directory, not a file");
     }
 
-    return NativeBuild.Build(path, source, output, createFolder, format, configuration, timer);
+    return result.GetValue(_target) == "wasm"
+      ? WasmBuild.Build(path, source, output, createFolder, format, configuration, timer)
+      : NativeBuild.Build(path, source, output, createFolder, format, configuration, timer);
   }
 
   // One file, ignoring case except on Linux, as the file systems do.

@@ -102,6 +102,7 @@ internal sealed partial class LlvmEmitter
     TupleTypeSymbol t => Layout(t.Elements),
     _ when type == TypeSymbol.Range => (16, 8),
     OptionalTypeSymbol o when !IsPointer(o.Inner) => Layout([TypeSymbol.Bool, o.Inner]),
+    _ when Ir(type) == "ptr" => (PointerSize, PointerSize),
     _ => (8, 8),
   };
 

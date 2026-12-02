@@ -29,6 +29,11 @@
             <RuntimeLibrary Include="..\..\runtime\target\release\libfors_runtime.a" Condition="Exists('..\..\runtime\target\release\libfors_runtime.a')"/>
         </ItemGroup>
         <Copy SourceFiles="@(RuntimeLibrary)" DestinationFolder="$(PublishDir)runtime" SkipUnchangedFiles="true"/>
+        <!-- and the one for WebAssembly builds, in runtime/wasm32 -->
+        <ItemGroup>
+            <WasmRuntimeLibrary Include="..\..\runtime\target\wasm32-unknown-unknown\release\libfors_runtime.a" Condition="Exists('..\..\runtime\target\wasm32-unknown-unknown\release\libfors_runtime.a')"/>
+        </ItemGroup>
+        <Copy SourceFiles="@(WasmRuntimeLibrary)" DestinationFolder="$(PublishDir)runtime\wasm32" SkipUnchangedFiles="true"/>
     </Target>
 
 </Project>

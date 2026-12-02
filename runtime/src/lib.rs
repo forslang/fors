@@ -55,14 +55,17 @@ pub mod binary;
 pub mod builder;
 pub mod desc;
 pub mod errors;
+pub mod host;
 pub mod list;
 pub mod memory;
+#[cfg(not(target_family = "wasm"))]
 pub mod net;
 pub mod print;
 pub mod recover;
 pub mod stack;
 pub mod strings;
 pub mod system;
+#[cfg_attr(target_family = "wasm", path = "single.rs")]
 pub mod tasks;
 pub mod test;
 pub mod text;

@@ -82,12 +82,16 @@ public static class NativeBuild
   }
 
   // Whether a program of this name is on the PATH.
-  private static bool OnPath(string program)
+  public static bool OnPath(string program) => FindOnPath(program) is not null;
+
+  // Where a program of this name is on the PATH, or null.
+  public static string? FindOnPath(string program)
   {
     var names = OperatingSystem.IsWindows() ? [program + ".exe", program + ".cmd", program] : new[] { program };
     var path = Environment.GetEnvironmentVariable("PATH") ?? "";
     return path.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries)
-      .Any(folder => names.Any(name => File.Exists(Path.Combine(folder.Trim('"'), name))));
+      .SelectMany(folder => names.Select(name => Path.Combine(folder.Trim('"'), name)))
+      .FirstOrDefault(File.Exists);
   }
 
   // The executable's name: on Windows it must end in .exe to run, and clang
@@ -370,7 +374,7 @@ public static class NativeBuild
     return null;
   }
 
-  private static bool TryRun(string program, IReadOnlyList<string> arguments, out string error)
+  public static bool TryRun(string program, IReadOnlyList<string> arguments, out string error)
   {
     var start = new ProcessStartInfo(program)
     {

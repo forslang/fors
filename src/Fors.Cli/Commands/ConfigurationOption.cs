@@ -22,6 +22,26 @@ public static class ConfigurationOption
 
   public static Option<bool> CreateVm(string description) => new("--vm") { Description = description };
 
+  // `--target native|wasm`: what a build is for, an executable for this
+  // computer (the default) or a WebAssembly module with its loader.
+  public static Option<string> CreateTarget()
+  {
+    var option = new Option<string>("--target")
+    {
+      Description = "native (an executable, the default) or wasm (a WebAssembly module and its .mjs loader)",
+      DefaultValueFactory = _ => "native",
+    };
+    option.AcceptOnlyFromAmong("native", "wasm");
+    return option;
+  }
+
+  // A target named with --vm, which builds nothing.
+  public static string? MisplacedTarget(System.CommandLine.Parsing.CommandResult result, Option<string> target,
+    Option<bool> vm) =>
+    result.GetResult(target) is { Implicit: false } && result.GetValue(vm)
+      ? "--target is for builds, not with --vm"
+      : null;
+
   public static NativeConfiguration Parse(string? value) =>
     value == "release" ? NativeConfiguration.Release : NativeConfiguration.Debug;
 

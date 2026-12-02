@@ -45,6 +45,13 @@ namespace Fors.Llvm;
 // worked out of it.
 internal sealed partial class LlvmEmitter(string file, NativeInputs inputs, DiagnosticBag diagnostics)
 {
+  // What the code is compiled for: a native executable, or WebAssembly,
+  // where pointers are 4 bytes and there is no operating system.
+  public bool Wasm { get; init; }
+
+  // A pointer's size and alignment, which Layout needs.
+  private int PointerSize => Wasm ? 4 : 8;
+
   private readonly IReadOnlyDictionary<Expression, TypeSymbol> types = inputs.Types;
   private readonly IReadOnlyDictionary<Span, TypeSymbol> declared = inputs.Declared;
   private readonly IReadOnlyDictionary<FunctionDeclaration, FunctionTypeSymbol> signatures = inputs.Signatures;
@@ -154,6 +161,11 @@ internal sealed partial class LlvmEmitter(string file, NativeInputs inputs, Diag
   public string? Emit(ProgramNode program, bool tests = false)
   {
     RejectDeclarations(program);
+    if (Wasm)
+    {
+      RejectOutsideWasm(program);
+    }
+
     foreach (var function in program.Functions)
     {
       RegisterFunction(function);
@@ -302,6 +314,41 @@ internal sealed partial class LlvmEmitter(string file, NativeInputs inputs, Diag
     if (UsesTasks)
     {
       Emit("call void @fors_set_freezer(ptr @fors.freeze_globals)");
+    }
+  }
+
+  // What WebAssembly can't do, having no operating system: tasks and
+  // channels, sockets and TLS (so std.tasks, std.net and std.http), each
+  // reported once, at its first call.
+  private void RejectOutsideWasm(ProgramNode program)
+  {
+    var seen = new HashSet<string>();
+    foreach (var (call, native) in inputs.Natives.OrderBy(n => n.Key.Span.Start.File is null ? 0 : 1)
+               .ThenBy(n => n.Key.Span.Start.Index))
+    {
+      if (inputs.Modules.GetValueOrDefault(native) != "std.system")
+      {
+        continue;
+      }
+
+      var what = native.Name switch
+      {
+        var n when n.StartsWith("task_", StringComparison.Ordinal) || n.StartsWith("channel_", StringComparison.Ordinal)
+          => "tasks and channels (std.tasks)",
+        var n when n.StartsWith("tcp_", StringComparison.Ordinal) || n.StartsWith("tls_", StringComparison.Ordinal)
+          => "sockets (std.net and std.http)",
+        _ => null,
+      };
+      if (what is not null && seen.Add(what))
+      {
+        // at the program's own `use` of the module when it has one, rather
+        // than inside the standard library
+        var modules = what.Contains("tasks", StringComparison.Ordinal) ? ["std.tasks"] : new[] { "std.net", "std.http" };
+        var place = program.Uses.FirstOrDefault(u =>
+          modules.Any(m => string.Join('.', u.Path.Select(p => p.Text)).StartsWith(m, StringComparison.Ordinal)))?.Span;
+        diagnostics.Report($"WebAssembly has no {what}: they need an operating system", place ?? call.Span,
+          hint: "build without --target wasm to use them");
+      }
     }
   }
 
