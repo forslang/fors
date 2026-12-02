@@ -326,6 +326,18 @@ public sealed class PackageTests : IDisposable
   }
 
   [Fact]
+  public void AFilePassingOnModules_CompilesOnItsOwn()
+  {
+    Write("helpers.fors", "pub fn double(x: int): int { x * 2 }\n");
+    var lib = Write("lib.fors", "pub use helpers\n");
+
+    var result = Pipeline.Compile(File.ReadAllText(lib), path: lib);
+
+    Assert.Empty(result.Diagnostics);
+    Assert.Empty(result.Warnings);
+  }
+
+  [Fact]
   public void PassingOnAStandardModuleWhole_IsStillAnError()
   {
     Write("common.fors", "pub use std.strings\n");

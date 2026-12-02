@@ -62,7 +62,7 @@ public static partial class Pipeline
     var passed = new Dictionary<string, Dictionary<string, string>>();
     var hidden = 0;
     Visit(main);
-    return new LoadResult(order, diagnostics, root) { Main = Exposed(main) };
+    return new LoadResult(order, diagnostics, root) { Main = Exposed(PassOn(chain.FirstOrDefault() ?? "", main)) };
 
     void Visit(ParseResult file)
     {
