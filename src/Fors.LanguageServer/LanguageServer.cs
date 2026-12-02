@@ -374,6 +374,31 @@ internal partial class LanguageServer(MessageTransport transport, TextWriter log
   // The request being answered, whose file's modules the analysis uses.
   private string? _requestUri;
 
+  // What `use pkg.csv.` can go on with: the pub names of the package's lib
+  // file (or of a module it passes on, `pkg.http.client.`), and the modules
+  // it passes on. The line being typed loads nothing yet, so the package is
+  // looked at through a file of its own that uses it.
+  private CompletionItem[] PackageMembers(string path)
+  {
+    if (_requestUri is null || PathOf(_requestUri) is not { } document)
+    {
+      return [];
+    }
+
+    var probe = Pipeline.Analyze($"use {path}\n", document, ReadOpen);
+    var name = path.Split('.')[^1];
+    return
+    [
+      .. probe.ModuleMembers.Where(m => m.Prefix == name && m.Kind != SymbolKind.Case)
+        .Select(MemberItem).DistinctBy(i => i.Label),
+      .. probe.ModuleMembers.Select(m => m.Prefix)
+        .Where(p => p.StartsWith($"{name}.", StringComparison.Ordinal))
+        .Select(p => p[(name.Length + 1)..].Split('.')[0])
+        .Distinct()
+        .Select(m => new CompletionItem(m, CompletionItemKind.Module)),
+    ];
+  }
+
   // The packages the project of the document asked about has fetched, from
   // its fors.lock.
   private IReadOnlyList<string> PackageNames() =>
@@ -1132,6 +1157,9 @@ internal partial class LanguageServer(MessageTransport transport, TextWriter log
       var written = NamesInUseList(before, text, offset);
       CompletionItem[] offered =
       [
+        .. module.StartsWith($"{Pipeline.PackageRoot}.", StringComparison.Ordinal)
+          ? PackageMembers(module)
+          : [],
         .. Pipeline.Builtins.Where(b => b.Module == module)
           .Select(BuiltinItem),
         .. Pipeline.Modules.Select(m => m.Path)
@@ -1143,7 +1171,7 @@ internal partial class LanguageServer(MessageTransport transport, TextWriter log
         .. Analyze(text).ModuleMembers.Where(m => (m.Prefix == module || m.Module == module) && m.Kind != SymbolKind.Case)
           .Select(MemberItem).DistinctBy(i => i.Label),
       ];
-      return [.. offered.Where(i => !written.Contains(i.Label))];
+      return [.. offered.Where(i => !written.Contains(i.Label)).DistinctBy(i => i.Label)];
     }
 
     var path = PathBeforeCursor(before);
@@ -1239,6 +1267,11 @@ internal partial class LanguageServer(MessageTransport transport, TextWriter log
     if (prefix == Pipeline.PackageRoot)
     {
       return [.. PackageNames().Select(n => new CompletionItem(n, CompletionItemKind.Module))];
+    }
+
+    if (prefix.StartsWith($"{Pipeline.PackageRoot}.", StringComparison.Ordinal))
+    {
+      return PackageMembers(prefix);
     }
 
     return

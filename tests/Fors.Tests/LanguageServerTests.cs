@@ -3266,6 +3266,30 @@ public class LanguageServerTests
   }
 
   [Fact]
+  public void CompletionInAPackagesPath_OffersItsNamesAndSubmodules()
+  {
+    using var folder = new TempFolder();
+    Directory.CreateDirectory(System.IO.Path.Combine(folder.Path, "http"));
+    Directory.CreateDirectory(System.IO.Path.Combine(folder.Path, "app"));
+    folder.Write("http/lib.fors", "pub use client\npub fn version(): string { \"1.0\" }\nfn hidden(): int { 1 }\n");
+    folder.Write("http/client.fors", "pub fn get(url: string): string { url }\n");
+    folder.Write("app/fors.project", "Project(name: \"app\")\n");
+    folder.Write("app/fors.lock", "[http]\npath = ../http\n");
+    var main = TempFolder.UriOf(folder.Write("app/main.fors", ""));
+
+    string[] LabelsAt(string text, int line, int character) =>
+    [
+      .. CompletionsIn(Run(Initialize, DidOpen(text, main), CompletionRequest(line, character, main)))
+        .Select(i => i.GetProperty("label").GetString()!).Order(StringComparer.Ordinal)
+    ];
+
+    Assert.Equal(["client", "version"], LabelsAt("use pkg.http.", 0, 13));
+    Assert.Equal(["get"], LabelsAt("use pkg.http.client.", 0, 20));
+    Assert.Equal(["client", "version"], LabelsAt("use pkg.http.{", 0, 14));
+    Assert.Contains("get", LabelsAt("use pkg.http\nhttp.client.", 1, 12));
+  }
+
+  [Fact]
   public void AnOpenModulesUnsavedText_IsUsed_AndChangingItChecksItsUsersAgain()
   {
     using var folder = new TempFolder();
