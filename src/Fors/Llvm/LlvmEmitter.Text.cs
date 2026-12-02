@@ -33,6 +33,7 @@ internal sealed partial class LlvmEmitter
     declare void @fors_print_error(ptr)
     declare void @fors_exit(i64) noreturn
     declare double @llvm.sqrt.f64(double)
+    declare i64 @llvm.ctpop.i64(i64)
     declare double @llvm.exp.f64(double)
     declare double @llvm.log.f64(double)
     declare double @llvm.log10.f64(double)
@@ -252,6 +253,46 @@ internal sealed partial class LlvmEmitter
         var value = Temp();
         Emit($"{value} = call double @llvm.pow.f64(double {number.Ir}, double {exponent.Ir})");
         return new V(value, TypeSymbol.Float);
+      }
+      // std.bits, each one instruction; a shift past 63 places is checked,
+      // since LLVM leaves it undefined
+      case ("std.bits.and" or "std.bits.or" or "std.bits.xor", [var left, var right]):
+      {
+        var value = Temp();
+        Emit($"{value} = {name[9..]} i64 {left.Ir}, {right.Ir}");
+        return new V(value, TypeSymbol.Int);
+      }
+      case ("std.bits.not", [var number]):
+      {
+        var value = Temp();
+        Emit($"{value} = xor i64 {number.Ir}, -1");
+        return new V(value, TypeSymbol.Int);
+      }
+      case ("std.bits.shift_left" or "std.bits.shift_right" or "std.bits.shift_right_signed", [var number, var by]):
+      {
+        var outside = Temp();
+        Emit($"{outside} = icmp ugt i64 {by.Ir}, 63");
+        FailWithIf(outside, b =>
+        {
+          WriteBytes(b, "can't shift by ");
+          Emit($"call void @fors_write_int(ptr {b}, i64 {by.Ir})");
+          WriteBytes(b, " places (from 0 to 63)");
+        }, span);
+        var operation = name switch
+        {
+          "std.bits.shift_left" => "shl",
+          "std.bits.shift_right" => "lshr",
+          _ => "ashr",
+        };
+        var value = Temp();
+        Emit($"{value} = {operation} i64 {number.Ir}, {by.Ir}");
+        return new V(value, TypeSymbol.Int);
+      }
+      case ("std.bits.count_ones", [var number]):
+      {
+        var value = Temp();
+        Emit($"{value} = call i64 @llvm.ctpop.i64(i64 {number.Ir})");
+        return new V(value, TypeSymbol.Int);
       }
       case ("std.floats.pi", []):
         return new V($"0x{BitConverter.DoubleToInt64Bits(Math.PI):X16}", TypeSymbol.Float);

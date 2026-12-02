@@ -1322,7 +1322,7 @@ public class LanguageServerTests
   private const int ModuleKind = 9;
   private const int KeywordKind = 14;
 
-  private static readonly string[] StdModules = ["binary", "env", "floats", "http", "io", "json", "lists", "maps", "math", "net", "panics", "paths", "project", "reflect", "seqs", "sets", "strings", "tasks", "time"];
+  private static readonly string[] StdModules = ["binary", "bits", "env", "floats", "http", "io", "json", "lists", "maps", "math", "net", "panics", "paths", "project", "reflect", "seqs", "sets", "strings", "tasks", "time"];
 
   [Fact]
   public void Initialize_AdvertisesCompletionAfterADotAndASpace()
@@ -2398,6 +2398,7 @@ public class LanguageServerTests
       "```fors\nnamespace std\n```\n"
       + "\n"
       + "- `std.binary`: Bytes as text, as a list of ints and as hex, and searching them.\n"
+      + "- `std.bits`: An int's bits, for checksums, hashes, flags and binary formats: `xor`, `and`, `or`, `not` and shifts, on the 64 bits of an int in two's complement.\n"
       + "- `std.env`: The program's environment: its environment variables and its arguments.\n"
       + "- `std.floats`: Numbers with a fraction.\n"
       + "- `std.http`: Serving HTTP: a handler is a function from a Request to a Response, both plain data, so a test calls it with no server.\n"

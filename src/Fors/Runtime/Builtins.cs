@@ -17,5 +17,6 @@ internal static class Builtins
     .. Sets.Functions,
     .. Binary.Functions,
     .. Reflect.Functions,
+    .. Bits.Functions,
   ];
 }

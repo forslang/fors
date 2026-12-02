@@ -292,6 +292,10 @@ public sealed class LlvmTests : IDisposable
 
   public static TheoryData<string> Programs => new()
   {
+    // std.bits, every function, and CRC-32 written with them
+    "use std.bits\n" + BitsTests.Crc32Program
+    + "\n[12 >> bits.and(10), 12 >> bits.or(10), 12 >> bits.xor(10), bits.not(5), 1 >> bits.shift_left(63), "
+    + "-1 >> bits.shift_right(60), -16 >> bits.shift_right_signed(2), -1 >> bits.count_ones] >> print",
     // `++` adding in place to text, bytes and lists nothing else holds,
     // across size classes, while values taken before keep what they had
     """

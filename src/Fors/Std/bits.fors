@@ -1,0 +1,34 @@
+# An int's bits, for checksums, hashes, flags and binary formats: `xor`,
+# `and`, `or`, `not` and shifts, on the 64 bits of an int in two's
+# complement. Fors has no operators for these, since `>>` is the pipe:
+# `crc >> bits.shift_right(8) >> bits.xor(table_entry)`.
+
+# The bits set in both numbers: `0b1100 and 0b1010` is `0b1000`.
+native fn and(left: int, right: int): int
+
+# The bits set in either number.
+native fn or(left: int, right: int): int
+
+# The bits set in one number but not the other.
+native fn xor(left: int, right: int): int
+
+# Every bit flipped: `not(0)` is -1.
+native fn not(number: int): int
+
+# The bits moved `by` places towards the top, zeros coming in at the
+# bottom and bits past the top lost: `1 >> bits.shift_left(4)` is 16. `by`
+# is from 0 to 63.
+native fn shift_left(number: int, by: int): int
+
+# The bits moved `by` places towards the bottom, zeros coming in at the
+# top, as for an unsigned number: `-1 >> bits.shift_right(60)` is 15. `by`
+# is from 0 to 63.
+native fn shift_right(number: int, by: int): int
+
+# The bits moved `by` places towards the bottom, the sign bit copied in at
+# the top, so a negative number stays negative: `-16 >>
+# bits.shift_right_signed(2)` is -4. `by` is from 0 to 63.
+native fn shift_right_signed(number: int, by: int): int
+
+# How many bits are set: `0b1011` has 3, -1 has 64.
+native fn count_ones(number: int): int

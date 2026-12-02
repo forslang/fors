@@ -19,6 +19,7 @@ use std.strings
 | Module | What it is for |
 | --- | --- |
 | [`std.binary`](binary/) | Bytes as text, as a list of ints and as hex, and searching them. |
+| [`std.bits`](bits/) | An int's bits, for checksums, hashes, flags and binary formats: `xor`, `and`, `or`, `not` and shifts, on the 64 bits of an int in two's complement. |
 | [`std.env`](env/) | The program's environment: its environment variables and its arguments. |
 | [`std.floats`](floats/) | Numbers with a fraction. |
 | [`std.http`](http/) | Serving HTTP: a handler is a function from a Request to a Response, both plain data, so a test calls it with no server. |
