@@ -227,6 +227,25 @@ internal class Lexer(string source, DiagnosticBag diagnostics, string? file = nu
             break;
           }
 
+          // `r"…"` and `r"""…"""`: raw text, where `\` and `{` are
+          // characters like any other
+          if (c == 'r' && Peek() == '"')
+          {
+            _ = Advance();
+            if (Peek() == '"' && PeekAt(1) == '"')
+            {
+              _ = Advance();
+              _ = Advance();
+              ReadTextBlock(raw: true);
+            }
+            else
+            {
+              ReadString(raw: true);
+            }
+
+            break;
+          }
+
           if (char.IsAsciiLetter(c) || c == '_')
           {
             ReadWord();
@@ -266,14 +285,22 @@ internal class Lexer(string source, DiagnosticBag diagnostics, string? file = nu
   }
 
   // Reads a string up to its closing quote, or up to a `{` that starts an
-  // interpolation; a continuation starts after the `}` that ended one.
-  private void ReadString(bool continuation = false)
+  // interpolation; a continuation starts after the `}` that ended one. A
+  // raw string has neither escapes nor interpolations, so it can't hold a
+  // quote.
+  private void ReadString(bool continuation = false, bool raw = false)
   {
     var builder = new StringBuilder();
     while (Peek() != '"' && Peek() != '\n' && Peek() != '\r' && !IsAtEnd)
     {
       var escapeStart = CurrentPosition;
       var c = Advance();
+      if (raw)
+      {
+        builder.Append(c);
+        continue;
+      }
+
       if (c == '{')
       {
         AddToken(continuation ? TokenKind.StringMiddle : TokenKind.StringStart, builder.ToString());
@@ -361,7 +388,7 @@ internal class Lexer(string source, DiagnosticBag diagnostics, string? file = nu
   // the end of a line joins it to the next. Line breaks are `\n`, also in a
   // file written with `\r\n`. A continuation goes on after the `}` of an
   // interpolation, in the middle of a line.
-  private void ReadTextBlock(TextBlock? block = null, bool continuation = false)
+  private void ReadTextBlock(TextBlock? block = null, bool continuation = false, bool raw = false)
   {
     var atLineStart = false;
     if (block is null)
@@ -415,6 +442,12 @@ internal class Lexer(string source, DiagnosticBag diagnostics, string? file = nu
       {
         builder.Append('\n');
         atLineStart = true;
+        continue;
+      }
+
+      if (raw)
+      {
+        builder.Append(c);
         continue;
       }
 

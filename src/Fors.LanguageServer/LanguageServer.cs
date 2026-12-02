@@ -1447,6 +1447,36 @@ internal partial class LanguageServer(MessageTransport transport, TextWriter log
       {
         // An interpolation (`"{`) is code again until its `}`, so a call
         // inside one gets help; it stops the search like a block does.
+        // A raw string, `r"…"`, or raw text, `r"""` to its closing line:
+        // no escapes or interpolations in either.
+        case '"' when i > 0 && text[i - 1] == 'r' && (i < 2 || !IsIdentifierChar(text[i - 2])):
+          if (i + 2 < text.Length && text[i + 1] == '"' && text[i + 2] == '"')
+          {
+            var lineEnd = text.IndexOf('\n', i);
+            i = lineEnd < 0 ? end : lineEnd;
+            while (i < end)
+            {
+              var next = text.IndexOf('\n', i + 1);
+              var line = text[(i + 1)..(next < 0 ? text.Length : next)];
+              if (line.TrimStart().StartsWith("\"\"\"", StringComparison.Ordinal))
+              {
+                i = i + 1 + line.IndexOf("\"\"\"", StringComparison.Ordinal) + 2;
+                break;
+              }
+
+              i = next < 0 ? end : next;
+            }
+          }
+          else
+          {
+            i++;
+            while (i < end && text[i] != '"' && text[i] != '\n')
+            {
+              i++;
+            }
+          }
+
+          break;
         case '"':
           i++;
           if (SkipStringText(text, ref i, end))

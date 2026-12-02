@@ -2963,6 +2963,8 @@ public class LanguageServerTests
   [InlineData("std.strings.replace(5,^", 1)]
   [InlineData("std.strings.replace(5, 0, ^", 2)]
   [InlineData("std.strings.replace(5, 0, 10^)", 2)]
+  [InlineData("std.strings.replace(r\"a(\\\", ^", 1)]
+  [InlineData("std.strings.replace(r\"{,\", ^", 1)]
   [InlineData("std.strings.replace(f(1, 2), ^", 1)]
   [InlineData("std.strings.replace([1, 2, 3], ^", 1)]
   [InlineData("std.strings.replace([1, ^", 0)]

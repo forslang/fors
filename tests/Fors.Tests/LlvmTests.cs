@@ -322,6 +322,24 @@ public sealed class LlvmTests : IDisposable
 
   public static TheoryData<string> Programs => new()
   {
+    // struct defaults that are values made of values, and raw strings
+    """
+    enum Color { Red, Rgb(r: int, g: int, b: int) }
+    struct Counter { count: int = 0, step: int = 1 }
+    struct Page {
+      left: Counter = Counter(),
+      right: Counter = Counter(step: 2),
+      color: Color = Rgb(r: 1, g: 2, b: 3),
+      pair: (int, Color?) = (1, none),
+      list: [Color] = [Red],
+      tags: [string: Counter] = ["a": Counter(count: 4)],
+    }
+    struct L { next: L? = L(next: none) }
+    Page() >> print
+    Page(left: Counter(count: 9)) >> print
+    L() >> print
+    r"C:\temp\{x}" >> print
+    """,
     // maps and sets past one chunk (the runtime keeps their items in sorted
     // chunks of up to 256): random inserts and removals, chunks emptied, a
     // copy kept while the original changes, set operations, order and

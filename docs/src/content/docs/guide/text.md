@@ -55,6 +55,31 @@ Roses are red,
 the pipe goes on.
 ```
 
+## Raw text
+
+An `r` right before the quote makes raw text: no escapes and no `{…}`, so CSS, JSON, paths and
+patterns are written as they are. `r"…"` stays on one line and can't hold a quote; `r"""` works
+as a block:
+
+```fors
+r"C:\temp\{name}" >> print
+
+fn css(): string {
+  r"""
+    body { margin: 0 }
+    .card { padding: 1rem }
+    """
+}
+
+css() >> print
+```
+
+```text title="Output"
+C:\temp\{name}
+body { margin: 0 }
+.card { padding: 1rem }
+```
+
 ## Characters and length
 
 `length` counts characters (Unicode code points), so an emoji is one. A string can't be looped
