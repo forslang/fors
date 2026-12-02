@@ -2146,6 +2146,11 @@ internal partial class Compiler
           continue;
         }
 
+        if (module is null && ReportPackage(use.Path))
+        {
+          continue;
+        }
+
         if (module is null)
         {
           var isSingle = use.Path.Count == 1;
@@ -2164,6 +2169,11 @@ internal partial class Compiler
         if (!_modules.TryGetValue(path, out var module) && IsStandardPath(path))
         {
           ReportStandardPath(use.Path);
+          continue;
+        }
+
+        if (module is null && ReportPackage(use.Path))
+        {
           continue;
         }
 
@@ -2366,11 +2376,38 @@ internal partial class Compiler
     return previous[b.Length];
   }
 
+  // `use pkg` alone, or `use pkg.<name>` naming a package the lock file
+  // doesn't list: said so, rather than as a module that isn't there.
+  private bool ReportPackage(IReadOnlyList<UseName> path)
+  {
+    if (_moduleRoot is null || path[0].Text != Pipeline.PackageRoot)
+    {
+      return false;
+    }
+
+    if (path.Count == 1)
+    {
+      _diagnostics.Report("'pkg' isn't a module", path[0].Span, hint: "it holds the project's packages: use pkg.<name>");
+      return true;
+    }
+
+    if (Pipeline.HasPackage(_moduleRoot, path[1].Text))
+    {
+      return false;
+    }
+
+    _diagnostics.Report($"there is no package '{path[1].Text}'", path[1].Span,
+      hint: Pipeline.PackageHint(_moduleRoot, $"{Pipeline.PackageRoot}.{path[1].Text}"));
+    return true;
+  }
+
   // An unknown module of the program's own: say where its file was looked for.
   private string? ModuleFileHint(string path) =>
     _moduleRoot is null || path == Modules.Root || path.StartsWith($"{Modules.Root}.", StringComparison.Ordinal)
       ? null
-      : $"there is no {path.Replace('.', '/')}.fors in {_moduleRoot}";
+      : path == Pipeline.PackageRoot || path.StartsWith($"{Pipeline.PackageRoot}.", StringComparison.Ordinal)
+        ? Pipeline.PackageHint(_moduleRoot, path)
+        : $"there is no {path.Replace('.', '/')}.fors in {_moduleRoot}";
 
   // What this file gives the files that use it as a module.
   public CompiledModule Exports()

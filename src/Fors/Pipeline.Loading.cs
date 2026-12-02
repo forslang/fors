@@ -59,17 +59,20 @@ public static partial class Pipeline
       {
         if (root is not null && Resolve(use) is var (modulePath, path, length))
         {
-          Load(modulePath, path, Span.Join(use.Path[0].Span, use.Path[length - 1].Span));
+          Load(modulePath, path, Span.Join(use.Path[0].Span, use.Path[length - 1].Span),
+            modulePath.StartsWith($"{PackageRoot}.", StringComparison.Ordinal) ? modulePath.Split('.')[1] : null);
         }
       }
 
       foreach (var (modulePath, span) in StandardModulesIn(file))
       {
-        Load(modulePath, StandardLibrary.ModuleFiles[modulePath], span);
+        Load(modulePath, StandardLibrary.ModuleFiles[modulePath], span, null);
       }
     }
 
-    void Load(string modulePath, string file, Span span)
+    // package: the package a module belongs to, whose own uses are written
+    // as uses of its modules (InPackage)
+    void Load(string modulePath, string file, Span span, string? package)
     {
       if (chain.Contains(modulePath))
       {
@@ -90,7 +93,9 @@ public static partial class Pipeline
         return;
       }
 
-      var parsed = ExpandNamespaceUses(Parse(source, file), IsStandardLibraryFile(file) ? null : root);
+      var read = Parse(source, file);
+      var parsed = ExpandNamespaceUses(package is null ? read : InPackage(read, package),
+        IsStandardLibraryFile(file) ? null : root);
       diagnostics.AddRange(parsed.Diagnostics);
       diagnostics.AddRange(ModuleShapeErrors(parsed.Program));
       var module = new LoadedModule(modulePath, file, source, parsed);
@@ -129,7 +134,19 @@ public static partial class Pipeline
     // one file as two modules with two of each type.
     string? FileFor(List<string> names)
     {
-      var folder = root!;
+      if (Locate(root!, names) is not var (folder, rest))
+      {
+        return null;
+      }
+
+      if (rest.Count == 0)
+      {
+        // `use pkg.png`: the package's lib file
+        var lib = PackageLib(folder);
+        return File.Exists(lib) ? lib : null;
+      }
+
+      names = rest;
       foreach (var name in names[..^1])
       {
         if (!HasEntry(folder, name, directory: true))
@@ -208,9 +225,13 @@ public static partial class Pipeline
       return StandardLibrary.Modules.Any(m => m.IsNamespace && m.Path == dotted);
     }
 
-    return root is not null
-           && Directory.Exists(Path.Combine([root, .. names]))
-           && !File.Exists(Path.Combine([root, .. names[..^1], names[^1] + ".fors"]));
+    if (root is null || Locate(root, names) is not var (folder, rest) || rest.Count == 0)
+    {
+      return false;
+    }
+
+    return Directory.Exists(Path.Combine([folder, .. rest]))
+           && !File.Exists(Path.Combine([folder, .. rest[..^1], rest[^1] + ".fors"]));
   }
 
   // The standard modules written as modules a file names, in a `use` or by

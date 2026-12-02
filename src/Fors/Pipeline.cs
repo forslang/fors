@@ -972,7 +972,8 @@ public static partial class Pipeline
       openRanges[module.Path] = moduleChecker.OpenRanges;
       checkedPrograms[module.Path] = moduleChecker;
       types[module.Path] = moduleChecker.Exports();
-      if (!standard)
+      // a package's warnings are its authors', as std's are
+      if (!standard && !IsPackageModule(module.Path))
       {
         found.AddRange(moduleChecker.Warnings);
       }

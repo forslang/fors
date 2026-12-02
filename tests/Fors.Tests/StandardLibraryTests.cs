@@ -63,11 +63,12 @@ public class StandardLibraryTests
   public void TheProjectFile_DeclaresTheProjectStruct()
   {
     var result = ParseFile(ProjectFile);
-    var project = Assert.Single(result.Program.Structs);
+    Assert.Equal(["Project", "Dependency"], result.Program.Structs.Select(s => s.Name));
+    var project = result.Program.Structs[0];
 
     Assert.Empty(result.Diagnostics);
-    Assert.Equal("Project", project.Name);
-    Assert.Equal(["name", "version", "main"], project.Fields.Select(f => f.Name));
+    Assert.Equal(["name", "version", "main", "lib", "dependencies"], project.Fields.Select(f => f.Name));
+    Assert.Equal(["git", "version", "path"], result.Program.Structs[1].Fields.Select(f => f.Name));
     Assert.Empty(Pipeline.Compile(File.ReadAllText(Path.Combine(StdDirectory, ProjectFile)), SourceKind.StandardLibrary)
       .Diagnostics);
   }

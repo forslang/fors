@@ -80,6 +80,13 @@ public static partial class Pipeline
       bag.Report("the main file can't be empty: leave main out for main.fors", FieldSpan(project, "main"));
     }
 
+    var lib = fields.GetValueOrDefault("lib") as string ?? "lib.fors";
+    if (lib is "")
+    {
+      bag.Report("the lib file can't be empty: leave lib out for lib.fors", FieldSpan(project, "lib"));
+    }
+
+    var dependencies = Dependencies(project, fields, bag);
     if (bag.Any())
     {
       return new ProjectFile(null, null, [.. bag]);
@@ -88,8 +95,78 @@ public static partial class Pipeline
     return new ProjectFile(name, fields.GetValueOrDefault("version") as string, [])
     {
       Main = main,
+      Lib = lib,
+      Dependencies = dependencies,
     };
   }
+
+  // The dependencies, each checked: a name `use pkg.<name>` can write, and
+  // either a Git repository at a version or a folder.
+  private static List<DependencyInfo> Dependencies(CallExpression project, Dictionary<string, object?> fields,
+    DiagnosticBag bag)
+  {
+    var found = new List<DependencyInfo>();
+    if (fields.GetValueOrDefault("dependencies") is not Dictionary<object, object?> map)
+    {
+      return found;
+    }
+
+    var entries = project.Arguments.OfType<NamedArgumentExpression>()
+      .FirstOrDefault(a => a.Name == "dependencies")?.Value is MapLiteralExpression literal
+      ? literal.Entries
+      : [];
+    foreach (var (key, value) in map)
+    {
+      var name = (string)key;
+      var entry = entries.FirstOrDefault(e => e.Key is StringLiteralExpression s && s.Value == name);
+      var place = entry?.Key.Span ?? project.Span;
+      var fieldsOf = value as Dictionary<string, object?> ?? [];
+      var git = fieldsOf.GetValueOrDefault("git") as string;
+      var version = fieldsOf.GetValueOrDefault("version") as string;
+      var path = fieldsOf.GetValueOrDefault("path") as string;
+      var whole = entry?.Value.Span ?? place;
+      if (!IsPackageName(name))
+      {
+        bag.Report($"'{name}' can't be a package's name", place,
+          hint: "code uses it as 'use pkg.<name>', so letters, digits and '_', starting with a letter");
+      }
+      else if (git is not null && path is not null)
+      {
+        bag.Report("a dependency comes from git or from a path, not both", whole);
+      }
+      else if (git is null && path is null)
+      {
+        bag.Report("a dependency needs git: or path:", whole,
+          hint: "Dependency(git: \"https://…\", version: \"1.0.0\") or Dependency(path: \"../png\")");
+      }
+      else if (git is not null && version is null)
+      {
+        bag.Report("a git dependency needs a version", whole, hint: "add version: \"1.0.0\", the tag to use");
+      }
+      else if (version is not null && PackageVersion.Parse(version) is null)
+      {
+        bag.Report($"'{version}' isn't a version", whole, hint: "write it as 1.0.0");
+      }
+      else if (path is not null && version is not null)
+      {
+        bag.Report("a path dependency is used as it is, so it takes no version", whole);
+      }
+      else if (git is "" || path is "")
+      {
+        bag.Report("a dependency's git: or path: can't be empty", whole);
+      }
+      else
+      {
+        found.Add(new DependencyInfo(name, git, version, path));
+      }
+    }
+
+    return found;
+  }
+
+  // A package's name, as `use pkg.<name>` writes it.
+  public static bool IsPackageName(string name) =>
+    name.Length > 0 && char.IsAsciiLetter(name[0]) && name.All(c => char.IsAsciiLetterOrDigit(c) || c == '_');
 
   // A project's name: letters, digits, '_' and '-', starting with a letter.
   public static bool IsProjectName(string name) =>

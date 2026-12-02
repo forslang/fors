@@ -2,8 +2,16 @@ namespace Fors;
 
 // What a project file (`fors.project`) says, or what is wrong with it:
 // Name, Version and Main are null when Diagnostics has errors. Main is the
-// main file's path relative to the project file.
+// main file's path relative to the project file, Lib the file other
+// projects get with `use pkg.<name>`.
 public sealed record ProjectFile(string? Name, string? Version, IReadOnlyList<Diagnostic> Diagnostics)
 {
   public string? Main { get; init; }
+  public string Lib { get; init; } = "lib.fors";
+  public IReadOnlyList<DependencyInfo> Dependencies { get; init; } = [];
 }
+
+// A package a project uses, by the name its code uses it under (`use
+// pkg.png`): a Git repository at a version, or a folder relative to the
+// project file.
+public sealed record DependencyInfo(string Name, string? Git, string? Version, string? Path);

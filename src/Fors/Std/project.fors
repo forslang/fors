@@ -13,6 +13,25 @@ struct Project {
   # The file `fors run` and `fors build` start from when given no file,
   # relative to the project file.
   main: string = "main.fors"
+  # The file other projects get with `use pkg.<name>` when they use this
+  # one as a package, relative to the project file.
+  lib: string = "lib.fors"
+  # The packages the project uses, by the name its code uses them under:
+  # `["png": Dependency(git: "https://github.com/someone/fors-png", version: "1.0.0")]`
+  # is `use pkg.png`. `fors fetch` puts them in `.fors/packages`.
+  dependencies: [string: Dependency] = [:]
+}
+
+# A package a project uses: a Git repository at a version (its tag,
+# `1.0.0` or `v1.0.0`), or a folder on this computer, relative to the
+# project file, used as it is.
+struct Dependency {
+  # The repository to clone, such as "https://github.com/someone/fors-png".
+  git: string? = none
+  # The version to use, such as "1.0.0": the highest any package asks for.
+  version: string? = none
+  # A folder holding the package, such as "../png", instead of `git`.
+  path: string? = none
 }
 
 # The full path of `relative` in the project's folder (the folder of
