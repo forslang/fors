@@ -24,6 +24,24 @@ Point(x: 3, y: 0)
 Struct names start with a capital letter, which is how a type stands out from a function.
 Fields can be given in any order, and a struct prints as the code that makes it.
 
+A default is a value, never code to run: a literal, or a list, map, tuple, struct or enum case
+made of them. So a struct can hold another with its defaults:
+
+```fors
+struct Counter { count: int = 0, step: int = 1 }
+
+struct Page { left: Counter = Counter(), right: Counter = Counter(step: 2) }
+
+Page() >> print
+```
+
+```text title="Output"
+Page(left: Counter(count: 0, step: 1), right: Counter(count: 0, step: 2))
+```
+
+A default that would make its own struct again for ever, such as `next: Node? = Node()`, is an
+error; `Node(next: none)` gives the field that leads back, so it finishes.
+
 ## Changing a copy
 
 `with` makes a copy with some fields changed. The original stays as it was:

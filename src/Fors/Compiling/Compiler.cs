@@ -172,8 +172,13 @@ internal partial class Compiler
     }
   }
 
-  // A struct's shape for the runtime, and its declaration for the defaults.
-  internal sealed record CompiledStruct(StructShape Shape, StructDeclaration Declaration);
+  // A struct's shape for the runtime, its declaration, and its defaults
+  // as values, worked out by the file declaring it (Compiler.Defaults).
+  internal sealed record CompiledStruct(StructShape Shape, StructDeclaration Declaration)
+  {
+    public Dictionary<string, Value> Constants { get; } = [];
+    public bool Filled { get; set; }
+  }
 
   // What a module gives the files that use it: its pub functions' and
   // values' globals, its pub structs, and where its other names are
@@ -309,6 +314,7 @@ internal partial class Compiler
     }
 
     CompileUses(_program.Uses);
+    WorkOutDefaults();
 
     var globalFuncs = new List<FunctionObject>();
     var globalFuncDeclarations = new List<FunctionDeclaration>();
@@ -1852,7 +1858,11 @@ internal partial class Compiler
     foreach (var index in defaults)
     {
       var field = created.Declaration.Fields.FirstOrDefault(f => f.Name == shape.FieldNames[index]);
-      if (field?.Default is { } value && BytesLiterals.ValueOf(value) is { } data)
+      if (created.Constants.TryGetValue(shape.FieldNames[index], out var constant))
+      {
+        EmitConstant(constant, field?.Default?.Span ?? e.Span);
+      }
+      else if (field?.Default is { } value && BytesLiterals.ValueOf(value) is { } data)
       {
         EmitConstant(Value.Bytes(data), value.Span);
       }

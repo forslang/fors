@@ -178,7 +178,7 @@ public class StructTests
   [Theory]
   [InlineData("struct point { x: int }", "a struct's name starts with a capital letter: 'point'", "point")]
   [InlineData("struct P { x: int, x: string }", "'x' is already a field of P", "x")]
-  [InlineData("struct P { x: int = 1 + 1 }", "a field's default must be a literal value", "1 + 1")]
+  [InlineData("struct P { x: int = 1 + 1 }", "a field's default must be a value, not code to run", "1 + 1")]
   [InlineData("struct P { x: int = \"a\" }", "expected int, found string", "\"a\"")]
   [InlineData("struct P { x: Nope }", "unknown type 'Nope'", "Nope")]
   [InlineData("struct P { x: int }\nstruct P { y: int }", "'P' is already defined", "P")]

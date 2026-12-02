@@ -79,12 +79,7 @@ internal partial class TypeChecker
 
         if (field.Default is { } value)
         {
-          if (!IsLiteral(value))
-          {
-            _diagnostics.Report("a field's default must be a literal value", value.Span);
-          }
-
-          Expect(type, CheckExpression(value, type), value.Span);
+          _pendingDefaults.Add((structType, field.Name, value, type));
         }
 
         var structField = new StructField(field.Name, type, field.Default is not null, field.NameSpan);
@@ -94,20 +89,89 @@ internal partial class TypeChecker
     }
   }
 
-  // A literal, a negative number, or a list or map of them: what a default
-  // may be, since it is part of the type's description, not code to run;
-  // and `bytes` of a literal, since bytes have none of their own.
-  private static bool IsLiteral(Expression expression) => expression switch
+  // Defaults are checked once the file's enum cases are in too, since one
+  // may be a case (`color: Color = Red`).
+  private readonly List<(StructDefinition Owner, string Field, Expression Value, TypeSymbol Type)> _pendingDefaults = [];
+
+  private void CheckDefaults()
+  {
+    foreach (var (owner, field, value, type) in _pendingDefaults)
+    {
+      if (!IsConstant(value))
+      {
+        _diagnostics.Report("a field's default must be a value, not code to run", value.Span,
+          hint: "a literal, or a list, map, tuple, struct or case made of them");
+      }
+      else if (Loops(owner.Declaration, field, []) is { } made)
+      {
+        _diagnostics.Report($"making this default makes {made}, which needs this default again, for ever",
+          value.Span, hint: "give the field that leads back here a value, such as none, or leave the default out");
+      }
+
+      Expect(type, CheckExpression(value, type), value.Span);
+    }
+
+    _pendingDefaults.Clear();
+  }
+
+  // A value built only from values: a literal, a negative number, a list,
+  // map or tuple of them, a struct or enum case made of them (`Counter()`,
+  // `Point(x: 1)`, `Red`), or `bytes` of a literal, since bytes have none of
+  // their own. What a default may be, since it is part of the type's
+  // description, not code to run; each backend works it out once.
+  private bool IsConstant(Expression expression) => expression switch
   {
     CallExpression when BytesLiterals.ValueOf(expression) is not null => true,
     IntLiteralExpression or FloatLiteralExpression or StringLiteralExpression or BoolLiteralExpression
       or NoneLiteralExpression => true,
     UnaryExpression { Operator: UnaryOperator.Negate, Operand: IntLiteralExpression or FloatLiteralExpression } => true,
-    ParenthesizedExpression e => IsLiteral(e.Inner),
-    ListLiteralExpression e => e.Elements.All(IsLiteral),
-    MapLiteralExpression e => e.Entries.All(entry => IsLiteral(entry.Key) && IsLiteral(entry.Value)),
+    ParenthesizedExpression e => IsConstant(e.Inner),
+    ListLiteralExpression e => e.Elements.All(IsConstant),
+    MapLiteralExpression e => e.Entries.All(entry => IsConstant(entry.Key) && IsConstant(entry.Value)),
+    TupleExpression e => e.Elements.All(IsConstant),
+    CallExpression e when StructCreatedBy(e) is not null || CaseCreatedBy(e) is not null =>
+      e.Arguments.All(a => IsConstant(a is NamedArgumentExpression named ? named.Value : a)),
+    NameExpression e => IsFreeForType(e.Name) && FindCase(e.Name) is not null,
+    FieldExpression e => CalleeName(e) is { } path && Lookup(path[..path.IndexOf('.')]) is null
+                                                     && FindCase(path) is not null,
     _ => false,
   };
+
+  // Whether working out a struct's field default needs that same default
+  // again: its value makes structs, and each field such a struct leaves out
+  // takes its default in turn. The struct that leads back, or null.
+  private string? Loops(StructDeclaration owner, string field, HashSet<(StructDeclaration, string)> working)
+  {
+    if (owner.Fields.FirstOrDefault(f => f.Name == field)?.Default is not { } value)
+    {
+      return null;
+    }
+
+    if (!working.Add((owner, field)))
+    {
+      return owner.Name;
+    }
+
+    foreach (var call in Descendants(value).Prepend(value).OfType<CallExpression>())
+    {
+      if (StructCreatedBy(call) is not { } made)
+      {
+        continue;
+      }
+
+      var given = call.Arguments.OfType<NamedArgumentExpression>().Select(a => a.Name).ToHashSet();
+      foreach (var left in made.Declaration.Fields.Where(f => f.Default is not null && !given.Contains(f.Name)))
+      {
+        if (Loops(made.Declaration, left.Name, working) is not null)
+        {
+          return made.Name;
+        }
+      }
+    }
+
+    working.Remove((owner, field));
+    return null;
+  }
 
   private static Variable StructVariable(StructDefinition structType) =>
     new(structType.Generic, false, SymbolKind.Struct, structType.Declaration.NameSpan);

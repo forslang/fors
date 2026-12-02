@@ -267,6 +267,7 @@ internal partial class TypeChecker(
     RegisterTypeAliases();
     RegisterStructs();
     RegisterEnumCases();
+    CheckDefaults();
     CheckTypeAliases();
     RegisterTraits();
     RegisterPreludeTraits();

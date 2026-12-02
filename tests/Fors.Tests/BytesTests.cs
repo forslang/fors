@@ -112,7 +112,7 @@ public class BytesTests
   }
 
   [Theory]
-  [InlineData("struct P { data: bytes = bytes([300]) }", "a field's default must be a literal value")]
+  [InlineData("struct P { data: bytes = bytes([300]) }", "a field's default must be a value, not code to run")]
   [InlineData("\"a\" ++ ([1] >> bytes) >> print", "expected string, found bytes")]
   [InlineData("([1] >> bytes) ++ \"a\" >> print", "expected bytes, found string")]
   [InlineData("[1.5] >> bytes >> print", "expected string or [int], found [float]")]
