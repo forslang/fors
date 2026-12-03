@@ -214,6 +214,7 @@ internal partial class LanguageServer(MessageTransport transport, TextWriter log
       }
 
       _textDocuments[textDocument.Uri] = textDocument.Text;
+      ForgetResults();
       Log(MessageType.Log, $"didOpen: opened {textDocument.Uri} ({textDocument.Text.Length} chars)");
       Publish(textDocument.Uri, textDocument.Text);
       PublishOthers(textDocument.Uri);
@@ -242,6 +243,7 @@ internal partial class LanguageServer(MessageTransport transport, TextWriter log
       }
 
       _textDocuments[textDocument.Uri] = lastContentChange.Text;
+      ForgetResults();
       Log(MessageType.Log, $"didChange: changed {textDocument.Uri} ({lastContentChange.Text.Length} chars)");
       Publish(textDocument.Uri, lastContentChange.Text);
       PublishOthers(textDocument.Uri);
@@ -269,6 +271,7 @@ internal partial class LanguageServer(MessageTransport transport, TextWriter log
         return;
       }
 
+      ForgetResults();
       Log(MessageType.Log, $"didClose: closed {textDocument.Uri}");
       PublishDiagnostics(textDocument.Uri, []);
       // Files using it saw its unsaved text, and now see what is on disk.
@@ -291,7 +294,7 @@ internal partial class LanguageServer(MessageTransport transport, TextWriter log
 
     var path = PathOf(uri);
     // comptime code isn't run on every change
-    var compileResult = Pipeline.Compile(text, SourceKindOf(uri), path, ReadOpen, comptime: false);
+    var compileResult = CompileOnce(uri, text);
     var all = compileResult.Diagnostics.Concat(compileResult.Warnings).ToList();
 
     // An error in a module the file uses is shown at the file's `use`, with
@@ -385,7 +388,7 @@ internal partial class LanguageServer(MessageTransport transport, TextWriter log
       return [];
     }
 
-    var probe = Pipeline.Analyze($"use {path}\n", document, ReadOpen);
+    var probe = AnalyzeOnce($"use {path}\n", document);
     var name = path.Split('.')[^1];
     return
     [
@@ -409,8 +412,8 @@ internal partial class LanguageServer(MessageTransport transport, TextWriter log
   // A project file is analysed as one: Project and its fields.
   private AnalysisResult Analyze(string text) =>
     _requestUri is not null && IsProjectFile(_requestUri)
-      ? Pipeline.AnalyzeProject(text)
-      : Pipeline.Analyze(text, _requestUri is null ? null : PathOf(_requestUri), ReadOpen);
+      ? AnalyzeOnce(text, null, project: true)
+      : AnalyzeOnce(text, _requestUri is null ? null : PathOf(_requestUri));
 
   private static bool IsProjectFile(string uri) =>
     uri.EndsWith("/" + Pipeline.ProjectFileName, StringComparison.Ordinal);
@@ -668,7 +671,7 @@ internal partial class LanguageServer(MessageTransport transport, TextWriter log
     var symbols = new List<SymbolInformation>();
     foreach (var (uri, path, text) in WorkspaceDocuments())
     {
-      foreach (var item in Pipeline.Analyze(text, path, ReadOpen).Outline)
+      foreach (var item in AnalyzeOnce(text, path).Outline)
       {
         AddSymbols(item, null, uri, query, symbols);
       }
@@ -828,7 +831,7 @@ internal partial class LanguageServer(MessageTransport transport, TextWriter log
 
   private IEnumerable<CodeAction> CodeActions(string uri, string text, Lsp.Range range)
   {
-    var compiled = Pipeline.Compile(text, SourceKindOf(uri), PathOf(uri), ReadOpen, comptime: false);
+    var compiled = CompileOnce(uri, text);
     foreach (var diagnostic in compiled.Diagnostics.Concat(compiled.Warnings)
                .Where(d => d.File is null && d.FixList.Count > 0 && Overlaps(ToRange(d.Span), range)))
     {

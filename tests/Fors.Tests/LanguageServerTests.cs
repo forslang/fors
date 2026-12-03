@@ -3308,6 +3308,29 @@ public class LanguageServerTests
     Assert.Equal([1, 0, 0], published.Select(p => Diagnostics(p).Length));
   }
 
+  // Requests share one analysis until a document opens, changes or closes:
+  // a change to a module being edited is seen by the files using it.
+  [Fact]
+  public void AnAnalysisKept_IsForgottenWhenAnyDocumentChanges()
+  {
+    using var folder = new TempFolder();
+    var common = TempFolder.UriOf(folder.Write("common.fors", CommonModule));
+    var main = TempFolder.UriOf(folder.Write("main.fors", ""));
+    var second = HoverRequest(1, 13, main).Replace("\"id\":10", "\"id\":11");
+    var third = HoverRequest(1, 13, main).Replace("\"id\":10", "\"id\":12");
+
+    var session = Run(Initialize,
+      DidOpen("use common\n5 >> common.double >> print\n", main),
+      HoverRequest(1, 13, main),
+      second,
+      DidOpen("# Twice a number.\npub fn double(n: int): int { n + n }\n", common),
+      third);
+
+    Assert.Equal("```fors\npub fn double(n: int): int\n```\n\nDoubles a number.", HoverMarkdown(ResultOf(session, 10)));
+    Assert.Equal(HoverMarkdown(ResultOf(session, 10)), HoverMarkdown(ResultOf(session, 11)));
+    Assert.Equal("```fors\npub fn double(n: int): int\n```\n\nTwice a number.", HoverMarkdown(ResultOf(session, 12)));
+  }
+
   [Fact]
   public void HoverOnAModulesFunction_ShowsItsDeclarationAndDocumentation()
   {

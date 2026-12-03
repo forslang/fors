@@ -169,7 +169,7 @@ internal partial class LanguageServer
   private Target? FindTarget(string uri, string text, Lsp.Position position)
   {
     var path = PathOf(uri);
-    foreach (var symbol in Pipeline.Analyze(text, path, ReadOpen).Symbols.Reverse())
+    foreach (var symbol in AnalyzeOnce(text, path).Symbols.Reverse())
     {
       if (symbol.Span.Start.File is null && NameSpan(text, symbol) is { } span && Contains(span, position))
       {
@@ -198,7 +198,7 @@ internal partial class LanguageServer
   private IEnumerable<Occurrence> Occurrences(string uri, string text, Declaration declaration)
   {
     var documents = ProjectDocuments(uri, text)
-      .Select(d => (d.Uri, d.Path, d.Text, Analysis: Pipeline.Analyze(d.Text, d.Path, ReadOpen)))
+      .Select(d => (d.Uri, d.Path, d.Text, Analysis: AnalyzeOnce(d.Text, d.Path)))
       .ToList();
     var group = TraitFunctionGroup(documents, declaration);
     var seen = new HashSet<(string, int)>();
@@ -256,7 +256,7 @@ internal partial class LanguageServer
   private Location[]? GetImplementations(string uri, string text, Lsp.Position position)
   {
     var path = PathOf(uri);
-    var analysis = Pipeline.Analyze(text, path, ReadOpen);
+    var analysis = AnalyzeOnce(text, path);
     if (analysis.ImplCalls.LastOrDefault(c => c.Call.Start.File is null && Contains(c.Call, position)) is { } call)
     {
       return [LocationOf(call.Target, uri)];
@@ -272,7 +272,7 @@ internal partial class LanguageServer
     var found = new List<Location>();
     foreach (var (documentUri, documentPath, documentText) in ProjectDocuments(uri, text))
     {
-      var document = documentUri == uri ? analysis : Pipeline.Analyze(documentText, documentPath, ReadOpen);
+      var document = documentUri == uri ? analysis : AnalyzeOnce(documentText, documentPath);
       foreach (var impl in document.Implementations)
       {
         if (symbol.Kind == SymbolKind.Trait)
