@@ -65,15 +65,29 @@ public static class WasmBuild
     }
 
     var wasm = WasmName(output ?? Path.ChangeExtension(path, null));
-    var folder = Path.GetDirectoryName(Path.GetFullPath(wasm))!;
-    if (createFolder)
+    if (Directory.Exists(wasm))
     {
-      Directory.CreateDirectory(folder);
+      ConsoleWriter.Fail($"'{wasm}' is a directory, not a file");
+      return null;
     }
 
     var ir = Path.ChangeExtension(wasm, ".ll");
     var objectFile = Path.ChangeExtension(wasm, ".o");
-    File.WriteAllText(ir, emitted.Text);
+    try
+    {
+      if (createFolder)
+      {
+        Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(wasm))!);
+      }
+
+      File.WriteAllText(ir, emitted.Text);
+    }
+    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+    {
+      ConsoleWriter.Fail($"can't write to '{ir}': {ex.Message}");
+      return null;
+    }
+
     var optimize = configuration == NativeConfiguration.Release ? "-O2" : "-O0";
     if (!TryRuntimeLibrary(out var library, out var error)
         || !NativeBuild.TryRun("clang",

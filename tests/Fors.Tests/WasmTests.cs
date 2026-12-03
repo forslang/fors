@@ -203,6 +203,24 @@ public sealed class WasmTests : IDisposable
     Assert.Contains(Pipeline.EmitLlvm(source, path).Diagnostics, d => d.Message == "std.js only works in a WebAssembly build");
   }
 
+  [Fact]
+  public void BuildingIntoAFolderThatIsntThere_FailsWithoutCrashing()
+  {
+    if (!Ready.Value)
+    {
+      return;
+    }
+
+    var path = Path.Combine(_folder, "program.fors");
+    File.WriteAllText(path, "1 >> print\n");
+
+    var wasm = WasmBuild.TryBuild(path, "1 >> print\n", Path.Combine(_folder, "missing", "app"), false,
+      ErrorFormat.Short, NativeConfiguration.Release);
+
+    Assert.Null(wasm);
+    Assert.False(Directory.Exists(Path.Combine(_folder, "missing")));
+  }
+
   private string? Build(string source)
   {
     var path = Path.Combine(_folder, "program.fors");
