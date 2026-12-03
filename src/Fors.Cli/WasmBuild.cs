@@ -134,11 +134,15 @@ public static class WasmBuild
     return wasm;
   }
 
+  // Changes when the link options do, so a build made with the old ones is
+  // linked again.
+  private const string LinkOptions = "strip-debug";
+
   private static string Stamp(string ir, string library, NativeConfiguration configuration, string loader)
   {
     var file = new FileInfo(library);
     var linked = string.Join('\n', Target, configuration, file.FullName, file.Length, file.LastWriteTimeUtc.Ticks,
-      loader, "");
+      loader, LinkOptions, "");
     return Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
       System.Text.Encoding.UTF8.GetBytes(linked + ir)));
   }
@@ -171,7 +175,10 @@ public static class WasmBuild
       "--export=fors_js_buffer", "--export=fors_js_text", "--export=fors_js_text_release",
       "--export-if-defined=fors_js_receive", "--stack-first",
       "-z", $"stack-size={StackSize}", "--gc-sections",
-      .. configuration == NativeConfiguration.Release ? ["--strip-debug"] : Array.Empty<string>(),
+      // The only debug info is the runtime's (its DWARF, most of a debug
+      // build's size: 1.6 of 1.95 MB for an eddy site), which no browser
+      // tool reads; the name section stays, so a trace names functions.
+      "--strip-debug",
       "-o", wasm,
     ];
     if (NativeBuild.OnPath("wasm-ld"))
