@@ -334,15 +334,29 @@ internal sealed class Formatter(string source, IReadOnlyList<Token> tokens, IRea
       var opensFrom = afterOperator && !IsClosing(first.Kind) ? indent - 1 : indent;
       afterEqual = line.Tokens[^1].Kind == TokenKind.Equal;
       afterOperator = EndsWithOperator(line.Tokens[^1].Kind);
+      // A bracket this line closes that an earlier line opened: what the
+      // line opens after it counts from that earlier line, so a pattern or
+      // call over two lines, `(A(…),` then `  B(…)) {`, has its block where
+      // it would be on one.
+      var openedHere = 0;
       foreach (var token in line.Tokens)
       {
         if (IsOpening(token.Kind))
         {
           open.Push(opensFrom);
+          openedHere++;
         }
         else if (IsClosing(token.Kind) && open.Count > 0)
         {
-          open.Pop();
+          var closed = open.Pop();
+          if (openedHere > 0)
+          {
+            openedHere--;
+          }
+          else
+          {
+            opensFrom = closed;
+          }
         }
       }
     }

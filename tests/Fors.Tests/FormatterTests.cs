@@ -288,6 +288,22 @@ public class FormatterTests
   }
 
   [Fact]
+  public void ABlockAfterABracketClosedOnALaterLine_CountsFromWhereItOpened()
+  {
+    Assert.Equal("""
+      x >> match {
+        (A(a),
+          B(b)) {
+          a
+        }
+        _ { 0 }
+      }
+
+      """.ReplaceLineEndings("\n"),
+      Format("x >> match {\n(A(a),\nB(b)) {\na\n}\n_ { 0 }\n}\n"));
+  }
+
+  [Fact]
   public void AContinuedLine_InsideABlock_KeepsTheBlocksIndentation()
   {
     Assert.Equal("""
