@@ -178,6 +178,47 @@ public class InferenceTests
     Assert.Contains(Errors(source), e => e.Message == "expected string, list or bytes, found int");
   }
 
+  // A generic call inside a generic function whose type is only told
+  // further on, by the function's own return type, takes the function's
+  // traits for it once the file is checked.
+  [Fact]
+  public void ACallsTypeToldLater_UsesTheTraitsOfTheFunctionAroundIt()
+  {
+    const string source = """
+      use std.json
+      fn decoded[T: json.Jsonable](text: string): Result[T, string] {
+        text >> json.decode >> match {
+          Ok(value) { Ok(value) }
+          Err(problem) { Err(problem.message) }
+        }
+      }
+      fn through[T: json.Jsonable, M](text: string, done: fn(Result[T, string]): M): M { text >> decoded >> done }
+      through("[1, 2]", fn(r: Result[[int], string]) { r }) >> print
+      """;
+    var output = new StringWriter { NewLine = "\n" };
+
+    Assert.Empty(Pipeline.Run(source, output));
+    Assert.Equal("Ok([1, 2])\n", output.ToString());
+  }
+
+  // A lambda where an optional function goes takes its types from it.
+  [Fact]
+  public void ALambdaWhereAnOptionalFunctionGoes_IsInferred()
+  {
+    const string source = """
+      struct Effect[M] { name: string, done: (fn(string): M)? = none }
+      fn after[M](message: M): Effect[M] { Effect(name: "after", done: fn(text) { message }) }
+      after(5).done ?>> then done { done("x") } >> print
+      none -> mut later: (fn(int): int)?
+      fn(n) { n + 1 } => later
+      later ?>> then f { f(2) } >> print
+      """;
+    var output = new StringWriter { NewLine = "\n" };
+
+    Assert.Empty(Pipeline.Run(source, output));
+    Assert.Equal("5\n3\n", output.ToString());
+  }
+
   // A lambda's parameter that is an optional of a type not known yet stays
   // an optional once the type is known: `??` gives what it holds, a name
   // bound from it keeps its `?`, and the fallback is checked against the

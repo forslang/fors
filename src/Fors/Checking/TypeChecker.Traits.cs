@@ -1278,7 +1278,7 @@ internal partial class TypeChecker
     var list = constraints.ToList();
     if (!last && list.Any(c => IsOpenHole(Resolve(bindings.GetValueOrDefault(c.TypeParameter, TypeSymbol.Unknown)))))
     {
-      _pendingDictionaries[e] = (function, list, bindings);
+      _pendingDictionaries[e] = (function, list, bindings, _constraints);
       return;
     }
 
@@ -1312,19 +1312,27 @@ internal partial class TypeChecker
     }
   }
 
-  // Calls whose traits' types were holes when they were checked.
+  // Calls whose traits' types were holes when they were checked, with the
+  // traits of the function around them, since a hole may turn out to be
+  // one of its type parameters.
   private readonly Dictionary<CallExpression, (string Function,
     List<(string TypeParameter, TraitDefinition Trait, string Written)> Constraints,
-    IReadOnlyDictionary<string, TypeSymbol> Bindings)> _pendingDictionaries = new(ReferenceEqualityComparer.Instance);
+    IReadOnlyDictionary<string, TypeSymbol> Bindings,
+    Dictionary<string, List<(TraitDefinition Trait, string Written)>> Around)> _pendingDictionaries =
+    new(ReferenceEqualityComparer.Instance);
 
   // Once the file is checked, what inference found for them; a hole still
   // open is unknown, and an error.
   private void ResolvePendingDictionaries()
   {
-    foreach (var (e, (function, constraints, bindings)) in _pendingDictionaries.ToList())
+    var outer = _constraints;
+    foreach (var (e, (function, constraints, bindings, around)) in _pendingDictionaries.ToList())
     {
+      _constraints = around;
       RecordDictionaries(e, function, constraints, bindings, last: true);
     }
+
+    _constraints = outer;
   }
 
   // A native's or standard function's traits: Ordered checked, and others'

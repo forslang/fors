@@ -1138,7 +1138,8 @@ internal partial class TypeChecker(
       NameExpression e when expected is FunctionTypeSymbol wanted && !ReferenceEquals(expression, _callee)
                             && Lookup(e.Name) is { Function.TypeParameters.Count: > 0, Signature: not null } function =>
         CheckGenericFunctionValue(e, function, wanted),
-      LambdaExpression e => CheckLambda(e, expected as FunctionTypeSymbol),
+      // where an optional function goes, too: `done: (fn(string): M)? = none`
+      LambdaExpression e => CheckLambda(e, expected as FunctionTypeSymbol ?? (expected as OptionalTypeSymbol)?.Inner as FunctionTypeSymbol),
       EndlessRangeExpression e when expected == TypeSymbol.Range => CheckOpenRange(e),
       MatchExpression e => CheckMatch(e, expected),
       CallExpression e when CaseCreatedBy(e) is { } info => CaseCreationStage(e, info, expected),
