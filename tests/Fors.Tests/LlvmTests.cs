@@ -1925,6 +1925,32 @@ public sealed class LlvmTests : IDisposable
     shaped >> print
     std.project.configuration() >> print
     """,
+    // generic code taking a T? apart, copied for none as T, where T? is just none
+    """
+    fn describe[T](items: [T]): string {
+      if items >> get(0) -> item { "found {item}" } else { "empty" }
+    }
+    fn fallback[T](items: [T], other: T): T { items >> get(0) ?? other }
+    fn piped[T](items: [T]): string? { items >> get(0) ?>> then x { "got {x}" } }
+    fn early[T](items: [T]): T? {
+      items >> get(0)? -> x
+      x
+    }
+    fn matched[T](items: [T]): string {
+      items >> get(0) >> match {
+        none { "nothing" }
+        v { "something: {v}" }
+      }
+    }
+    [none] >> describe >> print
+    [1] >> describe >> print
+    [none] >> fallback(none) >> print
+    [none] >> piped >> print
+    [2] >> piped >> print
+    [none] >> early >> print
+    [none] >> matched >> print
+    [3] >> matched >> print
+    """,
     // functions copied per type, reading the type's fields and attributes
     """
     use std.reflect

@@ -418,7 +418,13 @@ internal sealed partial class LlvmEmitter
   // An optional's value, which the caller knows is there.
   private V Unwrap(V value)
   {
-    var inner = ((OptionalTypeSymbol)value.Type).Inner;
+    // a T? whose T is none is just none (generic code copied for none),
+    // which is never present, so this is only reached in code that never runs
+    if (value.Type is not OptionalTypeSymbol { Inner: var inner })
+    {
+      return value;
+    }
+
     if (IsVoid(inner))
     {
       return new V("false", inner);
