@@ -849,6 +849,31 @@ public static partial class Pipeline
 
   [ThreadStatic] private static bool SkipComptime;
 
+  // For the editor, which wants both: the file compiled for its errors and
+  // warnings, and described as Analyze describes it, from the same check
+  // rather than a second one. A file that doesn't get as far as the checker
+  // (a parse error, a module that can't be loaded) is analysed on its own,
+  // as Analyze does with broken code.
+  public static (CompileResult Compiled, AnalysisResult Analysis) CompileAndAnalyze(string source,
+    SourceKind kind = SourceKind.Program, string? path = null, Func<string, string?>? readFile = null)
+  {
+    AnalysisResult? analysis = null;
+    DescribeInto = described => analysis = described;
+    try
+    {
+      var compiled = Compile(source, kind, path, readFile, comptime: false);
+      return (compiled, analysis ?? Analyze(source, path, readFile));
+    }
+    finally
+    {
+      DescribeInto = null;
+    }
+  }
+
+  // Set by CompileAndAnalyze for the compile it starts (and taken by it, so
+  // a compile started inside it describes nothing).
+  [ThreadStatic] private static Action<AnalysisResult>? DescribeInto;
+
   // Warnings come from the type checker, so a file that doesn't parse has
   // none yet.
   //
@@ -926,6 +951,9 @@ public static partial class Pipeline
     Action<TypeChecker>? onModuleChecked, Action<TypeChecker, Compiler>? onCompiled,
     Action<IReadOnlyList<LoadedModule>, ProgramNode>? onLoaded = null)
   {
+    var describe = DescribeInto;
+    DescribeInto = null;
+
     // A standard library file may use other standard modules
     // (std.time.date_times uses std.time.dates), never a file of its own.
     var ownPath = kind == SourceKind.StandardLibrary ? null : path;
@@ -985,6 +1013,7 @@ public static partial class Pipeline
       RecordTypes = onChecked is not null,
     };
     checker.Check();
+    describe?.Invoke(Describe(source, parsed, checker, loaded.Modules, loaded.Modules, types));
     var program = checker.Program;
     onChecked?.Invoke(program, checker);
     found.AddRange(checker.Warnings);

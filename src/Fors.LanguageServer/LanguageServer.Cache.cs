@@ -35,14 +35,17 @@ internal partial class LanguageServer
     return analysis;
   }
 
-  // comptime code isn't run for the editor
+  // comptime code isn't run for the editor. The same check describes the
+  // file for the requests that follow a change, so a change checks it once.
   private CompileResult CompileOnce(string uri, string text)
   {
     var key = (uri, text);
     if (!_compiles.TryGetValue(key, out var compiled))
     {
-      compiled = Pipeline.Compile(text, SourceKindOf(uri), PathOf(uri), ReadOpen, comptime: false);
+      var path = PathOf(uri);
+      (compiled, var analysis) = Pipeline.CompileAndAnalyze(text, SourceKindOf(uri), path, ReadOpen);
       _compiles[key] = compiled;
+      _analyses.TryAdd((path, false, text), analysis);
     }
 
     return compiled;

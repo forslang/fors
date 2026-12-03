@@ -194,4 +194,37 @@ public class AnalyzeTests
   {
     Assert.Empty(Pipeline.Analyze("1 -> x\nfn f(): int { 1 }").Locals);
   }
+
+  // The editor compiles a file and describes it from the same check: the
+  // description is what Analyze gives, for a file using a module and
+  // standard modules, and for one that doesn't parse.
+  [Theory]
+  [InlineData("use common\nuse std.json\n5 >> common.twice -> ten\nten >> json.encode >> print\n")]
+  [InlineData("use common\n5 >> common.twice -> \n")]
+  public void CompilingForTheEditor_DescribesTheFileAsAnalyzeDoes(string source)
+  {
+    var folder = Path.Combine(Path.GetTempPath(), $"fors-describe-{Guid.NewGuid():N}");
+    Directory.CreateDirectory(folder);
+    try
+    {
+      File.WriteAllText(Path.Combine(folder, "common.fors"), "# Twice.\npub fn twice(n: int): int { n * 2 }\n");
+      var path = Path.Combine(folder, "main.fors");
+      File.WriteAllText(path, source);
+
+      var (_, described) = Pipeline.CompileAndAnalyze(source, path: path);
+      var analyzed = Pipeline.Analyze(source, path);
+
+      Assert.Equal(analyzed.Symbols, described.Symbols);
+      Assert.Equal(analyzed.Locals, described.Locals);
+      Assert.Equal(analyzed.Stages, described.Stages);
+      Assert.Equal(analyzed.BindHints, described.BindHints);
+      Assert.Equal(analyzed.Highlights, described.Highlights);
+      Assert.Equal(analyzed.Outline.Select(o => o.Name), described.Outline.Select(o => o.Name));
+      Assert.Equal(analyzed.ModuleMembers.Select(m => m.Name), described.ModuleMembers.Select(m => m.Name));
+    }
+    finally
+    {
+      Directory.Delete(folder, recursive: true);
+    }
+  }
 }
