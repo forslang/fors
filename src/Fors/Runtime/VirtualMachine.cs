@@ -71,7 +71,11 @@ internal class VirtualMachine
     _globals = new Value[chunk.GlobalCount];
     _orders = [];
     _nativeContext = new NativeContext(_writer, _debug, ErrorSpan, _projectFolder, _input, _arguments,
-      CallFunction, Recover, () => Tasks);
+      CallFunction, Recover, () => Tasks)
+    {
+      SourcePath = _program.SourcePath,
+      Configuration = _program.Configuration,
+    };
 
     for (var i = 0; i < Builtins.Functions.Count; i++)
     {
@@ -101,7 +105,11 @@ internal class VirtualMachine
     _tasks = new TaskRuntime(parent.Tasks.Scheduler, task, this);
     StatementHook = parent.StatementHook;
     _nativeContext = new NativeContext(_writer, _debug, ErrorSpan, _projectFolder, _input, _arguments,
-      CallFunction, Recover, () => Tasks);
+      CallFunction, Recover, () => Tasks)
+    {
+      SourcePath = _program.SourcePath,
+      Configuration = _program.Configuration,
+    };
   }
 
   private readonly Span? _started;

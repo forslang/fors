@@ -69,6 +69,7 @@ public class BuildCommand : Command
     }
 
     var configuration = ConfigurationOption.Parse(result.GetValue(_configuration));
+    Pipeline.BuildConfiguration = ConfigurationOption.Name(configuration);
     var output = result.GetValue(_output);
     var createFolder = false;
     if (output is null && project is { } found)
@@ -93,6 +94,13 @@ public class BuildCommand : Command
       return ConsoleWriter.Fail($"'{output}' is a directory, not a file");
     }
 
+    // the project's other programs first, when this is its main file
+    if (!ProjectPrograms.BuildFor(path, configuration, format, say: true))
+    {
+      return ExitCode.Failure;
+    }
+
+    timer.Restart();
     return result.GetValue(_target) == "wasm"
       ? WasmBuild.Build(path, source, output, createFolder, format, configuration, timer)
       : NativeBuild.Build(path, source, output, createFolder, format, configuration, timer);

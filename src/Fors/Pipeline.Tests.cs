@@ -67,7 +67,13 @@ public static partial class Pipeline
   // their meaning.
   private static Chunk TestEntry(Chunk program, CompiledTest test)
   {
-    var entry = new Chunk { GlobalCount = program.GlobalCount, ProjectFolder = program.ProjectFolder };
+    var entry = new Chunk
+    {
+      GlobalCount = program.GlobalCount,
+      ProjectFolder = program.ProjectFolder,
+      SourcePath = program.SourcePath,
+      Configuration = program.Configuration,
+    };
     for (var i = 0; i < program.StatementsStart; i++)
     {
       var instruction = program.Instructions[i];

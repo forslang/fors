@@ -1919,6 +1919,11 @@ public sealed class LlvmTests : IDisposable
     struct Op { name: string, run: fn(int): int }
     comptime [Op(name: "fib", run: fib), Op(name: "add", run: adder(answer))] -> ops
     ops >> for op { "{op.name}: {10 >> op.run}" } >> print
+    comptime [104, 105, 0, 255] >> bytes -> data
+    comptime ([1, 2] >> bytes, ["k": "é" >> bytes]) -> shaped
+    data >> print
+    shaped >> print
+    std.project.configuration() >> print
     """,
     // functions copied per type, reading the type's fields and attributes
     """

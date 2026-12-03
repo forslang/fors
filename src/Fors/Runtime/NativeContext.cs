@@ -35,6 +35,13 @@ internal sealed class NativeContext(
 
   public string? ProjectFolder { get; } = projectFolder;
 
+  // The main file's path as given (null without one), for paths from the
+  // folder of the file a call is written in, and the configuration the
+  // program was compiled in.
+  public string? SourcePath { get; init; }
+
+  public string Configuration { get; init; } = "debug";
+
   public TextReader? Input { get; } = input;
 
   public IReadOnlyList<string>? Arguments { get; } = arguments;

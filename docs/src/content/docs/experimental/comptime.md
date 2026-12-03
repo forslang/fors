@@ -83,8 +83,26 @@ debugging is seen without ending up in the program's output.
 ## What it can give back
 
 The value can be anything made of numbers, text, bools, `none`, ranges, lists, sets, maps,
-tuples, structs and enum values. It can also be a function, a lambda, or a closure with what it
-captured. It can't hold bytes or a task's handles.
+tuples, structs, enum values and bytes. It can also be a function, a lambda, or a closure with
+what it captured. It can't hold a task's handles.
+
+## Files next to the source
+
+`project.here` gives a path from the folder of the file the call is written in, so a module or
+a package finds the files that sit beside it, wherever it is used from. With `comptime`, such a
+file becomes part of the program, as Go's `embed` and Rust's `include_str!` do:
+
+```fors fragment
+use std.io.files
+use std.project
+
+# the stylesheet beside this file, read while compiling
+pub fn stylesheet(): string {
+  comptime ("page.css" >> project.here >> files.read ?? none >> expect("page.css is missing"))
+}
+```
+
+`files.read_bytes` embeds a file that isn't text the same way.
 
 ## The cache
 

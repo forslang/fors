@@ -14,6 +14,43 @@ Project(name: "shop")
 `fors run` with no file runs the project's `main.fors`, and module paths start from the
 project's folder. `fors new <name>` makes a project.
 
+## Several programs
+
+A project can build more than its main program: a command-line tool next to a server, a
+worker, or the part of a web app that runs in the browser. Name each under `programs:`, with its
+file and what it is built for, `"native"` (the default) or `"wasm"`:
+
+```fors fragment
+Project(
+  name: "shop",
+  programs: [
+    "app": Program(main: "app.fors", target: "wasm"),
+    "import": Program(main: "tools/import.fors"),
+  ],
+)
+```
+
+`fors build` builds them all with the main program, and `fors run` builds them before it runs the
+main program, so one command does everything. Each goes into a folder of its own,
+`build/debug/<name>` (or `build/release/<name>`): a native program as `<name>`, a wasm one as
+`<name>.wasm` with its loader `<name>.mjs`. With `--watch`, a change to any of them builds it
+again.
+
+The main program finds one with `project.built`, which gives that folder in the configuration it
+was built in, so a web server serves the browser's part straight from where it was built:
+
+```fors fragment
+use std.http
+use std.project
+
+"app" >> project.built -> app
+
+http.serve(http.Server(port: 8080), fn(request) { request >> http.file(app) ?? http.not_found() }) -> _
+```
+
+`project.configuration()` is `"debug"` or `"release"`, for anything else that should differ
+between the two.
+
 ## Modules
 
 Every `.fors` file is a module, named by its path from the project's folder: `common.fors` is

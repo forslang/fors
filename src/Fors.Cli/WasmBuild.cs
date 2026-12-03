@@ -43,8 +43,12 @@ public static class WasmBuild
   }
 
   // The .wasm built (its loader beside it), or null after saying why not.
+  // Its IR goes beside it too, or to ir when given (a project's program,
+  // whose folder is served, keeps its IR outside it). Like a native build,
+  // it builds only what changed: a stamp next to the IR holds a hash of the
+  // IR, the runtime library and how it is linked.
   public static string? TryBuild(string path, string source, string? output, bool createFolder, ErrorFormat format,
-    NativeConfiguration configuration)
+    NativeConfiguration configuration, string? ir = null)
   {
     if (!NativeBuild.OnPath("clang"))
     {
@@ -71,15 +75,31 @@ public static class WasmBuild
       return null;
     }
 
-    var ir = Path.ChangeExtension(wasm, ".ll");
+    ir ??= Path.ChangeExtension(wasm, ".ll");
     var objectFile = Path.ChangeExtension(wasm, ".o");
+    var loader = Path.ChangeExtension(wasm, ".mjs");
+    var stamp = Path.ChangeExtension(ir, ".stamp");
+    if (!TryRuntimeLibrary(out var library, out var error))
+    {
+      ConsoleWriter.Fail(error);
+      return null;
+    }
+
+    var hash = Stamp(emitted.Text, library, configuration, Loader(Path.GetFileName(wasm)));
+    if (File.Exists(wasm) && File.Exists(loader) && ReadStamp(stamp) == hash)
+    {
+      return wasm;
+    }
+
     try
     {
       if (createFolder)
       {
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(wasm))!);
+        Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(ir))!);
       }
 
+      File.Delete(stamp);
       File.WriteAllText(ir, emitted.Text);
     }
     catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -89,8 +109,7 @@ public static class WasmBuild
     }
 
     var optimize = configuration == NativeConfiguration.Release ? "-O2" : "-O0";
-    if (!TryRuntimeLibrary(out var library, out var error)
-        || !NativeBuild.TryRun("clang",
+    if (!NativeBuild.TryRun("clang",
           // tail calls (part of WebAssembly 3.0, in current browsers and
           // Node) for Fors's own, which loop in constant stack
           [$"--target={Target}", optimize, "-mtail-call", "-Wno-override-module", "-c", ir, "-o", objectFile],
@@ -102,8 +121,38 @@ public static class WasmBuild
     }
 
     File.Delete(objectFile);
-    File.WriteAllText(Path.ChangeExtension(wasm, ".mjs"), Loader(Path.GetFileName(wasm)));
+    File.WriteAllText(loader, Loader(Path.GetFileName(wasm)));
+    try
+    {
+      File.WriteAllText(stamp, hash);
+    }
+    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+    {
+      // without a stamp it is only built again next time
+    }
+
     return wasm;
+  }
+
+  private static string Stamp(string ir, string library, NativeConfiguration configuration, string loader)
+  {
+    var file = new FileInfo(library);
+    var linked = string.Join('\n', Target, configuration, file.FullName, file.Length, file.LastWriteTimeUtc.Ticks,
+      loader, "");
+    return Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
+      System.Text.Encoding.UTF8.GetBytes(linked + ir)));
+  }
+
+  private static string? ReadStamp(string stamp)
+  {
+    try
+    {
+      return File.Exists(stamp) ? File.ReadAllText(stamp) : null;
+    }
+    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+    {
+      return null;
+    }
   }
 
   // The output's name with .wasm.

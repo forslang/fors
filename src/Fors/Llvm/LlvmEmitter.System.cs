@@ -288,6 +288,17 @@ internal sealed partial class LlvmEmitter
         Release(relative);
         return new V(path, TypeSymbol.String);
       }
+      case ("std.project.here", [var relative]):
+      {
+        // the folder of the file the call is written in, known now
+        var path = Temp();
+        var written = Path.GetDirectoryName(Path.GetFullPath(span.Start.File ?? file))!;
+        Emit($"{path} = call ptr @fors_project_path(ptr {relative.Ir}, ptr {Text(written)})");
+        Release(relative);
+        return new V(path, TypeSymbol.String);
+      }
+      case ("std.project.configuration", []):
+        return new V(Text(Pipeline.BuildConfiguration), TypeSymbol.String);
       case ("assert_eq", [var actual, var expected]):
       {
         // on failure, both values as the VM shows them, for `fors test`

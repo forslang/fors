@@ -55,6 +55,42 @@ public class ProjectFileTests
     Assert.Null(project.Name);
   }
 
+  [Fact]
+  public void AProjectFile_ListsItsOtherPrograms()
+  {
+    var project = Pipeline.ReadProject("""
+      Project(
+        name: "site",
+        programs: [
+          "app": Program(main: "app.fors", target: "wasm"),
+          "tool": Program(main: "tools/tool.fors"),
+        ],
+      )
+      """);
+
+    Assert.Empty(project.Diagnostics);
+    Assert.Equal(
+      [new ProgramInfo("app", "app.fors", "wasm"), new ProgramInfo("tool", "tools/tool.fors", "native")],
+      project.Programs.OrderBy(p => p.Name));
+    Assert.Empty(Pipeline.ReadProject("Project(name: \"a\")").Programs);
+  }
+
+  [Theory]
+  [InlineData("\"site\": Program(main: \"a.fors\")", "'site' is the project's own name, which its main program is built under",
+    "\"site\"")]
+  [InlineData("\"x y\": Program(main: \"a.fors\")",
+    "'x y' can't be a program's name: use letters, digits, '_' and '-', starting with a letter", "\"x y\"")]
+  [InlineData("\"app\": Program(main: \"\")", "a program's main file can't be empty", "Program(main: \"\")")]
+  [InlineData("\"app\": Program(main: \"a.fors\", target: \"js\")", "'js' isn't a target",
+    "Program(main: \"a.fors\", target: \"js\")")]
+  [InlineData("\"app\": Program(target: \"wasm\")", "Program is missing field 'main'", "Program(target: \"wasm\")")]
+  public void ABrokenProgram_IsReported(string entry, string message, string covered)
+  {
+    var source = $"Project(name: \"site\", programs: [{entry}])";
+
+    Assert.Contains((message, covered), Errors(source));
+  }
+
   // The errors carry no places in the standard library's file.
   [Fact]
   public void ProjectErrors_HaveNoRelatedPlaces()

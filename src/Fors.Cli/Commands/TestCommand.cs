@@ -72,6 +72,7 @@ public class TestCommand : Command
     var exact = result.GetValue(_exact);
     var vm = result.GetValue(_vm);
     var configuration = ConfigurationOption.Parse(result.GetValue(_configuration));
+    Pipeline.BuildConfiguration = ConfigurationOption.Name(configuration);
     Func<string, bool> only = filter is null ? _ => true
       : exact ? name => name == filter
       : name => name.Contains(filter, StringComparison.OrdinalIgnoreCase);

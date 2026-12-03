@@ -89,6 +89,72 @@ public sealed class ProjectPathTests : IDisposable
   }
 
   [Fact]
+  public void Here_StartsAtTheFolderOfTheFileItIsWrittenIn()
+  {
+    Write("fors.project", "Project(name: \"p\")\n");
+    Write("lib/files.fors", """
+      use std.project
+      pub fn data(): string { "data.txt" >> project.here }
+      """);
+    var day = Write("days/day1.fors", """
+      use lib.files
+      use std.project
+      files.data() >> print
+      "x.txt" >> project.here >> print
+      """);
+
+    Assert.Equal($"{Path.Combine(_folder, "lib", "data.txt")}\n{Path.Combine(_folder, "days", "x.txt")}\n",
+      Runs(day));
+  }
+
+  [Fact]
+  public void Here_CanReadAFileWhileCompiling()
+  {
+    Write("lib/data.bin", "abc");
+    Write("lib/files.fors", """
+      use std.io.files
+      use std.project
+      pub fn data(): bytes { comptime ("data.bin" >> project.here >> files.read_bytes ?? bytes("")) }
+      """);
+    var main = Write("main.fors", "use lib.files\nfiles.data() >> print\n");
+
+    Assert.Equal("bytes([97, 98, 99])\n", Runs(main));
+  }
+
+  // A comptime expression in a module doesn't keep the main file's
+  // functions from reading its top-level values when it runs.
+  [Fact]
+  public void AModulesComptime_LeavesTheMainFilesValuesAlone()
+  {
+    Write("lib/files.fors", "pub fn size(): int { comptime [1, 2, 3] >> length }\n");
+    var main = Write("main.fors", """
+      use lib.files
+      10 -> limit
+      0 -> mut count
+      fn more(): int {
+        count + 1 => count
+        files.size() + limit + count
+      }
+      more() >> print
+      """);
+
+    Assert.Equal("14\n", Runs(main));
+  }
+
+  [Fact]
+  public void ProgramsAreBuiltIntoTheConfigurationsFolder()
+  {
+    Write("fors.project", "Project(name: \"p\", programs: [\"app\": Program(main: \"app.fors\")])\n");
+    var main = Write("main.fors", """
+      use std.project
+      project.configuration() >> print
+      "app" >> project.built >> print
+      """);
+
+    Assert.Equal($"debug\n{Path.Combine(_folder, "build", "debug", "app")}\n", Runs(main));
+  }
+
+  [Fact]
   public void ItTakesAString()
   {
     var error = Assert.Single(Pipeline.Compile("use std.project\n1 >> project.path\n").Diagnostics);

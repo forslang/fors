@@ -138,6 +138,46 @@ public sealed class CommandRunTests : IDisposable
     Assert.Equal(5, Invoke("run", "--vm", source));
   }
 
+  // A project's other programs are built into folders of their own with
+  // its main program, and before `run` runs it (on the VM too); `run` of
+  // another file builds only that file.
+  [Fact]
+  public void AProjectsPrograms_AreBuiltWithItsMainProgram()
+  {
+    if (NativeBuild.Unavailable() is not null)
+    {
+      return;
+    }
+
+    File.WriteAllText(InFolder("fors.project"),
+      "Project(name: \"site\", programs: [\"tool\": Program(main: \"tool.fors\")])");
+    var main = WriteSource("main.fors", "1 -> x");
+    WriteSource("tool.fors", "2 -> y");
+    var other = WriteSource("other.fors", "3 -> z");
+    var tool = NativeBuild.ExecutableName(Path.Combine(_folder, "build", "debug", "tool", "tool"));
+    var released = NativeBuild.ExecutableName(Path.Combine(_folder, "build", "release", "tool", "tool"));
+
+    Assert.Equal(ExitCode.Success, Invoke("run", "--vm", other));
+    Assert.False(File.Exists(tool));
+
+    Assert.Equal(ExitCode.Success, Invoke("run", "--vm", main));
+    Assert.True(File.Exists(tool));
+
+    Assert.Equal(ExitCode.Success, Invoke("build", main, "-c", "release"));
+    Assert.True(File.Exists(released));
+    Assert.True(File.Exists(NativeBuild.ExecutableName(Path.Combine(_folder, "build", "release", "site"))));
+  }
+
+  [Fact]
+  public void AProgramWithoutItsFile_FailsTheBuild()
+  {
+    File.WriteAllText(InFolder("fors.project"),
+      "Project(name: \"site\", programs: [\"tool\": Program(main: \"missing.fors\")])");
+    var main = WriteSource("main.fors", "1 -> x");
+
+    Assert.Equal(ExitCode.Failure, Invoke("run", "--vm", main));
+  }
+
   [Fact]
   public void Build_OfAMissingFile_Fails()
   {

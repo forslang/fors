@@ -1054,6 +1054,8 @@ public static partial class Pipeline
           var run = CompileAll(modulePath => ComptimeProgram(checkedPrograms[modulePath], ids, module: true),
             ComptimeProgram(checker, ids, module: false)).Chunk;
           run.ProjectFolder = path is null ? null : Path.GetFullPath(ModuleRoot(path));
+          run.SourcePath = path;
+          run.Configuration = BuildConfiguration;
           return run;
         });
       warnings = Sorted(found);
@@ -1076,6 +1078,7 @@ public static partial class Pipeline
     diagnostics = null;
     compiled.ProjectFolder = path is null ? null : Path.GetFullPath(ModuleRoot(path));
     compiled.SourcePath = path;
+    compiled.Configuration = BuildConfiguration;
     chunk = compiled;
     onCompiled?.Invoke(checker, compiler);
     onLoaded?.Invoke(loaded.Modules, parsed.Program);

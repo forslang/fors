@@ -38,10 +38,31 @@ struct Project {
   # `["png": Dependency(git: "https://github.com/someone/fors-png", version: "1.0.0")]`
   # is `use pkg.png`. `fors fetch` puts them in `.fors/packages`.
   dependencies: [string: Dependency] = [:]
+  # Other programs the project builds besides its main one, by name:
+  # `["app": Program(main: "app.fors", target: "wasm")]`. `fors build`
+  # builds them all, `fors run` builds them before running the main file,
+  # and `"app" >> project.built` is the folder one is built into.
+  programs: [string: Program] = [:]
 }
 ```
 
 A project: `Project(name: "aoc_2023")` in its `fors.project`.
+
+### Program
+
+```fors
+struct Program {
+  # The program's file, such as "app.fors".
+  main: string
+  # "native" or "wasm".
+  target: string = "native"
+}
+```
+
+A program a project builds besides its main one: its file, relative to
+the project file, and what it is built for: "native", an executable for
+this computer, or "wasm", a WebAssembly module with a loader beside it
+(<name>.wasm and <name>.mjs), for a browser or Node.
 
 ### Dependency
 
@@ -72,3 +93,35 @@ The full path of `relative` in the project's folder (the folder of
 `fors.project`, or the program's own folder without one), decided when
 the program is compiled, so `"day1.input" >> project.path >> read_file`
 works from any folder. An absolute path is given back as it is.
+
+### here
+
+```fors
+fn here(relative: string): string
+```
+
+The full path of `relative` in the folder of the file this call is
+written in, decided when the program is compiled, so a module or a
+package finds the files next to its source wherever it is used from:
+`comptime ("page.css" >> project.here >> files.read)` makes such a file
+part of the program. An absolute path is given back as it is.
+
+### configuration
+
+```fors
+fn configuration(): string
+```
+
+The configuration the program is built in, "debug" or "release" (`fors
+build -c release`), decided when it is compiled.
+
+### built
+
+```fors
+fn built(name: string): string
+```
+
+The folder the project's program `name` (one of `programs:` in its
+`fors.project`) is built into, in this program's configuration:
+`build/debug/<name>` in the project's folder. A server serves a wasm
+program from there: `request >> http.file("app" >> project.built)`.

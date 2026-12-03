@@ -128,6 +128,9 @@ public partial class RunCommand : Command
       return ExitCode.Failure;
     }
 
+    var configuration = ConfigurationOption.Parse(result.GetValue(_configuration));
+    Pipeline.BuildConfiguration = ConfigurationOption.Name(configuration);
+
     if (result.GetValue(_hotReload))
     {
       return Source.TryRead(path, out var hotSource, out var hotError) ? RunHot(hotSource, path) : ConsoleWriter.Fail(hotError);
@@ -135,16 +138,22 @@ public partial class RunCommand : Command
 
     if (result.GetValue(_watch) || result.GetValue(_hot))
     {
-      return new Watcher(this, path, result.GetValue(_vm) || result.GetValue(_hot),
-        ConfigurationOption.Parse(result.GetValue(_configuration)), result.GetValue(_hot)).Run();
+      return new Watcher(this, path, result.GetValue(_vm) || result.GetValue(_hot), configuration,
+        result.GetValue(_hot)).Run();
+    }
+
+    // the project's other programs first, when this is its main file
+    if (dumpKind == DumpKind.None && !ProjectPrograms.BuildFor(path, configuration, _format))
+    {
+      return ExitCode.Failure;
     }
 
     return dumpKind switch
     {
       DumpKind.None when !result.GetValue(_vm) && !_tracing && result.GetValue(_target) == "wasm" =>
-        RunWasm(source, path, ConfigurationOption.Parse(result.GetValue(_configuration))),
+        RunWasm(source, path, configuration),
       DumpKind.None when !result.GetValue(_vm) && !_tracing =>
-        RunNative(source, path, ConfigurationOption.Parse(result.GetValue(_configuration))),
+        RunNative(source, path, configuration),
       DumpKind.None => RunSource(source, path),
       DumpKind.Bytecode => DumpBytecode(source, path),
       DumpKind.Tokens => DumpTokens(Pipeline.Parse(source), path, source),

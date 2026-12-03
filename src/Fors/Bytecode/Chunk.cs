@@ -69,6 +69,10 @@ internal class Chunk
   // program contains with std.panics.recover; null without a file.
   public string? SourcePath { get; set; }
 
+  // The configuration it was compiled in, "debug" or "release", which
+  // std.project.configuration gives; only the top-level chunk has one.
+  public string Configuration { get; set; } = "debug";
+
   public int Count => _instructions.Count;
 
   // The program's tests, compiled as functions taking nothing, and where its

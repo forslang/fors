@@ -44,6 +44,8 @@ internal sealed partial class LlvmEmitter
         return V.None;
       case var t when t == TypeSymbol.String:
         return new V(Text(value.AsString), TypeSymbol.String);
+      case var t when t == TypeSymbol.Bytes:
+        return new V(BytesConstant(value.AsBytes.ToArray()), TypeSymbol.Bytes);
       case var t when t == TypeSymbol.Range:
       {
         var bounds = value.AsRange;

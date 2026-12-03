@@ -87,6 +87,7 @@ public static partial class Pipeline
     }
 
     var dependencies = Dependencies(project, fields, bag);
+    var programs = Programs(project, fields, name, bag);
     if (bag.Any())
     {
       return new ProjectFile(null, null, [.. bag]);
@@ -97,8 +98,65 @@ public static partial class Pipeline
       Main = main,
       Lib = lib,
       Dependencies = dependencies,
+      Programs = programs,
     };
   }
+
+  // The other programs, each checked: a name that can name a folder, not
+  // the project's own (its main program is built under that), a file and
+  // a target.
+  private static List<ProgramInfo> Programs(CallExpression project, Dictionary<string, object?> fields,
+    string? projectName, DiagnosticBag bag)
+  {
+    var found = new List<ProgramInfo>();
+    if (fields.GetValueOrDefault("programs") is not Dictionary<object, object?> map)
+    {
+      return found;
+    }
+
+    var entries = project.Arguments.OfType<NamedArgumentExpression>()
+      .FirstOrDefault(a => a.Name == "programs")?.Value is MapLiteralExpression literal
+      ? literal.Entries
+      : [];
+    foreach (var (key, value) in map)
+    {
+      var name = (string)key;
+      var entry = entries.FirstOrDefault(e => e.Key is StringLiteralExpression s && s.Value == name);
+      var place = entry?.Key.Span ?? project.Span;
+      var whole = entry?.Value.Span ?? place;
+      var fieldsOf = value as Dictionary<string, object?> ?? [];
+      var main = fieldsOf.GetValueOrDefault("main") as string ?? "";
+      var target = fieldsOf.GetValueOrDefault("target") as string ?? "native";
+      if (!IsProjectName(name))
+      {
+        bag.Report($"'{name}' can't be a program's name: use letters, digits, '_' and '-', starting with a letter",
+          place);
+      }
+      else if (name == projectName)
+      {
+        bag.Report($"'{name}' is the project's own name, which its main program is built under", place,
+          hint: "give the program another name");
+      }
+      else if (main is "")
+      {
+        bag.Report("a program's main file can't be empty", whole);
+      }
+      else if (target is not ("native" or "wasm"))
+      {
+        bag.Report($"'{target}' isn't a target", whole, hint: "write \"native\" or \"wasm\"");
+      }
+      else
+      {
+        found.Add(new ProgramInfo(name, main, target));
+      }
+    }
+
+    return found;
+  }
+
+  // The folder a project's program is built into, in a configuration.
+  public static string ProgramFolder(string root, string configuration, string name) =>
+    Path.Combine(root, "build", configuration, name);
 
   // The dependencies, each checked: a name `use pkg.<name>` can write, and
   // either a Git repository at a version or a folder.

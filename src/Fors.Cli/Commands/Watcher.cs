@@ -141,6 +141,13 @@ public partial class RunCommand
         return false;
       }
 
+      // the project's other programs, which a hot program can't take in
+      if (!ProjectPrograms.BuildFor(path, configuration, command._format))
+      {
+        WaitForChange();
+        return false;
+      }
+
       string? report = null;
       ProcessStartInfo? start = null;
       _readChanged = false;
@@ -202,6 +209,15 @@ public partial class RunCommand
             {
               changed = true;
               break;
+            }
+
+            // the program takes its own changes; the project's other
+            // programs are built again here, for it to serve or start
+            if (_changed.Wait(0))
+            {
+              Thread.Sleep(150);
+              Drain();
+              ProjectPrograms.BuildFor(path, configuration, command._format);
             }
 
             process.WaitForExit(100);
@@ -333,7 +349,11 @@ public partial class RunCommand
     private ProcessStartInfo VmStart()
     {
       var self = Environment.ProcessPath ?? "fors";
-      var start = new ProcessStartInfo(self);
+      var start = new ProcessStartInfo(self)
+      {
+        // built already, here
+        Environment = { [ProjectPrograms.BuiltVariable] = "1" },
+      };
       // run as `dotnet Fors.Cli.dll`: the assembly goes first
       if (Path.GetFileNameWithoutExtension(self).Equals("dotnet", StringComparison.OrdinalIgnoreCase))
       {

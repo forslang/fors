@@ -19,6 +19,18 @@ public static partial class Pipeline
   // A folder for this thread only, over the one above (for tests).
   [ThreadStatic] internal static string? ThreadComptimeCacheFolder;
 
+  // The configuration programs are compiled in, "debug" or "release", which
+  // std.project.configuration gives: set by the CLI from -c for the thread
+  // running its command (so tests running side by side don't share it),
+  // "debug" on any other.
+  public static string BuildConfiguration
+  {
+    get => _buildConfiguration ?? "debug";
+    set => _buildConfiguration = value;
+  }
+
+  [ThreadStatic] private static string? _buildConfiguration;
+
   private const string ComptimeCacheMagic = "fors-comptime-1";
 
   private static readonly Lazy<string> StandardLibraryHash = new(() =>
@@ -47,6 +59,7 @@ public static partial class Pipeline
     text.Append(ComptimeCacheMagic).Append('\0')
       .Append(typeof(Pipeline).Assembly.ManifestModule.ModuleVersionId).Append('\0')
       .Append(StandardLibraryHash.Value).Append('\0')
+      .Append(BuildConfiguration).Append('\0')
       .Append(Environment.CurrentDirectory).Append('\0')
       .Append(path).Append('\0').Append(source);
     foreach (var module in modules)
@@ -180,6 +193,11 @@ public static partial class Pipeline
         writer.Write((byte)4);
         writer.Write(value.AsString);
         return true;
+      case { IsBytes: true }:
+        writer.Write((byte)12);
+        writer.Write(value.AsBytes.Length);
+        writer.Write(value.AsBytes);
+        return true;
       case { IsRange: true }:
         writer.Write((byte)5);
         writer.Write(value.AsRange.Start);
@@ -296,6 +314,8 @@ public static partial class Pipeline
 
         return Value.Variant(new EnumCaseShape(enumName, name, index, arity, names), ReadAll(reader));
       }
+      case 12:
+        return Value.Bytes(reader.ReadBytes(reader.ReadInt32()));
       default:
         throw new InvalidDataException("unknown value");
     }

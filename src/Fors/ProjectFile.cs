@@ -9,9 +9,15 @@ public sealed record ProjectFile(string? Name, string? Version, IReadOnlyList<Di
   public string? Main { get; init; }
   public string Lib { get; init; } = "lib.fors";
   public IReadOnlyList<DependencyInfo> Dependencies { get; init; } = [];
+  public IReadOnlyList<ProgramInfo> Programs { get; init; } = [];
 }
 
 // A package a project uses, by the name its code uses it under (`use
 // pkg.png`): a Git repository at a version, or a folder relative to the
 // project file.
 public sealed record DependencyInfo(string Name, string? Git, string? Version, string? Path);
+
+// A program the project builds besides its main one: its name (the folder
+// it is built into, build/<configuration>/<name>), its file relative to the
+// project file, and its target, "native" or "wasm".
+public sealed record ProgramInfo(string Name, string Main, string Target);

@@ -206,7 +206,6 @@ public sealed class CompileTimeTests : IDisposable
   [Theory]
   [InlineData("fn f(n: int): int { comptime n + 1 }\n1 >> f >> print", "'n' isn't known while compiling")]
   [InlineData("5 -> x\ncomptime x + 1 -> y\ny >> print", "'x' isn't known while compiling")]
-  [InlineData("comptime [1] >> bytes -> b", "a comptime value can't hold bytes (yet)")]
   [InlineData("10 -> limit\nfn g(): int { limit + 1 }\nfn f(): int { g() * 2 }\ncomptime f() -> x\nx >> print",
     "'g' reads 'limit', which only has a value when the program runs")]
   public void WhatDoesntExistWhileCompiling_IsAnError(string source, string message)

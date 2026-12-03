@@ -40,6 +40,18 @@ public static partial class Pipeline
       }
     }
 
+    // The main file's functions may read its top-level values, which only
+    // have values when the program runs (the checker reports a comptime
+    // expression reaching one), so here each is a placeholder the functions
+    // can be compiled against.
+    if (!module)
+    {
+      foreach (var (name, mutable, span) in program.Statements.SelectMany(TopLevelNames))
+      {
+        statements.Add(new BindStatement(new NoneLiteralExpression(span), name, span, mutable, span));
+      }
+    }
+
     foreach (var statement in program.Statements)
     {
       if (statement is BindStatement { Value: ComptimeExpression value } bind && ids.TryGetValue(value, out var id))
@@ -64,6 +76,31 @@ public static partial class Pipeline
     }
 
     return program with { Statements = statements };
+  }
+
+  // The names a top-level statement binds, with whether they're mut.
+  private static IEnumerable<(string Name, bool Mutable, Span Span)> TopLevelNames(Statement statement)
+  {
+    switch (statement)
+    {
+      case BindStatement bind:
+        yield return (bind.Name, bind.Mutable, bind.NameSpan);
+        break;
+      case TupleBindStatement tuple:
+        foreach (var name in Names(tuple.Pattern))
+        {
+          yield return (name.Name, tuple.Mutable, name.Span);
+        }
+
+        break;
+    }
+
+    static IEnumerable<BindingPattern> Names(Pattern pattern) => pattern switch
+    {
+      BindingPattern binding => [binding],
+      TuplePattern tuple => tuple.Elements.SelectMany(Names),
+      _ => [],
+    };
   }
 
   // The paths comptime code read (a file's contents, what a path is, a

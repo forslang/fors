@@ -29,7 +29,9 @@ fors run -- --verbose # arguments for the main file, after --
 
 Builds the program as a native executable and runs it. Without a file, it runs the project's main
 file (`main.fors`, or `main:` in `fors.project`), found from the current folder or above. The
-program's arguments come after its file, or after `--` (always when one starts with `-`).
+program's arguments come after its file, or after `--` (always when one starts with `-`). The
+project's other [programs](../../guide/modules/#several-programs) are built first, when it runs
+the main file.
 
 If `clang` isn't installed, or the native backend doesn't support something the program uses,
 `fors run` runs it on Fors's virtual machine instead, with a note saying why. `--vm` asks for the
@@ -75,7 +77,9 @@ fors build tools/gen.fors -o gen
 Builds a native executable without running it. Inside a project, executables go into its `build/`
 folder: `build/debug/<name>` or `build/release/<name>` for the main file, and other files at
 their path inside the project. Outside a project, the executable goes next to the source, and
-`-o` puts it exactly where you say.
+`-o` puts it exactly where you say. The project's other
+[programs](../../guide/modules/#several-programs) are built with its main file, each into
+`build/debug/<name>/`.
 
 The runtime is compiled in, so the executable runs on its own, with nothing to install where it
 runs. Run through `fors run`, its runtime errors are shown in the same frames as the VM's; run on
