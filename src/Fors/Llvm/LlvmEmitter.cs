@@ -161,10 +161,7 @@ internal sealed partial class LlvmEmitter(string file, NativeInputs inputs, Diag
   public string? Emit(ProgramNode program, bool tests = false)
   {
     RejectDeclarations(program);
-    if (Wasm)
-    {
-      RejectOutsideWasm(program);
-    }
+    _program = program;
 
     foreach (var function in program.Functions)
     {
@@ -320,43 +317,41 @@ internal sealed partial class LlvmEmitter(string file, NativeInputs inputs, Diag
   // What WebAssembly can't do, having no operating system: tasks and
   // channels, sockets and TLS (so std.tasks, std.net and std.http), each
   // reported once, at its first call.
-  private void RejectOutsideWasm(ProgramNode program)
-  {
-    var seen = new HashSet<string>();
-    foreach (var (call, native) in inputs.Natives.OrderBy(n => n.Key.Span.Start.File is null ? 0 : 1)
-               .ThenBy(n => n.Key.Span.Start.Index))
-    {
-      if (inputs.Modules.GetValueOrDefault(native) != "std.system")
-      {
-        continue;
-      }
+  private ProgramNode? _program;
+  private readonly HashSet<string> _refusedOutsideWasm = [];
 
-      var what = native.Name switch
-      {
-        var n when n.StartsWith("task_", StringComparison.Ordinal) || n.StartsWith("channel_", StringComparison.Ordinal)
-          => "tasks and channels (std.tasks)",
-        var n when n.StartsWith("tcp_", StringComparison.Ordinal) || n.StartsWith("tls_", StringComparison.Ordinal)
-          => "sockets (std.net and std.http)",
-        _ => null,
-      };
-      if (what is not null && seen.Add(what))
-      {
-        // at the program's own `use` of the module when it has one, rather
-        // than inside the standard library
-        var modules = what.Contains("tasks", StringComparison.Ordinal) ? ["std.tasks"] : new[] { "std.net", "std.http" };
-        var place = program.Uses.FirstOrDefault(u =>
-          modules.Any(m => string.Join('.', u.Path.Select(p => p.Text)).StartsWith(m, StringComparison.Ordinal)))?.Span;
-        diagnostics.Report($"WebAssembly has no {what}: they need an operating system", place ?? call.Span,
-          hint: "build without --target wasm to use them");
-      }
+  // In a WebAssembly build, a call to what needs an operating system (tasks,
+  // sockets) is refused where it is compiled, so a module that only could
+  // use them (a library holding a server's helpers next to its browser
+  // code) costs nothing until the program reaches them. Reported once each,
+  // at the program's own `use` of the module when it has one.
+  private void RefuseOutsideWasm(string name, CallExpression call)
+  {
+    var what = name switch
+    {
+      var n when n.StartsWith("std.system.task_", StringComparison.Ordinal)
+                 || n.StartsWith("std.system.channel_", StringComparison.Ordinal) => "tasks and channels (std.tasks)",
+      var n when n.StartsWith("std.system.tcp_", StringComparison.Ordinal)
+                 || n.StartsWith("std.system.tls_", StringComparison.Ordinal) => "sockets (std.net and std.http)",
+      _ => null,
+    };
+    if (what is null || !_refusedOutsideWasm.Add(what))
+    {
+      return;
     }
+
+    var modules = what.Contains("tasks", StringComparison.Ordinal) ? ["std.tasks"] : new[] { "std.net", "std.http" };
+    var place = _program?.Uses.FirstOrDefault(u =>
+      modules.Any(m => string.Join('.', u.Path.Select(p => p.Text)).StartsWith(m, StringComparison.Ordinal)))?.Span;
+    diagnostics.Report($"WebAssembly has no {what}: they need an operating system", place ?? call.Span,
+      hint: "build without --target wasm to use them");
   }
 
   private bool? _usesTasks;
 
   // Whether the program (or a module or standard module it uses) starts
-  // tasks.
-  private bool UsesTasks => _usesTasks ??= inputs.Natives.Values.Any(native =>
+  // tasks. Never in WebAssembly, which refuses them where they are reached.
+  private bool UsesTasks => _usesTasks ??= !Wasm && inputs.Natives.Values.Any(native =>
     native.Name is "task_spawn" or "task_scope" && inputs.Modules.GetValueOrDefault(native) == "std.system");
 
   private const string Header = """

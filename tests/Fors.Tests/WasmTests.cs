@@ -101,6 +101,31 @@ public sealed class WasmTests : IDisposable
     Assert.Equal(1, error.Span.Start.Line);
   }
 
+  [Fact]
+  public void AModuleThatOnlyCouldUseSockets_IsFine()
+  {
+    if (!Ready.Value)
+    {
+      return;
+    }
+
+    // a library's server helpers next to what runs in the browser: only
+    // what the program reaches is refused
+    File.WriteAllText(Path.Combine(_folder, "server.fors"),
+      "use std.http\npub fn hello(): http.Response { \"hi\" >> http.text }\npub fn shown(): string { \"shown\" }\n");
+    var path = Path.Combine(_folder, "page.fors");
+    const string source = "use server\nserver.shown() >> print\n";
+    File.WriteAllText(path, source);
+
+    Assert.Empty(Pipeline.EmitLlvm(source, path, wasm: true).Diagnostics);
+
+    const string serving = "use server\nuse std.http\nhttp.serve(http.Server(port: 0), fn(_) { server.hello() }) -> _\n";
+    // serving reaches sockets (and tasks, inside std.http)
+    var error = Assert.Single(Pipeline.EmitLlvm(serving, path, wasm: true).Diagnostics,
+      d => d.Message == "WebAssembly has no sockets (std.net and std.http): they need an operating system");
+    Assert.Equal(2, error.Span.Start.Line);
+  }
+
   // A program talking to the page: calling a page function, then serving
   // events, its state carried from one to the next.
   private const string PageProgram = """

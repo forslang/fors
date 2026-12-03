@@ -1071,6 +1071,11 @@ internal sealed partial class LlvmEmitter
 
   private V EmitBuiltin(string name, List<V> arguments, CallExpression e, TypeSymbol? resultType)
   {
+    if (Wasm)
+    {
+      RefuseOutsideWasm(name, e);
+    }
+
     // a sequence stage: its twin written in Fors in std.seqs
     if (name.StartsWith("std.system.seq_", StringComparison.Ordinal) && SeqStage(name["std.system.".Length..]) is { }
           stage)

@@ -124,8 +124,9 @@ JavaScript function the page passed in (`start({ functions: { name: (text) => â€
 Text is what crosses, so anything else goes as JSON.
 
 A program behaves exactly as it does natively, with two differences. WebAssembly has no
-operating system, so tasks and channels, sockets (`std.net`, `std.http`) are refused when it is
-built, while files, the environment, arguments and reading the console just aren't there. And
+operating system, so tasks and channels and sockets (`std.net`, `std.http`) are refused when the
+program reaches them (a module that only could use them, such as a library's server helpers, is
+fine), while files, the environment, arguments and reading the console just aren't there. And
 the JavaScript engine's call stack is small (about a megabyte), so recursion thousands of levels
 deep ends in a stack overflow. It needs Rust's `wasm32-unknown-unknown` target to build from the
 repository (`rustup target add wasm32-unknown-unknown`).
