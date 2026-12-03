@@ -1688,6 +1688,18 @@ public sealed class LlvmTests : IDisposable
     fn twice[T: Named](value: T): string { (value >> describe) ++ ", " ++ (value >> describe) }
     Wrapper(inner: Wrapper(inner: 1)) >> twice >> print
     """,
+    // defaults of cases and structs in a type deriving Jsonable, the
+    // derive's code naming them in std.json, a struct made there taking its
+    // own defaults
+    """
+    use std.json
+    enum Page: json.Jsonable { Home, Single(id: int) }
+    struct Inner: json.Jsonable { at: Page = Home, n: int = 2 }
+    struct Model: json.Jsonable { page: Page = Single(id: 3), inner: Inner = Inner(), pages: [Page] = [Home] }
+    r"{}" >> json.decode -> read: Result[Model, json.JsonError]
+    read >> print
+    Model() >> json.encode >> print
+    """,
     // or-patterns: alternatives at the top and nested, names bound by
     // every alternative (text and lists, so their references are counted),
     // literals in the jump table's place, and none among them

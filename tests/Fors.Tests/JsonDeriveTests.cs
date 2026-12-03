@@ -56,6 +56,35 @@ public class JsonDeriveTests
     Assert.Equal("Ok(P(x: 1, tags: [\"t\"], n: 7, o: none))\n", Run(source));
   }
 
+  // The derive's code lives in std.json, where the struct's own cases and
+  // structs aren't names: a default made of them is written with the
+  // names the derive gives the struct's types there.
+  [Fact]
+  public void ADefaultOfCasesAndStructs_IsTheDefaultWhenMissing()
+  {
+    const string source = """
+      use std.json
+      enum Page: json.Jsonable { Home, Single(id: int), Pair(int, string) }
+      struct Inner: json.Jsonable { at: Page = Home, n: int = 2 }
+      struct P: json.Jsonable {
+        page: Page = Home,
+        single: Page = Single(id: 3),
+        pair: Page? = (Pair(1, "a")),
+        inner: Inner = Inner(at: Single(id: 4)),
+        plain: Inner = Inner(),
+        pages: [Page] = [Home, Single(id: 5)],
+        keyed: [string: Page] = ["a": Home],
+        tuple: (Page, int) = (Home, 6),
+      }
+      r"{}" >> json.decode -> read: Result[P, json.JsonError]
+      read >> print
+      (read == Ok(P())) >> print
+      """;
+
+    Assert.Equal("Ok(P(page: Home, single: Single(id: 3), pair: Pair(1, \"a\"), inner: Inner(at: Single(id: 4), n: 2), "
+                 + "plain: Inner(at: Home, n: 2), pages: [Home, Single(id: 5)], keyed: [\"a\": Home], tuple: (Home, 6)))\ntrue\n", Run(source));
+  }
+
   [Fact]
   public void UnknownFields_AreIgnored()
   {

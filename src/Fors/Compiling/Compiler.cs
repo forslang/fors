@@ -165,7 +165,7 @@ internal partial class Compiler
     {
       if (target is Checking.StructDefinition definition)
       {
-        var declaration = definition.Declaration;
+        var declaration = Checking.HiddenTypeNames.DeclarationOf(definition);
         _structs.TryAdd(name, new CompiledStruct(
           new StructShape(declaration.Name, [.. declaration.Fields.Select(f => f.Name).Distinct()]), declaration));
       }

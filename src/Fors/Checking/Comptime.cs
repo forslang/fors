@@ -51,6 +51,76 @@ internal sealed record PlainValue(object? Value) : ComptimeValue;
 // `User` (`User·4(…)`) or matching its cases. The name holds a `·`, which
 // no program can write, and the checker and both compilers look it up here
 // when their own names don't have it.
+// A field's default as written names the structs and cases it makes as the
+// struct's own file names them, while the code it goes into may be another
+// module's (a derive's default body, or a struct made there, whose left-out
+// fields take their defaults): those names become hidden ones, found by
+// the type the default has.
+internal static class HiddenDefaults
+{
+  public static Expression Rewrite(Expression written, TypeSymbol type, Func<object, string> hidden,
+    Func<Span, Span> map, Func<Expression, Expression> other)
+  {
+    while (type is OptionalTypeSymbol optional)
+    {
+      type = optional.Inner;
+    }
+
+    var span = map(written.Span);
+    switch (written, type)
+    {
+      case (ParenthesizedExpression parenthesized, _):
+        return new ParenthesizedExpression(Rewrite(parenthesized.Inner, type, hidden, map, other), span);
+      case (NameExpression or FieldExpression, EnumTypeSymbol enumType) when CaseNamed(enumType, written) is { } info:
+        return new NameExpression(hidden(info), span);
+      case (CallExpression { Callee: NameExpression or FieldExpression } call, StructTypeSymbol structType):
+      {
+        var fields = structType.Fields.ToDictionary(f => f.Name, f => f.Type);
+        return new CallExpression(new NameExpression(hidden(structType.Definition), map(call.Callee.Span)),
+          [.. call.Arguments.Select(a => Argument(a, n => fields.GetValueOrDefault(n), null))], span);
+      }
+      case (CallExpression { Callee: NameExpression or FieldExpression } call, EnumTypeSymbol enumType)
+        when CaseNamed(enumType, call.Callee) is { } info:
+      {
+        var types = enumType.ValueTypes(info);
+        var names = info.Declaration.ValueNames?.Select(v => v.Text).ToList();
+        return new CallExpression(new NameExpression(hidden(info), map(call.Callee.Span)),
+          [
+            .. call.Arguments.Select((a, i) => Argument(a,
+              n => names?.IndexOf(n) is >= 0 and var at ? types[at] : null,
+              i < types.Count ? types[i] : null)),
+          ], span);
+      }
+      case (ListLiteralExpression list, ListTypeSymbol listType):
+        return new ListLiteralExpression([.. list.Elements.Select(e => Rewrite(e, listType.Element, hidden, map, other))],
+          span);
+      case (MapLiteralExpression mapLiteral, MapTypeSymbol mapType):
+        return new MapLiteralExpression(
+        [
+          .. mapLiteral.Entries.Select(e => new MapEntry(Rewrite(e.Key, mapType.Key, hidden, map, other),
+            Rewrite(e.Value, mapType.Value, hidden, map, other), map(e.Span))),
+        ], span);
+      case (TupleExpression tuple, TupleTypeSymbol tupleType) when tuple.Elements.Count == tupleType.Elements.Count:
+        return new TupleExpression(
+          [.. tuple.Elements.Select((e, i) => Rewrite(e, tupleType.Elements[i], hidden, map, other))], span);
+      default:
+        return other(written);
+    }
+
+    Expression Argument(Expression argument, Func<string, TypeSymbol?> named, TypeSymbol? positional) =>
+      argument is NamedArgumentExpression n
+        ? new NamedArgumentExpression(n.Name, map(n.NameSpan),
+          named(n.Name) is { } fieldType ? Rewrite(n.Value, fieldType, hidden, map, other) : other(n.Value), map(n.Span))
+        : positional is { } valueType ? Rewrite(argument, valueType, hidden, map, other) : other(argument);
+  }
+
+  // The enum's case a name or path names, by its last name.
+  private static EnumCaseInfo? CaseNamed(EnumTypeSymbol type, Expression written) =>
+    (written switch { NameExpression n => n.Name, FieldExpression f => f.Name, _ => null }) is { } name
+      ? type.Definition.Cases.FirstOrDefault(c => c.Name == name)
+      : null;
+}
+
 internal static class HiddenTypeNames
 {
   private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<object, string> Names = new();
@@ -84,6 +154,35 @@ internal static class HiddenTypeNames
     lock (Targets)
     {
       return Targets.TryGetValue(name, out var target) && target.TryGetTarget(out var found) ? found : null;
+    }
+  }
+
+  // A struct given a hidden name, as code made elsewhere makes it: its
+  // fields' defaults with their structs and cases named by hidden names.
+  private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<StructDefinition, StructDeclaration>
+    Declarations = new();
+
+  public static bool HasDeclaration(StructDefinition definition)
+  {
+    lock (Targets)
+    {
+      return Declarations.TryGetValue(definition, out _);
+    }
+  }
+
+  public static void SetDeclaration(StructDefinition definition, StructDeclaration declaration)
+  {
+    lock (Targets)
+    {
+      Declarations.AddOrUpdate(definition, declaration);
+    }
+  }
+
+  public static StructDeclaration DeclarationOf(StructDefinition definition)
+  {
+    lock (Targets)
+    {
+      return Declarations.TryGetValue(definition, out var declaration) ? declaration : definition.Declaration;
     }
   }
 
@@ -448,9 +547,9 @@ internal sealed class ComptimeExpander(IComptimeHost host, List<Diagnostic> diag
     switch (member, e.Arguments)
     {
       case ("default", [var argument]):
-        if (Evaluate(argument) is FieldValue { Default: { } written })
+        if (Evaluate(argument) is FieldValue { Default: { } written } withDefault)
         {
-          return Expression(written);
+          return Default(written, withDefault.Type);
         }
 
         diagnostics.Add(new Diagnostic("std.reflect.default needs a field from std.reflect.fields that has a default",
@@ -656,6 +755,11 @@ internal sealed class ComptimeExpander(IComptimeHost host, List<Diagnostic> diag
     FunctionValue function => Rewritten(function.Reference),
     _ => null,
   };
+
+  // A field's default as written, its structs and cases named by their
+  // hidden names (see HiddenDefaults).
+  private Expression Default(Expression written, TypeSymbol type) =>
+    HiddenDefaults.Rewrite(written, type, host.HiddenName, Map, Expression);
 
   private Expression Expression(Expression expression)
   {

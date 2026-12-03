@@ -463,6 +463,23 @@ internal partial class TypeChecker : IComptimeHost
       {
         var name = HiddenTypeNames.For(definition, definition.Name);
         _structs[name] = definition;
+        if (!HiddenTypeNames.HasDeclaration(definition))
+        {
+          // the declaration as written first, so a default making this
+          // struct again doesn't come back here
+          HiddenTypeNames.SetDeclaration(definition, definition.Declaration);
+          var types = definition.Fields.ToDictionary(f => f.Name, f => f.Type);
+          HiddenTypeNames.SetDeclaration(definition, definition.Declaration with
+          {
+            Fields =
+            [
+              .. definition.Declaration.Fields.Select(f => f.Default is { } written && types.TryGetValue(f.Name, out var type)
+                ? f with { Default = HiddenDefaults.Rewrite(written, type, ((IComptimeHost)this).HiddenName, s => s, e => e) }
+                : f),
+            ],
+          });
+        }
+
         return name;
       }
       case EnumCaseInfo info:
