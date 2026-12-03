@@ -215,11 +215,12 @@ internal partial class TypeChecker : IComptimeHost
           continue;
         }
 
-        owner.NoteWrite(this);
-        var copy = owner.CopyFor(function, signature, types);
-        if (owner != this)
+        var writable = WriteInto(owner);
+        writable.NoteWrite(this);
+        var copy = writable.CopyFor(function, signature, types);
+        if (writable != this)
         {
-          owner.CheckCopies();
+          writable.CheckCopies();
         }
 
         var at = Generated(call.Callee.Span.Start);

@@ -30,6 +30,17 @@ internal sealed class TraitDefinition(string name, TraitDeclaration declaration)
 
     impls.Add(impl);
   }
+
+  // Takes an impl Add registered off again (see TypeChecker.UndoTraitWrites).
+  public void Remove(object key, ImplInfo impl)
+  {
+    var impls = Impls[key];
+    impls.Remove(impl);
+    if (impls.Count == 0)
+    {
+      Impls.Remove(key);
+    }
+  }
 }
 
 // `impl Show for Point`: its functions in the trait's order, null for one
@@ -871,8 +882,9 @@ internal partial class TypeChecker
         {
           // a default that reads Self while compiling is copied for this
           // type, by the trait's own module, and is the impl's function
-          if (ReflectsWhileCompiling(defaultBody) && OwnerOf(trait) is { } owner)
+          if (ReflectsWhileCompiling(defaultBody) && OwnerOf(trait) is { } found)
           {
+            var owner = WriteInto(found);
             owner.NoteWrite(this);
             functions[i] = owner.ImplCopyFor(defaultBody, trait.Functions[i].Signature, type, this, impl.Trait.Span,
               trait.Name, conditions);
@@ -919,8 +931,7 @@ internal partial class TypeChecker
       }
 
       var info = new ImplInfo(trait, type, impl, functions) { Conditions = conditions };
-      trait.Owner?.NoteWrite(this);
-      trait.Add(key, info);
+      AddImpl(trait, key, info);
       _fileImpls.Add(info);
     }
   }

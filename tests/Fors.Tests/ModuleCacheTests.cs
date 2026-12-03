@@ -1,3 +1,7 @@
+using System.Reflection;
+using System.Runtime.CompilerServices;
+using Fors.Checking;
+
 namespace Fors.Tests;
 
 // The editor keeps checked modules between checks (ModuleCache): a check
@@ -87,24 +91,105 @@ public sealed class ModuleCacheTests : IDisposable
   }
 
   // The main file deriving a module's trait has the module make copies for
-  // its types: that module (and those using it) can't be kept as checked.
+  // its types: they go into a fork of the module for that check, so the
+  // module is kept as it was checked.
   [Fact]
-  public void DerivingInTheMainFile_ChecksTheModuleAfresh()
+  public void DerivingInTheMainFile_KeepsTheModule()
   {
     const string person = "use std.json\nstruct Person: json.Jsonable { name: string }\n";
     Assert.Equal(0, Step("use std.json\n1 >> print\n"));
-    Assert.True(Step("use std.json\n2 >> print\n") > 0);
+    var all = Step("use std.json\n2 >> print\n");
+    Assert.True(all > 0);
 
-    // the main file starts deriving: what was kept is written into, so it
-    // is checked afresh
-    Step(person + "Person(name: \"a\") >> json.encode >> print\n");
-    Step(person + "Person(name: \"b\") >> json.encode >> print\n");
-    Step("use std.json\nstruct Person: json.Jsonable { name: string, age: int = 0 }\n"
-         + "Person(name: \"b\", age: 3) >> json.encode >> print\n");
+    Assert.Equal(all, Step(person + "Person(name: \"a\") >> json.encode >> print\n"));
+    Assert.Equal(all, Step(person + "Person(name: \"b\") >> json.encode >> print\n"));
+    Assert.Equal(all, Step("use std.json\nstruct Person: json.Jsonable { name: string, age: int = 0 }\n"
+                           + "Person(name: \"b\", age: 3) >> json.encode >> print\n"));
 
     // and stops: nothing of the old copies is left
-    Step("use std.json\nstruct Person { name: string }\nPerson(name: \"b\") >> json.encode >> print\n");
-    Assert.True(Step("use std.json\n3 >> print\n") > 0);
+    Assert.Equal(all,
+      Step("use std.json\nstruct Person { name: string }\nPerson(name: \"b\") >> json.encode >> print\n"));
+    Assert.Equal(all, Step("use std.json\n3 >> print\n"));
+  }
+
+  // A fork of a checker (see TypeChecker.Fork) shares no table with it, at
+  // any depth, apart from what the checker only reads.
+  [Fact]
+  public void AFork_SharesNoTableWithItsChecker()
+  {
+    Module("people.fors", "use std.json\npub struct Person: json.Jsonable { name: string }\n");
+    Step("use people\nuse std.json\npeople.Person(name: \"a\") >> json.encode >> print\n");
+    var checker = _cache.Entries["std.json"].Checker;
+    var fork = checker.Fork(new DiagnosticBag());
+    string[] shared =
+      ["_imports", "_natives", "_program", "_prelude", "_preludeEnums", "_typeParameters", "_topLevel", "_forks"];
+    var fields = typeof(TypeChecker).GetFields(BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
+    Assert.True(fields.Length > 100);
+    foreach (var field in fields.Where(f => !shared.Contains(f.Name)))
+    {
+      var original = field.GetValue(checker);
+      if (original is null || !IsTable(original))
+      {
+        continue;
+      }
+
+      var copied = field.GetValue(fork)!;
+      Assert.False(ReferenceEquals(original, copied), $"{field.Name} is shared");
+      var inside = new HashSet<object>(Tables(original), ReferenceEqualityComparer.Instance);
+      var leaked = Tables(copied).FirstOrDefault(inside.Contains);
+      Assert.True(leaked is null, $"{field.Name} shares a {leaked?.GetType().Name} inside it");
+    }
+  }
+
+  // what changes when written into: collections (and the checker's tables)
+  private static bool IsTable(object value) =>
+    value is not Array and not string
+    && (value is System.Collections.ICollection
+        || value.GetType().GetInterfaces().Any(i => i.IsGenericType && i.GetGenericTypeDefinition() == typeof(ICollection<>)));
+
+  // the tables held inside a table: its items', its values' and their
+  // parts'
+  private static IEnumerable<object> Tables(object table)
+  {
+    foreach (var item in (System.Collections.IEnumerable)table)
+    {
+      foreach (var part in Parts(item))
+      {
+        if (part is not null && IsTable(part))
+        {
+          yield return part;
+        }
+      }
+    }
+
+    static IEnumerable<object?> Parts(object? item)
+    {
+      if (item is null)
+      {
+        yield break;
+      }
+
+      var type = item.GetType();
+      if (type.IsGenericType && type.GetGenericTypeDefinition() == typeof(KeyValuePair<,>))
+      {
+        yield return type.GetProperty("Key")!.GetValue(item);
+        foreach (var part in Parts(type.GetProperty("Value")!.GetValue(item)))
+        {
+          yield return part;
+        }
+      }
+      else if (item is ITuple tuple)
+      {
+        for (var i = 0; i < tuple.Length; i++)
+        {
+          yield return tuple[i];
+        }
+      }
+      else
+      {
+        yield return item;
+      }
+    }
   }
 
   // A module deriving another's trait: both are kept while neither changes.
@@ -123,18 +208,19 @@ public sealed class ModuleCacheTests : IDisposable
     Assert.True(Step("use people\nuse std.json\n1 >> print\n") > 1);
   }
 
-  // An impl for a built-in type, on a module's trait: gone when the main
+  // An impl for a built-in type, on a module's trait: taken off once the
+  // check is done, so the module is kept and the impl gone when the main
   // file drops it.
   [Fact]
   public void AnImplForABuiltInType_DoesntOutliveTheFileWritingIt()
   {
     Module("shows.fors", "pub trait Show { fn show(value: Self): string }\npub fn shown[T: Show](v: T): string { v >> show }\n");
     Step("use shows\nuse shows.{Show}\n1 >> shows.shown >> print\n");
-    Step("use shows\nuse shows.{Show}\nimpl Show for int { fn show(value: int): string { \"int\" } }\n"
-         + "1 >> shows.shown >> print\n");
-    Step("use shows\nuse shows.{Show}\n1 >> shows.shown >> print\n");
-    Step("use shows\nuse shows.{Show}\nimpl Show for int { fn show(value: int): string { \"i\" } }\n"
-         + "1 >> shows.shown >> print\n");
+    Assert.Equal(1, Step("use shows\nuse shows.{Show}\nimpl Show for int { fn show(value: int): string { \"int\" } }\n"
+                         + "1 >> shows.shown >> print\n"));
+    Assert.Equal(1, Step("use shows\nuse shows.{Show}\n1 >> shows.shown >> print\n"));
+    Assert.Equal(1, Step("use shows\nuse shows.{Show}\nimpl Show for int { fn show(value: int): string { \"i\" } }\n"
+                         + "1 >> shows.shown >> print\n"));
   }
 
   // A module function reading its types while compiling, called with the
@@ -145,8 +231,8 @@ public sealed class ModuleCacheTests : IDisposable
     Module("reflect.fors",
       "use std.reflect\npub fn names[T](value: T): [string] { std.reflect.fields(T) >> for f { std.reflect.name(f) } }\n");
     Step("use reflect\nstruct P { a: int }\nP(a: 1) >> reflect.names >> print\n");
-    Step("use reflect\nstruct P { a: int, b: int }\nP(a: 1, b: 2) >> reflect.names >> print\n");
-    Step("use reflect\n1 >> print\n");
+    Assert.True(Step("use reflect\nstruct P { a: int, b: int }\nP(a: 1, b: 2) >> reflect.names >> print\n") > 0);
+    Assert.True(Step("use reflect\n1 >> print\n") > 0);
     Assert.True(Step("use reflect\n2 >> print\n") > 0);
   }
 
