@@ -13,7 +13,12 @@ public static partial class Pipeline
 {
   // A module of the program's own: its path in `use` (`common`), its file,
   // and its parsed source.
-  internal sealed record LoadedModule(string Path, string File, string Source, ParseResult Parsed);
+  internal sealed record LoadedModule(string Path, string File, string Source, ParseResult Parsed)
+  {
+    // The modules it uses itself (its `use`s and std paths it names), for
+    // telling whether a module checked before can be used again.
+    public IReadOnlySet<string> Uses { get; init; } = new HashSet<string>();
+  }
 
   // Main is the main file with its uses of submodules other modules pass
   // on (`pub use client`) written as uses of those modules (Exposed); null
@@ -38,7 +43,10 @@ public static partial class Pipeline
   // names it by its full path.
   // The main file comes with its namespace lists expanded
   // (ExpandNamespaceUses, with the same root).
-  internal static LoadResult LoadModules(ParseResult main, string? sourcePath, Func<string, string?>? readFile)
+  // parse, when given, parses a module's text instead (ModuleCache keeps
+  // the trees of texts it has seen).
+  internal static LoadResult LoadModules(ParseResult main, string? sourcePath, Func<string, string?>? readFile,
+    Func<string, string, ParseResult>? parse = null)
   {
     var ownModules = sourcePath is not null && main.Program.Uses.Any(IsOwnModule);
     if (!ownModules && !StandardModulesIn(main).Any())
@@ -60,6 +68,8 @@ public static partial class Pipeline
     // on under: `pub use client` in pkg.http's lib is "client" →
     // "pkg·http.client"
     var passed = new Dictionary<string, Dictionary<string, string>>();
+    // the modules the module being loaded uses, innermost last
+    var using_ = new Stack<HashSet<string>>();
     var hidden = 0;
     Visit(main);
     return new LoadResult(order, diagnostics, root) { Main = Exposed(PassOn(chain.FirstOrDefault() ?? "", main)) };
@@ -85,6 +95,11 @@ public static partial class Pipeline
     // as uses of its modules (InPackage)
     void Load(string modulePath, string file, Span span, string? package)
     {
+      if (using_.TryPeek(out var uses))
+      {
+        uses.Add(modulePath);
+      }
+
       if (chain.Contains(modulePath))
       {
         var cycle = chain.SkipWhile(p => p != modulePath).Append(modulePath);
@@ -104,7 +119,7 @@ public static partial class Pipeline
         return;
       }
 
-      var read = Parse(source, file);
+      var read = parse?.Invoke(file, source) ?? Parse(source, file);
       var parsed = ExpandNamespaceUses(package is null ? read : InPackage(read, package),
         IsStandardLibraryFile(file) ? null : root);
       diagnostics.AddRange(parsed.Diagnostics);
@@ -112,13 +127,15 @@ public static partial class Pipeline
       var module = new LoadedModule(modulePath, file, source, parsed);
       loaded[modulePath] = module;
       chain.Add(modulePath);
+      using_.Push([]);
       Visit(parsed);
+      var used = using_.Pop();
       chain.RemoveAt(chain.Count - 1);
       parsed = Exposed(PassOn(modulePath, parsed));
       // the modules it uses are in now, so the fields it copies from them
       var expanded = ExpandEmbeds(parsed, order);
       diagnostics.AddRange(expanded.Diagnostics.Skip(parsed.Diagnostics.Count));
-      module = module with { Parsed = expanded };
+      module = module with { Parsed = expanded, Uses = used };
       loaded[modulePath] = module;
       order.Add(module);
     }

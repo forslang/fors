@@ -7,6 +7,10 @@ internal sealed class TraitDefinition(string name, TraitDeclaration declaration)
 {
   public string Name { get; } = name;
 
+  // The checker of the file declaring it, which an impl from another file
+  // writes into (see TypeChecker.NoteWrite).
+  public TypeChecker? Owner { get; init; }
+
   public TraitDeclaration Declaration { get; } = declaration;
 
   // Each function's signature, Self being a type parameter.
@@ -128,7 +132,7 @@ internal partial class TypeChecker
         continue;
       }
 
-      var trait = new TraitDefinition(declaration.Name, declaration);
+      var trait = new TraitDefinition(declaration.Name, declaration) { Owner = this };
       _traits[declaration.Name] = trait;
       Record(declaration.NameSpan, declaration.Name,
         new Variable(TypeSymbol.Unknown, false, SymbolKind.Trait, declaration.NameSpan));
@@ -198,7 +202,7 @@ internal partial class TypeChecker
         continue;
       }
 
-      var trait = new TraitDefinition(declaration.Name, declaration);
+      var trait = new TraitDefinition(declaration.Name, declaration) { Owner = this };
       _traits.TryAdd(declaration.Name, trait);
       foreach (var function in declaration.Functions)
       {
@@ -869,6 +873,7 @@ internal partial class TypeChecker
           // type, by the trait's own module, and is the impl's function
           if (ReflectsWhileCompiling(defaultBody) && OwnerOf(trait) is { } owner)
           {
+            owner.NoteWrite(this);
             functions[i] = owner.ImplCopyFor(defaultBody, trait.Functions[i].Signature, type, this, impl.Trait.Span,
               trait.Name, conditions);
             if (owner != this)
@@ -914,6 +919,7 @@ internal partial class TypeChecker
       }
 
       var info = new ImplInfo(trait, type, impl, functions) { Conditions = conditions };
+      trait.Owner?.NoteWrite(this);
       trait.Add(key, info);
       _fileImpls.Add(info);
     }

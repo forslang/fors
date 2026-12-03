@@ -164,6 +164,7 @@ internal partial class TypeChecker : IComptimeHost
   {
     foreach (var owner in _ownersToFinish)
     {
+      owner.NoteWrite(this);
       owner.CheckCopies();
     }
 
@@ -214,6 +215,7 @@ internal partial class TypeChecker : IComptimeHost
           continue;
         }
 
+        owner.NoteWrite(this);
         var copy = owner.CopyFor(function, signature, types);
         if (owner != this)
         {

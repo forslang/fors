@@ -854,11 +854,15 @@ public static partial class Pipeline
   // rather than a second one. A file that doesn't get as far as the checker
   // (a parse error, a module that can't be loaded) is analysed on its own,
   // as Analyze does with broken code.
+  // With a cache, the modules it holds are used again where they can be
+  // (see ModuleCache), and those checked afresh are kept in it.
   public static (CompileResult Compiled, AnalysisResult Analysis) CompileAndAnalyze(string source,
-    SourceKind kind = SourceKind.Program, string? path = null, Func<string, string?>? readFile = null)
+    SourceKind kind = SourceKind.Program, string? path = null, Func<string, string?>? readFile = null,
+    ModuleCache? cache = null)
   {
     AnalysisResult? analysis = null;
     DescribeInto = described => analysis = described;
+    ReuseFrom = cache;
     try
     {
       var compiled = Compile(source, kind, path, readFile, comptime: false);
@@ -867,8 +871,12 @@ public static partial class Pipeline
     finally
     {
       DescribeInto = null;
+      ReuseFrom = null;
     }
   }
+
+  // Set by CompileAndAnalyze for the compile it starts, as DescribeInto is.
+  [ThreadStatic] private static ModuleCache? ReuseFrom;
 
   // Set by CompileAndAnalyze for the compile it starts (and taken by it, so
   // a compile started inside it describes nothing).
@@ -953,13 +961,58 @@ public static partial class Pipeline
   {
     var describe = DescribeInto;
     DescribeInto = null;
+    var cache = ReuseFrom;
+    ReuseFrom = null;
+    var excluded = new HashSet<string>();
+    while (true)
+    {
+      try
+      {
+        return TryCompileAttempt(source, kind, path, readFile, out chunk, out diagnostics, out warnings, trace,
+          onChecked, onModuleChecked, onCompiled, onLoaded, describe, cache, excluded);
+      }
+      catch (ModuleReuseConflict conflict) when (excluded.Add(conflict.Module))
+      {
+        // checked afresh this time
+      }
+    }
+  }
 
+  private static bool TryCompileAttempt(string source, SourceKind kind, string? path, Func<string, string?>? readFile,
+    [NotNullWhen(true)] out Chunk? chunk, [NotNullWhen(false)] out IReadOnlyList<Diagnostic>? diagnostics,
+    out IReadOnlyList<Diagnostic> warnings, bool trace, Action<ProgramNode, TypeChecker>? onChecked,
+    Action<TypeChecker>? onModuleChecked, Action<TypeChecker, Compiler>? onCompiled,
+    Action<IReadOnlyList<LoadedModule>, ProgramNode>? onLoaded, Action<AnalysisResult>? describe,
+    ModuleCache? cache, IReadOnlySet<string> excluded)
+  {
     // A standard library file may use other standard modules
     // (std.time.date_times uses std.time.dates), never a file of its own.
     var ownPath = kind == SourceKind.StandardLibrary ? null : path;
     var parsed = ExpandNamespaceUses(Parse(source), RootOf(ownPath));
     warnings = [];
-    var loaded = LoadModules(parsed, ownPath, readFile);
+    LoadResult loaded;
+    HashSet<string> reusable;
+    if (cache is null)
+    {
+      loaded = LoadModules(parsed, ownPath, readFile);
+      reusable = [];
+    }
+    else
+    {
+      // The trees of texts seen before, which are only right for modules
+      // used again as they were checked: one checked afresh gets a tree of
+      // its own (what a check keeps by tree, such as a function's body
+      // worked out while compiling, would otherwise be another check's).
+      cache.Hits.Clear();
+      loaded = LoadModules(parsed, ownPath, readFile, cache.ParseOf);
+      reusable = cache.Reusable(loaded.Modules, excluded);
+      if (loaded.Modules.Any(m => !reusable.Contains(m.Path) && cache.Hits.Contains(m.File)))
+      {
+        loaded = LoadModules(parsed, ownPath, readFile, cache.FreshParse);
+        reusable = cache.Reusable(loaded.Modules, excluded);
+      }
+    }
+
     parsed = ExpandEmbeds(loaded.Main ?? parsed, loaded.Modules);
     if (parsed.Diagnostics.Any() || loaded.Diagnostics.Any())
     {
@@ -979,18 +1032,58 @@ public static partial class Pipeline
     var openRanges = new Dictionary<string, IReadOnlySet<EndlessRangeExpression>>();
     // read once the program is checked too: it may ask a module for copies
     var checkedPrograms = new Dictionary<string, TypeChecker>();
+    if (cache is not null)
+    {
+      cache.LastReused = reusable.Count;
+      cache.LastChecked = loaded.Modules.Count - reusable.Count;
+    }
+
+    // the modules as they were loaded, or as they were checked before
+    loaded = loaded with
+    {
+      Modules = [.. loaded.Modules.Select(m => reusable.Contains(m.Path) ? cache!.Entries[m.Path].Module : m)],
+    };
     foreach (var module in loaded.Modules)
     {
       // A standard module is checked as the standard library, and its
       // warnings aren't the program's.
       var standard = IsStandardLibraryFile(module.File);
-      var moduleChecker = new TypeChecker(module.Parsed.Program, NativeDeclarations, bag, library: standard,
-        imports: types, preludeEnums: PreludeEnums, prelude: PreludeProgram)
+      TypeChecker moduleChecker;
+      IReadOnlyList<Diagnostic> moduleWarnings;
+      if (reusable.Contains(module.Path))
       {
-        RecordTypes = onModuleChecked is not null,
-        IsModuleFile = true,
-      };
-      moduleChecker.Check();
+        var entry = cache!.Entries[module.Path];
+        moduleChecker = entry.Checker;
+        moduleChecker.Frozen = true;
+        foreach (var reported in entry.Diagnostics)
+        {
+          bag.Add(reported);
+        }
+
+        types[module.Path] = entry.Exports;
+        moduleWarnings = entry.Warnings;
+      }
+      else
+      {
+        var reportedBefore = bag.Count;
+        moduleChecker = new TypeChecker(module.Parsed.Program, NativeDeclarations, bag, library: standard,
+          imports: types, preludeEnums: PreludeEnums, prelude: PreludeProgram)
+        {
+          RecordTypes = onModuleChecked is not null,
+          IsModuleFile = true,
+          ModulePath = module.Path,
+        };
+        moduleChecker.Check();
+        types[module.Path] = moduleChecker.Exports();
+        moduleWarnings = moduleChecker.Warnings;
+        if (cache is not null)
+        {
+          cache.Entries[module.Path] = new ModuleCache.Entry(module, moduleChecker, types[module.Path],
+            [.. bag.Skip(reportedBefore)], moduleWarnings,
+            module.Uses.Where(checkedPrograms.ContainsKey).ToDictionary(u => u, u => checkedPrograms[u]));
+        }
+      }
+
       onModuleChecked?.Invoke(moduleChecker);
       resultOperators[module.Path] = moduleChecker.ResultOperators;
       traitTargets[module.Path] = moduleChecker.TraitTargets;
@@ -999,11 +1092,10 @@ public static partial class Pipeline
       seqLoops[module.Path] = moduleChecker.SeqLoops;
       openRanges[module.Path] = moduleChecker.OpenRanges;
       checkedPrograms[module.Path] = moduleChecker;
-      types[module.Path] = moduleChecker.Exports();
       // a package's warnings are its authors', as std's are
       if (!standard && !IsPackageModule(module.Path))
       {
-        found.AddRange(moduleChecker.Warnings);
+        found.AddRange(moduleWarnings);
       }
     }
 

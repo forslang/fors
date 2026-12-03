@@ -13,6 +13,11 @@ internal class DiagnosticBag : IEnumerable<Diagnostic>
       notes is { Count: > 0 } ? notes : null, Fixes: fixes is { Count: > 0 } ? fixes : null));
   }
 
+  internal int Count => _diagnostics.Count;
+
+  // One reported before, in an earlier check (a module used again).
+  internal void Add(Diagnostic diagnostic) => _diagnostics.Add(diagnostic);
+
   public IEnumerator<Diagnostic> GetEnumerator()
   {
     return _diagnostics.GetEnumerator();
