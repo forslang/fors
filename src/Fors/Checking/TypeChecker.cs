@@ -1158,6 +1158,8 @@ internal partial class TypeChecker(
       // a list's or map's items get the item type expected, so a lambda
       // among them takes its types from it
       ListLiteralExpression e when Unwrapped(expected) is ListTypeSymbol list => CheckList(e, list.Element),
+      BinaryExpression { Operator: BinaryOperator.Concat } e when Unwrapped(expected) is ListTypeSymbol =>
+        CheckBinary(e, Unwrapped(expected)),
       MapLiteralExpression e when Unwrapped(expected) is MapTypeSymbol map => CheckMap(e, map),
       TupleExpression e when expected is TupleTypeSymbol t && t.Elements.Count == e.Elements.Count =>
         new TupleTypeSymbol([.. e.Elements.Select((element, i) => CheckExpression(element, t.Elements[i]))]),
@@ -1968,11 +1970,13 @@ internal partial class TypeChecker(
     return optional.Inner;
   }
 
-  private TypeSymbol CheckBinary(BinaryExpression e)
+  // `expected`: the list type wanted for a `++`, which both sides take, so
+  // a lambda in either list is inferred.
+  private TypeSymbol CheckBinary(BinaryExpression e, TypeSymbol? expected = null)
   {
     // The right side of && runs only when the left is true (of || when it is
     // false), so it sees what that narrows.
-    var left = CheckExpression(e.Left);
+    var left = CheckExpression(e.Left, expected);
     var right = e.Operator switch
     {
       BinaryOperator.And => CheckNarrowed(Narrowings(e.Left, whenTrue: true), e.Right.Span.End,
@@ -1985,7 +1989,7 @@ internal partial class TypeChecker(
              && Lookup(callee.Name) is { TraitFunction: not null }
              && left != TypeSymbol.Unknown && left != TypeSymbol.Never && e.Operator != BinaryOperator.Fallback
         => CheckExpression(e.Right, left),
-      _ => CheckExpression(e.Right),
+      _ => CheckExpression(e.Right, expected),
     };
 
     switch (e.Operator)

@@ -726,4 +726,82 @@ public sealed class PackageTests : IDisposable
     Assert.False(Directory.Exists(Path.Combine(app, ".fors", "packages", "png")));
     Assert.Empty(Pipeline.ReadLock(File.ReadAllText(Path.Combine(app, Pipeline.LockFileName)))!);
   }
+
+  // ---- templates: fors new --template ----
+
+  // A package holding a template: a project of its own using the package by
+  // a path back to it, as a package keeps a template it builds and tests.
+  private (string Name, string Text)[] TemplatePackage(string template) =>
+  [
+    ("fors.project", "Project(name: \"greet\")\n"),
+    ("lib.fors", "pub fn hello(name: string): string { \"Hello, {name}!\" }\n"),
+    ($"templates/{template}/fors.project",
+      "Project(\n  name: \"starter\",\n  dependencies: [\n    \"greet\": Dependency(path: \"../..\"),\n  ],\n)\n"),
+    ($"templates/{template}/main.fors", "use pkg.greet\n\"you\" >> greet.hello >> print\n"),
+    ($"templates/{template}/fors.lock", "# left behind\n"),
+    ($"templates/{template}/build/old.txt", "left behind\n"),
+  ];
+
+  [Fact]
+  public void ATemplateInAFolder_MakesAProjectUsingTheFolder()
+  {
+    foreach (var (file, text) in TemplatePackage("app"))
+    {
+      Write($"greet/{file}", text);
+    }
+
+    var made = In("work/mine");
+    Assert.Equal(ExitCode.Success, Templates.Make("mine", made, In("greet")));
+
+    var project = Project(made);
+    Assert.Equal("mine", project.Name);
+    Assert.Equal([new DependencyInfo("greet", null, null, "../../greet")], project.Dependencies);
+    Assert.False(File.Exists(Path.Combine(made, Pipeline.LockFileName)));
+    Assert.False(Directory.Exists(Path.Combine(made, "build")));
+    Assert.Contains("/.fors/", File.ReadAllText(Path.Combine(made, ".gitignore")));
+
+    Assert.True(Fetch(made));
+    Assert.Equal("Hello, you!\n", Runs(Path.Combine(made, "main.fors")));
+  }
+
+  [Fact]
+  public void ATemplateInARepository_UsesItAtItsLatestVersion()
+  {
+    if (!HasGit)
+    {
+      return;
+    }
+
+    var url = Repository("greet", "v1.0.0", TemplatePackage("web"));
+    Repository("greet", "v1.2.0", ("templates/cli/main.fors", "\"cli\" >> print\n"));
+
+    // two templates: one has to be picked
+    Assert.Equal(ExitCode.Failure, Templates.Make("mine", In("work/none"), url));
+    Assert.False(Directory.Exists(In("work/none")));
+    Assert.Equal(ExitCode.Failure, Templates.Make("mine", In("work/none"), url + "#nope"));
+
+    var made = In("work/mine");
+    Assert.Equal(ExitCode.Success, Templates.Make("mine", made, url + "#web"));
+    Assert.Equal([new DependencyInfo("greet", url, "1.2.0", null)], Project(made).Dependencies);
+    Assert.True(Fetch(made));
+    Assert.Equal("Hello, you!\n", Runs(Path.Combine(made, "main.fors")));
+
+    // a template without a project file gets one
+    var cli = In("work/cli");
+    Assert.Equal(ExitCode.Success, Templates.Make("cli_tool", cli, url + "#cli"));
+    Assert.Equal("cli_tool", Project(cli).Name);
+  }
+
+  [Fact]
+  public void ATemplate_NeedsAnEmptyFolder()
+  {
+    foreach (var (file, text) in TemplatePackage("app"))
+    {
+      Write($"greet/{file}", text);
+    }
+
+    Write("work/taken/notes.txt", "mine\n");
+    Assert.Equal(ExitCode.Failure, Templates.Make("taken", In("work/taken"), In("greet")));
+    Assert.Equal(ExitCode.Failure, Templates.Make("plain", In("work/plain"), In("work")));
+  }
 }

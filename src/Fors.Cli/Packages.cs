@@ -308,6 +308,16 @@ public static class Packages
     return (version, name is not null && Pipeline.IsPackageName(name) ? name : null);
   }
 
+  // A repository at its latest version tag, cloned into the cache: the
+  // folder holding it and the version. For `fors new --template`.
+  public static (string Folder, PackageVersion Version) Checkout(string url, TextWriter status)
+  {
+    var version = LatestVersion(url)
+                  ?? throw new FetchError($"{url} has no version tags (such as v1.0.0) to take a template from");
+    var commit = Clone(null, url, version, null, status);
+    return (CacheFolder(url, commit), version);
+  }
+
   // A name for a package from where it is: the repository's or folder's
   // last part, `-` as `_` (`fors-png` is fors_png).
   public static string NameFromUrl(string url)

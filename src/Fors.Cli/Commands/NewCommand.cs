@@ -8,7 +8,9 @@ namespace Fors.Cli.Commands;
 // path instead of a name (`fors new .`, `fors new ../tools`), it makes that
 // folder a project named after it. In a folder that holds files already it
 // only adds the ones missing, as `cargo init` does: it never overwrites a
-// file, and a folder that is a project already is left alone.
+// file, and a folder that is a project already is left alone. With
+// --template, the project is a copy of a template a package ships (see
+// Templates).
 public class NewCommand : Command
 {
   private readonly Argument<string> _name = new("name")
@@ -21,10 +23,21 @@ public class NewCommand : Command
     Description = "the folder to make the project in (a new folder named after it if left out)",
   };
 
+  private readonly Option<string> _template = new("--template", "-t")
+  {
+    Description = "a package to make the project from one of its templates: a Git repository or a folder, "
+                  + "with #name for one of several (https://github.com/someone/fors-web#app)",
+  };
+
+  // What a new project's .gitignore holds.
+  public const string GitIgnore =
+    $"# Built programs\n/{BuildCommand.BuildFolder}/\n# Fetched packages (fors.lock says which)\n/.fors/\n";
+
   public NewCommand() : base("new", "makes a new project")
   {
     Add(_name);
     Add(_output);
+    Add(_template);
     SetAction(Run);
 
     Validators.Add(NameValidator);
@@ -49,11 +62,16 @@ public class NewCommand : Command
       return ConsoleWriter.Fail($"'{folder}' is a project already: it has a {Pipeline.ProjectFileName}");
     }
 
+    if (result.GetValue(_template) is { } template)
+    {
+      return Templates.Make(name, folder, template);
+    }
+
     (string Name, string Text)[] files =
     [
       (Pipeline.ProjectFileName, $"Project(name: \"{name}\")\n"),
       ("main.fors", $"# {name}: run it with `fors run`.\n\n\"Hello from {name}!\" >> print\n"),
-      (".gitignore", $"# Built programs\n/{BuildCommand.BuildFolder}/\n# Fetched packages (fors.lock says which)\n/.fors/\n"),
+      (".gitignore", GitIgnore),
     ];
 
     var kept = new List<string>();

@@ -287,4 +287,15 @@ public class LambdaInferenceTests
 
     Assert.Equal("2\n", Run(source));
   }
+
+  [Fact]
+  public void BothSidesOfAConcat_TakeTheListTypeWanted()
+  {
+    const string source = """
+      fn steps(): [fn(int): int] { [fn(n) { n + 1 }] ++ [fn(n) { n * 10 }] }
+      steps() >> for step { step(4) } >> print
+      """;
+
+    Assert.Equal("[5, 40]\n", Run(source));
+  }
 }

@@ -18,6 +18,22 @@ Makes a project: `fors.project`, a `main.fors` that prints a greeting, and a `.g
 `build/` folder. In a folder that already holds files, it only adds the ones missing and never
 overwrites anything. A folder that is a project already is refused.
 
+### From a template
+
+```sh
+fors new my_app --template https://github.com/someone/fors-web
+fors new my_app --template https://github.com/someone/fors-web#api
+fors new my_app -t ../fors-web
+```
+
+A package can ship templates: each folder under its `templates/` is one, a working project of
+its own, usually using the package by a path back to it (`Dependency(path: "../..")`), so the
+package can build and test it. `--template` copies one into a new, empty folder, gives it the
+project's name, and points that dependency at where the package came from: the repository at its
+latest version tag, or the folder. With several templates, `#name` picks one (`app` if there is
+one and none is picked). What building and fetching leave (`build/`, `fors.lock`, hidden folders)
+isn't copied.
+
 ## fors run
 
 ```sh
