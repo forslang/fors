@@ -208,4 +208,83 @@ public class LambdaInferenceTests
 
     Assert.Contains(Pipeline.Analyze(source).Stages, s => s.Type == "[int]");
   }
+
+  // The type wanted where a generic call stands reaches the lambdas inside
+  // its arguments: in a view returning Html[Model], the lambda in
+  // `div([on_click(fn(m) { … })])` takes a Model, through the list and the
+  // inner call.
+
+  private const string Views = """
+    enum Html[M] { Element(parts: [Html[M]]), Text(text: string), Click(message: M), Input(make: fn(string): M) }
+    fn div[M](parts: [Html[M]]): Html[M] { Element(parts: parts) }
+    fn text[M](t: string): Html[M] { Text(text: t) }
+    fn on_click[M](message: M): Html[M] { Click(message: message) }
+    fn on_input[M](make: fn(string): M): Html[M] { Input(make: make) }
+    fn first[M](h: Html[M]): Html[M] { h >> match { Element(parts) { parts >> get(0) ?? h } _ { h } } }
+    struct Form { draft: string = "", count: int = 0 }
+
+    """;
+
+  [Fact]
+  public void TheTypeWantedForACall_ReachesALambdaInItsArguments()
+  {
+    const string source = Views + """
+      fn view(count: int): Html[fn(int): int] {
+        div([on_click(fn(n) { n + 1 }), text("{count}")])
+      }
+
+      view(1) >> first >> match { Click(message) { message(41) >> print } _ {} }
+      """;
+
+    Assert.Equal("42\n", Run(source));
+  }
+
+  [Fact]
+  public void TheTypeWanted_ReachesThroughBranchesAndCallsAsArguments()
+  {
+    const string source = Views + """
+      fn when[M](shown: bool, html: Html[M]): Html[M] { if shown { html } else { Text(text: "") } }
+
+      fn view(model: Form): Html[fn(Form): Form] {
+        div([
+          when(model.count > 0, div([on_click(fn(m) { m with(count: 0) })])),
+          if model.count > 2 { text("many") } else { on_click(fn(m) { m with(count: m.count + 1) }) },
+        ])
+      }
+
+      view(Form(count: 1)) >> match {
+        Element(parts) { parts >> get(1) ?? text("") >> match { Click(message) { message(Form()) >> print } _ {} } }
+        _ {}
+      }
+      """;
+
+    Assert.Equal("Form(draft: \"\", count: 1)\n", Run(source));
+  }
+
+  [Fact]
+  public void ALambdaReturningALambda_GivesTheInnerOneItsTypes()
+  {
+    const string source = Views + """
+      fn view(model: Form): Html[fn(Form): Form] {
+        div([on_input(fn(typed) { fn(m) { m with(draft: typed) } })])
+      }
+
+      view(Form()) >> first >> match { Input(make) { make("hi")(Form()) >> print } _ {} }
+      """;
+
+    Assert.Equal("Form(draft: \"hi\", count: 0)\n", Run(source));
+  }
+
+  [Fact]
+  public void ACallsOwnArguments_StillComeBeforeTheTypeWanted()
+  {
+    // the argument says int, so the int? wanted only wraps the result
+    const string source = """
+      fn same[T](value: T, change: fn(T): T): T { change(value) }
+      same(1, fn(n) { n + 1 }) -> x: int?
+      x >> print
+      """;
+
+    Assert.Equal("2\n", Run(source));
+  }
 }

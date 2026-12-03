@@ -73,6 +73,30 @@ add(2, 3) >> print
 5
 ```
 
+The place can be further out: the type wanted where a generic call stands reaches the lambdas
+in its arguments, through lists, branches and other calls, and a lambda a lambda gives back
+takes its types from the first one's return type. Here `on` is told `Step[int]` by the
+function's return type, so `n` is an `int`:
+
+```fors
+enum Step[T] { Change(fn(T): T), Done }
+
+fn on[T](change: fn(T): T): Step[T] { Change(change) }
+
+fn steps(): [Step[int]] { [on(fn(n) { n + 1 }), on(fn(n) { n * 10 }), Done] }
+
+steps() >> for step {
+  step >> match {
+    Change(change) { change(4) }
+    Done { 0 }
+  }
+} >> print
+```
+
+```text title="Output"
+[5, 40, 0]
+```
+
 A lambda copies the values of the names it uses from around it when it is made:
 
 ```fors

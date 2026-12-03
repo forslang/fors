@@ -1210,7 +1210,12 @@ internal partial class TypeChecker(
     var declared = e.ReturnType is null
       ? null
       : BodyType(e.ReturnType);
-    var returnType = CheckFunctionBody(e.Parameters, parameterTypes, declared, e.Body, e.ReturnType, "the lambda");
+    // without its own, the return type wanted where the lambda stands guides
+    // its body, so a lambda it ends with takes its types from it:
+    // `on_input(fn(typed) { fn(m) { m with(draft: typed) } })`
+    var wanted = expected?.ReturnType is { } r && r != TypeSymbol.Unknown ? r : null;
+    var returnType = CheckFunctionBody(e.Parameters, parameterTypes, declared, e.Body, e.ReturnType, "the lambda",
+      wanted);
     return new FunctionTypeSymbol(parameterTypes, returnType);
   }
 
@@ -1220,9 +1225,13 @@ internal partial class TypeChecker(
   // callee that they don't tell is one of the call's holes (`holes`, made
   // as needed), so a lambda's body can still tell it:
   // `counter >> tasks.ask(fn(reply) { Count(reply: reply) })` learns `T`
-  // from the case `reply` goes into.
+  // from the case `reply` goes into. What the arguments leave open, the
+  // type wanted where the call stands may tell (`wanted`): in a view
+  // returning `Html[Model]`, `div([on_click(fn(m) { … })])` gives the lambda
+  // a Model.
   private TypeSymbol? ExpectedArgument(Variable? callee, TypeSymbol calleeType,
-    IReadOnlyList<TypeSymbol> before, int index, int count, Dictionary<string, TypeSymbol> holes)
+    IReadOnlyList<TypeSymbol> before, int index, int count, Dictionary<string, TypeSymbol> holes,
+    TypeSymbol? wanted)
   {
     FunctionTypeSymbol? signature = null;
     // the type parameters that are the callee's own to infer (a local
@@ -1255,6 +1264,11 @@ internal partial class TypeChecker(
     for (var i = 0; i < before.Count; i++)
     {
       Unify(signature.Parameters[i], before[i], bindings);
+    }
+
+    if (wanted is not null)
+    {
+      Unify(signature.ReturnType, wanted, bindings);
     }
 
     foreach (var name in TypeParametersIn(signature.Parameters[index]))
@@ -1345,7 +1359,11 @@ internal partial class TypeChecker(
                              || (bare is NameExpression or FieldExpression
                                  && NativeOf(bare) is { Shapes: not null, Declarations: not null })
                              || (bare is NameExpression g && Lookup(g.Name) is { Function.TypeParameters.Count: > 0 })
-        ? ExpectedArgument(callee, calleeType, argumentTypes, argumentTypes.Count, e.Arguments.Count, holes)
+                             // these pass it on to what they hold: a lambda in
+                             // a list, or in a call's arguments
+                             || bare is ListLiteralExpression or MapLiteralExpression or CallExpression
+                               or IfExpression { Else: not null }
+        ? ExpectedArgument(callee, calleeType, argumentTypes, argumentTypes.Count, e.Arguments.Count, holes, expected)
         : null;
       argumentTypes.Add(CheckExpression(argument, argumentExpected));
     }
@@ -2178,7 +2196,7 @@ internal partial class TypeChecker(
   // and returnTypeNode where its return type is written.
   private TypeSymbol CheckFunctionBody(IReadOnlyList<ParameterDeclaration> parameters,
     IReadOnlyList<TypeSymbol> parameterTypes, TypeSymbol? returnType, BlockExpression body,
-    TypeNode? returnTypeNode, string name)
+    TypeNode? returnTypeNode, string name, TypeSymbol? wanted = null)
   {
     var scope = new Dictionary<string, Variable>();
     for (var i = 0; i < parameters.Count; i++)
@@ -2212,7 +2230,7 @@ internal partial class TypeChecker(
     PushScope(scope, body.Span.End);
     var bodyType = returnType == TypeSymbol.None
       ? CheckBlock(body, valueUsed: false)
-      : CheckExpression(body, returnType);
+      : CheckExpression(body, returnType ?? wanted);
     PopScope();
     if (returnType is not null && returnType != TypeSymbol.None)
     {
