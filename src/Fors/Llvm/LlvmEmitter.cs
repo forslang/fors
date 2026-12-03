@@ -428,6 +428,7 @@ internal sealed partial class LlvmEmitter(string file, NativeInputs inputs, Diag
     declare void @fors_object_retain(ptr)
     declare zeroext i1 @fors_object_release(ptr)
     declare void @fors_check_leaks()
+    declare ptr @fors_js_call(ptr, ptr)
     declare i64 @fors_test_index(i32, ptr)
     declare void @fors_test_passed()
     declare void @fors_test_assertion(ptr, ptr)
@@ -486,12 +487,17 @@ internal sealed partial class LlvmEmitter(string file, NativeInputs inputs, Diag
       EmitStatement(statement);
     }
 
-    foreach (var global in _ownedGlobals)
+    // a program serving the page goes on after main: its handler may read
+    // the globals, so they stay, and nothing is left over yet
+    if (!ServesPage)
     {
-      ReleaseVariable(global);
-    }
+      foreach (var global in _ownedGlobals)
+      {
+        ReleaseVariable(global);
+      }
 
-    Emit("call void @fors_check_leaks()");
+      Emit("call void @fors_check_leaks()");
+    }
     Terminate("ret i32 0");
     return MainOf($"define internal i32 @fors.main(i32 %argc, ptr %argv) {{\nentry:\n{BodyText()}}}\n");
   }

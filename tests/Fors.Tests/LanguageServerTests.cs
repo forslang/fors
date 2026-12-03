@@ -1322,7 +1322,7 @@ public class LanguageServerTests
   private const int ModuleKind = 9;
   private const int KeywordKind = 14;
 
-  private static readonly string[] StdModules = ["binary", "bits", "env", "floats", "http", "io", "json", "lists", "maps", "math", "net", "panics", "paths", "project", "reflect", "seqs", "sets", "strings", "tasks", "time"];
+  private static readonly string[] StdModules = ["binary", "bits", "env", "floats", "http", "io", "js", "json", "lists", "maps", "math", "net", "panics", "paths", "project", "reflect", "seqs", "sets", "strings", "tasks", "time"];
 
   [Fact]
   public void Initialize_AdvertisesCompletionAfterADotAndASpace()
@@ -2403,6 +2403,7 @@ public class LanguageServerTests
       + "- `std.floats`: Numbers with a fraction.\n"
       + "- `std.http`: Serving HTTP: a handler is a function from a Request to a Response, both plain data, so a test calls it with no server.\n"
       + "- `std.io`\n"
+      + "- `std.js`: Talking to the page a program runs in, when it is built for WebAssembly (`fors build --target wasm`); on the VM or natively there is no page, and these are runtime errors.\n"
       + "- `std.json`: Reading and writing JSON.\n"
       + "- `std.lists`: Sorting, summing and transforming lists.\n"
       + "- `std.maps`: Views of a map's keys, values and entries.\n"

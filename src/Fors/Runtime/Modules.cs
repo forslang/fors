@@ -15,6 +15,7 @@ internal static class Modules
   public const string Floats = $"{Root}.floats";
 
   public const string Bits = $"{Root}.bits";
+  public const string Js = $"{Root}.js";
 
   public const string Sets = $"{Root}.sets";
 

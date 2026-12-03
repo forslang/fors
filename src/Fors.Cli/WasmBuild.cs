@@ -102,7 +102,11 @@ public static class WasmBuild
   {
     string[] arguments =
     [
-      objectFile, library, "--no-entry", "--export=main", "--export=fors_set_check_leaks", "--stack-first",
+      objectFile, library, "--no-entry", "--export=main", "--export=fors_set_check_leaks",
+      // std.js: the buffer and texts crossing to the page, and the
+      // handler a program serving the page defines
+      "--export=fors_js_buffer", "--export=fors_js_text", "--export=fors_js_text_release",
+      "--export-if-defined=fors_js_receive", "--stack-first",
       "-z", $"stack-size={StackSize}", "--gc-sections",
       .. configuration == NativeConfiguration.Release ? ["--strip-debug"] : Array.Empty<string>(),
       "-o", wasm,
@@ -177,9 +181,15 @@ public static class WasmBuild
   private const string LoaderTemplate = """
     // Runs {wasm}, a Fors program built with `fors build --target wasm`, in a
     // browser or in Node. `node` this file runs it; from a page or another
-    // module, `import { start } from "./this.mjs"` and `await start()` gives
-    // its exit code. `start({ write(stream, text) { … } })` takes what it
-    // prints (stream 1) and its errors (2) instead of the console.
+    // module:
+    //
+    //   import { start } from "./this.mjs";
+    //   const program = await start({
+    //     write: (stream, text) => …,         // what it prints (1) and its errors (2)
+    //     functions: { name: (text) => … },   // what std.js.call can call
+    //   });
+    //   program.exitCode;                     // once its own code has run
+    //   program.send(text);                   // a program serving the page (std.js.serve): its answer
 
     const wasm = new URL("./{wasm}", import.meta.url);
     const inNode = typeof process !== "undefined" && process.versions?.node !== undefined;
@@ -212,27 +222,45 @@ public static class WasmBuild
         ? await (await import("node:fs/promises")).readFile(wasm)
         : await (await fetch(wasm)).arrayBuffer();
       const write = options.write ?? consoleWriter();
+      const functions = options.functions ?? {};
       const decoder = new TextDecoder();
-      let memory;
+      const encoder = new TextEncoder();
+      let exports;
+      const read = (at, length) => decoder.decode(new Uint8Array(exports.memory.buffer, at, length));
+      // text into the program's buffer, giving its length
+      const put = (text) => {
+        const bytes = encoder.encode(text);
+        const at = exports.fors_js_buffer(bytes.length);
+        new Uint8Array(exports.memory.buffer, at, bytes.length).set(bytes);
+        return bytes.length;
+      };
       const { instance } = await WebAssembly.instantiate(bytes, {
         fors: {
-          write: (stream, at, length) => write(stream, decoder.decode(new Uint8Array(memory.buffer, at, length))),
+          write: (stream, at, length) => write(stream, read(at, length)),
           exit: (code) => {
             throw new Exit(code);
           },
           now: () => Date.now() * 1e6,
           monotonic: () => performance.now() * 1e6,
           utc_offset: () => -new Date().getTimezoneOffset() * 60,
+          js_call: (nameAt, nameLength, textAt, textLength) => {
+            const name = read(nameAt, nameLength);
+            if (typeof functions[name] !== "function") {
+              throw new Error(`the page gave no function named '${name}' (start({ functions: { ${name}: … } }))`);
+            }
+
+            return put(String(functions[name](read(textAt, textLength)) ?? ""));
+          },
         },
       });
-      memory = instance.exports.memory;
+      exports = instance.exports;
       if (options.checkLeaks) {
-        instance.exports.fors_set_check_leaks();
+        exports.fors_set_check_leaks();
       }
 
-      try {
-        return instance.exports.main(0, 0);
-      } catch (error) {
+      let ended = false;
+      const stopped = (error) => {
+        ended = true;
         if (error instanceof Exit) {
           return error.code;
         }
@@ -243,11 +271,41 @@ public static class WasmBuild
           ? "fors: stack overflow: the engine's call stack is too small for calls this deep\n"
           : `fors: the program stopped: ${error.message}\n`);
         return 1;
+      };
+
+      let exitCode;
+      try {
+        exitCode = exports.main(0, 0);
+      } catch (error) {
+        exitCode = stopped(error);
       }
+
+      return {
+        exitCode,
+        // the module's memory, which only ever grows
+        memoryBytes: () => exports.memory.buffer.byteLength,
+        // the answer of a program serving the page to `text`
+        send(text) {
+          if (ended || !exports.fors_js_receive) {
+            throw new Error(ended ? "the program has stopped" : "the program doesn't serve the page (std.js.serve)");
+          }
+
+          try {
+            const answer = exports.fors_js_receive(exports.fors_js_text(put(String(text))));
+            const view = new DataView(exports.memory.buffer);
+            const result = read(answer + 16, Number(view.getBigInt64(answer + 8, true)));
+            exports.fors_js_text_release(answer);
+            return result;
+          } catch (error) {
+            stopped(error);
+            throw new Error("the program stopped");
+          }
+        },
+      };
     }
 
     if (inNode && process.argv[1] && import.meta.url === (await import("node:url")).pathToFileURL(process.argv[1]).href) {
-      process.exitCode = await start({ checkLeaks: process.env.FORS_CHECK_LEAKS !== undefined });
+      process.exitCode = (await start({ checkLeaks: process.env.FORS_CHECK_LEAKS !== undefined })).exitCode;
     }
 
     """;

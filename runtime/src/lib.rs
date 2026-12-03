@@ -56,6 +56,8 @@ pub mod builder;
 pub mod desc;
 pub mod errors;
 pub mod host;
+#[cfg(target_family = "wasm")]
+pub mod js;
 pub mod list;
 pub mod memory;
 #[cfg(not(target_family = "wasm"))]

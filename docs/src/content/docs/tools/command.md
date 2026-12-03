@@ -97,6 +97,12 @@ await start();                                 // what it prints goes to the con
 await start({ write: (stream, text) => … });   // or wherever you like (stream 2 is errors)
 ```
 
+A program talks to the page through [`std.js`](../../reference/std/js/): `js.call(name, text)` calls a
+JavaScript function the page passed in (`start({ functions: { name: (text) => … } })`), and
+`js.serve(initial, handle)` keeps the program answering after its own code has run: each
+`program.send(text)` from the page runs `handle` with the state, which carries on to the next.
+Text is what crosses, so anything else goes as JSON.
+
 A program behaves exactly as it does natively, with two differences. WebAssembly has no
 operating system, so tasks and channels, sockets (`std.net`, `std.http`) are refused when it is
 built, while files, the environment, arguments and reading the console just aren't there. And

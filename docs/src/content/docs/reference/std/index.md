@@ -25,6 +25,7 @@ use std.strings
 | [`std.http`](http/) | Serving HTTP: a handler is a function from a Request to a Response, both plain data, so a test calls it with no server. |
 | [`std.io.console`](io/console/) | The program's input, and its error output. |
 | [`std.io.files`](io/files/) | Reading and writing files, and the folders they are in. |
+| [`std.js`](js/) | Talking to the page a program runs in, when it is built for WebAssembly (`fors build --target wasm`); on the VM or natively there is no page, and these are runtime errors. |
 | [`std.json`](json/) | Reading and writing JSON. |
 | [`std.lists`](lists/) | Sorting, summing and transforming lists. |
 | [`std.maps`](maps/) | Views of a map's keys, values and entries. |

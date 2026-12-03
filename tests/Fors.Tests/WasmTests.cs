@@ -101,6 +101,116 @@ public sealed class WasmTests : IDisposable
     Assert.Equal(1, error.Span.Start.Line);
   }
 
+  // A program talking to the page: calling a page function, then serving
+  // events, its state carried from one to the next.
+  private const string PageProgram = """
+    use std.js
+
+    struct Counter { count: int = 0, log: [string] = [] }
+
+    js.call("show", "started") >> print
+    js.serve(Counter(), fn(state, event) {
+      event >> match {
+        "+" { state with(count: state.count + 1, log: state.log >> push("+")) }
+        "-" { state with(count: state.count - 1, log: state.log >> push("-")) }
+        _ { state }
+      } -> next
+      (next, "count {next.count} after {next.log >> length}")
+    })
+    "main done" >> print
+    """;
+
+  [Fact]
+  public void AProgram_TalksToThePage_BothWays()
+  {
+    if (!Ready.Value)
+    {
+      return;
+    }
+
+    var wasm = Build(PageProgram);
+    var driver = Path.Combine(_folder, "drive.mjs");
+    File.WriteAllText(driver, """
+      import { start } from "./program.mjs";
+      const program = await start({ functions: { show: (text) => `shown: ${text}` } });
+      console.log(`exit ${program.exitCode}`);
+      for (const event of ["+", "+", "-", "x", "+"]) console.log(`${event} ${program.send(event)}`);
+      """);
+
+    var (exitCode, output, errors) = Node(driver);
+
+    Assert.Equal("", errors);
+    Assert.Equal(0, exitCode);
+    Assert.Equal("""
+      shown: started
+      main done
+      exit 0
+      + count 1 after 1
+      + count 2 after 2
+      - count 1 after 3
+      x count 1 after 3
+      + count 2 after 4
+
+      """.ReplaceLineEndings("\n"), output);
+    Assert.NotNull(wasm);
+  }
+
+  [Fact]
+  public void ServingManyEvents_DoesntGrowMemory()
+  {
+    if (!Ready.Value)
+    {
+      return;
+    }
+
+    Build("""
+      use std.js
+      js.serve([0], fn(state, event) {
+        (state >> push(event >> length) >> std.lists.drop(1), "{state} {event}")
+      })
+      """);
+    // memory only ever grows, a page (64 KB) at a time: a few bytes left
+    // behind per event would show after 20,000 of them
+    var driver = Path.Combine(_folder, "drive.mjs");
+    File.WriteAllText(driver, """
+      import { start } from "./program.mjs";
+      const program = await start();
+      for (let i = 0; i < 1000; i++) program.send("warming up");
+      const before = program.memoryBytes();
+      for (let i = 0; i < 20000; i++) program.send("event number " + i);
+      console.log(program.send("done"));
+      console.log(program.memoryBytes() === before ? "same memory" : `grew from ${before} to ${program.memoryBytes()}`);
+      """);
+
+    var (exitCode, output, errors) = Node(driver);
+
+    Assert.Equal("", errors);
+    Assert.Equal(0, exitCode);
+    Assert.Equal("[18] done\nsame memory\n", output);
+  }
+
+  [Fact]
+  public void StdJs_IsOnlyForWebAssembly()
+  {
+    var output = new StringWriter();
+
+    var errors = Pipeline.Run("use std.js\njs.call(\"a\", \"b\") >> print\n", output);
+
+    Assert.StartsWith("std.js only works in a WebAssembly build", Assert.Single(errors).Message);
+    var path = Path.Combine(_folder, "native.fors");
+    const string source = "use std.js\njs.call(\"a\", \"b\") >> print\n";
+    File.WriteAllText(path, source);
+    Assert.Contains(Pipeline.EmitLlvm(source, path).Diagnostics, d => d.Message == "std.js only works in a WebAssembly build");
+  }
+
+  private string? Build(string source)
+  {
+    var path = Path.Combine(_folder, "program.fors");
+    File.WriteAllText(path, source);
+    return WasmBuild.TryBuild(path, source, Path.Combine(_folder, "program"), true, ErrorFormat.Short,
+      NativeConfiguration.Release);
+  }
+
   private static (int ExitCode, string Output, string Errors) Node(string loader)
   {
     var start = new ProcessStartInfo("node")

@@ -1,0 +1,15 @@
+# Talking to the page a program runs in, when it is built for WebAssembly
+# (`fors build --target wasm`); on the VM or natively there is no page,
+# and these are runtime errors. Text is what crosses over: encode anything
+# else, as JSON for one.
+
+# Calls the JavaScript function the page gave the loader under `name`
+# (`start({ functions: { name: (text) => … } })`) with `text`, giving back
+# what it returns.
+native fn call(name: string, text: string): string
+
+# Keeps answering the page after the program's own code has run: each time
+# the page sends text (`send(text)` on what `start` gives it), `handle` gets
+# the state and the text, and gives back the next state and the answer the
+# page gets. `initial` is the state at first. A program serves once.
+native fn serve[S](initial: S, handle: fn(S, string): (S, string)): none

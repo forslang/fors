@@ -25,7 +25,7 @@ public class ModuleInfoTests
   {
     Assert.Equal(
       [
-        "std", "std.binary", "std.bits", "std.env", "std.floats", "std.http", "std.io", "std.io.console", "std.io.files", "std.json", "std.lists", "std.maps", "std.math", "std.net", "std.panics", "std.paths",
+        "std", "std.binary", "std.bits", "std.env", "std.floats", "std.http", "std.io", "std.io.console", "std.io.files", "std.js", "std.json", "std.lists", "std.maps", "std.math", "std.net", "std.panics", "std.paths",
         "std.project", "std.reflect", "std.seqs", "std.sets", "std.strings", "std.system", "std.tasks",
         "std.time", "std.time.date_times", "std.time.dates", "std.time.durations", "std.time.times", "std.time.timestamps",
       ],
