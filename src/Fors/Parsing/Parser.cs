@@ -1498,6 +1498,7 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
     var name = Expect(TokenKind.Identifier, "expected a function name");
     var typeParameters = ParseTypeParameters();
     var (parameters, returnType) = ParseParametersAndReturnType();
+    RefuseTupleParameters(parameters);
     return new NativeFunctionDeclaration(name.Text, typeParameters, parameters, returnType,
       Span.Join(nativeToken.Span, Previous().Span));
   }
@@ -1599,9 +1600,13 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
         var functionName = Expect(TokenKind.Identifier, "expected a function name");
         var (parameters, returnType) = ParseParametersAndReturnType();
         FunctionDeclaration? defaultBody = null;
-        if (Check(TokenKind.LeftBrace))
+        if (!Check(TokenKind.LeftBrace))
         {
-          var body = ParseBlock();
+          RefuseTupleParameters(parameters);
+        }
+        else
+        {
+          var body = WithTupleParameters(parameters, ParseBlock());
           var self = new TypeParameter("Self", functionName.Span)
           {
             Constraints = [new NamedType(name.Text, name.Span)],
@@ -1676,6 +1681,11 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
   private ParameterDeclaration ParseParameter(bool lambda)
   {
     var attributes = ParseAttributes();
+    if (Check(TokenKind.LeftParen))
+    {
+      return ParseTupleParameter(lambda, attributes);
+    }
+
     var name = Expect(TokenKind.Identifier, "expected a parameter name");
     if (lambda && !IsMissing(name) && !Check(TokenKind.Colon))
     {
@@ -1688,6 +1698,55 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
     _ = Expect(TokenKind.Colon, "expected ':' after parameter name");
     var type = ParseType();
     return new ParameterDeclaration(name.Text, type, Span.Join(name.Span, type.Span)) { Attributes = attributes };
+  }
+
+  // `(id, count)` or `(id, count): (int, int)`: a tuple taken apart as it
+  // comes in, under a hidden name the body's first statements take apart
+  // (see WithTupleParameters).
+  private ParameterDeclaration ParseTupleParameter(bool lambda, IReadOnlyList<AttributeNode> attributes)
+  {
+    var pattern = ParseTupleTarget();
+    var name = $"{ParameterDeclaration.HiddenPrefix}{++_tupleParameters}";
+    if (lambda && !Check(TokenKind.Colon))
+    {
+      return new ParameterDeclaration(name, new InferredType(Span.Empty(pattern.Span.End)), pattern.Span)
+      {
+        Attributes = attributes,
+        Pattern = pattern,
+      };
+    }
+
+    _ = Expect(TokenKind.Colon, "expected ':' after the parameter's tuple");
+    var type = ParseType();
+    return new ParameterDeclaration(name, type, Span.Join(pattern.Span, type.Span))
+    {
+      Attributes = attributes,
+      Pattern = pattern,
+    };
+  }
+
+  private int _tupleParameters;
+
+  // The body, starting by taking apart each parameter written as a tuple.
+  private static BlockExpression WithTupleParameters(IReadOnlyList<ParameterDeclaration> parameters,
+    BlockExpression body)
+  {
+    var binds = parameters.Where(p => p.Pattern is not null)
+      .Select(p => (Statement)new TupleBindStatement(new NameExpression(p.Name, p.Pattern!.Span), p.Pattern, false,
+        p.Pattern.Span) { FromParameter = true })
+      .ToList();
+    return binds.Count == 0 ? body : body with { Statements = [.. binds, .. body.Statements] };
+  }
+
+  // A declaration without a body (a native function, a trait's function)
+  // has nothing to take a tuple apart in.
+  private void RefuseTupleParameters(IReadOnlyList<ParameterDeclaration> parameters)
+  {
+    foreach (var parameter in parameters.Where(p => p.Pattern is not null))
+    {
+      ReportError("only a function with a body takes a tuple apart in its parameters; give the parameter a name",
+        parameter.Pattern!.Span);
+    }
   }
 
   private (IReadOnlyList<ParameterDeclaration> Parameters, TypeNode? ReturnType) ParseParametersAndReturnType(
@@ -1716,7 +1775,7 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
     ParseFunctionRest(bool lambda = false)
   {
     var (parameters, returnType) = ParseParametersAndReturnType(lambda);
-    var body = ParseBlock();
+    var body = WithTupleParameters(parameters, ParseBlock());
     return (parameters, returnType, body);
   }
 

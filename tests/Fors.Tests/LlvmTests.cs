@@ -322,6 +322,22 @@ public sealed class LlvmTests : IDisposable
 
   public static TheoryData<string> Programs => new()
   {
+    // parameters written as tuples, taken apart as they come in
+    """
+    use std.lists
+    use std.maps
+    ["a": 3, "b": 1, "c": 2] >> maps.entries >> lists.sort_by(fn((_, count)) { -count }) >> print
+    fn total((a, b): (int, int), (c, (d, _)): (int, (int, string))): int { a + b + c + d }
+    total((1, 2), (3, (4, "x"))) >> print
+    fn((x, y): (int, int)): int { x * y }((6, 7)) >> print
+    [(1, "one"), (2, "two")] >> lists.map(fn((n, word)) { "{word}={n}" }) >> print
+    fn swap[A, B]((a, b): (A, B)): (B, A) { (b, a) }
+    swap(("left", [1, 2])) >> print
+    fn count((n, acc): (int, [string])): [string] { if n == 0 { acc } else { count((n - 1, acc >> push("{n}"))) } }
+    count((3, [])) >> print
+    fn adders((a, _): (int, string)): [fn(int): int] { [fn(n) { n + a }, fn(n) { n * a }] }
+    adders((10, "x")) >> lists.map(fn(f) { f(2) }) >> print
+    """,
     // struct defaults that are values made of values, and raw strings
     """
     enum Color { Red, Rgb(r: int, g: int, b: int) }

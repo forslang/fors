@@ -621,7 +621,7 @@ internal sealed partial class LlvmEmitter(string file, NativeInputs inputs, Diag
     {
       var parameter = declaration.Parameters[i];
       var type = function.Type.Parameters[i];
-      var incoming = $"%p.{parameter.Name}";
+      var incoming = $"%p.{Mangle(parameter.Name)}";
       parameters.Add($"{Ir(type)} {incoming}");
       var slot = Local(parameter.Name, type);
       Emit($"store {Ir(type)} {incoming}, ptr {slot.Pointer}");

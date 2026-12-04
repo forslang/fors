@@ -1200,8 +1200,8 @@ internal partial class TypeChecker(
 
       if (fromContext is null || fromContext == TypeSymbol.Unknown)
       {
-        _diagnostics.Report($"can't infer the type of '{parameter.Name}'", ParameterNameSpan(parameter),
-          hint: $"write it as '{parameter.Name}: type'");
+        _diagnostics.Report($"can't infer the type of '{parameter.Shown}'", ParameterNameSpan(parameter),
+          hint: $"write it as '{parameter.Shown}: type'");
         fromContext = TypeSymbol.Unknown;
       }
 
@@ -1537,7 +1537,7 @@ internal partial class TypeChecker(
     for (var i = 0; i < argumentTypes.Count; i++)
     {
       Expect(TypeSymbol.Substitute(signature.Parameters[i], withHoles), argumentTypes[i], e.Arguments[i].Span,
-        new DiagnosticLabel(ParameterNameSpan(function.Parameters[i]), $"'{function.Parameters[i].Name}' is declared here"));
+        new DiagnosticLabel(ParameterNameSpan(function.Parameters[i]), $"'{function.Parameters[i].Shown}' is declared here"));
     }
 
     if (CalleeNameSpan(e.Callee) is { } span)
@@ -2209,6 +2209,13 @@ internal partial class TypeChecker(
       var nameSpan = ParameterNameSpan(parameter);
       var variable = new Variable(parameterTypes[i], false, SymbolKind.Parameter, nameSpan);
       scope[parameter.Name] = variable;
+      // one written as a tuple is only a hidden name, which its names, bound
+      // at the body's start, stand for in the editor
+      if (parameter.Pattern is not null)
+      {
+        continue;
+      }
+
       Record(nameSpan, parameter.Name, variable);
       _locals.Add(new CheckedLocal(parameter.Name, SymbolKind.Parameter, false, parameterTypes[i], nameSpan,
         body.Span));
@@ -3074,7 +3081,7 @@ internal partial class TypeChecker(
 
   private void Record(Span span, string name, Variable variable)
   {
-    if (name == "" || variable.Definition is null)
+    if (name == "" || variable.Definition is null || name.StartsWith(ParameterDeclaration.HiddenPrefix))
     {
       return;
     }
@@ -3087,6 +3094,11 @@ internal partial class TypeChecker(
   // line, since identifiers are ASCII.
   private static Span ParameterNameSpan(ParameterDeclaration parameter)
   {
+    if (parameter.Pattern is { } pattern)
+    {
+      return pattern.Span;
+    }
+
     var start = parameter.Span.Start;
     var length = parameter.Name.Length;
     return new Span(start, start with { Index = start.Index + length, Column = start.Column + length });

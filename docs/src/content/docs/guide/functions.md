@@ -97,6 +97,26 @@ steps() >> for step {
 [5, 40, 0]
 ```
 
+A parameter can take a tuple apart as it comes in, with names, `_` and tuples of them, as
+`-> (a, b)` does. In a lambda its type can be left out too; a declared function writes it after
+the tuple:
+
+```fors
+use std.lists
+use std.maps
+
+["a": 3, "b": 1, "c": 2] >> maps.entries >> lists.sort_by(fn((_, count)) { -count }) >> print
+
+fn area((width, height): (int, int)): int { width * height }
+
+(4, 5) >> area >> print
+```
+
+```text title="Output"
+[("a", 3), ("c", 2), ("b", 1)]
+20
+```
+
 A lambda copies the values of the names it uses from around it when it is made:
 
 ```fors

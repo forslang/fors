@@ -42,7 +42,12 @@ public sealed record ReturnStatement(Expression? Value, Span Span) : Statement(S
 // `pair -> (low, high)`, `-> mut (a, b)`: the tuple's items bound to names
 // (or `_`, or tuples of names), each a bind of its own.
 public sealed record TupleBindStatement(Expression Value, TuplePattern Pattern, bool Mutable, Span Span)
-  : Statement(Span);
+  : Statement(Span)
+{
+  // Made by the parser for a parameter written as a tuple (see
+  // ParameterDeclaration.Pattern), so the printer leaves it out.
+  public bool FromParameter { get; init; }
+}
 
 // `(b, a + b) => (a, b)`: the tuple's items assigned to mut variables, the
 // whole value computed first.

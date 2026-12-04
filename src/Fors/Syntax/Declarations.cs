@@ -11,6 +11,25 @@ public sealed record ParameterDeclaration(string Name, TypeNode Type, Span Span)
   // `@Range(min: 13)` written before it: struct values for code to read
   // while compiling (see Attribute).
   public IReadOnlyList<AttributeNode> Attributes { get; init; } = [];
+
+  // `fn((id, count)) { … }`: a tuple taken apart as it comes in. The
+  // parameter then has a hidden name (HiddenPrefix, which no program can
+  // write), and the body starts by binding the pattern to it (a
+  // TupleBindStatement marked FromParameter), so everything after the
+  // parser sees an ordinary parameter and bind.
+  public TuplePattern? Pattern { get; init; }
+
+  public const string HiddenPrefix = "·";
+
+  // How messages name it: its name, or its pattern as written.
+  public string Shown => Pattern is null ? Name : Written(Pattern);
+
+  private static string Written(Pattern pattern) => pattern switch
+  {
+    TuplePattern tuple => $"({string.Join(", ", tuple.Elements.Select(Written))})",
+    BindingPattern binding => binding.Name,
+    _ => "_",
+  };
 }
 
 // `T`, or `T: Show + Ordered`: the traits a type given for it must have.

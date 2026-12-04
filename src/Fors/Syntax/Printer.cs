@@ -35,7 +35,8 @@ public static class Printer
         Print(ex.Iterable), Print(ex.Body)),
       TupleExpression ex => Node("tuple", ex.Elements.Select(Print)),
       FanOutExpression ex => Node("fan", [Print(ex.Value), .. ex.Stages.Select(Print)]),
-      BlockExpression ex => Node("block", ex.Statements.Select(Print)),
+      BlockExpression ex => Node("block",
+        ex.Statements.Where(s => s is not TupleBindStatement { FromParameter: true }).Select(Print)),
       ParenthesizedExpression ex => Node("paren", Print(ex.Inner)),
       MapLiteralExpression ex => Node("map", ex.Entries.Select(Print)),
       LambdaExpression ex => Node(
@@ -110,7 +111,8 @@ public static class Printer
 
   private static string Printed(ParameterDeclaration parameterDeclaration)
   {
-    return Node(NameOrMissing(parameterDeclaration.Name), Print(parameterDeclaration.Type));
+    return Node(parameterDeclaration.Pattern is { } pattern ? Print(pattern) : NameOrMissing(parameterDeclaration.Name),
+      Print(parameterDeclaration.Type));
   }
 
   public static string Print(TypeParameter typeParameter)
