@@ -14,6 +14,9 @@ use std.lists
 
 Sorting, summing and transforming lists.
 
+A range given where a list of ints is wanted is the list of its ints:
+`0..6 >> lists.find(fn(k) { k * k > 10 })` is `4`.
+
 ## Functions
 
 ### sort

@@ -120,6 +120,7 @@ public static partial class Pipeline
     var targets = new Dictionary<Expression, TraitTarget>(ReferenceEqualityComparer.Instance);
     var dictionaries = new Dictionary<CallExpression, IReadOnlyList<DictionarySource>>(ReferenceEqualityComparer.Instance);
     var resultOperators = new Dictionary<Expression, bool>(ReferenceEqualityComparer.Instance);
+    var rangeLists = new HashSet<Expression>(ReferenceEqualityComparer.Instance);
     foreach (var file in StandardLibrary.FunctionFiles)
     {
       var checker = new TypeChecker(file.Program, NativeDeclarations, new DiagnosticBag(), library: true,
@@ -139,9 +140,11 @@ public static partial class Pipeline
       {
         resultOperators[expression] = wrap;
       }
+
+      rangeLists.UnionWith(checker.RangeLists);
     }
 
-    return new StandardResolutions(targets, dictionaries, resultOperators);
+    return new StandardResolutions(targets, dictionaries, resultOperators, rangeLists);
   }
 
   private static IReadOnlyList<string> StandardModulePaths =>
@@ -1030,6 +1033,7 @@ public static partial class Pipeline
     var defaultImplFunctions = new Dictionary<string, IReadOnlyList<FunctionDeclaration>>();
     var seqLoops = new Dictionary<string, IReadOnlySet<ForExpression>>();
     var openRanges = new Dictionary<string, IReadOnlySet<EndlessRangeExpression>>();
+    var rangeLists = new Dictionary<string, IReadOnlySet<Expression>>();
     // read once the program is checked too: it may ask a module for copies
     var checkedPrograms = new Dictionary<string, TypeChecker>();
     if (cache is not null)
@@ -1091,6 +1095,7 @@ public static partial class Pipeline
       defaultImplFunctions[module.Path] = moduleChecker.DefaultImplFunctions;
       seqLoops[module.Path] = moduleChecker.SeqLoops;
       openRanges[module.Path] = moduleChecker.OpenRanges;
+      rangeLists[module.Path] = moduleChecker.RangeLists;
       checkedPrograms[module.Path] = moduleChecker;
       // a package's warnings are its authors', as std's are
       if (!standard && !IsPackageModule(module.Path))
@@ -1120,6 +1125,7 @@ public static partial class Pipeline
         defaultImplFunctions[at] = fork.DefaultImplFunctions;
         seqLoops[at] = fork.SeqLoops;
         openRanges[at] = fork.OpenRanges;
+        rangeLists[at] = fork.RangeLists;
       }
 
       describe?.Invoke(Describe(source, parsed, checker, loaded.Modules, loaded.Modules, types));
@@ -1155,6 +1161,7 @@ public static partial class Pipeline
             DefaultImplFunctions = defaultImplFunctions[module.Path],
             SeqLoops = seqLoops[module.Path],
             OpenRanges = openRanges[module.Path],
+            RangeLists = rangeLists[module.Path],
           };
           moduleCompiler.Compile();
           modules[module.Path] = moduleCompiler.Exports();
@@ -1176,6 +1183,7 @@ public static partial class Pipeline
           DefaultImplFunctions = checker.DefaultImplFunctions,
           SeqLoops = checker.SeqLoops,
           OpenRanges = checker.OpenRanges,
+          RangeLists = checker.RangeLists,
         };
         return (compiler.Compile(), compiler);
       }

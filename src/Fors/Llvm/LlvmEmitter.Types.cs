@@ -149,6 +149,18 @@ internal sealed partial class LlvmEmitter
       return value with { Type = HasUnknown(to) && !HasUnknown(from) && to != TypeSymbol.Unknown ? from : to };
     }
 
+    // a range given where a list is wanted: the list of its ints
+    if (from == TypeSymbol.Range && to is ListTypeSymbol { Element: var element } && element == TypeSymbol.Int)
+    {
+      var start = Temp();
+      Emit($"{start} = extractvalue {{ i64, i64 }} {value.Ir}, 0");
+      var end = Temp();
+      Emit($"{end} = extractvalue {{ i64, i64 }} {value.Ir}, 1");
+      var list = Temp();
+      Emit($"{list} = call ptr @fors_list_of_range(ptr {Desc(TypeSymbol.Int)}, i64 {start}, i64 {end})");
+      return new V(list, to);
+    }
+
     if (IsVoid(to) && IsVoid(from))
     {
       return new V("false", to);

@@ -156,7 +156,6 @@ public class ListBuiltinsTests
   // push has one shape, so the type checker knows it takes a list and
   // reports anything else at the argument before the program runs.
   [Theory]
-  [InlineData("(1..3) >> push(4)", "expected list or set, found range", "(1..3)")]
   [InlineData("\"ab\" >> push(\"c\")", "expected list or set, found string", "\"ab\"")]
   [InlineData("none >> push(1)", "expected list or set, found none", "none")]
   [InlineData("5 >> push(1)", "expected list or set, found int", "5")]
@@ -578,14 +577,14 @@ public class ListBuiltinsTests
   [InlineData("[[\"a\": 1], [:]] >> std.lists.sort", "[string: int] isn't ordered, which 'sort' needs", "[[\"a\": 1], [:]]")]
   [InlineData("[\"b\": 1] >> std.lists.sort", "expected list, found [string: int]", "[\"b\": 1]")]
   [InlineData("5 >> std.lists.sort", "expected list, found int", "5")]
-  [InlineData("(1..3) >> std.lists.sort", "expected list, found range", "(1..3)")]
+  [InlineData("true >> std.lists.sort", "expected list, found bool", "true")]
   [InlineData("none >> std.lists.sort", "expected list, found none", "none")]
   [InlineData("5 >> std.lists.max", "expected list, found int", "5")]
   [InlineData("[print, write] >> std.lists.min", "fn(unknown): none isn't ordered, which 'min' needs", "[print, write]")]
   [InlineData("[none, none] >> std.lists.max", "none isn't ordered, which 'max' needs", "[none, none]")]
-  [InlineData("(1..3) >> std.lists.max", "expected list, found range", "(1..3)")]
+  [InlineData("true >> std.lists.max", "expected list, found bool", "true")]
   [InlineData("\"abc\" >> std.lists.max", "expected list, found string", "\"abc\"")]
-  [InlineData("(1..3) >> std.lists.min", "expected list, found range", "(1..3)")]
+  [InlineData("5 >> std.lists.min", "expected list, found int", "5")]
   [InlineData("[\"a\": 1] >> std.lists.min", "expected list, found [string: int]", "[\"a\": 1]")]
   [InlineData("5 >> std.lists.sum", "expected list, found int", "5")]
   [InlineData("[\"a\": 1] >> std.lists.sum", "expected list, found [string: int]", "[\"a\": 1]")]
@@ -762,7 +761,7 @@ public class ListBuiltinsTests
   }
 
   [Theory]
-  [InlineData("(1..4) >> std.lists.reverse", "expected list, found range", "(1..4)")]
+  [InlineData("5 >> std.lists.reverse", "expected list, found int", "5")]
   [InlineData("\"abc\" >> std.lists.reverse", "expected list, found string", "\"abc\"")]
   public void Reverse_OfANonList_IsACompileError(string source, string message, string covered)
   {

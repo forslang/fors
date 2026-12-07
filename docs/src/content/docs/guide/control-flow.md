@@ -63,6 +63,18 @@ first, which finds the first match:
 [15]
 ```
 
+Even then a `for` gives a list, `[15]` rather than `15`. To find one value, `std.lists.find` gives it
+as an optional, none when nothing matches:
+
+```fors
+use std.lists
+[4, 8, 15, 16] >> lists.find(fn(n) { n % 2 == 1 }) >> print
+```
+
+```text title="Output"
+15
+```
+
 A loop used only for what it does needs nothing special; its list is just not used:
 
 ```fors
@@ -88,6 +100,24 @@ value of its own: nothing is listed until it is used.
 1..4
 [2, 4, 6]
 ```
+
+A range given where a function wants a list of ints is the list of its ints, so the list functions
+work on ranges too:
+
+```fors
+use std.lists
+0..6 >> lists.find(fn(k) { k * k > 10 }) >> print
+1..=10 >> lists.count(fn(n) { n % 3 == 0 }) >> print
+1..=100 >> lists.sum >> print
+```
+
+```text title="Output"
+4
+3
+5050
+```
+
+Built-ins with a shape for ranges, such as `get`, `length` and `has`, keep them ranges.
 
 ## while
 

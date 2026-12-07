@@ -397,6 +397,7 @@ internal partial class Compiler
         TraitDictionaries = StandardResolutions?.Value.TraitDictionaries
                             ?? new Dictionary<CallExpression, IReadOnlyList<DictionarySource>>(),
         ResultOperators = StandardResolutions?.Value.ResultOperators ?? new Dictionary<Expression, bool>(),
+        RangeLists = StandardResolutions?.Value.RangeLists ?? new HashSet<Expression>(),
       };
       compiler.CompileFunction(standard.Declaration);
       bodyUses[scope[standard.Declaration.Name].Slot] = compiler._usedGlobals;
@@ -784,6 +785,15 @@ internal partial class Compiler
   }
 
   private void CompileExpression(Expression expression)
+  {
+    CompileUnconverted(expression);
+    if (RangeLists.Contains(expression))
+    {
+      Emit(OpCode.RangeToList, expression.Span);
+    }
+  }
+
+  private void CompileUnconverted(Expression expression)
   {
     System.Runtime.CompilerServices.RuntimeHelpers.EnsureSufficientExecutionStack();
     switch (expression)
@@ -1243,7 +1253,7 @@ internal partial class Compiler
       TraceSource = TraceSource, _cases = _cases, _caseFunctions = _caseFunctions, ResultOperators = ResultOperators,
       TraitTargets = TraitTargets, TraitDictionaries = TraitDictionaries, _implSlots = _implSlots,
       _traitFunctionNames = _traitFunctionNames, _standardImplFunctions = _standardImplFunctions,
-      _typeAliasNames = _typeAliasNames, SeqLoops = SeqLoops, OpenRanges = OpenRanges,
+      _typeAliasNames = _typeAliasNames, SeqLoops = SeqLoops, OpenRanges = OpenRanges, RangeLists = RangeLists,
     };
 
   // A generic function with traits takes their dictionaries after its own
@@ -1448,7 +1458,7 @@ internal partial class Compiler
       TraceSource = TraceSource, _cases = _cases, _caseFunctions = _caseFunctions, ResultOperators = ResultOperators,
       TraitTargets = TraitTargets, TraitDictionaries = TraitDictionaries, _implSlots = _implSlots,
       _traitFunctionNames = _traitFunctionNames, _standardImplFunctions = _standardImplFunctions,
-      _typeAliasNames = _typeAliasNames, SeqLoops = SeqLoops, OpenRanges = OpenRanges,
+      _typeAliasNames = _typeAliasNames, SeqLoops = SeqLoops, OpenRanges = OpenRanges, RangeLists = RangeLists,
     };
 
   // The compiled function as a value: a constant, or, when it copies values
@@ -1513,6 +1523,10 @@ internal partial class Compiler
 
   // The `a..`s that are ranges without an end, as the checker found them.
   internal IReadOnlySet<EndlessRangeExpression> OpenRanges { get; init; } = new HashSet<EndlessRangeExpression>();
+
+  // The ranges given where a list is wanted, as the checker found them:
+  // each is made a list of its ints.
+  internal IReadOnlySet<Expression> RangeLists { get; init; } = new HashSet<Expression>();
 
   private void CompileFor(ForExpression e)
   {
@@ -2837,6 +2851,7 @@ internal partial class Compiler
     OpCode.GetItem => -1,
     OpCode.ListItem => 0,
     OpCode.ListRest => -1,
+    OpCode.RangeToList => 0,
     OpCode.Return => -1,
     OpCode.Call or OpCode.TailCall => -operand,
     OpCode.MakeMap => 1 - 2 * operand,

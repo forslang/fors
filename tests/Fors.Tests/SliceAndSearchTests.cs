@@ -201,7 +201,6 @@ public class SliceAndSearchTests
   [InlineData("5 >> slice(0..1)", "expected string, list or bytes, found int", "5")]
   [InlineData("[1: 2] >> slice(0..1)", "expected string, list or bytes, found [int: int]", "[1: 2]")]
   [InlineData("\"ab\" >> slice(0)", "expected range, found int", "0")]
-  [InlineData("(1..5) >> slice(0..1)", "expected string, list or bytes, found range", "(1..5)")]
   public void SlicingTheWrongThing_IsACompileError(string source, string message, string covered)
   {
     Assert.Equal((message, covered), Error(source));

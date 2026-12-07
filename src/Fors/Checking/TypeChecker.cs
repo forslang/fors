@@ -1367,10 +1367,68 @@ internal partial class TypeChecker(
                                or IfExpression { Else: not null }
         ? ExpectedArgument(callee, calleeType, argumentTypes, argumentTypes.Count, e.Arguments.Count, holes, expected)
         : null;
-      argumentTypes.Add(CheckExpression(argument, argumentExpected));
+      var argumentType = CheckExpression(argument, argumentExpected);
+      if (Resolve(argumentType) == TypeSymbol.Range
+          && RangeAsList(callee, calleeType, argumentTypes, e.Arguments.Count))
+      {
+        _rangeLists.Add(argument);
+        argumentType = new ListTypeSymbol(TypeSymbol.Int);
+        if (RecordTypes)
+        {
+          _expressionTypes[argument] = argumentType;
+        }
+      }
+
+      argumentTypes.Add(argumentType);
     }
 
     return CheckCallTo(e, calleeType, callee, argumentTypes, expected);
+  }
+
+  // The ranges given where a list of ints is wanted, `0..6 >>
+  // std.lists.find(…)`, which the compilers turn into the list of their ints.
+  private readonly HashSet<Expression> _rangeLists = new(ReferenceEqualityComparer.Instance);
+
+  internal IReadOnlySet<Expression> RangeLists => _rangeLists;
+
+  // Whether the next argument (after `before`), a range, goes where the
+  // callee wants a list whose items an int fits: then it is taken as the
+  // list of its ints. Not where a shape of the callee takes a range itself
+  // (`get`, `length`, `has`).
+  private bool RangeAsList(Variable? callee, TypeSymbol calleeType, IReadOnlyList<TypeSymbol> before, int count)
+  {
+    var index = before.Count;
+    FunctionTypeSymbol? signature = null;
+    if (callee is { Shapes: { Count: > 0 } shapes })
+    {
+      var shape = shapes.Count == 1 ? 0
+        : index > 0 ? PickShape(shapes, before)
+        : PickShape(shapes, [TypeSymbol.Range]) >= 0 ? -1
+        : PickShape(shapes, [new ListTypeSymbol(TypeSymbol.Int)]);
+      signature = shape < 0 ? null : shapes[shape];
+    }
+    else if (callee is { Function: not null, Signature: { } declared })
+    {
+      signature = declared;
+    }
+    else if (calleeType is FunctionTypeSymbol c)
+    {
+      signature = c;
+    }
+
+    if (signature is null || signature.Parameters.Count != count)
+    {
+      return false;
+    }
+
+    var bindings = new Dictionary<string, TypeSymbol>();
+    for (var i = 0; i < index; i++)
+    {
+      Unify(signature.Parameters[i], before[i], bindings);
+    }
+
+    return Resolve(TypeSymbol.Substitute(signature.Parameters[index], bindings)) is ListTypeSymbol list
+           && TypeSymbol.IsAssignable(list.Element, TypeSymbol.Int);
   }
 
   // The type of the value a `?>>` stage is checked with, innermost last.
@@ -1559,10 +1617,7 @@ internal partial class TypeChecker(
     var index = PickShape(shapes, argumentTypes);
     if (index < 0)
     {
-      _diagnostics.Report($"expected {FirstParameters(shapes)}, found {argumentTypes[0]}", e.Arguments[0].Span,
-        hint: argumentTypes[0] == TypeSymbol.Range && native.Declarations?[0].Name == "sum"
-          ? "sum a range with std.math.sum_range"
-          : null);
+      _diagnostics.Report($"expected {FirstParameters(shapes)}, found {argumentTypes[0]}", e.Arguments[0].Span);
       return TypeSymbol.Unknown;
     }
 

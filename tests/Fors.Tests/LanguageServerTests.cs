@@ -2364,7 +2364,8 @@ public class LanguageServerTests
   }
 
   [Theory]
-  [InlineData("std.lists", "Sorting, summing and transforming lists.")]
+  [InlineData("std.lists", "Sorting, summing and transforming lists.\n\nA range given where a list of ints is wanted is "
+    + "the list of its ints:\n`0..6 >> lists.find(fn(k) { k * k > 10 })` is `4`.")]
   [InlineData("std.maps", "Views of a map's keys, values and entries.")]
   [InlineData("std.math", "Arithmetic on numbers: ints, and floats where it says so.")]
   public void EveryModule_ShowsItsOwnHeader(string path, string header)

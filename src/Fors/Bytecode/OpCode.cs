@@ -107,4 +107,8 @@ internal enum OpCode
   // list's items between the first operand ones and the last n, sharing its
   // storage.
   ListRest,
+
+  // A range given where a list is wanted (`0..6 >> std.lists.find(…)`):
+  // replaces the range on top with a list of its ints.
+  RangeToList,
 }

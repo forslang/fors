@@ -167,6 +167,7 @@ internal partial class TypeChecker
       new Stack<List<(TypeSymbol Type, Span Span)>?>(_loopBreaks.Reverse().Select(b => b is null ? null : new List<(TypeSymbol Type, Span Span)>(b)));
     Own(ref Unsafe.AsRef(in fork._seqLoops));
     Own(ref Unsafe.AsRef(in fork._openRanges));
+    Own(ref Unsafe.AsRef(in fork._rangeLists));
     Unsafe.AsRef(in fork._declaredLocalFunctions) = _declaredLocalFunctions.ToDictionary(p => p.Key,
       p => (p.Value.Item1, new HashSet<string>(p.Value.Item2)), _declaredLocalFunctions.Comparer);
     Own(ref Unsafe.AsRef(in fork._caseTable));

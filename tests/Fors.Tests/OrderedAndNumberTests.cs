@@ -204,10 +204,8 @@ public class OrderedAndNumberTests
   }
 
   [Fact]
-  public void SummingARange_PointsToSumRange()
+  public void SummingARange_SumsItsInts()
   {
-    var error = Assert.Single(RunWithDiagnostics("(1..=3) >> std.lists.sum >> print").Diagnostics);
-
-    Assert.Equal("expected list, found range (sum a range with std.math.sum_range)", error.MessageWithHint);
+    Assert.Equal("6\n", Run("(1..=3) >> std.lists.sum >> print"));
   }
 }

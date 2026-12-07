@@ -44,7 +44,8 @@ internal sealed record ConditionalImplDictionary(IReadOnlyList<FunctionDeclarati
 internal sealed record StandardResolutions(
   IReadOnlyDictionary<Expression, TraitTarget> TraitTargets,
   IReadOnlyDictionary<CallExpression, IReadOnlyList<DictionarySource>> TraitDictionaries,
-  IReadOnlyDictionary<Expression, bool> ResultOperators);
+  IReadOnlyDictionary<Expression, bool> ResultOperators,
+  IReadOnlySet<Expression> RangeLists);
 
 internal static class TraitNames
 {

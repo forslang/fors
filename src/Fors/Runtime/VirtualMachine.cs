@@ -1525,6 +1525,24 @@ internal class VirtualMachine
         Push(items[at >= 0 ? at : items.Length + at]);
         break;
       }
+      case OpCode.RangeToList:
+      {
+        var range = Pop().AsRange;
+        var count = range.End > range.Start ? checked(range.End - range.Start) : 0;
+        if (count > Array.MaxLength)
+        {
+          throw new RuntimeError($"the range {Value.Range(range.Start, range.End)} holds too many numbers for a list");
+        }
+
+        var numbers = new Value[count];
+        for (var i = 0; i < numbers.Length; i++)
+        {
+          numbers[i] = Value.Int(range.Start + i);
+        }
+
+        Push(Value.List(numbers));
+        break;
+      }
       case OpCode.ListRest:
       {
         var fromEnd = (int)Pop().AsInt;

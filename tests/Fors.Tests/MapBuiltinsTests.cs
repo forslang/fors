@@ -601,7 +601,7 @@ public class MapBuiltinsTests
   [InlineData("[1, 2] >> get_or(\"a\", 0)", "expected int, found string", "\"a\"")]
   [InlineData("\"abc\" >> set(0, \"x\")", "expected list or map, found string", "\"abc\"")]
   [InlineData("none >> set(0, 1)", "expected list or map, found none", "none")]
-  [InlineData("(1..3) >> set(0, 1)", "expected list or map, found range", "(1..3)")]
+  [InlineData("5 >> set(0, 1)", "expected list or map, found int", "5")]
   [InlineData("[1] >> set(\"0\", 2)", "expected int, found string", "\"0\"")]
   [InlineData("5 >> has(1)", "expected list, map, range or set, found int", "5")]
   [InlineData("\"abc\" >> has(\"a\")", "expected list, map, range or set, found string", "\"abc\"")]

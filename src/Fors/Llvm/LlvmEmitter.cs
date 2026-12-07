@@ -386,6 +386,7 @@ internal sealed partial class LlvmEmitter(string file, NativeInputs inputs, Diag
     declare void @fors_write_bool(ptr, i1 zeroext)
     declare void @fors_write_float(ptr, double)
     declare ptr @fors_list_new(ptr, i64)
+    declare ptr @fors_list_of_range(ptr, i64, i64)
     declare void @fors_list_retain(ptr)
     declare void @fors_list_release(ptr)
     declare ptr @fors_list_concat(ptr, ptr, ptr)
