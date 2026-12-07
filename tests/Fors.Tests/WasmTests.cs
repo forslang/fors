@@ -76,7 +76,7 @@ public sealed class WasmTests : IDisposable
     var vmErrors = Pipeline.Run(source, vmOutput, vmDebug, path: path, exited: code => vmExit = code);
     var (exitCode, output, errors) = Node(Path.ChangeExtension(wasm, ".mjs"));
 
-    Assert.Equal(vmOutput.ToString(), output);
+    LlvmTests.AssertSameOutput(vmOutput.ToString(), output, exitCode, errors);
     var vmError = vmErrors.Select(e => $"{path}:{e.Span.Start.Line}:{e.Span.Start.Column}: error: {e.Message}\n");
     Assert.Equal(vmDebug + string.Concat(vmError), errors);
     Assert.Equal(vmExit ?? (vmErrors.Count == 0 ? 0 : 1), exitCode);

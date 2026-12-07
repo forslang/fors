@@ -2332,10 +2332,32 @@ public sealed class LlvmTests : IDisposable
     var vmErrors = Pipeline.Run(source, vmOutput, vmDebug, path: path, exited: code => vmExit = code);
     var (exitCode, output, errors) = Execute(executable);
 
-    Assert.Equal(vmOutput.ToString(), output);
+    AssertSameOutput(vmOutput.ToString(), output, exitCode, errors);
     var vmError = vmErrors.Select(e => $"{path}:{e.Span.Start.Line}:{e.Span.Start.Column}: error: {e.Message}\n");
     Assert.Equal(vmDebug + string.Concat(vmError), errors);
     Assert.Equal(ExitStatus(vmExit ?? (vmErrors.Count == 0 ? 0 : 1)), exitCode);
+  }
+
+  // The program's output must be the VM's. When it isn't, the failure also
+  // shows how the program ended and what it wrote to stderr, so a program
+  // that died before writing anything can be told from output that was lost.
+  internal static void AssertSameOutput(string expected, string output, int exitCode, string errors)
+  {
+    if (output == expected)
+    {
+      return;
+    }
+
+    var at = 0;
+    while (at < expected.Length && at < output.Length && expected[at] == output[at])
+    {
+      at++;
+    }
+
+    Assert.Fail($"the output differs from the VM's at character {at} (exit code {exitCode}, 0x{exitCode:X8})\n"
+                + $"--- expected ({expected.Length} characters) ---\n{expected}\n"
+                + $"--- output ({output.Length} characters) ---\n{output}\n"
+                + $"--- stderr ---\n{errors}");
   }
 
   // The exit status a process with this code shows: all 32 bits on Windows,
@@ -2393,7 +2415,7 @@ public sealed class LlvmTests : IDisposable
     Assert.Empty(Pipeline.Run(source, vmOutput, path: path));
     var (exitCode, output, errors) = Execute(executable);
 
-    Assert.Equal(vmOutput.ToString(), output);
+    AssertSameOutput(vmOutput.ToString(), output, exitCode, errors);
     Assert.Equal("", errors);
     Assert.Equal(0, exitCode);
   }
