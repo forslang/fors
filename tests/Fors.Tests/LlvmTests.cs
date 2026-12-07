@@ -322,6 +322,26 @@ public sealed class LlvmTests : IDisposable
 
   public static TheoryData<string> Programs => new()
   {
+    // numbers in another base, and ranges where a list of ints is wanted
+    """
+    use std.lists
+    use std.math
+    [123 >> math.to_base(8), 255 >> math.to_base(16), -10 >> math.to_base(2), 0 >> math.to_base(36)] >> print
+    -9223372036854775808 >> math.to_base(16) >> print
+    ["ff", "FF", "-1010", "+z", "0xff", "", "8000000000000000"] >> lists.map(fn(t) { t >> math.parse_base(16) }) >> print
+    0..6 >> lists.find(fn(k) { k * k > 10 }) >> print
+    1..=10 >> lists.count(fn(n) { n % 3 == 0 }) >> print
+    (1..=4) >> lists.map(fn(n) { "<{n}>" }) >> print
+    1..=100 >> lists.sum >> print
+    (5..1) >> lists.reverse >> print
+    0..3 >> push(9) >> print
+    fn total(xs: [int]): int { xs >> lists.sum }
+    1..4 -> numbers
+    [total(numbers), total(0..0)] >> print
+    lists.zip(["a", "b"], 10..20) >> print
+    0..4 >> for n { 0..=n >> lists.sum } >> print
+    (0..5) >> length >> print
+    """,
     // parameters written as tuples, taken apart as they come in
     """
     use std.lists

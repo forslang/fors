@@ -82,3 +82,60 @@ fn mod(number: int, divisor: int): int {
   # adding |divisor| as a subtraction for a negative one, which can't overflow
   if rest >= 0 { rest } else divisor > 0 { rest + divisor } else { rest - divisor }
 }
+
+# Writes the number in another base, from 2 to 36, with the digits `0`–`9`
+# and then lowercase letters: `123 >> math.to_base(8)` is `"173"`, `255 >>
+# math.to_base(16)` is `"ff"`. A negative number gets a minus sign
+# (`-10 >> math.to_base(2)` is `"-1010"`), and there is no prefix such as
+# `0x`. A base outside 2 to 36 is an error.
+fn to_base(number: int, base: int): string {
+  if base < 2 || base > 36 { std.system.fail("a base is from 2 to 36, not {base}") }
+  if number == 0 { return "0" }
+  "0123456789abcdefghijklmnopqrstuvwxyz" >> std.strings.chars -> digits
+  number -> mut rest
+  "" -> mut text
+  while rest != 0 {
+    # a negative number's remainders are negative or zero, so the smallest
+    # int, which has no positive counterpart, is written too
+    rest % base -> remainder
+    std.system.item(digits, if remainder < 0 { -remainder } else { remainder }) ++ text => text
+    rest / base => rest
+  }
+  if number < 0 { "-" ++ text } else { text }
+}
+
+# Reads a number written in another base, from 2 to 36: `"ff" >>
+# math.parse_base(16)` is `Ok(255)`. Letters may be either case, and a `-`
+# or `+` may come first; anything else (a prefix such as `0x`, spaces, a
+# digit too large for the base, a number past 64 bits) is an `Err` saying
+# why. A base outside 2 to 36 is an error.
+fn parse_base(text: string, base: int): Result[int, string] {
+  if base < 2 || base > 36 { std.system.fail("a base is from 2 to 36, not {base}") }
+  text >> std.strings.chars -> characters
+  characters >> length -> count
+  0 -> mut at
+  false -> mut negative
+  if count > 0 && (std.system.item(characters, 0) == "-" || std.system.item(characters, 0) == "+") {
+    std.system.item(characters, 0) == "-" => negative
+    1 => at
+  }
+
+  if at == count { return Err("can't read \"{text}\" as a number in base {base}") }
+  # counted below zero, which reaches one further than above it
+  0 -> mut value
+  while at < count {
+    std.system.item(characters, at) >> std.strings.code -> code
+    if code >= 48 && code <= 57 { code - 48 }
+    else code >= 97 && code <= 122 { code - 87 }
+    else code >= 65 && code <= 90 { code - 55 }
+    else { 36 } -> digit
+    if digit >= base { return Err("can't read \"{text}\" as a number in base {base}") }
+    if value < (-9223372036854775808 + digit) / base { return Err("\"{text}\" in base {base} doesn't fit in an int") }
+    value * base - digit => value
+    at + 1 => at
+  }
+
+  if negative { Ok(value) }
+  else value == -9223372036854775808 { Err("\"{text}\" in base {base} doesn't fit in an int") }
+  else { Ok(-value) }
+}

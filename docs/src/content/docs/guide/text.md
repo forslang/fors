@@ -135,3 +135,25 @@ a-b-c
 42
 Err("can't convert \"4x\" to int")
 ```
+
+## Numbers in another base
+
+`std.math.to_base` writes an int in a base from 2 to 36, with lowercase letters past `9` and a
+minus sign for a negative number, and `std.math.parse_base` reads one back as a `Result`. Letters
+may be either case when reading, and a `-` or `+` may come first, but nothing else: no prefix such
+as `0x`, and no spaces.
+
+```fors
+use std.math
+123 >> math.to_base(8) >> print
+-10 >> math.to_base(2) >> print
+"FF" >> math.parse_base(16) >> print
+"0xff" >> math.parse_base(16) >> print
+```
+
+```text title="Output"
+173
+-1010
+Ok(255)
+Err("can't read \"0xff\" as a number in base 16")
+```

@@ -105,3 +105,27 @@ fn mod(number: int, divisor: int): int
 The remainder of dividing by `divisor`, never negative, unlike `%`, which
 takes the number's sign: `-1 >> math.mod(5)` is 4, for wrapping around a
 grid or a clock. A divisor of 0 is an error.
+
+### to_base
+
+```fors
+fn to_base(number: int, base: int): string
+```
+
+Writes the number in another base, from 2 to 36, with the digits `0`–`9`
+and then lowercase letters: `123 >> math.to_base(8)` is `"173"`, `255 >>
+math.to_base(16)` is `"ff"`. A negative number gets a minus sign
+(`-10 >> math.to_base(2)` is `"-1010"`), and there is no prefix such as
+`0x`. A base outside 2 to 36 is an error.
+
+### parse_base
+
+```fors
+fn parse_base(text: string, base: int): Result[int, string]
+```
+
+Reads a number written in another base, from 2 to 36: `"ff" >>
+math.parse_base(16)` is `Ok(255)`. Letters may be either case, and a `-`
+or `+` may come first; anything else (a prefix such as `0x`, spaces, a
+digit too large for the base, a number past 64 bits) is an `Err` saying
+why. A base outside 2 to 36 is an error.
