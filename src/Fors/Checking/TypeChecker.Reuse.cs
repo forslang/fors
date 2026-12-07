@@ -168,6 +168,8 @@ internal partial class TypeChecker
     Own(ref Unsafe.AsRef(in fork._seqLoops));
     Own(ref Unsafe.AsRef(in fork._openRanges));
     Own(ref Unsafe.AsRef(in fork._rangeLists));
+    Own(ref Unsafe.AsRef(in fork._forValues));
+    Own(ref Unsafe.AsRef(in fork._listsFromFor));
     Unsafe.AsRef(in fork._declaredLocalFunctions) = _declaredLocalFunctions.ToDictionary(p => p.Key,
       p => (p.Value.Item1, new HashSet<string>(p.Value.Item2)), _declaredLocalFunctions.Comparer);
     Own(ref Unsafe.AsRef(in fork._caseTable));

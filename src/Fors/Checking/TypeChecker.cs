@@ -554,6 +554,11 @@ internal partial class TypeChecker(
         // An immutable bool remembers what its condition narrows.
         var narrows = !s.Mutable && declared == TypeSymbol.Bool ? ConditionNarrowings(s.Value) : null;
         Declare(s.Name, s.NameSpan, declared, s.Mutable);
+        if (Unparenthesized(s.Value) is ForExpression && _scopes[^1].TryGetValue(s.Name, out var fromFor))
+        {
+          _listsFromFor.Add(fromFor);
+        }
+
         if (narrows is { } condition && _scopes[^1].TryGetValue(s.Name, out var alias))
         {
           _conditionAliases[alias] = condition;
@@ -860,6 +865,11 @@ internal partial class TypeChecker(
   // make an int rather than an int?.
   private TypeSymbol Recorded(Expression expression, TypeSymbol type)
   {
+    if (expression is ForExpression)
+    {
+      _forValues.Add(expression.Span);
+    }
+
     if (RecordTypes)
     {
       _expressionTypes[expression] = type;
@@ -919,6 +929,10 @@ internal partial class TypeChecker(
 
         ReportIfNotComptime(e.Name, variable, e.Span);
         RecordGlobalRead(e.Name, variable, e.Span);
+        if (_listsFromFor.Contains(variable.NarrowedFrom ?? variable))
+        {
+          _forValues.Add(e.Span);
+        }
 
         if (variable.TraitFunction is { } traitFunction && !ReferenceEquals(expression, _callee))
         {
@@ -3177,8 +3191,27 @@ internal partial class TypeChecker(
     }
 
     var (shownExpected, shownActual) = Shown(expected, actual);
-    _diagnostics.Report($"expected {shownExpected}, found {shownActual}", span, related: related is null ? null : [related]);
+    var fromFor = FromFor(expected, actual, span);
+    _diagnostics.Report($"expected {shownExpected}, found {shownActual}", span,
+      hint: fromFor ? "a 'for' gives a list of its rounds' values" : null,
+      related: related is null ? null : [related],
+      notes: fromFor
+        ? ["take one with '>> get(0)', search with std.lists.find, or change a variable in the loop with '=>'"]
+        : null);
   }
+
+  // Where a `for` gave a list (or a name bound from one does): the places,
+  // so a list where one of its items was wanted can say why.
+  private readonly HashSet<Span> _forValues = [];
+
+  // The names bound from a `for`, `… >> for k { … } -> k`.
+  private readonly HashSet<Variable> _listsFromFor = new(ReferenceEqualityComparer.Instance);
+
+  // A `for`'s list where one value was wanted: a `for` is a list of its
+  // rounds' values, not the value a searching loop found.
+  private bool FromFor(TypeSymbol expected, TypeSymbol actual, Span span) =>
+    _forValues.Contains(span) && actual is ListTypeSymbol list && expected is not ListTypeSymbol
+    && TypeSymbol.IsAssignable(expected, list.Element);
 
   private Variable? Lookup(string name)
   {
