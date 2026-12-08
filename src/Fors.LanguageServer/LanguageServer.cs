@@ -830,20 +830,17 @@ internal partial class LanguageServer(MessageTransport transport, TextWriter log
   private IEnumerable<CodeAction> CodeActions(string uri, string text, Lsp.Range range)
   {
     var compiled = CompileOnce(uri, text);
+    var program = Pipeline.Parse(text).Program;
     foreach (var diagnostic in compiled.Diagnostics.Concat(compiled.Warnings)
-               .Where(d => d.File is null && d.FixList.Count > 0 && Overlaps(ToRange(d.Span), range)))
+               .Where(d => d.File is null && Overlaps(ToRange(d.Span), range)))
     {
       var mapped = DiagnosticsMapper.Map(diagnostic, uri);
-      for (var i = 0; i < diagnostic.FixList.Count; i++)
+      var actions = ServerFixes(diagnostic, text, program, uri)
+        .Concat(diagnostic.FixList.Select(fix => (fix.Title, Edits: FixEdits(fix, uri, text))))
+        .ToList();
+      for (var i = 0; i < actions.Count; i++)
       {
-        var fix = diagnostic.FixList[i];
-        // in the document's own line endings
-        var crlf = text.Contains("\r\n", StringComparison.Ordinal);
-        var edits = fix.Changes
-          .Select(c => new TextEdit(ToRange(c.Span), crlf ? c.NewText.Replace("\r\n", "\n").Replace("\n", "\r\n") : c.NewText))
-          .ToArray();
-        yield return new CodeAction(fix.Title, "quickfix", [mapped], i == 0,
-          new WorkspaceEdit(new Dictionary<string, TextEdit[]> { [uri] = edits }));
+        yield return new CodeAction(actions[i].Title, "quickfix", [mapped], i == 0, new WorkspaceEdit(actions[i].Edits));
       }
     }
   }

@@ -522,4 +522,54 @@ public sealed class LanguageServerReferenceTests : IDisposable
 
     Assert.Equal(JsonValueKind.Null, result.ValueKind);
   }
+
+  // A quick fix's edits to one document, applied to its text.
+  private static string Applied(string text, JsonElement action, string uri)
+  {
+    static int Offset(string text, JsonElement position)
+    {
+      var line = position.GetProperty("line").GetInt32();
+      var index = 0;
+      for (var i = 0; i < line; i++)
+      {
+        index = text.IndexOf('\n', index) + 1;
+      }
+
+      return index + position.GetProperty("character").GetInt32();
+    }
+
+    var edits = action.GetProperty("edit").GetProperty("changes").GetProperty(uri).EnumerateArray()
+      .Select(e => (Start: Offset(text, e.GetProperty("range").GetProperty("start")),
+        End: Offset(text, e.GetProperty("range").GetProperty("end")), Text: e.GetProperty("newText").GetString()!))
+      .OrderByDescending(e => e.Start);
+    foreach (var (start, end, newText) in edits)
+    {
+      text = text[..start] + newText + text[end..];
+    }
+
+    return text;
+  }
+
+  private JsonElement ActionAt(string text, int line, int character, string title)
+  {
+    var uri = Write("main.fors", text);
+    return Response(23, Initialize, DidOpen(uri, text), CodeAction(uri, line, character, character))
+      .GetProperty("result").EnumerateArray().Single(a => a.GetProperty("title").GetString() == title);
+  }
+
+  [Theory]
+  [InlineData("use std.strings\nuse std.math\n\n1 >> math.abs >> print", 0, 9, "use std.math\n\n1 >> math.abs >> print")]
+  [InlineData("use std.math\nuse std.strings\n\n1 >> math.abs >> print", 1, 9, "use std.math\n\n1 >> math.abs >> print")]
+  [InlineData("use std.strings.{trim, lines}\n\"a\" >> trim >> print", 0, 24, "use std.strings.{trim}\n\"a\" >> trim >> print")]
+  [InlineData("use std.strings.{lines, trim}\n\"a\" >> trim >> print", 0, 18, "use std.strings.{trim}\n\"a\" >> trim >> print")]
+  [InlineData("use std.strings.{lines}\n\"a\" >> print", 0, 18, "\"a\" >> print")]
+  public void AnUnusedUse_IsRemoved(string text, int line, int character, string expected)
+  {
+    var uri = Write("main.fors", text);
+    var action = ActionAt(text, line, character, "Remove the unused use");
+
+    Assert.True(action.GetProperty("isPreferred").GetBoolean());
+    Assert.Equal(expected, Applied(text, action, uri));
+  }
 }
+
