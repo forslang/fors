@@ -7,11 +7,13 @@
 #
 #     struct User { id: int, name: string, email: string? = none }
 #
-#     sqlite.open("app.db")? -> db
-#     db >> sqlite.script("create table if not exists users (id integer primary key, name text not null, email text)")?
-#     db >> sqlite.execute("insert into users (name) values (?)", "Ada")? -> change
-#     db >> sqlite.query("select id, name, email from users where id > ?", 0)? -> users: [User]
-#     db >> sqlite.query("select count(*) from users", none)? -> counts: [int]
+#     fn users(): Result[[User], sqlite.SqlError] {
+#       sqlite.open("app.db")? -> db
+#       db >> sqlite.script("create table if not exists users (id integer primary key, name text not null, email text)")?
+#       db >> sqlite.execute("insert into users (name) values (?)", "Ada")? -> change
+#       db >> sqlite.query("select count(*) from users", none)? -> counts: [int]
+#       db >> sqlite.query("select id, name, email from users where id > ?", 0)
+#     }
 #
 # A connection is serialized: tasks sharing one take turns, one call at a
 # time. A transaction on a connection tasks share sees their statements

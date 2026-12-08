@@ -16,11 +16,17 @@ may hold several statements, such as the tables a program needs:
 ```fors fragment
 use std.sqlite
 
-sqlite.open("app.db")? -> db
-db >> sqlite.script("create table if not exists users (id integer primary key, name text not null unique, email text)")?
+fn connect(): Result[sqlite.Db, sqlite.SqlError] {
+  sqlite.open("app.db")? -> db
+  db >> sqlite.script("create table if not exists users (id integer primary key, name text not null unique, email text)")?
+  Ok(db)
+}
 ```
 
-Each of these gives a `Result`, with a `sqlite.SqlError` as its error.
+Each of these gives a `Result`, with a `sqlite.SqlError` as its error, so `?`
+passes a failure on from a function returning a `Result`. In top-level code,
+where there is no function to pass it to, `??` gives a fallback, such as
+`connect() ?? exit(1) -> db`, or a `match` says what went wrong first.
 
 ## Changing rows
 
