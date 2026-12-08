@@ -1525,6 +1525,8 @@ internal class VirtualMachine
         Push(items[at >= 0 ? at : items.Length + at]);
         break;
       }
+      case OpCode.FailWithValue:
+        throw new RuntimeError(CurrentChunk.ConstantArray[instruction.Operand].AsString + Pop());
       case OpCode.RangeToList:
       {
         var range = Pop().AsRange;

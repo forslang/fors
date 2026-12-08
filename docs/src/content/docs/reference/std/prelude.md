@@ -386,6 +386,14 @@ back unchanged, so it fits anywhere in a pipe.
 ### expect
 
 ```fors
+fn expect[T, E](result: Result[T, E], message: string): T
+```
+
+Gives the `Ok`'s value, or stops the program with `message` and the
+error after it when it is an `Err`:
+`sqlite.open("app.db") >> expect("can't open the database")`.
+
+```fors
 fn expect[T](value: T?, message: string): T
 ```
 

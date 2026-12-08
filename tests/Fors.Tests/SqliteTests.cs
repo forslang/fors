@@ -192,6 +192,55 @@ public sealed class SqliteTests : IDisposable
   }
 
   [Fact]
+  public void Times_AreWrittenAsSQLiteWritesItsOwn_AndReadBack()
+  {
+    Assert.Equal("""
+      [["at": Text("2025-12-08 14:10:00.25"), "clock": Text("09:30:00"), "day": Text("2026-12-08"), "took": Int(3000000000)]]
+      a 2025-12-08T14:10:00.25Z 2026-12-08 true
+      b 2026-12-08T10:00:00Z none false
+      c 2025-12-08T10:00:00Z none false
+      d 2026-12-08T10:00:00Z none false
+      [1]
+      Err(SqlError(kind: Mismatch, message: "'at' holds text, not a timestamp"))
+
+      """, Run("""
+      use std.time.{dates, durations, times, timestamps}
+      struct Post {
+        title: string
+        at: timestamps.Timestamp
+        day: dates.Date? = none
+        clock: times.Time? = none
+        took: durations.Duration? = none
+      }
+      fn go(): Result[none, sqlite.SqlError] {
+        sqlite.memory()? -> db
+        db >> sqlite.script("create table posts (title text, at text not null default current_timestamp, day text, clock text, took integer)")?
+        timestamps.Timestamp(nanoseconds: 1765203000250000000) -> at
+        db >> sqlite.execute("insert into posts values (?, ?, ?, ?, ?)",
+          ("a", at, dates.new(2026, 12, 8) >> expect("a date"), times.new(9, 30, 0) >> expect("a time"), durations.seconds(3)))? -> _
+        db >> sqlite.rows("select at, day, clock, took from posts", none)? >> print
+        # With a zone, as seconds (in a text column, as SQLite keeps them),
+        # and as SQLite writes its own times, in UTC.
+        db >> sqlite.execute("insert into posts (title, at) values (?, ?)", ("b", "2026-12-08T11:00:00+01:00"))? -> _
+        db >> sqlite.execute("insert into posts (title, at) values (?, ?)", ("c", 1765188000))? -> _
+        db >> sqlite.execute("insert into posts (title, at) values ('d', '2026-12-08 10:00:00')", none)? -> _
+        db >> sqlite.query("select * from posts order by title", none)? -> posts: [Post]
+        posts >> for p {
+          "{p.title} {p.at >> timestamps.format} {p.day ?>> dates.format} {p.took == durations.seconds(3)}" >> print
+        }
+        # Comparable with SQLite's own times.
+        db >> sqlite.query("select count(*) from posts where title != 'c' and at < datetime('2026-01-01')", none)? -> early: [int]
+        early >> print
+        db >> sqlite.execute("insert into posts (title, at) values ('e', 'never')", none)? -> _
+        db >> sqlite.query("select * from posts where title = 'e'", none) -> bad: Result[[Post], sqlite.SqlError]
+        bad >> print
+        Ok(none)
+      }
+      go() >> expect("failed")
+      """));
+  }
+
+  [Fact]
   public void AFilesDatabase_IsThereWhenOpenedAgain()
   {
     var path = Path.Combine(_folder, "app.db").Replace('\\', '/');

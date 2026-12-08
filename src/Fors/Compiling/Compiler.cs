@@ -2912,6 +2912,7 @@ internal partial class Compiler
     OpCode.ListItem => 0,
     OpCode.ListRest => -1,
     OpCode.RangeToList => 0,
+    OpCode.FailWithValue => -1,
     OpCode.Return => -1,
     OpCode.Call or OpCode.TailCall => -operand,
     OpCode.MakeMap => 1 - 2 * operand,

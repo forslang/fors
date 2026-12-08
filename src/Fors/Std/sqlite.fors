@@ -21,6 +21,7 @@
 
 use std.panics
 use std.reflect
+use std.time.{dates, date_times, durations, times, timestamps}
 
 # A connection to a database, from `open` or `memory`.
 pub struct Db { id: int }
@@ -60,7 +61,11 @@ pub enum Value { Null, Int(int), Float(float), Text(string), Blob(bytes) }
 pub struct Column { name: string? = none }
 
 # One parameter's value: an int, float, text, bool (as 0 or 1), bytes, a
-# `Value` as it is, or an optional of one (none being NULL).
+# `Value` as it is, a time from `std.time`, or an optional of one (none
+# being NULL). A `Timestamp` is written as SQLite writes its own times,
+# in UTC with a space, `2026-12-08 14:30:00.25`, so it sorts and compares
+# with `datetime('now')`; a `DateTime` the same way, a `Date` as
+# `2026-12-08`, a `Time` as `14:30:00` and a `Duration` as nanoseconds.
 pub trait Param {
   # The value given for a `?`.
   fn to_param(value: Self): Value
@@ -74,8 +79,10 @@ pub trait Bindable {
 }
 
 # What a column can be read into: ints, floats, text, bools (0 and 1),
-# bytes, a `Value` as it is, and an optional of any of them (NULL being
-# none).
+# bytes, a `Value` as it is, the times of `std.time` (as `Param` writes
+# them; a `Timestamp` also from text with a zone, `…Z` or `…+01:00`, or
+# from an int of seconds since 1970, as `unixepoch()` gives), and an
+# optional of any of them (NULL being none).
 pub trait Readable {
   # The column's value read as this type, or a Mismatch naming the column.
   fn from_sql(value: Value, column: string): Result[Self, SqlError]
@@ -439,4 +446,137 @@ impl[T: Readable] Readable for T? {
     result? -> found
     Ok(found)
   }
+}
+
+impl Param for timestamps.Timestamp {
+  fn to_param(value: timestamps.Timestamp): Value {
+    Text(value >> timestamps.to_utc >> sql_date_time)
+  }
+}
+
+impl Param for date_times.DateTime {
+  fn to_param(value: date_times.DateTime): Value { Text(value >> sql_date_time) }
+}
+
+impl Param for dates.Date {
+  fn to_param(value: dates.Date): Value { Text(value >> dates.format) }
+}
+
+impl Param for times.Time {
+  fn to_param(value: times.Time): Value { Text(value >> times.format) }
+}
+
+impl Param for durations.Duration {
+  fn to_param(value: durations.Duration): Value { Int(value.nanoseconds) }
+}
+
+impl Bindable for timestamps.Timestamp {
+  fn to_sql(value: timestamps.Timestamp): [Value] { [value >> to_param] }
+}
+
+impl Bindable for date_times.DateTime {
+  fn to_sql(value: date_times.DateTime): [Value] { [value >> to_param] }
+}
+
+impl Bindable for dates.Date {
+  fn to_sql(value: dates.Date): [Value] { [value >> to_param] }
+}
+
+impl Bindable for times.Time {
+  fn to_sql(value: times.Time): [Value] { [value >> to_param] }
+}
+
+impl Bindable for durations.Duration {
+  fn to_sql(value: durations.Duration): [Value] { [value >> to_param] }
+}
+
+impl Readable for timestamps.Timestamp {
+  fn from_sql(value: Value, column: string): Result[timestamps.Timestamp, SqlError] {
+    value >> match {
+      Text(t) {
+        # Seconds in a text column, with a zone as written, or in UTC as
+        # SQLite writes its own times.
+        if t >> parse_int >> match { Ok(seconds) { seconds } Err(_) { none } } -> seconds {
+          return seconds >> from_seconds(value, column)
+        }
+
+        t >> timestamps.parse >> match {
+          Ok(found) { Ok(found) }
+          Err(_) {
+            "{t}Z" >> timestamps.parse >> match {
+              Ok(found) { Ok(found) }
+              Err(_) { mismatch(value, column, "a timestamp") }
+            }
+          }
+        }
+      }
+      Int(seconds) { seconds >> from_seconds(value, column) }
+      _ { mismatch(value, column, "a timestamp") }
+    }
+  }
+}
+
+# Seconds since 1970 as a Timestamp, as long as one holds them.
+fn from_seconds(seconds: int, value: Value, column: string): Result[timestamps.Timestamp, SqlError] {
+  if seconds < -9223372036 || seconds > 9223372035 {
+    mismatch(value, column, "a timestamp")
+  } else {
+    Ok(timestamps.Timestamp(nanoseconds: seconds * 1000000000))
+  }
+}
+
+impl Readable for date_times.DateTime {
+  fn from_sql(value: Value, column: string): Result[date_times.DateTime, SqlError] {
+    value >> match {
+      Text(t) {
+        t >> date_times.parse >> match {
+          Ok(found) { Ok(found) }
+          Err(_) { mismatch(value, column, "a date and time") }
+        }
+      }
+      _ { mismatch(value, column, "a date and time") }
+    }
+  }
+}
+
+impl Readable for dates.Date {
+  fn from_sql(value: Value, column: string): Result[dates.Date, SqlError] {
+    value >> match {
+      Text(t) {
+        t >> dates.parse >> match {
+          Ok(found) { Ok(found) }
+          Err(_) { mismatch(value, column, "a date") }
+        }
+      }
+      _ { mismatch(value, column, "a date") }
+    }
+  }
+}
+
+impl Readable for times.Time {
+  fn from_sql(value: Value, column: string): Result[times.Time, SqlError] {
+    value >> match {
+      Text(t) {
+        t >> times.parse >> match {
+          Ok(found) { Ok(found) }
+          Err(_) { mismatch(value, column, "a time of day") }
+        }
+      }
+      _ { mismatch(value, column, "a time of day") }
+    }
+  }
+}
+
+impl Readable for durations.Duration {
+  fn from_sql(value: Value, column: string): Result[durations.Duration, SqlError] {
+    value >> match {
+      Int(n) { Ok(durations.Duration(nanoseconds: n)) }
+      _ { mismatch(value, column, "a duration (nanoseconds)") }
+    }
+  }
+}
+
+# A date and time as SQLite writes its own: `2026-12-08 14:30:00`.
+fn sql_date_time(date_time: date_times.DateTime): string {
+  "{dates.format(date_time.date)} {times.format(date_time.time)}"
 }

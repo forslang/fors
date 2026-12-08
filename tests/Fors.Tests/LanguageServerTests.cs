@@ -2007,6 +2007,18 @@ public class LanguageServerTests
     Assert.All(items, i => Assert.Equal(5, i.GetProperty("kind").GetInt32()));
   }
 
+  // Only a value the name has where the cursor is: a struct's field or
+  // another function's parameter of the name is no value there (`db.` for a
+  // module db, beside a field `db: sqlite.Db`).
+  [Theory]
+  [InlineData("struct P { q: int }\nstruct S { x: P }\nx.^")]
+  [InlineData("struct P { q: int }\nfn f(x: P): int { 0 }\nx.^")]
+  [InlineData("struct P { q: int }\nfn f(): int {\n  P(q: 1) -> x\n  0\n}\nx.^")]
+  public void ANameThatIsNoValueThere_OffersNoFields(string marked)
+  {
+    Assert.DoesNotContain("q", CompleteAt(marked).Select(i => i.GetProperty("label").GetString()));
+  }
+
   [Fact]
   public void AStruct_IsOfferedByName()
   {

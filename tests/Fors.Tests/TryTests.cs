@@ -5,7 +5,7 @@ namespace Fors.Tests;
 // `x?`, Rust's `?`: on a Result, an Ok gives its value and an Err is
 // returned from the function at once; on an optional, a value is kept and
 // none is returned. The function must return a Result whose errors fit (or
-// an optional), and it is an error outside a function. In a pipe, `?`
+// an optional); in top-level code a failure stops the program. In a pipe, `?`
 // belongs to the whole stage: `tokens >> parse(0)? -> p`.
 public class TryTests
 {
@@ -165,13 +165,19 @@ public class TryTests
     Assert.Contains((message, covered), Errors(function + "\nf -> g"));
   }
 
+  // In top-level code, which has no caller to give a failure to, `?` gives
+  // the value or stops the program with the Err (or none) as it is.
   [Theory]
-  [InlineData("\"1\" >> parse_int? -> n\nn >> print")]
-  [InlineData("[1] >> for i { (\"1\" >> parse_int?) + i } >> print")]
-  public void AQuestionMarkOutsideAFunction_IsAnError(string source)
+  [InlineData("\"1\" >> parse_int? -> n\nn >> print", "1\n", null)]
+  [InlineData("[1] >> for i { (\"1\" >> parse_int?) + i } >> print", "[2]\n", null)]
+  [InlineData("\"x\" >> parse_int? -> n\nn >> print", "", "'?' found Err(\"can't convert \\\"x\\\" to int\")")]
+  [InlineData("\"ok\" >> print\n[1] >> get(3)? -> n\nn >> print", "ok\n", "'?' found none")]
+  public void AQuestionMarkInTopLevelCode_StopsTheProgramOnAFailure(string source, string output, string? error)
   {
-    Assert.Contains(("'?' must be inside a function (it returns a failure from the function it is in)",
-      "\"1\" >> parse_int?"), Errors(source));
+    var (printed, diagnostics) = RunWithDiagnostics(source);
+
+    Assert.Equal(output, printed);
+    Assert.Equal(error, diagnostics.SingleOrDefault()?.Message);
   }
 
   [Fact]

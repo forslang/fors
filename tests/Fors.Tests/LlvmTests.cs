@@ -322,6 +322,54 @@ public sealed class LlvmTests : IDisposable
 
   public static TheoryData<string> Programs => new()
   {
+    // `?` in top-level code, and expect on a Result: the value, or the
+    // program stopped with the failure
+    """
+    "12" >> parse_int? -> n
+    n + 1 >> print
+    "7" >> parse_int >> expect("not a number") >> print
+    [1, 2] >> get(1)? >> print
+    "x" >> parse_int >> expect("not a number") >> print
+    """,
+    """
+    "ok" >> print
+    "x" >> parse_int? -> n
+    n >> print
+    """,
+    // std.sqlite and std.time: times written as SQLite writes its own and
+    // read back, a Timestamp also from a zone or seconds since 1970
+    """
+    use std.sqlite
+    use std.time.{dates, durations, times, timestamps}
+    struct Post {
+      title: string
+      at: timestamps.Timestamp
+      day: dates.Date? = none
+      clock: times.Time? = none
+      took: durations.Duration? = none
+    }
+    fn go(): Result[none, sqlite.SqlError] {
+      sqlite.memory()? -> db
+      db >> sqlite.script("create table posts (title text, at text not null default current_timestamp, day text, clock text, took integer)")?
+      timestamps.Timestamp(nanoseconds: 1765203000250000000) -> at
+      dates.new(2026, 12, 8) >> expect("a date") -> day
+      times.new(9, 30, 0) >> expect("a time") -> clock
+      db >> sqlite.execute("insert into posts values (?, ?, ?, ?, ?)", ("a", at, day, clock, durations.seconds(3)))? -> _
+      db >> sqlite.execute("insert into posts (title, at) values (?, ?)", ("b", "2026-12-08T11:00:00+01:00"))? -> _
+      db >> sqlite.execute("insert into posts (title, at) values (?, ?)", ("c", 1765188000))? -> _
+      db >> sqlite.rows("select at, day, clock, took from posts where title = 'a'", none)? >> print
+      db >> sqlite.query("select * from posts order by title", none)? -> posts: [Post]
+      posts >> for p { "{p.title} {p.at >> timestamps.format} {p.day} {p.clock} {p.took}" >> print }
+      (posts >> get(0) ?? none) ?>> then p { p.at == at } >> print
+      db >> sqlite.query("select count(*) from posts where title != 'c' and at < datetime('2026-01-01')", none)? -> early: [int]
+      early >> print
+      db >> sqlite.execute("insert into posts (title, at) values ('d', 'never')", none)? -> _
+      db >> sqlite.query("select * from posts where title = 'd'", none) -> bad: Result[[Post], sqlite.SqlError]
+      bad >> print
+      Ok(none)
+    }
+    go() >> expect("failed")
+    """,
     // std.sqlite: rows into structs and single columns, parameters as a
     // tuple with none as NULL, failures as kinds, and transactions that roll
     // back on an Err or a runtime error

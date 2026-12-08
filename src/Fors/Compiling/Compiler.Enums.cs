@@ -216,16 +216,12 @@ internal partial class Compiler
   // replaced by its value. On anything else (an optional, as the checker
   // found): none is returned, any other value kept. Return drops the whole
   // frame, as for `return`.
+  // In a function, `?` returns an Err (or none) from it; in top-level code,
+  // which has no caller to give it to, it stops the program with it, as a
+  // runtime error showing the value.
   private void CompileTry(TryExpression e)
   {
-    if (_program is not null)
-    {
-      _diagnostics.Report("'?' must be inside a function", e.Span,
-        hint: "it returns a failure from the function it is in");
-      CompileExpression(e.Operand);
-      return;
-    }
-
+    var topLevel = _program is not null;
     CompileExpression(e.Operand);
     if (ResultOperators.ContainsKey(e))
     {
@@ -234,7 +230,15 @@ internal partial class Compiler
       Emit(OpCode.IsCase, e.Span, _chunk.AddConstant(Value.EnumCase(Results.ErrShape)));
       var toOk = Emit(OpCode.JumpIfFalse, e.Span);
       Emit(OpCode.GetLocal, e.Span, slot);
-      Emit(OpCode.Return, e.Span);
+      if (topLevel)
+      {
+        Emit(OpCode.FailWithValue, e.Span, _chunk.AddConstant(Value.String(TopLevelTry)));
+      }
+      else
+      {
+        Emit(OpCode.Return, e.Span);
+      }
+
       _chunk.Patch(toOk, _chunk.Count);
       Emit(OpCode.GetCaseValue, e.Span, 0);
       return;
@@ -243,10 +247,14 @@ internal partial class Compiler
     // JumpIfNotNone keeps the value when it jumps; on none it pops it.
     var toValue = Emit(OpCode.JumpIfNotNone, e.Span);
     EmitConstant(Value.None, e.Span);
-    Emit(OpCode.Return, e.Span);
+    Emit(topLevel ? OpCode.FailWithValue : OpCode.Return, e.Span,
+      topLevel ? _chunk.AddConstant(Value.String(TopLevelTry)) : 0);
     _chunk.Patch(toValue, _chunk.Count);
     _stackHeight++;
   }
+
+  // What a `?` in top-level code stops the program with, before the value.
+  internal const string TopLevelTry = "'?' found ";
 
   // `result ?? fallback`: an Ok is replaced by its value; an Err is dropped
   // and the fallback runs instead, only then.

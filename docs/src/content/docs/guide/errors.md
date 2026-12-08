@@ -75,6 +75,30 @@ Err("can't convert \"three\" to int")
 
 In a function returning an optional, `?` on an optional returns `none` the same way.
 
+Top-level code has no function to pass a failure to, so there `?` stops the program
+with the `Err` (or `none`) as it is, which suits a script that can't go on without
+the value:
+
+```fors fragment
+use std.sqlite
+
+sqlite.open("app.db")? -> db
+```
+
+```text title="Output"
+error: '?' found Err(SqlError(kind: CantOpen, message: "unable to open database file"))
+```
+
+`expect` does the same anywhere with a message of your own, the error after it:
+
+```fors fragment
+"x" >> parse_int >> expect("not a number") >> print
+```
+
+```text title="Output"
+error: not a number: can't convert "x" to int
+```
+
 ## Runtime errors
 
 Some mistakes stop the program: an integer overflow, a division by zero, a failed `expect`.

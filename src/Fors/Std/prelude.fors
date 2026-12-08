@@ -138,6 +138,11 @@ native fn remove[T](items: Set[T], item: T): Set[T]
 # back unchanged, so it fits anywhere in a pipe.
 native fn dbg[T](value: T): T
 
+# Gives the `Ok`'s value, or stops the program with `message` and the
+# error after it when it is an `Err`:
+# `sqlite.open("app.db") >> expect("can't open the database")`.
+native fn expect[T, E](result: Result[T, E], message: string): T
+
 # Gives the value, or stops the program with `message` when it is `none`:
 # `lines >> get(0) >> expect("the input is empty")`. For a value you know is
 # there; `??` gives a fallback instead, and `if x != none` handles both.

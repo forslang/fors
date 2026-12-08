@@ -250,6 +250,19 @@ public class OptionalToolTests
       source[error.Span.Start.Index..error.Span.End.Index]);
   }
 
+  // A Result: its Ok's value, or the message with the Err's error after it.
+  [Fact]
+  public void Expect_OnAResult_GivesTheOksValue_OrStopsWithTheError()
+  {
+    const string source = "\"12\" >> parse_int >> expect(\"not a number\") -> n";
+    Assert.Equal("int", TypeOf(source, "n"));
+    Assert.Equal("13\n", Run(source + "\nn + 1 >> print"));
+
+    var (output, diagnostics) = RunWithDiagnostics("\"x\" >> parse_int >> expect(\"not a number\") >> print");
+    Assert.Equal("", output);
+    Assert.Equal("not a number: can't convert \"x\" to int", Assert.Single(diagnostics).Message);
+  }
+
   [Fact]
   public void Expect_NeedsAStringMessage()
   {

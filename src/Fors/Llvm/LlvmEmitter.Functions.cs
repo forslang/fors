@@ -979,11 +979,6 @@ internal sealed partial class LlvmEmitter
   // its value.
   private V EmitTry(TryExpression e)
   {
-    if (_inMain)
-    {
-      return Unsupported("'?' outside a function", e.Span);
-    }
-
     var value = EmitExpression(e.Operand);
     if (IsDead(value))
     {
@@ -991,6 +986,33 @@ internal sealed partial class LlvmEmitter
     }
 
     var type = TypeOf(e) ?? value.Type;
+    // in top-level code, which has no caller to give a failure to, an Err
+    // or none stops the program with it
+    if (_inMain && (IsResult(value.Type) || value.Type is OptionalTypeSymbol))
+    {
+      return Branch(IsResult(value.Type) ? IsOk(value) : IsPresent(value), type,
+        () => IsResult(value.Type) ? CaseValue(value, 0) : Unwrap(value),
+        () =>
+        {
+          var builder = Temp();
+          Emit($"{builder} = call ptr @fors_builder_new()");
+          WriteBytes(builder, Compiling.Compiler.TopLevelTry);
+          if (IsResult(value.Type))
+          {
+            Write(builder, value);
+          }
+          else
+          {
+            WriteBytes(builder, "none");
+          }
+
+          var text = Temp();
+          Emit($"{text} = call ptr @fors_builder_finish(ptr {builder})");
+          FailWith(text, e.Span, value);
+          return V.Never;
+        },
+        e.Span);
+    }
     if (IsResult(value.Type))
     {
       return Branch(IsOk(value), type,

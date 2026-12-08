@@ -419,9 +419,19 @@ internal static class Prelude
     }),
 
     // The value, or a runtime error with the program's own message when it
-    // is none: for a value the program knows is there.
+    // is none: for a value the program knows is there. A Result gives its
+    // Ok's value, or stops with the message and the Err's error after it.
     new("expect", 2, (_, arguments) =>
-      arguments[0].IsNone ? throw new RuntimeError(arguments[1].AsString) : arguments[0]),
+    {
+      if (arguments[0].IsVariant && arguments[0].AsVariant is { Shape: { EnumName: "Result" } shape } variant)
+      {
+        return shape.Name == Results.ErrShape.Name
+          ? throw new RuntimeError($"{arguments[1].AsString}: {ValueText.Of(variant.Values[0])}")
+          : variant.Values[0];
+      }
+
+      return arguments[0].IsNone ? throw new RuntimeError(arguments[1].AsString) : arguments[0];
+    }),
 
     new("assert", 1, (_, arguments) =>
       arguments[0].AsBool ? Value.None : throw new AssertionFailure("assert failed")),

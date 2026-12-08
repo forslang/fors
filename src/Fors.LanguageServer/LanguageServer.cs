@@ -1767,8 +1767,12 @@ internal partial class LanguageServer(MessageTransport transport, TextWriter log
     var local = analysis.Locals
       .Where(l => l.Name == segments[0] && l.Visible.Start.Index <= offset && offset < l.Visible.End.Index)
       .MaxBy(l => l.Definition.Start.Index);
+    // otherwise a top-level variable: not a field, a parameter or a local
+    // somewhere else that only shares the name
+    var locals = analysis.Locals.Select(l => l.Definition).ToHashSet();
     var type = local?.Type ?? analysis.Symbols
-      .Where(s => s.Name == segments[0] && s.Span == s.Definition && s.Definition.Start.Index < offset)
+      .Where(s => s.Name == segments[0] && s.Kind == SymbolKind.Variable && s.Span == s.Definition
+                  && !locals.Contains(s.Definition) && s.Definition.Start.Index < offset)
       .MaxBy(s => s.Definition.Start.Index)?.Type;
 
     foreach (var segment in segments.Skip(1))

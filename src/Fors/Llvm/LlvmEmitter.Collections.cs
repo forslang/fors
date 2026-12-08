@@ -438,6 +438,34 @@ internal sealed partial class LlvmEmitter
         FailWith(text, span, message);
         return V.Never;
       }
+      // a Result: its Ok's value, or the message and the error after it
+      case ("expect", [var result, var message]) when IsResult(result.Type):
+        return Branch(IsOk(result), resultType ?? ((EnumTypeSymbol)result.Type).TypeArguments[0], () =>
+        {
+          Release(message);
+          return CaseValue(result, 0);
+        }, () =>
+        {
+          var builder = Temp();
+          Emit($"{builder} = call ptr @fors_builder_new()");
+          Emit($"call void @fors_write_text(ptr {builder}, ptr {message.Ir})");
+          WriteBytes(builder, ": ");
+          var error = CaseValue(result, 1);
+          if (error.Type == TypeSymbol.String)
+          {
+            Emit($"call void @fors_write_text(ptr {builder}, ptr {error.Ir})");
+          }
+          else
+          {
+            Write(builder, error);
+          }
+
+          Release(error);
+          var text = Temp();
+          Emit($"{text} = call ptr @fors_builder_finish(ptr {builder})");
+          FailWith(text, span, message);
+          return V.Never;
+        }, span);
       case ("expect", [{ Type: OptionalTypeSymbol } value, var message]):
         return Branch(IsPresent(value), resultType ?? Unwrap(value).Type, () =>
         {

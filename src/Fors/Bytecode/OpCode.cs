@@ -111,4 +111,9 @@ internal enum OpCode
   // A range given where a list is wanted (`0..6 >> std.lists.find(…)`):
   // replaces the range on top with a list of its ints.
   RangeToList,
+
+  // `?` in top-level code, which has no function to pass a failure to:
+  // pops the value (an Err, or none) and stops the program with it, after
+  // the text in the operand's constant (`'?' found `).
+  FailWithValue,
 }

@@ -24,9 +24,9 @@ fn connect(): Result[sqlite.Db, sqlite.SqlError] {
 ```
 
 Each of these gives a `Result`, with a `sqlite.SqlError` as its error, so `?`
-passes a failure on from a function returning a `Result`. In top-level code,
-where there is no function to pass it to, `??` gives a fallback, such as
-`connect() ?? exit(1) -> db`, or a `match` says what went wrong first.
+passes a failure on from a function returning a `Result`. In top-level code `?`
+stops the program with the error instead, and `expect` does so with a message of
+your own: `sqlite.open("app.db") >> expect("can't open the database") -> db`.
 
 ## Changing rows
 
