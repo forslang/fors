@@ -218,6 +218,184 @@ pub fn content_type(path: string): string {
 # The request's body as text, or an `Err` when it isn't UTF-8.
 pub fn body_text(request: Request): Result[string, string] { request.body >> std.binary.to_text }
 
+# A request's body as a Jsonable value, its type the one wanted where it
+# is used, or a 400 saying why it isn't one:
+# `request >> http.body_json? -> user: User` in a handler giving a
+# `Result[Response, Response]` (see `either`).
+pub fn body_json[T: std.json.Jsonable](request: Request): Result[T, Response] {
+  request >> body_text >> match {
+    Err(_) { Err("the body isn't UTF-8 text" >> bad_request) }
+    Ok(text) {
+      text >> std.json.decode -> decoded: Result[T, std.json.JsonError]
+      decoded >> match {
+        Ok(value) { Ok(value) }
+        Err(error) {
+          if error.line -> line {
+            "the body isn't JSON: {error.message} (line {line}, column {error.column ?? 0})"
+          } else {
+            "the body isn't what was wanted: {error.message}"
+          } -> message
+          Err(message >> bad_request)
+        }
+      }
+    }
+  }
+}
+
+# A form's fields from a request's body (`application/x-www-form-urlencoded`,
+# what an HTML form posts), decoded as a query is, or a 400 when it isn't
+# one.
+pub fn body_form(request: Request): Result[[string: string], Response] {
+  request >> body_text >> match {
+    Err(_) { Err("the body isn't UTF-8 text" >> bad_request) }
+    Ok(text) {
+      text >> strings.split("&") >> for pair {
+        if pair == "" { continue }
+        pair >> strings.split_once("=") ?? (pair, "") -> (name, value)
+        (name >> query_decode ?? return Err("the form isn't valid percent-encoding" >> bad_request),
+          value >> query_decode ?? return Err("the form isn't valid percent-encoding" >> bad_request))
+      } >> maps.from_entries >> Ok
+    }
+  }
+}
+
+# A request's header, its name in any case: `request >> http.header("Content-Type")`.
+pub fn header(request: Request, name: string): string? {
+  name >> strings.lower -> key
+  if request.headers >> has(key) { request.headers >> get_or(key, "") } else { none }
+}
+
+# A path parameter the router matched (`:id` in `"GET /users/:id"`), or a
+# 400 when there is none.
+pub fn param(request: Request, name: string): Result[string, Response] {
+  if request.params >> has(name) {
+    Ok(request.params >> get_or(name, ""))
+  } else {
+    Err("the path has no '{name}'" >> bad_request)
+  }
+}
+
+# A path parameter as a whole number, or a 400 when it is missing or isn't
+# one: `request >> http.param_int("id")? -> id`.
+pub fn param_int(request: Request, name: string): Result[int, Response] {
+  request >> param(name)? -> text
+  text >> parse_int >> match {
+    Ok(n) { Ok(n) }
+    Err(_) { Err("'{name}' must be a whole number, found \"{text}\"" >> bad_request) }
+  }
+}
+
+# A query parameter as a whole number, none when it isn't given, or a 400
+# when it isn't one: `request >> http.query_int("page")? ?? 1 -> page`.
+pub fn query_int(request: Request, name: string): Result[int?, Response] {
+  if !(request.query >> has(name)) { return Ok(none) }
+  request.query >> get_or(name, "") -> text
+  text >> parse_int >> match {
+    Ok(n) { Ok(n) }
+    Err(_) { Err("'{name}' must be a whole number, found \"{text}\"" >> bad_request) }
+  }
+}
+
+# The cookies a request carries, by name, as the browser sent them.
+pub fn cookies(request: Request): [string: string] {
+  request >> header("cookie") ?? "" -> line
+  line >> strings.split(";") >> for piece {
+    piece >> strings.trim -> pair
+    if pair == "" { continue }
+    pair >> strings.split_once("=") ?? (pair, "") -> (name, value)
+    (name >> strings.trim, value >> strings.trim)
+  } >> maps.from_entries
+}
+
+# A cookie to set with `with_cookie`. Its value is written as it is (encode
+# it with `url_encode` if it may hold anything but letters, digits and
+# `-_.~`); `max_age` is in seconds (none: until the browser closes);
+# `http_only` keeps scripts from reading it, `secure` sends it over HTTPS
+# only.
+pub struct Cookie {
+  name: string
+  value: string
+  path: string = "/"
+  domain: string? = none
+  max_age: int? = none
+  http_only: bool = true
+  secure: bool = false
+  same_site: SameSite = Lax
+}
+
+# Which requests from other sites carry a cookie: none (`Strict`), links
+# followed to this one (`Lax`), or all, which needs `secure` (`None`).
+pub enum SameSite { Strict, Lax, None }
+
+# The response, setting the cookie in the browser; several can be set.
+pub fn with_cookie(response: Response, cookie: Cookie): Response {
+  if cookie.same_site == Strict { "Strict" } else cookie.same_site == Lax { "Lax" } else { "None" } -> same_site
+  ["{cookie.name}={cookie.value}", "Path={cookie.path}"] ++
+    (if cookie.domain -> d { ["Domain={d}"] } else { [] }) ++
+    (if cookie.max_age -> age { ["Max-Age={age}"] } else { [] }) ++
+    (if cookie.http_only { ["HttpOnly"] } else { [] }) ++
+    (if cookie.secure { ["Secure"] } else { [] }) ++
+    ["SameSite={same_site}"] -> parts
+  parts >> strings.join("; ") -> line
+  if response.headers >> has("set-cookie") {
+    "{response.headers >> get_or("set-cookie", "")}\n{line}"
+  } else {
+    line
+  } -> lines
+  response with(headers: response.headers >> set("set-cookie", lines))
+}
+
+# The response, removing the cookie from the browser (at the path it was
+# set with).
+pub fn without_cookie(response: Response, name: string, path: string): Response {
+  response >> with_cookie(Cookie(name: name, value: "", path: path, max_age: 0))
+}
+
+# A handler, as `serve` and `handler` take it; middleware is a function
+# from one to another, `app >> http.handler >> http.logged`.
+pub type Handler = fn(Request): Response
+
+# The handler, writing a line to stderr for each request it answers:
+# `GET /users/7 200 1.4ms`.
+pub fn logged(handler: Handler): Handler {
+  fn(request) {
+    std.system.monotonic_nanoseconds() -> start
+    request >> handler -> response
+    std.system.monotonic_nanoseconds() - start -> elapsed
+    "{request.method >> method_name} {request.path} {response.status} {elapsed / 1000000}.{elapsed / 100000 % 10}ms"
+      >> console.eprint
+    response
+  }
+}
+
+# The handler, answering browsers' cross-origin requests from the origins
+# given (`["https://example.com"]`, or `["*"]` for any): a preflight
+# (OPTIONS with `access-control-request-method`) is answered 204 without
+# calling the handler, and other answers say the origin may read them.
+# Requests from other origins are answered as they would be, without that.
+pub fn cors(handler: Handler, origins: [string]): Handler {
+  fn(request) {
+    request >> header("origin") -> origin
+    if origin -> o {
+      origins >> has("*") || origins >> has(o) -> allowed
+      if !allowed {
+        request >> handler
+      } else request.method == Options && (request >> header("access-control-request-method")) != none {
+        Response(status: 204)
+          >> with_header("access-control-allow-origin", o)
+          >> with_header("access-control-allow-methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
+          >> with_header("access-control-allow-headers", request >> header("access-control-request-headers") ?? "content-type")
+          >> with_header("access-control-max-age", "600")
+          >> with_header("vary", "origin")
+      } else {
+        request >> handler >> with_header("access-control-allow-origin", o) >> with_header("vary", "origin")
+      }
+    } else {
+      request >> handler
+    }
+  }
+}
+
 # A 303 response sending the client to `location`.
 pub fn redirect(location: string): Response { Response(status: 303, headers: ["location": location]) }
 
@@ -425,7 +603,10 @@ fn written_as(response: Response, keep: bool, head: bool): bytes {
     >> set("content-length", response.body >> length >> string)
     >> set("connection", if keep { "keep-alive" } else { "close" })
     >> maps.entries
-    >> for (name, value) { "{name}: {value}\r\n" }
+    >> for (name, value) {
+      # several Set-Cookie lines are one value, kept apart by line breaks
+      value >> strings.split("\n") >> for line { "{name}: {line}\r\n" } >> strings.join("")
+    }
     >> strings.join("") -> header_lines
   if head { bytes("") } else { response.body } -> body
   ("HTTP/1.1 {response.status} {response.status >> status_text}\r\n{header_lines}\r\n" >> bytes) ++ body
@@ -859,7 +1040,10 @@ fn parse_headers(lines: [string]): Result[[string: string], string] {
     value >> strings.trim -> trimmed
     # (the prelude's `get` is this module's own `get` here, the client's)
     if headers >> has(key) {
-      headers >> set(key, "{headers >> get_or(key, "")}, {trimmed}") => headers
+      # a Set-Cookie's Expires holds a comma, so its lines are kept apart
+      # by line breaks, which no header value holds (see with_cookie)
+      if key == "set-cookie" { "\n" } else { ", " } -> between
+      headers >> set(key, "{headers >> get_or(key, "")}{between}{trimmed}") => headers
     } else {
       headers >> set(key, trimmed) => headers
     }

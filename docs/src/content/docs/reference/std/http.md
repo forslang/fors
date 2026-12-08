@@ -115,6 +115,45 @@ A request a client sends: its method, its URL (`https://api.example.com/users?pa
 its headers and its body, which may be left out (none and nothing).
 `get` and `post` make the usual ones.
 
+### Cookie
+
+```fors
+struct Cookie {
+  name: string
+  value: string
+  path: string = "/"
+  domain: string? = none
+  max_age: int? = none
+  http_only: bool = true
+  secure: bool = false
+  same_site: SameSite = Lax
+}
+```
+
+A cookie to set with `with_cookie`. Its value is written as it is (encode
+it with `url_encode` if it may hold anything but letters, digits and
+`-_.~`); `max_age` is in seconds (none: until the browser closes);
+`http_only` keeps scripts from reading it, `secure` sends it over HTTPS
+only.
+
+### SameSite
+
+```fors
+enum SameSite { Strict, Lax, None }
+```
+
+Which requests from other sites carry a cookie: none (`Strict`), links
+followed to this one (`Lax`), or all, which needs `secure` (`None`).
+
+### Handler
+
+```fors
+type Handler = fn(Request): Response
+```
+
+A handler, as `serve` and `handler` take it; middleware is a function
+from one to another, `app >> http.handler >> http.logged`.
+
 ### Router
 
 ```fors
@@ -261,6 +300,108 @@ fn body_text(request: Request): Result[string, string]
 ```
 
 The request's body as text, or an `Err` when it isn't UTF-8.
+
+### body_json
+
+```fors
+fn body_json[T: std.json.Jsonable](request: Request): Result[T, Response]
+```
+
+A request's body as a Jsonable value, its type the one wanted where it
+is used, or a 400 saying why it isn't one:
+`request >> http.body_json? -> user: User` in a handler giving a
+`Result[Response, Response]` (see `either`).
+
+### body_form
+
+```fors
+fn body_form(request: Request): Result[[string: string], Response]
+```
+
+A form's fields from a request's body (`application/x-www-form-urlencoded`,
+what an HTML form posts), decoded as a query is, or a 400 when it isn't
+one.
+
+### header
+
+```fors
+fn header(request: Request, name: string): string?
+```
+
+A request's header, its name in any case: `request >> http.header("Content-Type")`.
+
+### param
+
+```fors
+fn param(request: Request, name: string): Result[string, Response]
+```
+
+A path parameter the router matched (`:id` in `"GET /users/:id"`), or a
+400 when there is none.
+
+### param_int
+
+```fors
+fn param_int(request: Request, name: string): Result[int, Response]
+```
+
+A path parameter as a whole number, or a 400 when it is missing or isn't
+one: `request >> http.param_int("id")? -> id`.
+
+### query_int
+
+```fors
+fn query_int(request: Request, name: string): Result[int?, Response]
+```
+
+A query parameter as a whole number, none when it isn't given, or a 400
+when it isn't one: `request >> http.query_int("page")? ?? 1 -> page`.
+
+### cookies
+
+```fors
+fn cookies(request: Request): [string: string]
+```
+
+The cookies a request carries, by name, as the browser sent them.
+
+### with_cookie
+
+```fors
+fn with_cookie(response: Response, cookie: Cookie): Response
+```
+
+The response, setting the cookie in the browser; several can be set.
+
+### without_cookie
+
+```fors
+fn without_cookie(response: Response, name: string, path: string): Response
+```
+
+The response, removing the cookie from the browser (at the path it was
+set with).
+
+### logged
+
+```fors
+fn logged(handler: Handler): Handler
+```
+
+The handler, writing a line to stderr for each request it answers:
+`GET /users/7 200 1.4ms`.
+
+### cors
+
+```fors
+fn cors(handler: Handler, origins: [string]): Handler
+```
+
+The handler, answering browsers' cross-origin requests from the origins
+given (`["https://example.com"]`, or `["*"]` for any): a preflight
+(OPTIONS with `access-control-request-method`) is answered 204 without
+calling the handler, and other answers say the origin may read them.
+Requests from other origins are answered as they would be, without that.
 
 ### redirect
 

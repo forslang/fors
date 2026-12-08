@@ -2647,6 +2647,24 @@ internal partial class Compiler
       return;
     }
 
+    // A name a module the file uses whole has, written through it: `Get`
+    // after `use std.http` is `http.Get`.
+    var through = _cases.Keys
+      .Where(k => k.EndsWith($".{name}", StringComparison.Ordinal) && k.Count(c => c == '.') == 1
+                  && !k.StartsWith($"{Modules.Root}.", StringComparison.Ordinal))
+      .Concat(_modules.Where(x => !x.Key.Contains('.') && x.Key != Modules.Root && x.Value.ContainsKey(name))
+        .Select(x => $"{x.Key}.{name}"))
+      .Distinct()
+      .Order(StringComparer.Ordinal)
+      .ToList();
+    if (through.Count > 0)
+    {
+      _diagnostics.Report($"'{name}' is not defined", span,
+        hint: $"did you mean {OneOf([.. through.Select(t => $"'{t}'")])}?",
+        fixes: [.. through.Select(t => new DiagnosticFix($"Write '{t}'", [new TextChange(span, t)]))]);
+      return;
+    }
+
     // A typo of a name that is here: a local, a global, a module's name.
     var close = modules.Count > 0 || suggestions.Count > 0
       ? []

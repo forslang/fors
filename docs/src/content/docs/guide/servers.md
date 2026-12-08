@@ -102,6 +102,65 @@ fn guarded(request: Request): Response {
 }
 ```
 
+## Reading requests
+
+A handler reads what came with a request through functions that give a
+`Result` whose `Err` is a 400 response saying what was wrong, so `?` passes it
+on from a handler giving a `Result[Response, Response]`:
+
+```fors
+use std.http
+use std.http.{Request, Response}
+use std.json
+
+struct User: json.Jsonable { name: string, age: int }
+
+fn create(request: Request): Result[Response, Response] {
+  request >> http.body_json? -> user: User
+  request >> http.query_int("page")? ?? 1 -> page
+  Ok("{user.name} is {user.age}, page {page}" >> http.text)
+}
+
+fn answer(request: Request): string {
+  request >> create >> http.either -> response
+  response.body >> std.binary.to_text ?? "" -> body
+  "{response.status} {body}"
+}
+
+http.request(http.Post, "/users?page=2") with(body: "\{\"name\": \"Ada\", \"age\": 36}" >> bytes)
+  >> answer >> print
+http.request(http.Post, "/users") with(body: "\{\"name\": \"Ada\"}" >> bytes) >> answer >> print
+```
+
+```text title="Output"
+200 Ada is 36, page 2
+400 the body isn't what was wanted: age is missing
+```
+
+- `http.body_json` reads the body as the Jsonable type wanted where it is
+  used, `http.body_form` an HTML form's fields, `http.body_text` text.
+- `http.param("id")` and `http.param_int("id")` read what the route matched,
+  `http.query_int("page")` a query parameter (none when it isn't given), and
+  `http.header("Content-Type")` a header in any case.
+- `http.cookies(request)` gives the cookies sent, and
+  `response >> http.with_cookie(http.Cookie(name: "session", value: id))` sets
+  one (`HttpOnly` and `SameSite=Lax` by default; `max_age`, `secure`, `path`
+  and `domain` too). `http.without_cookie(name, path)` removes one.
+
+## Middleware
+
+A handler is an `http.Handler`, a `fn(Request): Response`, so middleware is a
+function from one handler to another, piped one after another:
+
+```fors fragment
+app >> http.handler >> http.logged >> http.cors(["https://example.com"]) -> served
+http.Server(port: 8080) >> http.serve(served) -> _
+```
+
+`http.logged` writes `GET /users/7 200 1.4ms` to stderr for each request.
+`http.cors` lets the origins given (`["*"]` for any) read the answers from a
+browser, answering the browser's preflight requests itself.
+
 ## Serving
 
 `http.serve` listens on a port and answers every request with a handler,

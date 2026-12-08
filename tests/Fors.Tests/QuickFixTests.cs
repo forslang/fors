@@ -396,4 +396,17 @@ public class QuickFixTests
       Fixed("struct Home: Jsonable {\n  message: string\n}\nHome(message: \"a\") >> print", "unknown trait 'Jsonable'",
         "Add 'use std.json' and write 'json.Jsonable'"));
   }
+
+  // A name a module the file uses whole has is written through it: `Get`
+  // after `use std.http` is `http.Get`, `trim` after `use std.strings -> s`
+  // is `s.trim`.
+  [Theory]
+  [InlineData("use std.http\nhttp.request(Get, \"/\") >> print", "'Get' is not defined", "Write 'http.Get'",
+    "use std.http\nhttp.request(http.Get, \"/\") >> print")]
+  [InlineData("use std.strings -> s\n\" a\" >> trim >> print", "'trim' is not defined", "Write 's.trim'",
+    "use std.strings -> s\n\" a\" >> s.trim >> print")]
+  public void ANameOfAModuleUsedWhole_IsWrittenThroughIt(string source, string message, string title, string expected)
+  {
+    Assert.Equal(expected, Fixed(source, message, title));
+  }
 }

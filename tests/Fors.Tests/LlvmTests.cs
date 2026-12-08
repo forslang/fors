@@ -1925,6 +1925,26 @@ public sealed class LlvmTests : IDisposable
       "{response.status} {response.headers} {body}" >> print
     }
     """,
+    // std.http's tools for handlers: bodies, typed params, cookies, cors
+    """
+    use std.http
+    use std.http.{Request, Response, Cookie}
+    use std.json
+    struct User: json.Jsonable { name: string, age: int }
+    fn create(request: Request): Result[Response, Response] {
+      request >> http.body_json? -> user: User
+      request >> http.query_int("page")? ?? 1 -> page
+      request >> http.cookies -> jar
+      Ok("{user.name} {user.age} {page} {jar}" >> http.text >> http.with_cookie(Cookie(name: "id", value: "7", max_age: 60)))
+    }
+    fn answer(request: Request): Response { request >> create >> http.either }
+    answer >> http.cors(["*"]) -> app
+    fn sent(r: Response): string { r >> http.written >> std.binary.to_text ?? "" }
+    http.request(http.Post, "/?page=2") with(body: "\{\"name\": \"Ada\", \"age\": 3}" >> bytes,
+      headers: ["cookie": "a=1; b=2", "origin": "https://x.example"]) >> app >> sent >> print
+    http.request(http.Post, "/?page=x") with(body: "\{\"name\": \"Ada\", \"age\": 3}" >> bytes) >> app >> sent >> print
+    http.request(http.Post, "/") with(body: "a=1&b=x+y%21" >> bytes) >> http.body_form >> print
+    """,
     // json.Names styling a whole type's names, both ways
     """
     use std.json

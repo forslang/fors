@@ -121,8 +121,8 @@ public class ModuleTests
   [Theory]
   [InlineData("\"a\" >> nothing", "'nothing' is not defined")]
   [InlineData("1 >> g", "'g' is not defined")]
-  [InlineData("use std.maps -> m\n[\"a\": 1] >> keys", "'keys' is not defined (did you mean 'std.maps.keys'?)")]
-  [InlineData("use std.strings\n\"a\" >> words", "'words' is not defined (did you mean 'std.strings.words'?)")]
+  [InlineData("use std.maps -> m\n[\"a\": 1] >> keys", "'keys' is not defined (did you mean 'm.keys'?)")]
+  [InlineData("use std.strings\n\"a\" >> words", "'words' is not defined (did you mean 'strings.words'?)")]
   [InlineData("fn f(): int { lines }", "'lines' is not defined (did you mean 'std.strings.lines'?)")]
   [InlineData("1 => trim", "'trim' is not defined")]
   public void UndefinedName_HintsAtTheModuleThatHasIt(string source, string message)
