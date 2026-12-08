@@ -266,41 +266,43 @@ fn route[F](comptime pattern: string, comptime handler: F): string {
 }
 ```
 
-What follows a `return` worked out while compiling is left out of the copy, so a search over a
-type's fields can return from inside the unrolled loop and put the error after it. This
-gives a field by its name, with a getter typed for it, and refuses a name the struct doesn't
-have:
+A type given to `comptime t: type` is also `t` in the function's types, and a `_` in the
+return type of a function read while compiling is what each copy's body gives. What follows a
+`return` worked out while compiling is left out of the copy, so a search over a type's fields
+can return from inside the unrolled loop and put the error after it. Together they give a
+field by its name, typed as the field is, refusing a name the struct doesn't have:
 
 ```fors
 use std.reflect
 
-struct Field[T, U] { name: string, get: fn(T): U }
+struct Getter[T, U] { name: string, get: fn(T): U }
 
-fn field[T, U](comptime t: type, comptime name: string): Field[T, U] {
-  reflect.fields(t) >> for f {
-    if f.name == name { return Field(name: name, get: fn(v: T): U { v >> reflect.get(f) }) }
+fn start(comptime t: type): Getter[t, none] { Getter(name: "", get: fn(_v: t) { none }) }
+
+fn field[T, X](_from: Getter[T, X], comptime name: string): Getter[T, _] {
+  reflect.fields(T) >> for f {
+    if f.name == name { return Getter(name: name, get: fn(v: T) { v >> reflect.get(f) }) }
   }
-  reflect.compile_error("{reflect.name(t)} has no field '{name}'")
+  reflect.compile_error("{reflect.name(T)} has no field '{name}'")
 }
 
 struct User { name: string, age: int }
 
-fn show(u: User): string {
-  field(User, "age") -> age: Field[User, int]
-  "{age.name} is {u >> age.get}"
-}
-
-User(name: "Ada", age: 36) >> show >> print
+start(User) >> field("age") -> age
+"{age.name} is {User(name: "Ada", age: 36) >> age.get}" >> print
 ```
 
 ```text title="Output"
 age is 36
 ```
 
-Any other mistake a copy makes is reported at the call that asked for it too, with the place
-inside the function as a related label: `field(User, "age")` where a `Field[User, string]` is
-wanted is `expected string, found int` at that call. A mistake the function makes whatever it
-is given is reported once, in the function.
+`start(User)` is a `Getter[User, none]`, and `field("age")` a `Getter[User, int]`: the `_` is the
+type of the field it found. A `_` is only allowed where a function reads types while compiling,
+since only a copy can say what it is.
+
+A mistake a copy makes is reported at the call that asked for it, with the place inside the
+function as a related label, as `compile_error` is. A mistake the function makes whatever it is
+given is reported once, in the function.
 
 ## Where reflection works
 

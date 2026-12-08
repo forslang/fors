@@ -111,6 +111,11 @@ internal partial class TypeChecker : IComptimeHost
       _diagnostics.Report("only a top-level function's parameter can be comptime", parameter.ComptimeSpan ?? parameter.Span);
     }
 
+    foreach (var function in elsewhere.Where(f => f.ReturnType is { } r && WorkedOutCount(r) > 0))
+    {
+      ReportWorkedOut(function);
+    }
+
     foreach (var function in _program.Functions)
     {
       var names = TypeParameterNames(function.TypeParameters);
@@ -121,6 +126,11 @@ internal partial class TypeChecker : IComptimeHost
       if (!(function.TypeParameters.Count > 0 && used.Any(n => names.Contains(n.Name))) && !reflects
           && !comptimeParameters)
       {
+        if (function.ReturnType is { } returned && WorkedOutCount(returned) > 0)
+        {
+          ReportWorkedOut(function);
+        }
+
         continue;
       }
 
@@ -230,6 +240,13 @@ internal partial class TypeChecker : IComptimeHost
           types[parameter.Name] = type;
         }
 
+        // the types given to `comptime t: type` and what each `_` of the
+        // return type was worked out to be
+        foreach (var name in ExtraTypeNames(function))
+        {
+          types[name] = Resolve(bindings.GetValueOrDefault(name, TypeSymbol.Unknown));
+        }
+
         if (!concrete)
         {
           continue;
@@ -277,7 +294,7 @@ internal partial class TypeChecker : IComptimeHost
         _copiesToCheck.Remove((copy, function, signature, types));
         // calls the copy makes are asked for by the call it was made for
         _checkingAskedAt = _askedAt.GetValueOrDefault(copy);
-        _typeParameters = TypeParameterNames(function.TypeParameters);
+        _typeParameters = FunctionTypeParameterNames(function);
         EnterConstraints(function);
         if (_implCopyConditions.TryGetValue(copy, out var conditions))
         {
@@ -440,11 +457,23 @@ internal partial class TypeChecker : IComptimeHost
     }
 
     _copies.Add((function, key, copy));
-    // a parameter given a type is left out of the copy, which knows it
+    // a parameter given a type is left out of the copy, which knows it, as
+    // it knows what each `_` of its return type is
     signature = signature with
     {
       Parameters = [.. signature.Parameters.Where((_, i) => i >= function.Parameters.Count || !TakesAType(function.Parameters[i]))],
     };
+    var extras = ExtraTypeNames(function).ToList();
+    if (extras.Count > 0)
+    {
+      var fixedTypes = function.TypeParameters.ToDictionary(p => p.Name, TypeSymbol (p) => new TypeParameterSymbol(p.Name));
+      foreach (var name in extras)
+      {
+        fixedTypes[name] = types.GetValueOrDefault(name, TypeSymbol.Unknown);
+      }
+
+      signature = (FunctionTypeSymbol)TypeSymbol.Substitute(signature, fixedTypes);
+    }
     _functionSignatures[copy] = signature;
     var variable = new Variable((FunctionTypeSymbol)TypeSymbol.Substitute(signature, NoBindings), false,
       SymbolKind.Function, copy.NameSpan, copy, Signature: signature);
@@ -460,6 +489,125 @@ internal partial class TypeChecker : IComptimeHost
   }
 
   private ComptimeExpander Expander(List<Diagnostic> problems) => new(this, problems);
+
+  // `_` in a return type is worked out by each copy, which only a function
+  // read while compiling gets.
+  private void ReportWorkedOut(FunctionDeclaration function)
+  {
+    _diagnostics.Report("'_' in a return type is worked out by each copy of the function, so only one that reads types while compiling can have it",
+      function.ReturnType!.Span, hint: "write the type");
+  }
+
+  // The names a function's type parameters don't list: its `comptime t:
+  // type` parameters and the `_`s of its return type.
+  private static IEnumerable<string> ExtraTypeNames(FunctionDeclaration function) =>
+    FunctionTypeParameterNames(function).Except(function.TypeParameters.Select(p => p.Name));
+
+  // The type an argument given to `comptime t: type` names, when it is known
+  // here.
+  private TypeSymbol? TypeArgument(Expression argument) =>
+    (ComptimeExpander.ForwardedArgument(argument) ?? Expander([]).Known(argument)) is TypeValue value
+      ? value.Type
+      : BuiltinTypeNamed(argument);
+
+  [ThreadStatic] private static int _workingOut;
+
+  // What each `_` of a reflecting function's return type stands for at this
+  // call: the copy the call gets is made and checked now, in a fork of the
+  // checker the function belongs to, with each `_` a hole its body fills.
+  // So the flow after the call knows the type (`field("tags")` gives an
+  // On[User, [string]]). The real copy is made with the others, later.
+  private void WorkOutReturnType(CallExpression e, FunctionDeclaration function, FunctionTypeSymbol signature,
+    Dictionary<string, TypeSymbol> withHoles)
+  {
+    var open = ExtraTypeNames(function).Where(n => n.StartsWith(WorkedOutPrefix, StringComparison.Ordinal)
+                                                   && !IsConcrete(Resolve(withHoles.GetValueOrDefault(n, TypeSymbol.Unknown))))
+      .ToList();
+    if (open.Count == 0 || _inReflectingBody || _workingOut > 8)
+    {
+      return;
+    }
+
+    var owner = _comptimeFunctions.Contains(function)
+      ? this
+      : _imports.Select(i => i.Value.Owner).FirstOrDefault(o => o is not null && o._comptimeFunctions.Contains(function));
+    if (owner is null)
+    {
+      return;
+    }
+
+    var types = new Dictionary<string, TypeSymbol>();
+    foreach (var name in FunctionTypeParameterNames(function).Except(open))
+    {
+      var type = Resolve(withHoles.GetValueOrDefault(name, TypeSymbol.Unknown));
+      if (!IsConcrete(type))
+      {
+        return;
+      }
+
+      types[name] = type;
+    }
+
+    var bag = _diagnostics;
+    _diagnostics = new DiagnosticBag();
+    var values = ComptimeArguments(e, function);
+    _diagnostics = bag;
+    if (values is null)
+    {
+      return;
+    }
+
+    var fork = owner.Fork(new DiagnosticBag());
+    fork.StartClean();
+    var copy = fork.CopyFor(function, signature, types, values);
+    var holes = open.ToDictionary(n => n, _ => fork.NewHole());
+    foreach (var (name, hole) in holes)
+    {
+      types[name] = hole;
+    }
+
+    fork._typeParameters = FunctionTypeParameterNames(function);
+    fork.EnterConstraints(function);
+    fork._concreteTypes = types;
+    _workingOut++;
+    try
+    {
+      var full = (FunctionTypeSymbol)TypeSymbol.Substitute(signature with
+      {
+        Parameters = [.. signature.Parameters.Where((_, i) => i >= function.Parameters.Count || !TakesAType(function.Parameters[i]))],
+      }, types);
+      fork.CheckFunctionBody(copy.Parameters, full, copy.Body, copy.ReturnType, $"'{function.Name}'");
+    }
+    finally
+    {
+      _workingOut--;
+    }
+
+    foreach (var (name, hole) in holes)
+    {
+      var found = fork.Resolve(hole);
+      if (IsConcrete(found))
+      {
+        Infer(withHoles[name], found);
+      }
+    }
+  }
+
+  // A fork that checks a copy as if at the top: no locals, loops or
+  // function around it.
+  private void StartClean()
+  {
+    Unsafe.AsRef(in _scopes).RemoveRange(1, _scopes.Count - 1);
+    _scopeEnds.Clear();
+    _pipedValueTypes.Clear();
+    _loopBreaks.Clear();
+    _returnType = null;
+    _inferredReturns = null;
+    _inReflectingBody = false;
+    _currentFunction = null;
+    _concreteTypes = null;
+    _checkingAskedAt = null;
+  }
 
   // What the comptime parameters of each copy were given, as keys: two
   // calls giving the same values share a copy.

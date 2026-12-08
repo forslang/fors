@@ -387,4 +387,72 @@ public sealed class ComptimeParameterTests : IDisposable
     var error = Assert.Single(errors);
     Assert.Equal(3, error.Span.Start.Line);
   }
+
+  // A type given to `comptime t: type` is `t` in the function's types, and
+  // a `_` in its return type is what each copy's body gives.
+  private const string Getters = """
+    use std.reflect
+    struct Getter[T, U] { name: string, get: fn(T): U? }
+    fn start(comptime t: type): Getter[t, none] { Getter(name: "", get: fn(_v: t): none? { none }) }
+    fn field[T, X](_from: Getter[T, X], comptime name: string): Getter[T, _] {
+      reflect.fields(T) >> for f {
+        if f.name == name { return Getter(name: name, get: fn(v: T) { v >> reflect.get(f) }) }
+      }
+      reflect.compile_error("{reflect.name(T)} has no field '{name}'")
+    }
+    fn size[T, U](v: T, g: Getter[T, [U]]): int { (v >> g.get ?? []) >> length }
+    fn shout[T](v: T, g: Getter[T, string]): string { (v >> g.get ?? "") ++ "!" }
+    struct User { name: string, tags: [string] = [], nick: string? = none }
+
+    """;
+
+  [Fact]
+  public void ATypeGiven_IsATypeInTheSignature_AndAnUnderscoreIsWhatTheCopyGives()
+  {
+    Assert.Equal("2\nAda!\nnone\n", Run(Getters + """
+      User(name: "Ada", tags: ["a", "b"]) >> size(start(User) >> field("tags")) >> print
+      User(name: "Ada") >> shout(start(User) >> field("name")) >> print
+      start(User) >> field("nick") -> nick
+      User(name: "Ada") >> nick.get >> print
+      """));
+  }
+
+  [Fact]
+  public void AGetterFromAModule_HasItsFieldsType()
+  {
+    File.WriteAllText(Path.Combine(_folder, "getters.fors"), Getters.Replace("fn start", "pub fn start")
+      .Replace("fn field", "pub fn field").Replace("struct Getter", "pub struct Getter").Replace("struct User", "struct Unused"));
+    var main = Path.Combine(_folder, "main.fors");
+    const string source = """
+      use getters
+      struct Item { title: string, count: int }
+      getters.start(Item) >> getters.field("count") -> count
+      Item(title: "x", count: 3) >> count.get ?? 0 >> then n { n + 1 } >> print
+      """;
+    File.WriteAllText(main, source);
+    Assert.Equal("4\n", Run(source, main));
+  }
+
+  [Fact]
+  public void AStageThatDoesntFitWhatIsPiped_IsUnderlined_NotTheChainBeforeIt()
+  {
+    var source = Getters + """
+      fn as_text[T](g: Getter[T, string]): Getter[T, string] { g }
+      fn f(): Getter[User, string] {
+        start(User)
+          >> field("tags")
+          >> as_text
+      }
+      """;
+    var error = Assert.Single(Errors(source), d => d.Message.StartsWith("expected"));
+    Assert.Equal("expected Getter[User, string], found Getter[User, [string]]", error.Message);
+    Assert.Equal(source.Split('\n').ToList().FindIndex(l => l.Contains(">> as_text")) + 1, error.Span.Start.Line);
+  }
+
+  [Fact]
+  public void AnUnderscore_InAnOrdinaryFunctionsReturnType_IsReported()
+  {
+    var error = Assert.Single(Errors("fn f(x: int): [_] { [x] }"));
+    Assert.StartsWith("'_' in a return type is worked out by each copy", error.Message);
+  }
 }

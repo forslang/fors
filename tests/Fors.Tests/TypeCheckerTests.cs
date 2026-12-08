@@ -887,7 +887,7 @@ public class TypeCheckerTests
 
   [Theory]
   [InlineData(Double + "[1, 2, 3] -> mut list\nlist >> for n { n >> double >> string } => list", "expected [int], found [string]", "list >> for n { n >> double >> string }")]
-  [InlineData(Double + "[1, 2, 3] -> mut list\nlist >> for n { n >> string >> double } => list", "expected int, found string", "n >> string")]
+  [InlineData(Double + "[1, 2, 3] -> mut list\nlist >> for n { n >> string >> double } => list", "expected int, found string", "double")]
   [InlineData("\"a\" -> name\nname == \"a\" >> print", "expected string, found none", "\"a\" >> print")]
   [InlineData("(1 >> print) + 1", "expected int, found none", "(1 >> print)")]
   [InlineData("(\"x\" >> write >> string) ++ 1", "expected string, found int", "1")]

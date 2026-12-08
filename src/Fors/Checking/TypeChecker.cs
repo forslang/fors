@@ -339,7 +339,7 @@ internal partial class TypeChecker(
       // (see TypeChecker.Comptime)
       _inReflectingBody = _comptimeFunctions.Contains(function);
       _currentFunction = functionVariables[i];
-      _typeParameters = TypeParameterNames(function.TypeParameters);
+      _typeParameters = FunctionTypeParameterNames(function);
       EnterConstraints(function);
       // a comptime parameter's type is only known in each copy, so here it
       // is unknown (`handler(n)` on a `handler: F`)
@@ -349,6 +349,15 @@ internal partial class TypeChecker(
           Parameters = [.. signatures[i].Parameters.Select((t, j) => function.Parameters[j].IsComptime ? TypeSymbol.Unknown : t)],
         }
         : signatures[i];
+      // what each `_` of the return type stands for is only known in each
+      // copy, so here it is unknown
+      if (function.ReturnType is { } returned && WorkedOutCount(returned) > 0)
+      {
+        var erased = FunctionTypeParameterNames(function).ToDictionary(n => n,
+          n => n.StartsWith(WorkedOutPrefix, StringComparison.Ordinal) ? TypeSymbol.Unknown : new TypeParameterSymbol(n));
+        signature = (FunctionTypeSymbol)TypeSymbol.Substitute(signature, erased);
+      }
+
       CheckFunctionBody(function.Parameters, signature, function.Body, function.ReturnType, $"'{function.Name}'");
       _constraints = [];
       _typeParameters = NoTypeParameters;
@@ -1600,7 +1609,7 @@ internal partial class TypeChecker(
     // call can't decide them (`fn g(a: T)` called as `g("s")`). Its own are
     // the callee's to infer.
     var bindings = new Dictionary<string, TypeSymbol>();
-    var own = TypeParameterNames(function.TypeParameters);
+    var own = FunctionTypeParameterNames(function);
     foreach (var name in _typeParameters.Where(n => !own.Contains(n)))
     {
       bindings[name] = new TypeParameterSymbol(name);
@@ -1611,20 +1620,41 @@ internal partial class TypeChecker(
       Unify(signature.Parameters[i], argumentTypes[i], bindings);
     }
 
+    // a type given to `comptime t: type` is what `t` stands for
+    for (var i = 0; i < function.Parameters.Count && i < e.Arguments.Count; i++)
+    {
+      if (TakesAType(function.Parameters[i]) && TypeArgument(e.Arguments[i]) is { } given)
+      {
+        bindings[function.Parameters[i].Name] = given;
+      }
+    }
+
     // What the arguments leave open, the type wanted where the call stands
     // may tell (`text >> json.decode -> user: Result[User, JsonError]`), as
     // it does for a trait's function such as zero().
     if (expected is not null)
     {
       Unify(signature.ReturnType, expected, bindings);
+      // what a `_` stands for is the copy's to say, not the place's
+      foreach (var name in bindings.Keys.Where(n => n.StartsWith(WorkedOutPrefix, StringComparison.Ordinal)).ToList())
+      {
+        bindings.Remove(name);
+      }
     }
 
     var withHoles = WithHoles(bindings, signature);
     for (var i = 0; i < argumentTypes.Count; i++)
     {
-      Expect(TypeSymbol.Substitute(signature.Parameters[i], withHoles), argumentTypes[i], e.Arguments[i].Span,
+      // a value piped in from a chain of stages is shown at the stage it
+      // doesn't fit, not as the whole chain before it
+      var argumentSpan = i == 0 && e.IsPiped && Unparenthesized(e.Arguments[0]) is CallExpression { IsPiped: true }
+        ? StageSpan(e)
+        : e.Arguments[i].Span;
+      Expect(TypeSymbol.Substitute(signature.Parameters[i], withHoles), argumentTypes[i], argumentSpan,
         new DiagnosticLabel(ParameterNameSpan(function.Parameters[i]), $"'{function.Parameters[i].Shown}' is declared here"));
     }
+
+    WorkOutReturnType(e, function, signature, withHoles);
 
     if (CalleeNameSpan(e.Callee) is { } span)
     {
@@ -2321,6 +2351,15 @@ internal partial class TypeChecker(
       {
         _declared.Add((variable, parameter.Name, nameSpan));
       }
+
+      // a type given to `comptime t: type` is used when `t` names a type in
+      // the signature
+      if (TakesAType(parameter)
+          && (parameters.Any(p => p.Type is { } t && NamesType(t, parameter.Name))
+              || (returnTypeNode is not null && NamesType(returnTypeNode, parameter.Name))))
+      {
+        _reads.Add(variable);
+      }
     }
 
     // A function made where a mut global is narrowed (a lambda inside
@@ -2439,6 +2478,21 @@ internal partial class TypeChecker(
     IReadOnlyDictionary<string, EnumDefinition>? enums = null,
     IReadOnlyDictionary<string, TypeAliasDefinition>? aliases = null)
   {
+    // a type given to `comptime t: type` is `t` in the other types, and each
+    // `_` in the return type is worked out by the copy for a call
+    var names = new HashSet<string>(typeParameters);
+    names.UnionWith(parameters.Where(TakesAType).Select(p => p.Name));
+    if (returnType is not null)
+    {
+      var count = 0;
+      returnType = NumberWorkedOut(returnType, ref count);
+      for (var i = 1; i <= count; i++)
+      {
+        names.Add($"{WorkedOutPrefix}{i}");
+      }
+    }
+
+    typeParameters = names;
     return new FunctionTypeSymbol(
       [
         .. parameters.Select(p => TakesAType(p)
@@ -2472,6 +2526,92 @@ internal partial class TypeChecker(
   private static HashSet<string> TypeParameterNames(IReadOnlyList<TypeParameter> typeParameters)
   {
     return [.. typeParameters.Select(p => p.Name)];
+  }
+
+  // Whether a type names this one anywhere inside it.
+  private static bool NamesType(TypeNode node, string name) => node switch
+  {
+    NamedType named => named.Name == name || (named.Arguments ?? []).Any(a => NamesType(a, name)),
+    ListType list => NamesType(list.Element, name),
+    MapType map => NamesType(map.Key, name) || NamesType(map.Value, name),
+    OptionalType optional => NamesType(optional.Inner, name),
+    TupleType tuple => tuple.Elements.Any(e => NamesType(e, name)),
+    Syntax.FunctionType function => function.Parameters.Any(p => NamesType(p, name))
+                                    || (function.ReturnType is not null && NamesType(function.ReturnType, name)),
+    _ => false,
+  };
+
+  // `_` in a return type, numbered: what each stands for is worked out by
+  // the copy a call gets (`fn field[T, X](…): On[T, _]`).
+  internal const string WorkedOutPrefix = "_·";
+
+  // A function's type parameters, with the names of its `comptime t: type`
+  // parameters and of the `_`s in its return type.
+  internal static HashSet<string> FunctionTypeParameterNames(FunctionDeclaration function)
+  {
+    var names = TypeParameterNames(function.TypeParameters);
+    names.UnionWith(function.Parameters.Where(TakesAType).Select(p => p.Name));
+    var count = function.ReturnType is null ? 0 : WorkedOutCount(function.ReturnType);
+    for (var i = 1; i <= count; i++)
+    {
+      names.Add($"{WorkedOutPrefix}{i}");
+    }
+
+    return names;
+  }
+
+  internal static int WorkedOutCount(TypeNode node)
+  {
+    var count = 0;
+    NumberWorkedOut(node, ref count);
+    return count;
+  }
+
+  private static TypeNode NumberWorkedOut(TypeNode node, ref int count)
+  {
+    switch (node)
+    {
+      case NamedType { Name: "_", Arguments: null or [] } named:
+        count++;
+        return named with { Name = $"{WorkedOutPrefix}{count}" };
+      case NamedType { Arguments: { Count: > 0 } arguments } named:
+        var numbered = new List<TypeNode>();
+        foreach (var argument in arguments)
+        {
+          numbered.Add(NumberWorkedOut(argument, ref count));
+        }
+
+        return named with { Arguments = numbered };
+      case ListType list:
+        return list with { Element = NumberWorkedOut(list.Element, ref count) };
+      case MapType map:
+        var key = NumberWorkedOut(map.Key, ref count);
+        return map with { Key = key, Value = NumberWorkedOut(map.Value, ref count) };
+      case OptionalType optional:
+        return optional with { Inner = NumberWorkedOut(optional.Inner, ref count) };
+      case TupleType tuple:
+        var elements = new List<TypeNode>();
+        foreach (var element in tuple.Elements)
+        {
+          elements.Add(NumberWorkedOut(element, ref count));
+        }
+
+        return tuple with { Elements = elements };
+      case Syntax.FunctionType function:
+        var parameters = new List<TypeNode>();
+        foreach (var parameter in function.Parameters)
+        {
+          parameters.Add(NumberWorkedOut(parameter, ref count));
+        }
+
+        return function with
+        {
+          Parameters = parameters,
+          ReturnType = function.ReturnType is null ? null : NumberWorkedOut(function.ReturnType, ref count),
+        };
+      default:
+        return node;
+    }
   }
 
   private static string? CalleeName(Expression callee)

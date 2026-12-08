@@ -454,6 +454,25 @@ public sealed class LlvmTests : IDisposable
     describe(int) >> print
     greet("ada") >> print
     """,
+    // a type given to `comptime t: type` used as a type, and a `_` in a
+    // return type worked out from each copy
+    """
+    use std.reflect
+    struct Getter[T, U] { name: string, get: fn(T): U? }
+    fn start(comptime t: type): Getter[t, none] { Getter(name: "", get: fn(_v: t): none? { none }) }
+    fn field[T, X](_from: Getter[T, X], comptime name: string): Getter[T, _] {
+      reflect.fields(T) >> for f {
+        if f.name == name { return Getter(name: name, get: fn(v: T) { v >> reflect.get(f) }) }
+      }
+      reflect.compile_error("{reflect.name(T)} has no field '{name}'")
+    }
+    struct User { name: string, tags: [string] = [], nick: string? = none }
+    start(User) >> field("tags") -> tags
+    start(User) >> field("nick") -> nick
+    User(name: "Ada", tags: ["a", "b"]) -> u
+    (u >> tags.get ?? []) >> length >> print
+    u >> nick.get >> print
+    """,
     // a field found by name while compiling, returning from inside the
     // unrolled loop, with a compile_error after it for a name not there
     """
