@@ -1324,6 +1324,11 @@ internal partial class TypeChecker(
 
   private TypeSymbol CheckCall(CallExpression e, TypeSymbol? expected = null)
   {
+    if (CheckedProbe(e))
+    {
+      return TypeSymbol.Unknown;
+    }
+
     // worked out in a copy made for a type, never left for the program
     if (ReflectMember(e.Callee) is { } member && !_inReflectingBody)
     {
