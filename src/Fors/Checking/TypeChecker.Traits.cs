@@ -1185,7 +1185,26 @@ internal partial class TypeChecker
   private TypeSymbol CheckTraitFunctionValue(NameExpression e, Variable variable, TraitFunctionInfo info,
     TypeSymbol? expected)
   {
-    Record(e.Span, e.Name, variable);
+    // one a `use` brought in is that use being used
+    if (_useNames.ContainsKey(e.Name) && Globals.TryGetValue(e.Name, out var global) && ReferenceEquals(global, variable))
+    {
+      _usedUseNames.Add(e.Name);
+    }
+
+    return CheckTraitFunctionValue(e, e.Name, e.Span, variable, info, expected);
+  }
+
+  // A trait's function used as a value through its module, `shapes.show`.
+  private (Variable Variable, TraitFunctionInfo Info)? TraitFunctionAt(FieldExpression e) =>
+    CalleeName(e) is { } name && _moduleNatives.TryGetValue(ResolveAlias(name), out var found)
+                              && found.TraitFunction is { } info
+      ? (found, info)
+      : null;
+
+  private TypeSymbol CheckTraitFunctionValue(Expression e, string name, Span span, Variable variable,
+    TraitFunctionInfo info, TypeSymbol? expected)
+  {
+    Record(span, name, variable);
     RecordFunctionRead(variable);
     var bindings = new Dictionary<string, TypeSymbol>();
     if (expected is FunctionTypeSymbol function)
@@ -1201,12 +1220,12 @@ internal partial class TypeChecker
         return variable.Type;
       }
 
-      _diagnostics.Report($"can't tell which '{e.Name}' this is", e.Span,
-        hint: $"call it in a lambda, fn(x) {{ x >> {e.Name} }}, or where its type is known");
+      _diagnostics.Report($"can't tell which '{name}' this is", span,
+        hint: $"call it in a lambda, fn(x) {{ x >> {name} }}, or where its type is known");
       return variable.Type;
     }
 
-    if (TraitTargetFor(info, self, e.Span) is { } target)
+    if (TraitTargetFor(info, self, span) is { } target)
     {
       _traitTargets[e] = target;
     }

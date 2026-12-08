@@ -349,16 +349,22 @@ internal partial class TypeChecker(
           Parameters = [.. signatures[i].Parameters.Select((t, j) => function.Parameters[j].IsComptime ? TypeSymbol.Unknown : t)],
         }
         : signatures[i];
-      // what each `_` of the return type stands for is only known in each
-      // copy, so here it is unknown
-      if (function.ReturnType is { } returned && WorkedOutCount(returned) > 0)
+      // what each `_` of the return type and each `comptime t: type` stand
+      // for is only known in each copy, so here they are unknown
+      var onlyInCopies = FunctionTypeParameterNames(function)
+        .Where(n => n.StartsWith(WorkedOutPrefix, StringComparison.Ordinal)
+                    || function.Parameters.Any(p => p.Name == n && TakesAType(p)))
+        .ToList();
+      if (onlyInCopies.Count > 0)
       {
         var erased = FunctionTypeParameterNames(function).ToDictionary(n => n,
-          n => n.StartsWith(WorkedOutPrefix, StringComparison.Ordinal) ? TypeSymbol.Unknown : new TypeParameterSymbol(n));
+          n => onlyInCopies.Contains(n) ? TypeSymbol.Unknown : new TypeParameterSymbol(n));
         signature = (FunctionTypeSymbol)TypeSymbol.Substitute(signature, erased);
+        _concreteTypes = onlyInCopies.ToDictionary(n => n, _ => TypeSymbol.Unknown);
       }
 
       CheckFunctionBody(function.Parameters, signature, function.Body, function.ReturnType, $"'{function.Name}'");
+      _concreteTypes = null;
       _constraints = [];
       _typeParameters = NoTypeParameters;
       _currentFunction = null;
@@ -1043,6 +1049,11 @@ internal partial class TypeChecker(
             }
           }
 
+          if (!ReferenceEquals(expression, _callee) && found.TraitFunction is { } traitFunction)
+          {
+            return CheckTraitFunctionValue(e, e.Name, CalleeNameSpan(e) ?? e.Span, found, traitFunction, null);
+          }
+
           if (!ReferenceEquals(expression, _callee))
           {
             ReportIfOnlyCallable(found, name, e.Span);
@@ -1178,6 +1189,8 @@ internal partial class TypeChecker(
       NameExpression e when CaseNamed(e) is { } info => CheckCaseName(info, e.Span, expected),
       NameExpression e when Lookup(e.Name) is { TraitFunction: { } info } variable =>
         CheckTraitFunctionValue(e, variable, info, expected),
+      FieldExpression e when !ReferenceEquals(expression, _callee) && TraitFunctionAt(e) is var (variable, info) =>
+        CheckTraitFunctionValue(e, e.Name, CalleeNameSpan(e) ?? e.Span, variable, info, expected),
       CallExpression e => CheckCallExpected(e, expected),
       ParenthesizedExpression e => CheckExpression(e.Inner, expected),
       BlockExpression e => CheckBlock(e, expected),
@@ -1395,6 +1408,7 @@ internal partial class TypeChecker(
       var argumentExpected = bare is LambdaExpression or TupleExpression or EndlessRangeExpression
                              || CaseNamed(bare) is { Types.Count: > 0 }
                              || (bare is NameExpression n && Lookup(n.Name) is { TraitFunction: not null })
+                             || (bare is FieldExpression path && TraitFunctionAt(path) is not null)
                              || (bare is NameExpression or FieldExpression
                                  && NativeOf(bare) is { Shapes: not null, Declarations: not null })
                              || (bare is NameExpression g && Lookup(g.Name) is { Function.TypeParameters.Count: > 0 })

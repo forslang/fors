@@ -455,4 +455,17 @@ public sealed class ComptimeParameterTests : IDisposable
     var error = Assert.Single(Errors("fn f(x: int): [_] { [x] }"));
     Assert.StartsWith("'_' in a return type is worked out by each copy", error.Message);
   }
+
+  [Fact]
+  public void ATraitCallOnAGivenType_IsResolvedInEachCopy()
+  {
+    Assert.Equal("0\n0.0\n", Run("""
+      fn zero_of(comptime t: type): t {
+        zero() -> z: t
+        z
+      }
+      zero_of(int) >> print
+      zero_of(float) >> print
+      """));
+  }
 }

@@ -200,4 +200,30 @@ public sealed class TraitModuleTests : IDisposable
       analysis.ModuleMembers.Where(m => m.Module == "shapes").Select(m => m.Name).Order(StringComparer.OrdinalIgnoreCase));
     Assert.All(analysis.ModuleMembers.Where(m => m.Module == "shapes"), m => Assert.Equal("", m.Prefix));
   }
+
+  // A trait's function whose Self only its return type tells, used as a
+  // value where a function is wanted: through the module, or brought in.
+  private const string Makers = """
+    pub struct Box[T] { item: T }
+    pub trait Make { fn made(): Box[Self] }
+    pub fn use_it[T](make: fn(): Box[T]): T { make().item }
+    """;
+
+  [Theory]
+  [InlineData("use makers\nfn go(): A { makers.use_it(makers.made) }")]
+  [InlineData("use makers\nuse makers.{made}\nfn go(): A { makers.use_it(made) }")]
+  public void ATraitFunctionFromAModule_IsAValue(string start)
+  {
+    File.WriteAllText(Path.Combine(_folder, "makers.fors"), Makers);
+    var (output, errors) = Run(start + """
+
+      struct A { s: string }
+      impl makers.Make for A { fn made(): makers.Box[A] { makers.Box(item: A(s: "a")) } }
+      go() >> print
+      """);
+    Assert.Empty(errors);
+    Assert.Equal("A(s: \"a\")\n", output);
+    var path = Path.Combine(_folder, "main.fors");
+    Assert.Empty(Pipeline.Compile(File.ReadAllText(path), path: path).Warnings);
+  }
 }
