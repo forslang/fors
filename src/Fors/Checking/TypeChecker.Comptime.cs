@@ -648,6 +648,10 @@ internal partial class TypeChecker : IComptimeHost
   // copy made elsewhere can read them.
   private static readonly ConditionalWeakTable<AttributeNode, StructDefinition> AttributeStructs = new();
 
+  // The cases holding no values an attribute's fields were given, as the
+  // checker of the attribute's file found them.
+  private static readonly ConditionalWeakTable<Expression, EnumCaseInfo> AttributeCases = new();
+
   // An attribute's value field by field: what it gives, then its struct's
   // defaults; null when its struct wasn't found.
   private static ComptimeStruct? AttributeValue(AttributeNode attribute)
@@ -688,6 +692,7 @@ internal partial class TypeChecker : IComptimeHost
     UnaryExpression { Operator: UnaryOperator.Negate, Operand: IntLiteralExpression n } => new PlainValue(-n.Value),
     UnaryExpression { Operator: UnaryOperator.Negate, Operand: FloatLiteralExpression f } => new PlainValue(-f.Value),
     ParenthesizedExpression e => PlainOf(e.Inner),
+    NameExpression or FieldExpression when AttributeCases.TryGetValue(expression, out var info) => new CaseNameValue(info),
     ListLiteralExpression e when e.Elements.Select(PlainOf).ToList() is var items && items.All(i => i is not null)
       => new ComptimeList(items!),
     _ => null,

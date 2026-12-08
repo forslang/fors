@@ -18,12 +18,15 @@ public static partial class Pipeline
 
   private const string JsonKey = "std.json.Key";
 
+  private const string JsonNames = "std.json.Names";
+
   internal static ParseResult DeriveJsonable(ParseResult parsed)
   {
     var program = parsed.Program;
     var names = UsedPaths(program.Uses);
     bool IsJsonable(NamedType name) => ResolvedPath(name.Name, names) == JsonTrait;
     bool IsKeyAttribute(AttributeNode attribute) => ResolvedPath(attribute.Name, names) == JsonKey;
+    bool IsNamesAttribute(AttributeNode attribute) => ResolvedPath(attribute.Name, names) == JsonNames;
 
     // Any other trait but Ordered (which the checker knows) is derived as
     // an impl giving nothing, so its default bodies give every function;
@@ -54,7 +57,7 @@ public static partial class Pipeline
       var derive = declaration.Derives.First(IsJsonable);
       // the writer only checks the fields now: Jsonable's default bodies
       // are the derive (see Std/json.fors)
-      var writer = new DeriveWriter(derive.Name, aliases, notJsonable, diagnostics, IsKeyAttribute);
+      var writer = new DeriveWriter(derive.Name, aliases, notJsonable, diagnostics, IsKeyAttribute, IsNamesAttribute);
       if (writer.Struct(declaration))
       {
         impls.Add(DerivedImpl(derive, declaration.Name, declaration.TypeParameters));
@@ -64,7 +67,7 @@ public static partial class Pipeline
     foreach (var declaration in enums)
     {
       var derive = declaration.Derives.First(IsJsonable);
-      var writer = new DeriveWriter(derive.Name, aliases, notJsonable, diagnostics, IsKeyAttribute);
+      var writer = new DeriveWriter(derive.Name, aliases, notJsonable, diagnostics, IsKeyAttribute, IsNamesAttribute);
       if (writer.Enum(declaration))
       {
         impls.Add(DerivedImpl(derive, declaration.Name, declaration.TypeParameters));
@@ -164,8 +167,29 @@ public static partial class Pipeline
     Dictionary<string, TypeNode> aliases,
     HashSet<string> notJsonable,
     List<Diagnostic> diagnostics,
-    Func<AttributeNode, bool> isKey)
+    Func<AttributeNode, bool> isKey,
+    Func<AttributeNode, bool> isNames)
   {
+    // What `@json.Names(fields: json.Camel, cases: json.Snake)` before the
+    // struct or enum says: a style's name for each, or null.
+    private (string? Fields, string? Cases) Styles(IReadOnlyList<AttributeNode> attributes)
+    {
+      if (attributes.FirstOrDefault(isNames) is not { } attribute)
+      {
+        return (null, null);
+      }
+
+      var values = attribute.Arguments.OfType<NamedArgumentExpression>().ToDictionary(a => a.Name, a => a.Value);
+      return (StyleOf(values.GetValueOrDefault("fields")), StyleOf(values.GetValueOrDefault("cases")));
+
+      static string? StyleOf(Expression? value) => value switch
+      {
+        NameExpression e => e.Name,
+        FieldExpression e => e.Name,
+        _ => null,
+      };
+    }
+
     // What `@json.Key(…)` before a field or case says, read from its
     // literal values (the checker checks it as a Key).
     private sealed record KeyOptions(string? Name, bool OmitDefault, bool Skip, AttributeNode? Attribute);
@@ -189,6 +213,7 @@ public static partial class Pipeline
     {
       var ok = true;
       var keys = new Dictionary<string, string>();
+      var styles = Styles(declaration.Attributes);
       foreach (var field in declaration.Fields)
       {
         var option = Options(field.Attributes);
@@ -207,7 +232,7 @@ public static partial class Pipeline
           continue;
         }
 
-        var key = option.Name ?? field.Name;
+        var key = option.Name ?? JsonStyles.Styled(field.Name, styles.Fields);
         if (!keys.TryAdd(key, field.Name))
         {
           diagnostics.Add(new Diagnostic($"'{keys[key]}' and '{field.Name}' both use the JSON key \"{key}\"",
@@ -225,6 +250,7 @@ public static partial class Pipeline
     {
       var tags = new HashSet<string>();
       var ok = true;
+      var styles = Styles(declaration.Attributes);
       foreach (var @case in declaration.Cases)
       {
         var option = Options(@case.Attributes);
@@ -235,9 +261,10 @@ public static partial class Pipeline
           return false;
         }
 
-        if (!tags.Add(option.Name ?? @case.Name))
+        var tag = option.Name ?? JsonStyles.Styled(@case.Name, styles.Cases);
+        if (!tags.Add(tag))
         {
-          diagnostics.Add(new Diagnostic($"two cases of {declaration.Name} are both \"{option.Name ?? @case.Name}\" in JSON",
+          diagnostics.Add(new Diagnostic($"two cases of {declaration.Name} are both \"{tag}\" in JSON",
             option.Attribute?.Span ?? @case.NameSpan));
           return false;
         }

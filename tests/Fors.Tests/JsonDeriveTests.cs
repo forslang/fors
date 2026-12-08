@@ -447,8 +447,71 @@ public class JsonDeriveTests
   [InlineData("enum E: json.Jsonable { @json.Key(name: \"B\") A, B }", "two cases of E are both \"B\" in JSON")]
   [InlineData("enum E: json.Jsonable { @json.Key(skip: true) A, B }", "a case can only be given another name: @json.Key(name: \"…\")")]
   [InlineData("struct P: json.Jsonable { @json.Key(nme: \"b\") a: int }", "Key has no field 'nme'")]
+  [InlineData("@json.Names(fields: json.Camel) struct P: json.Jsonable { a_b: int, aB: int }",
+    "'a_b' and 'aB' both use the JSON key \"aB\"")]
+  [InlineData("@json.Names(cases: json.Snake) enum E: json.Jsonable { NotFound, @json.Key(name: \"not_found\") C }",
+    "two cases of E are both \"not_found\" in JSON")]
+  [InlineData("@json.Names(fields: \"camel\") struct P: json.Jsonable { a: int }", "expected Style?, found string")]
   public void AWrongKeyAttribute_IsReported(string declaration, string message)
   {
     Assert.Contains(Errors("use std.json\n" + declaration), d => d.Message == message);
+  }
+
+  // `@json.Names(…)` before a struct or enum styles all its names at once,
+  // a field's or case's own `@json.Key(name: …)` still winning.
+  [Fact]
+  public void NamesStyleAWholeType_BothWays()
+  {
+    const string source = """
+      use std.json
+
+      @json.Names(cases: json.Snake)
+      enum Code: json.Jsonable { InvalidRequest, NotFound, @json.Key(name: "gone!") Gone, HTTPError }
+
+      @json.Names(fields: json.Camel)
+      struct ApiError: json.Jsonable {
+        code: Code
+        error_message: string
+        @json.Key(name: "x") retry_after: int? = none
+      }
+
+      @json.Names(cases: json.Kebab, fields: json.Upper)
+      enum Shape: json.Jsonable { Circle(radius_px: int), BigRect(width_px: int, height_px: int) }
+
+      ApiError(code: InvalidRequest, error_message: "bad") >> json.encode -> text
+      text >> print
+      text >> json.decode -> back: Result[ApiError, json.JsonError]
+      back >> print
+      "[\"not_found\", \"gone!\", \"http_error\"]" >> json.decode -> codes: Result[[Code], json.JsonError]
+      codes >> print
+      [Circle(radius_px: 2), BigRect(width_px: 3, height_px: 4)] >> json.encode -> shapes
+      shapes >> print
+      shapes >> json.decode -> shapes_back: Result[[Shape], json.JsonError]
+      shapes_back >> print
+      """;
+
+    Assert.Equal("""
+      {"code":"invalid_request","errorMessage":"bad","x":null}
+      Ok(ApiError(code: InvalidRequest, error_message: "bad", retry_after: none))
+      Ok([NotFound, Gone, HTTPError])
+      [{"RADIUS_PX":2,"type":"circle"},{"HEIGHT_PX":4,"WIDTH_PX":3,"type":"big-rect"}]
+      Ok([Circle(radius_px: 2), BigRect(width_px: 3, height_px: 4)])
+
+      """, Run(source));
+  }
+
+  [Theory]
+  [InlineData("created_at", "Camel", "createdAt")]
+  [InlineData("created_at", "Pascal", "CreatedAt")]
+  [InlineData("InvalidRequest", "Snake", "invalid_request")]
+  [InlineData("InvalidRequest", "Kebab", "invalid-request")]
+  [InlineData("createdAt", "Upper", "CREATED_AT")]
+  [InlineData("HTTPError", "Snake", "http_error")]
+  [InlineData("user-id2", "Camel", "userId2")]
+  [InlineData("x2Y", "Snake", "x2_y")]
+  public void Styled_SplitsAndJoinsWords_AsTheCheckDoes(string name, string style, string expected)
+  {
+    Assert.Equal($"\"{expected}\"\n", Run($"use std.json\n\"{name}\" >> json.styled(json.{style}) >> std.json.encode >> print"));
+    Assert.Equal(expected, JsonStyles.Styled(name, style));
   }
 }

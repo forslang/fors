@@ -1925,6 +1925,22 @@ public sealed class LlvmTests : IDisposable
       "{response.status} {response.headers} {body}" >> print
     }
     """,
+    // json.Names styling a whole type's names, both ways
+    """
+    use std.json
+    @json.Names(cases: json.Snake)
+    enum Code: json.Jsonable { InvalidRequest, @json.Key(name: "gone!") Gone, HTTPError }
+    @json.Names(fields: json.Camel, cases: json.Kebab)
+    enum Shape: json.Jsonable { BigRect(width_px: int, height_px: int) }
+    @json.Names(fields: json.Pascal)
+    struct ApiError: json.Jsonable { code: Code, error_message: string, shape: Shape }
+    ApiError(code: HTTPError, error_message: "bad", shape: BigRect(width_px: 3, height_px: 4)) >> json.encode -> text
+    text >> print
+    text >> json.decode -> back: Result[ApiError, json.JsonError]
+    back >> print
+    [InvalidRequest, Gone] >> json.encode >> print
+    "my_field_name" >> json.styled(json.Upper) >> print
+    """,
     // a binding if taking a tuple apart, nested and with `_`, in an else chain
     """
     fn find(m: [int: (int, (string, bool))], k: int): string {

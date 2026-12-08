@@ -123,6 +123,17 @@ internal partial class TypeChecker
 
     CheckStructCreation(new CallExpression(Callee(attribute.Name, attribute.NameSpan), attribute.Arguments,
       attribute.Span), definition);
+
+    // a case holding no values given to a field is known while compiling,
+    // so code reading the attribute (std.reflect.attribute) can use it
+    foreach (var argument in attribute.Arguments.OfType<NamedArgumentExpression>())
+    {
+      if (argument.Value is NameExpression or FieldExpression && CalleeName(argument.Value) is { } name
+          && _caseTable.GetValueOrDefault(name) is { Types.Count: 0 } info)
+      {
+        AttributeCases.AddOrUpdate(argument.Value, info);
+      }
+    }
   }
 
   // `json.Key` as the expression naming it, each part at its place.

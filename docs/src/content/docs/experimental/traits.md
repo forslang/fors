@@ -176,6 +176,31 @@ Ok(Article(title: "Flow", labels: ["intro"], draft: false))
 `@json.Key` is an [attribute](../reflection/) that changes a field's key. It can also leave a
 field out when it equals its default (`omit_default: true`) or never write it (`skip: true`).
 
+`@json.Names` styles every name of a struct or enum at once, which is handy when an API's JSON
+uses another convention than Fors's `snake_case` fields and `PascalCase` cases. `fields` styles
+a struct's fields (and a case's named values), `cases` an enum's cases. The styles are
+`json.Camel`, `json.Pascal`, `json.Snake`, `json.Kebab` and `json.Upper`. A field's or case's
+own `@json.Key(name: …)` still wins:
+
+```fors
+use std.json
+
+@json.Names(cases: json.Snake)
+enum Code: json.Jsonable { InvalidRequest, NotFound }
+
+@json.Names(fields: json.Camel)
+struct ApiError: json.Jsonable {
+  code: Code
+  error_message: string
+}
+
+ApiError(code: NotFound, error_message: "no such user") >> json.encode >> print
+```
+
+```text title="Output"
+{"code":"not_found","errorMessage":"no such user"}
+```
+
 ### Generic types
 
 A struct or enum with type parameters can derive a trait too. Each type parameter must then

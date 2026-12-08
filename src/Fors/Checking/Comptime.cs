@@ -46,6 +46,9 @@ internal sealed record ParameterValue(string Name, TypeSymbol Type, IReadOnlyLis
 
 internal sealed record PlainValue(object? Value) : ComptimeValue;
 
+// A case holding no values (`json.Snake`), given to an attribute's field.
+internal sealed record CaseNameValue(EnumCaseInfo Info) : ComptimeValue;
+
 // Names code made while compiling uses for a struct or an enum's case it
 // can't name itself: a library's copy of a derive building the program's
 // `User` (`User·4(…)`) or matching its cases. The name holds a `·`, which
@@ -753,6 +756,7 @@ internal sealed class ComptimeExpander(IComptimeHost host, List<Diagnostic> diag
     ComptimeList list when list.Items.Select(i => Literal(i, span)).ToList() is var items
                            && items.All(i => i is not null) => new ListLiteralExpression(items!, span),
     FunctionValue function => Rewritten(function.Reference),
+    CaseNameValue named => new NameExpression(host.HiddenName(named.Info), span),
     _ => null,
   };
 

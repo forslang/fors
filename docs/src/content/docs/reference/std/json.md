@@ -76,6 +76,41 @@ when none), and reads a missing one back as the default, as any defaulted
 field is; `@json.Key(skip: true)` never writes the field and reads it back
 as its default.
 
+### Names
+
+```fors
+struct Names {
+  fields: Style? = none
+  cases: Style? = none
+}
+```
+
+How a derived Jsonable writes the names of a whole struct or enum, as an
+attribute before it: `@json.Names(fields: json.Camel)` writes `created_at`
+as `createdAt`, `@json.Names(cases: json.Snake)` writes the case
+`InvalidRequest` as `invalid_request`. `fields` is for a struct's fields
+and a case's named values, `cases` for an enum's cases; a field's or case's
+own `@json.Key(name: …)` still wins.
+
+### Style
+
+```fors
+enum Style {
+  # `createdAt`
+  Camel
+  # `CreatedAt`
+  Pascal
+  # `created_at`
+  Snake
+  # `created-at`
+  Kebab
+  # `CREATED_AT`
+  Upper
+}
+```
+
+A way of writing a name made of words, for `json.Names`.
+
 ## Traits
 
 ### Jsonable
@@ -101,6 +136,17 @@ its type's fields or cases while compiling (std.reflect) and is copied
 for each type that derives it.
 
 ## Functions
+
+### styled
+
+```fors
+fn styled(name: string, style: Style?): string
+```
+
+The name written in a style, its words found at `_`, `-` and where a
+capital letter starts one (`HTTPError` is `HTTP` and `Error`):
+`"InvalidRequest" >> json.styled(json.Snake)` is `"invalid_request"`; with
+none, the name as it is.
 
 ### encode
 
