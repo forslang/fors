@@ -1925,6 +1925,26 @@ public sealed class LlvmTests : IDisposable
       "{response.status} {response.headers} {body}" >> print
     }
     """,
+    // comptime parameters: a copy per value, reflection on a function given,
+    // the function called through the parameter, a plain value deciding ifs
+    """
+    use std.reflect
+    fn describe[F](comptime handler: F): string {
+      reflect.parameters(handler) >> for p { "{p.name}: {reflect.name(p.type)}" } -> parts
+      "{reflect.name(handler)}({parts >> std.strings.join(", ")})"
+    }
+    fn call_twice[F](comptime label: string, comptime f: F, n: int): string {
+      if label == "loud" { "{f(f(n))}!" } else { "{f(f(n))}" }
+    }
+    fn get_user(id: int, name: string): string { "user {id} {name}" }
+    fn inc(n: int): int { n + 1 }
+    fn dbl(n: int): int { n * 2 }
+    describe(get_user) >> print
+    describe(inc) >> print
+    call_twice("loud", inc, 1) >> print
+    call_twice("quiet", dbl, 3) >> print
+    call_twice("loud", dbl, 5) >> print
+    """,
     // std.http's tools for handlers: bodies, typed params, cookies, cors
     """
     use std.http

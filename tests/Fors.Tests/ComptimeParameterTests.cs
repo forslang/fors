@@ -1,0 +1,139 @@
+using Fors.Syntax;
+
+namespace Fors.Tests;
+
+// `comptime handler: F`: a function is copied for each call with the values
+// given to its comptime parameters (a literal or a function's name), which
+// its body reads while compiling, as it reads its type parameters; a
+// function given is still called through the parameter. A copy can stop
+// compiling with std.reflect.compile_error, reported at the call.
+public sealed class ComptimeParameterTests : IDisposable
+{
+  private readonly string _folder = Directory.CreateTempSubdirectory("fors-comptime-params-").FullName;
+
+  public void Dispose() => Directory.Delete(_folder, recursive: true);
+
+  private static string Run(string source, string? path = null)
+  {
+    var output = new StringWriter { NewLine = "\n" };
+    var errors = Pipeline.Run(source, output, path: path);
+    Assert.True(errors.Count == 0, string.Join("\n", errors.Select(e => $"{e.Span.Start.Line}:{e.Span.Start.Column} {e.MessageWithHint}")));
+    return output.ToString();
+  }
+
+  private static IReadOnlyList<Diagnostic> Errors(string source, string? path = null) =>
+    Pipeline.Compile(source, path: path).Diagnostics;
+
+  [Fact]
+  public void AComptimeParameter_ParsesAsWritten()
+  {
+    Assert.Equal("(fn f [F] ((comptime handler F) (n int)) string (block \"\"))",
+      Printer.Print(Pipeline.Parse("fn f[F](comptime handler: F, n: int): string { \"\" }").Program));
+  }
+
+  [Fact]
+  public void AFunctionGiven_IsReadWhileCompiling_AndCalled()
+  {
+    Assert.Equal("""
+      get_user(id: int, name: string) gives user 1 a
+      health() gives ok
+
+      """, Run("""
+      use std.reflect
+      fn describe[F](comptime handler: F): string {
+        reflect.parameters(handler) >> for p { "{p.name}: {reflect.name(p.type)}" } -> parts
+        "{reflect.name(handler)}({parts >> std.strings.join(", ")})"
+      }
+      fn get_user(id: int, name: string): string { "user {id} {name}" }
+      fn health(): string { "ok" }
+      "{describe(get_user)} gives {get_user(1, "a")}" >> print
+      "{describe(health)} gives {health()}" >> print
+      """));
+  }
+
+  [Fact]
+  public void APlainValue_DecidesItsCopysIfs_AndIsPassedOn()
+  {
+    Assert.Equal("health check: health\n/users/:id -> get_user\nfive is 4\n", Run("""
+      use std.reflect
+      fn name_of[F](comptime handler: F): string { reflect.name(handler) }
+      fn route[F](comptime pattern: string, comptime handler: F): string {
+        if pattern == "/health" { "health check: " ++ name_of(handler) } else { pattern ++ " -> " ++ name_of(handler) }
+      }
+      fn get_user(id: int): string { "u" }
+      fn health(): string { "ok" }
+      route("/health", health) >> print
+      route("/users/:id", get_user) >> print
+      fn length_of(comptime text: string): string { "{text} is {text >> length}" }
+      length_of("five") >> print
+      """));
+  }
+
+  [Fact]
+  public void EachValue_GetsACopyOfItsOwn_AndTheSameValueSharesOne()
+  {
+    Assert.Equal("1\na\n1\n[1, 2]\ntrue\n", Run("""
+      fn f[T](comptime x: T): string { "{x}" }
+      f(1) >> print
+      f("a") >> print
+      f(1) >> print
+      f([1, 2]) >> print
+      f(true) >> print
+      """));
+  }
+
+  [Fact]
+  public void AModule_MakesTheCopy_CallingAFunctionItCantName()
+  {
+    File.WriteAllText(Path.Combine(_folder, "lib.fors"), """
+      use std.reflect
+      pub fn wrap[F](comptime name: string, comptime handler: F): fn(int): string {
+        reflect.parameters(handler) >> length -> count
+        fn(n) { "{name}/{count}: " ++ handler(n) }
+      }
+      """);
+    var main = Path.Combine(_folder, "main.fors");
+    const string source = """
+      use lib
+      fn double(n: int): string { "{n * 2}" }
+      fn shout(n: int): string { "{n}!" }
+      lib.wrap("d", double) -> a
+      lib.wrap("s", shout) -> b
+      a(4) >> print
+      b(4) >> print
+      """;
+    File.WriteAllText(main, source);
+    Assert.Equal("d/1: 8\ns/1: 4!\n", Run(source, main));
+  }
+
+  [Fact]
+  public void CompileError_IsReportedAtTheCall()
+  {
+    var errors = Errors("""
+      use std.reflect
+      fn route[F](comptime wanted: string, comptime handler: F): string {
+        reflect.parameters(handler) >> for p { p.name } -> names
+        if !(names >> has(wanted)) { reflect.compile_error("the handler has no parameter '{wanted}'") }
+        "{wanted} ok"
+      }
+      fn get_user(id: int): string { "u{id}" }
+      route("id", get_user) >> print
+      route("idd", get_user) >> print
+      """);
+    var error = Assert.Single(errors);
+    Assert.Equal("the handler has no parameter 'idd'", error.Message);
+    Assert.Equal(9, error.Span.Start.Line);
+    Assert.Equal(4, Assert.Single(error.RelatedLabels).Span.Start.Line);
+  }
+
+  [Theory]
+  [InlineData("fn f[T](comptime x: T): T { x }\n5 -> y\nf(y) >> print",
+    "'x' is a comptime parameter of 'f', so it needs a value known while compiling")]
+  [InlineData("fn outer(): int {\n  fn inner(comptime q: int): int { q }\n  inner(1)\n}\nouter() >> print",
+    "only a top-level function's parameter can be comptime")]
+  [InlineData("fn(comptime z: int) { z } -> h", "only a declared function's parameter can be comptime")]
+  public void AWrongComptimeParameter_IsReported(string source, string message)
+  {
+    Assert.Contains(Errors(source), d => d.Message == message);
+  }
+}

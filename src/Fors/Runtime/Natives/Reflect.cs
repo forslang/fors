@@ -27,6 +27,7 @@ internal static class Reflect
     Native("count", 1),
     Native("make", 2),
     Native("each_case", 3),
+    Native("compile_error", 1),
   ];
 
   private static NativeFunctionObject Native(string name, int arity) =>

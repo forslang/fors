@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using Fors.Syntax;
 
 namespace Fors.Checking;
@@ -38,7 +39,12 @@ internal sealed record FunctionValue(
   string Name,
   Expression Reference,
   IReadOnlyList<ComptimeStruct> Attributes,
-  IReadOnlyList<ParameterValue> Parameters) : ComptimeValue;
+  IReadOnlyList<ParameterValue> Parameters) : ComptimeValue
+{
+  // What tells it apart from another function of its name (its
+  // declaration), for copies made per comptime argument.
+  public object? Key { get; init; }
+}
 
 // A function's parameter (`std.reflect.parameters(f)`).
 internal sealed record ParameterValue(string Name, TypeSymbol Type, IReadOnlyList<ComptimeStruct> Attributes)
@@ -255,12 +261,24 @@ internal sealed class ComptimeExpander(IComptimeHost host, List<Diagnostic> diag
   private bool _roundJumps;
 
   public FunctionDeclaration Expand(FunctionDeclaration function, IReadOnlyDictionary<string, TypeSymbol> types,
-    string name)
+    string name, IReadOnlyDictionary<string, ComptimeValue>? values = null)
   {
     _scopes.Add(types.ToDictionary(t => t.Key, ComptimeValue? (t) => new TypeValue(t.Value)));
     foreach (var parameter in function.Parameters)
     {
-      Shadow(parameter.Name);
+      if (values?.GetValueOrDefault(parameter.Name) is { } value)
+      {
+        // a function given to a comptime parameter is still called through
+        // the parameter, which the call passes it to, so a copy made in
+        // another module needn't name it
+        _scopes[^1][parameter.Name] = value is FunctionValue f
+          ? f with { Reference = new NameExpression(parameter.Name, f.Reference.Span) }
+          : value;
+      }
+      else
+      {
+        Shadow(parameter.Name);
+      }
     }
 
     return function with
@@ -403,10 +421,63 @@ internal sealed class ComptimeExpander(IComptimeHost host, List<Diagnostic> diag
         return Binary(e);
       case CallExpression e when host.ReflectMember(e.Callee) is { } member:
         return Reflect(member, e);
+      // text whose parts are all known
+      case InterpolatedStringExpression e
+        when e.Parts.Select(Evaluate).ToList() is var parts && parts.All(p => p is PlainValue):
+        return new PlainValue(string.Concat(parts.Select(p => Shown(((PlainValue)p!).Value))));
+      // a `for` over a known list whose body gives a known value each round
+      // (`reflect.parameters(f) >> for p { p.name }`)
+      case ForExpression { Pattern: null, Body.Statements: [ExpressionStatement { Expression: var each }] } e
+        when Evaluate(e.Iterable) is ComptimeList list:
+      {
+        var items = new List<ComptimeValue>();
+        foreach (var item in list.Items)
+        {
+          _scopes.Add(new Dictionary<string, ComptimeValue?> { [e.Variable] = item });
+          var value = Evaluate(each);
+          _scopes.RemoveAt(_scopes.Count - 1);
+          // only plain values (names, numbers): anything else is left to
+          // the unrolled loop, which says what can't be code
+          if (value is not PlainValue)
+          {
+            return null;
+          }
+
+          if (value is not PlainValue { Value: null })
+          {
+            items.Add(value);
+          }
+        }
+
+        return new ComptimeList(items);
+      }
+      // the prelude's `has` on a known list
+      case CallExpression { Callee: NameExpression { Name: "has" }, Arguments: [var container, var wanted] }
+        when !Bound("has") && Evaluate(container) is ComptimeList list && Evaluate(wanted) is PlainValue item:
+        return new PlainValue(list.Items.Any(i => i is PlainValue p && Equals(p.Value, item.Value)));
+      // the prelude's `length` of a list or text known while compiling
+      case CallExpression { Callee: NameExpression { Name: "length" }, Arguments: [var counted] }
+        when !Bound("length") && Evaluate(counted) is { } value:
+        return value switch
+        {
+          ComptimeList list => new PlainValue((long)list.Items.Count),
+          PlainValue { Value: string text } => new PlainValue((long)text.EnumerateRunes().Count()),
+          _ => null,
+        };
       default:
         return null;
     }
   }
+
+  // A plain value as interpolation shows it.
+  private static string Shown(object? value) => value switch
+  {
+    null => "none",
+    bool b => b ? "true" : "false",
+    double d => Floats.Format(d),
+    long n => n.ToString(System.Globalization.CultureInfo.InvariantCulture),
+    _ => value.ToString() ?? "",
+  };
 
   private static ComptimeValue? Member(ComptimeValue target, string name) => (target, name) switch
   {
@@ -544,11 +615,26 @@ internal sealed class ComptimeExpander(IComptimeHost host, List<Diagnostic> diag
   // values read in an each_case's arm.
   private readonly Dictionary<(EnumCaseInfo Case, int Index), string> _caseBindings = [];
 
+  // `std.reflect.compile_error("…")` calls the expansion kept: each makes
+  // the copy an error, reported where the copy was asked for.
+  public List<Diagnostic> Raised { get; } = [];
+
   private Expression? Code(string member, CallExpression e)
   {
     var span = Map(e.Span);
     switch (member, e.Arguments)
     {
+      case ("compile_error", [var argument]):
+        if (Evaluate(argument) is PlainValue { Value: string message })
+        {
+          Raised.Add(new Diagnostic(message, e.Span));
+        }
+        else
+        {
+          diagnostics.Add(new Diagnostic("std.reflect.compile_error needs text known while compiling", argument.Span));
+        }
+
+        return new ErrorExpression(span);
       case ("default", [var argument]):
         if (Evaluate(argument) is FieldValue { Default: { } written } withDefault)
         {
@@ -742,6 +828,24 @@ internal sealed class ComptimeExpander(IComptimeHost host, List<Diagnostic> diag
     _ => reference,
   };
 
+  // A function a copy writes back where it was known while compiling, so a
+  // call in the copy passing it on to another comptime parameter passes
+  // what it is.
+  private static readonly ConditionalWeakTable<Expression, FunctionValue> Forwarded = new();
+
+  private static Expression Remembered(Expression written, FunctionValue function)
+  {
+    Forwarded.AddOrUpdate(written, function);
+    return written;
+  }
+
+  public static ComptimeValue? ForwardedArgument(Expression argument) =>
+    Forwarded.TryGetValue(argument, out var value) ? value : null;
+
+  // What an expression is while compiling, outside any copy: a literal, a
+  // function's name.
+  public ComptimeValue? Known(Expression expression) => Evaluate(expression);
+
   // A value known while compiling, written as code, or null when it has no
   // code form (a type, a field, a struct).
   private Expression? Literal(ComptimeValue value, Span span) => value switch
@@ -755,7 +859,7 @@ internal sealed class ComptimeExpander(IComptimeHost host, List<Diagnostic> diag
     PlainValue { Value: null } => new NoneLiteralExpression(span),
     ComptimeList list when list.Items.Select(i => Literal(i, span)).ToList() is var items
                            && items.All(i => i is not null) => new ListLiteralExpression(items!, span),
-    FunctionValue function => Rewritten(function.Reference),
+    FunctionValue function => Remembered(Rewritten(function.Reference), function),
     CaseNameValue named => new NameExpression(host.HiddenName(named.Info), span),
     _ => null,
   };

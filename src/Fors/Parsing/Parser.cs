@@ -1709,6 +1709,24 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
   private ParameterDeclaration ParseParameter(bool lambda)
   {
     var attributes = ParseAttributes();
+    // `comptime handler: F`: a value known while compiling (see
+    // ParameterDeclaration.IsComptime); a lambda's parameters can't be
+    if (Check(TokenKind.Comptime))
+    {
+      var keyword = Advance();
+      if (lambda)
+      {
+        ReportError("only a declared function's parameter can be comptime", keyword.Span);
+      }
+
+      return ParseParameterAfterAttributes(lambda, attributes) with { IsComptime = !lambda, ComptimeSpan = keyword.Span };
+    }
+
+    return ParseParameterAfterAttributes(lambda, attributes);
+  }
+
+  private ParameterDeclaration ParseParameterAfterAttributes(bool lambda, IReadOnlyList<AttributeNode> attributes)
+  {
     if (Check(TokenKind.LeftParen))
     {
       return ParseTupleParameter(lambda, attributes);

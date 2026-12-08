@@ -112,8 +112,8 @@ public static class Printer
 
   private static string Printed(ParameterDeclaration parameterDeclaration)
   {
-    return Node(parameterDeclaration.Pattern is { } pattern ? Print(pattern) : NameOrMissing(parameterDeclaration.Name),
-      Print(parameterDeclaration.Type));
+    var name = parameterDeclaration.Pattern is { } pattern ? Print(pattern) : NameOrMissing(parameterDeclaration.Name);
+    return Node(parameterDeclaration.IsComptime ? $"comptime {name}" : name, Print(parameterDeclaration.Type));
   }
 
   public static string Print(TypeParameter typeParameter)

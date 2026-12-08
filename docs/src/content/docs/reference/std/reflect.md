@@ -93,6 +93,18 @@ fn get(value: unknown, field: unknown): unknown
 The field read from the value: `value >> std.reflect.get(field)`, which in
 the copy for a type is `value.age`, with the field's own type.
 
+### compile_error
+
+```fors
+fn compile_error(message: string): never
+```
+
+Stops compiling with the message, reported where the code reading types
+was asked for: at the call of a function copied for its comptime
+parameters or types, or at a derive. Only a call the copy keeps counts,
+so put it in an `if` decided while compiling:
+`if !(names >> has(wanted)) { reflect.compile_error("no parameter '{wanted}'") }`.
+
 ### kind
 
 ```fors

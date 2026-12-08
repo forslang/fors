@@ -341,7 +341,15 @@ internal partial class TypeChecker(
       _currentFunction = functionVariables[i];
       _typeParameters = TypeParameterNames(function.TypeParameters);
       EnterConstraints(function);
-      CheckFunctionBody(function.Parameters, signatures[i], function.Body, function.ReturnType, $"'{function.Name}'");
+      // a comptime parameter's type is only known in each copy, so here it
+      // is unknown (`handler(n)` on a `handler: F`)
+      var signature = function.Parameters.Any(p => p.IsComptime)
+        ? signatures[i] with
+        {
+          Parameters = [.. signatures[i].Parameters.Select((t, j) => function.Parameters[j].IsComptime ? TypeSymbol.Unknown : t)],
+        }
+        : signatures[i];
+      CheckFunctionBody(function.Parameters, signature, function.Body, function.ReturnType, $"'{function.Name}'");
       _constraints = [];
       _typeParameters = NoTypeParameters;
       _currentFunction = null;

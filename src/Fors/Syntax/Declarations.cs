@@ -21,6 +21,15 @@ public sealed record ParameterDeclaration(string Name, TypeNode Type, Span Span)
 
   public const string HiddenPrefix = "·";
 
+  // `comptime handler: F`: the function is copied for each call with the
+  // value given here (a literal or a function's name), which its body can
+  // read while compiling, as it reads its type parameters
+  // (`std.reflect.parameters(handler)`, an `if` on `pattern`).
+  public bool IsComptime { get; init; }
+
+  // Where `comptime` is written, for messages.
+  public Span? ComptimeSpan { get; init; }
+
   // How messages name it: its name, or its pattern as written.
   public string Shown => Pattern is null ? Name : Written(Pattern);
 

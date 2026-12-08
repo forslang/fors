@@ -86,7 +86,9 @@ internal partial class TypeChecker : IComptimeHost
     }
 
     var problems = new List<Diagnostic>();
-    var expanded = Expander(problems).ExpandTopLevel(_program.Statements);
+    var topExpander = Expander(problems);
+    var expanded = topExpander.ExpandTopLevel(_program.Statements);
+    problems.AddRange(topExpander.Raised);
     foreach (var problem in problems)
     {
       _diagnostics.Report(problem.Message, problem.Span, hint: problem.Hint);
@@ -97,19 +99,33 @@ internal partial class TypeChecker : IComptimeHost
 
   private void FindComptimeFunctions()
   {
+    // comptime parameters are copied for each call, which only top-level
+    // functions are
+    var elsewhere = _program.Functions.SelectMany(f => Descendants(f.Body))
+      .Concat(_program.Statements.SelectMany(Descendants))
+      .OfType<LocalFunctionStatement>().Select(l => l.Function)
+      .Concat(_program.Impls.SelectMany(i => i.Functions))
+      .Concat(_program.Traits.SelectMany(t => t.Functions).Select(f => f.Default).OfType<FunctionDeclaration>());
+    foreach (var parameter in elsewhere.SelectMany(f => f.Parameters).Where(p => p.IsComptime))
+    {
+      _diagnostics.Report("only a top-level function's parameter can be comptime", parameter.ComptimeSpan ?? parameter.Span);
+    }
+
     foreach (var function in _program.Functions)
     {
       var names = TypeParameterNames(function.TypeParameters);
       var descendants = Descendants(function.Body).ToList();
       var used = descendants.OfType<NameExpression>().ToList();
       var reflects = descendants.OfType<CallExpression>().Any(c => ReflectMember(c.Callee) is not null);
-      if (!(function.TypeParameters.Count > 0 && used.Any(n => names.Contains(n.Name))) && !reflects)
+      var comptimeParameters = function.Parameters.Any(p => p.IsComptime);
+      if (!(function.TypeParameters.Count > 0 && used.Any(n => names.Contains(n.Name))) && !reflects
+          && !comptimeParameters)
       {
         continue;
       }
 
       _comptimeFunctions.Add(function);
-      if (function.TypeParameters.Count == 0)
+      if (function.TypeParameters.Count == 0 && !comptimeParameters)
       {
         _inPlace.Add(function);
       }
@@ -173,7 +189,9 @@ internal partial class TypeChecker : IComptimeHost
     foreach (var function in _inPlace.Where(f => !InPlaceBodies.TryGetValue(f, out _)))
     {
       var problems = new List<Diagnostic>();
-      var expanded = Expander(problems).ExpandInPlace(function);
+      var placeExpander = Expander(problems);
+      var expanded = placeExpander.ExpandInPlace(function);
+      problems.AddRange(placeExpander.Raised);
       foreach (var problem in problems)
       {
         _diagnostics.Report(problem.Message, problem.Span, hint: problem.Hint);
@@ -215,9 +233,14 @@ internal partial class TypeChecker : IComptimeHost
           continue;
         }
 
+        if (ComptimeArguments(call, function) is not { } known)
+        {
+          continue;
+        }
+
         var writable = WriteInto(owner);
         writable.NoteWrite(this);
-        var copy = writable.CopyFor(function, signature, types);
+        var copy = writable.CopyFor(function, signature, types, known, call.Span);
         if (writable != this)
         {
           writable.CheckCopies();
@@ -338,20 +361,35 @@ internal partial class TypeChecker : IComptimeHost
     };
 
   private FunctionDeclaration CopyFor(FunctionDeclaration function, FunctionTypeSymbol signature,
-    Dictionary<string, TypeSymbol> types)
+    Dictionary<string, TypeSymbol> types, IReadOnlyDictionary<string, ComptimeValue>? values = null,
+    Span? askedAt = null)
   {
+    values ??= new Dictionary<string, ComptimeValue>();
     var key = function.TypeParameters.Select(p => types[p.Name]).ToList();
-    if (_copies.FirstOrDefault(c => ReferenceEquals(c.Function, function) && c.Types.SequenceEqual(key))
-        is { Copy: { } known })
+    var valueKeys = function.Parameters.Where(p => p.IsComptime)
+      .Select(p => values.TryGetValue(p.Name, out var v) ? ComptimeKey(v) : null).ToList();
+    if (_copies.FirstOrDefault(c => ReferenceEquals(c.Function, function) && c.Types.SequenceEqual(key)
+                                    && _copyValueKeys.GetValueOrDefault(c.Copy) is { } known
+                                    && known.SequenceEqual(valueKeys))
+        is { Copy: { } found })
     {
-      return known;
+      return found;
     }
 
     var problems = new List<Diagnostic>();
-    var copy = Expander(problems).Expand(function, types, $"{function.Name}·{_copies.Count + 1}");
+    var expander = Expander(problems);
+    var copy = expander.Expand(function, types, $"{function.Name}·{_copies.Count + 1}", values);
+    _copyValueKeys[copy] = valueKeys;
     foreach (var problem in problems)
     {
       _diagnostics.Report(problem.Message, problem.Span, hint: problem.Hint);
+    }
+
+    // what the function says is wrong with this call, at the call
+    foreach (var raised in expander.Raised)
+    {
+      _diagnostics.Report(raised.Message, askedAt ?? raised.Span,
+        related: askedAt is null ? null : [new DiagnosticLabel(raised.Span, $"'{function.Name}' says so here")]);
     }
 
     _copies.Add((function, key, copy));
@@ -364,6 +402,52 @@ internal partial class TypeChecker : IComptimeHost
   }
 
   private ComptimeExpander Expander(List<Diagnostic> problems) => new(this, problems);
+
+  // What the comptime parameters of each copy were given, as keys: two
+  // calls giving the same values share a copy.
+  private readonly Dictionary<FunctionDeclaration, List<object?>> _copyValueKeys =
+    new(ReferenceEqualityComparer.Instance);
+
+  // A function by its declaration (two files' `get_user`s are two), a plain
+  // value by itself.
+  private static object? ComptimeKey(ComptimeValue value) => value switch
+  {
+    FunctionValue f => f.Key ?? f.Name,
+    PlainValue p => p.Value ?? ComptimeNoneKey,
+    _ => value,
+  };
+
+  private static readonly object ComptimeNoneKey = new();
+
+  // The values a call gives its function's comptime parameters, by name,
+  // or null when one isn't known while compiling (reported at it).
+  private Dictionary<string, ComptimeValue>? ComptimeArguments(CallExpression call, FunctionDeclaration function)
+  {
+    var values = new Dictionary<string, ComptimeValue>();
+    var evaluator = Expander([]);
+    for (var i = 0; i < function.Parameters.Count; i++)
+    {
+      var parameter = function.Parameters[i];
+      if (!parameter.IsComptime || i >= call.Arguments.Count)
+      {
+        continue;
+      }
+
+      var argument = call.Arguments[i];
+      var value = ComptimeExpander.ForwardedArgument(argument) ?? evaluator.Known(argument);
+      if (value is not (PlainValue or FunctionValue or ComptimeList))
+      {
+        _diagnostics.Report(
+          $"'{parameter.Name}' is a comptime parameter of '{function.Name}', so it needs a value known while compiling",
+          argument.Span, hint: "give it a literal, or a function's name");
+        return null;
+      }
+
+      values[parameter.Name] = value;
+    }
+
+    return values;
+  }
 
   // A trait's default body that reads Self while compiling
   // (`std.reflect.fields(Self)`, any std.reflect call): each impl leaving it
@@ -417,13 +501,20 @@ internal partial class TypeChecker : IComptimeHost
 
     var types = new Dictionary<string, TypeSymbol> { ["Self"] = type };
     var problems = new List<Diagnostic>();
-    var copy = Expander(problems).Expand(defaultBody, types, $"{defaultBody.Name}·{_implCopies.Count + 1}") with
+    var implExpander = Expander(problems);
+    var copy = implExpander.Expand(defaultBody, types, $"{defaultBody.Name}·{_implCopies.Count + 1}") with
     {
       TypeParameters = [],
     };
     foreach (var problem in problems)
     {
       _diagnostics.Report(problem.Message, problem.Span, hint: problem.Hint);
+    }
+
+    // what the default body says is wrong with the type, at the derive
+    foreach (var raised in implExpander.Raised)
+    {
+      _diagnostics.Report(raised.Message, at, related: [new DiagnosticLabel(raised.Span, $"in {trait}'s default body")]);
     }
 
     _implCopies.Add((defaultBody, type, copy));
@@ -555,7 +646,7 @@ internal partial class TypeChecker : IComptimeHost
       parameterTypes is not null && i < parameterTypes.Count ? parameterTypes[i] : TypeSymbol.Unknown,
       [.. p.Attributes.Select(AttributeValue).OfType<ComptimeStruct>()])).ToList();
     return new FunctionValue(function.Name, expression,
-      [.. function.Attributes.Select(AttributeValue).OfType<ComptimeStruct>()], parameters);
+      [.. function.Attributes.Select(AttributeValue).OfType<ComptimeStruct>()], parameters) { Key = function };
   }
 
   // The std.reflect function a callee names (`std.reflect.fields`,

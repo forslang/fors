@@ -185,6 +185,47 @@ routes() >> for line { line >> print }
 /about -> a small site
 ```
 
+## Comptime parameters
+
+A function given as an argument is an ordinary value, so its parameters' names aren't part of
+its type. A parameter marked `comptime` takes a value known while compiling, a literal or a
+function's name, and the function is copied for each value it is called with, as a generic
+function is copied for each type. Its body can then reflect on the function it was given, and
+still call it:
+
+```fors
+use std.reflect
+
+fn describe[F](comptime handler: F): string {
+  reflect.parameters(handler) >> for p { "{p.name}: {reflect.name(p.type)}" } -> parts
+  "{reflect.name(handler)}({parts >> std.strings.join(", ")})"
+}
+
+fn get_user(id: int, name: string): string { "user {id} {name}" }
+
+"{describe(get_user)} gives {get_user(7, "ada")}" >> print
+```
+
+```text title="Output"
+get_user(id: int, name: string) gives user 7 ada
+```
+
+A plain value given to a comptime parameter is known in the copy, so an `if` on it is decided
+while compiling. Only a top-level function's parameters can be `comptime`, and an argument that
+isn't known while compiling (a variable) is an error at it.
+
+`reflect.compile_error(message)` stops compiling with the message, reported at the call that
+asked for the copy, when the copy keeps it. Put it in an `if` decided while compiling, so a
+library can check what it was given:
+
+```fors fragment
+fn route[F](comptime pattern: string, comptime handler: F): string {
+  reflect.parameters(handler) >> for p { p.name } -> names
+  if !(names >> has("id")) { reflect.compile_error("the handler for {pattern} takes no 'id'") }
+  …
+}
+```
+
 ## Where reflection works
 
 Reflection works in code that can be worked out while compiling: a generic function using its
