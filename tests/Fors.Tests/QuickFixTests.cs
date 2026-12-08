@@ -260,5 +260,47 @@ public class QuickFixTests
   {
     Assert.Empty(ProblemWith("5 -> xs\nx >> print", "'x' is not defined").FixList);
   }
+
+  // What a struct, a case or an impl is missing, added with todo bodies.
+
+  [Theory]
+  [InlineData("struct P { x: int, y: int, z: int = 0 }\nP(x: 1) >> print", "P is missing field 'y'",
+    "Add the missing field", "struct P { x: int, y: int, z: int = 0 }\nP(x: 1, y: \"y\" >> todo) >> print")]
+  [InlineData("struct P { x: int, y: int }\nP() >> print", "P is missing fields 'x' and 'y'",
+    "Add the missing fields", "struct P { x: int, y: int }\nP(x: \"x\" >> todo, y: \"y\" >> todo) >> print")]
+  [InlineData("enum S { C(x: int, y: int) }\nC(x: 1) >> print", "C is missing 'y'",
+    "Add the missing value", "enum S { C(x: int, y: int) }\nC(x: 1, y: \"y\" >> todo) >> print")]
+  public void WhatACreationMisses_IsAdded(string source, string message, string title, string expected)
+  {
+    Assert.Equal(expected, Fixed(source, message, title));
+  }
+
+  private const string ShowTrait = "trait Show {\n  fn show(value: Self): string\n  fn twice(value: Self, n: int): [Self]\n}\nstruct P { x: int }\n";
+
+  [Fact]
+  public void AnImplsMissingFunctions_AreAddedForItsType()
+  {
+    Assert.Equal(ShowTrait + "impl Show for P {\n  fn show(value: P): string { \"show\" >> todo }\n"
+      + "  fn twice(value: P, n: int): [P] { \"twice\" >> todo }\n}\n",
+      Fixed(ShowTrait + "impl Show for P {}\n", "impl Show for P is missing 'show' and 'twice'", "Add the missing functions"));
+  }
+
+  [Fact]
+  public void AnImplsMissingFunction_GoesAfterItsOthers()
+  {
+    Assert.Equal(ShowTrait + "impl Show for P {\n  fn show(value: P): string { \"p\" }\n"
+      + "  fn twice(value: P, n: int): [P] { \"twice\" >> todo }\n}\n",
+      Fixed(ShowTrait + "impl Show for P {\n  fn show(value: P): string { \"p\" }\n}\n",
+        "impl Show for P is missing 'twice'", "Add 'twice'"));
+  }
+
+  [Fact]
+  public void AnOrderWithoutCompare_GetsIt()
+  {
+    const string source = "struct C { rank: int }\nimpl Ordered for C {\n}\n";
+
+    Assert.Equal("struct C { rank: int }\nimpl Ordered for C {\n  fn compare(a: C, b: C): int { \"compare\" >> todo }\n}\n",
+      Fixed(source, "impl Ordered for C is missing 'compare'", "Add 'compare'"));
+  }
 }
 

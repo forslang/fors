@@ -216,7 +216,8 @@ internal partial class TypeChecker
     {
       var fields = missing.Count == 1 ? $"field {missing[0]}" : $"fields {string.Join(", ", missing[..^1])} and {missing[^1]}";
       _diagnostics.Report($"{structType.Name} is missing {fields}", e.Span,
-        related: [new DiagnosticLabel(structType.Declaration.NameSpan, $"{structType.Name} is declared here")]);
+        related: [new DiagnosticLabel(structType.Declaration.NameSpan, $"{structType.Name} is declared here")],
+        fixes: [MissingNamesFix(e, [.. missing.Select(m => m.Trim('\''))], missing.Count == 1 ? "Add the missing field" : "Add the missing fields")]);
     }
 
     // Recorded with the type this creation gives it, so hover can show

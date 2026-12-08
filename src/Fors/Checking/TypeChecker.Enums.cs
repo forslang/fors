@@ -495,7 +495,8 @@ internal partial class TypeChecker
     if (missing.Count > 0 && e.Arguments.All(a => a is NamedArgumentExpression))
     {
       _diagnostics.Report($"{info.Name} is missing {JoinedWithAnd(missing)}", e.Span,
-        related: [new DiagnosticLabel(info.Declaration.Span, $"'{info.Name}' is declared here")]);
+        related: [new DiagnosticLabel(info.Declaration.Span, $"'{info.Name}' is declared here")],
+        fixes: [MissingNamesFix(e, [.. missing.Select(m => m.Trim('\''))], missing.Count == 1 ? "Add the missing value" : "Add the missing values")]);
     }
 
     return places;

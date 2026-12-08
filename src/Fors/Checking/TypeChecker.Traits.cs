@@ -927,7 +927,10 @@ internal partial class TypeChecker
             ? $"{trait.Name} can't be derived for {type}: {string.Join(" and ", missing)} "
               + (missing.Count == 1 ? "has" : "have") + " no default body"
             : $"impl {trait.Name} for {type} is missing {string.Join(" and ", missing)}", impl.Trait.Span,
-          hint: impl.IsDerived ? $"write impl {impl.Trait.Name} for {type} by hand" : null);
+          hint: impl.IsDerived ? $"write impl {impl.Trait.Name} for {type} by hand" : null,
+          fixes: impl.IsDerived
+            ? null
+            : [MissingFunctionsFix(impl, [.. trait.Declaration.Functions.Where((_, i) => functions[i] is null)])]);
       }
 
       var info = new ImplInfo(trait, type, impl, functions) { Conditions = conditions };
@@ -1020,7 +1023,9 @@ internal partial class TypeChecker
     if (!found)
     {
       _diagnostics.Report($"impl Ordered for {type} is missing 'compare'", impl.Trait.Span,
-        hint: $"fn compare(a: {type}, b: {type}): int");
+        hint: $"fn compare(a: {type}, b: {type}): int",
+        fixes: [new DiagnosticFix("Add 'compare'", [FunctionsInto(impl,
+          [$"fn compare(a: {Printer.Print(impl.Type)}, b: {Printer.Print(impl.Type)}): int {{ \"compare\" >> todo }}"])])]);
     }
   }
 

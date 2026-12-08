@@ -194,4 +194,60 @@ internal partial class TypeChecker
     return new TextChange(Span.Empty(brace),
       string.Concat(patterns.Select(p => $"\n{indent}  {Arm(p)}")) + $"\n{indent}");
   }
+
+  // `Point(x: 1)` missing y: `, y: "y" >> todo` after the last argument, or
+  // inside the parentheses when there is none.
+  private static DiagnosticFix MissingNamesFix(CallExpression e, IReadOnlyList<string> names, string title)
+  {
+    var values = string.Join(", ", names.Select(n => $"{n}: \"{n}\" >> todo"));
+    if (e.Arguments.Count > 0)
+    {
+      return new DiagnosticFix(title, [new TextChange(Span.Empty(e.Arguments[^1].Span.End), $", {values}")]);
+    }
+
+    var close = e.Span.End;
+    return new DiagnosticFix(title,
+      [new TextChange(Span.Empty(close with { Index = close.Index - 1, Column = close.Column - 1 }), values)]);
+  }
+
+  // An impl missing some of its trait's functions: each written for the
+  // impl's type, with a todo body.
+  private static DiagnosticFix MissingFunctionsFix(ImplDeclaration impl, IReadOnlyList<TraitFunction> missing)
+  {
+    var type = Printer.Print(impl.Type);
+    string Written(TypeNode node) => ForSelf(Printer.Print(node), type);
+    var functions = missing.Select(f =>
+      $"fn {f.Name}({string.Join(", ", f.Parameters.Select(p => $"{p.Name}: {Written(p.Type)}"))})"
+      + (f.ReturnType is { } returned ? $": {Written(returned)}" : "")
+      + $" {{ \"{f.Name}\" >> todo }}").ToList();
+    return new DiagnosticFix(missing.Count == 1 ? $"Add '{missing[0].Name}'" : "Add the missing functions",
+      [FunctionsInto(impl, functions)]);
+  }
+
+  // `Self` in a written type, as a word, replaced by the impl's type.
+  private static string ForSelf(string written, string type) =>
+    System.Text.RegularExpressions.Regex.Replace(written, @"\bSelf\b", type);
+
+  // Functions put into an impl: after its last function, at its column, or
+  // into its empty body, two spaces in.
+  private static TextChange FunctionsInto(ImplDeclaration impl, IReadOnlyList<string> functions)
+  {
+    if (impl.Functions.Count > 0)
+    {
+      var column = impl.Functions[0].Span.Start.Column;
+      return new TextChange(Span.Empty(impl.Functions[^1].Span.End),
+        string.Concat(functions.Select(f => $"\n{new string(' ', column - 1)}{f}")));
+    }
+
+    var indent = new string(' ', Math.Max(0, impl.Span.Start.Column - 1));
+    var close = impl.Span.End;
+    var brace = close with { Index = close.Index - 1, Column = close.Column - 1 };
+    if (brace.Line != impl.Span.Start.Line)
+    {
+      var lineStart = brace with { Index = brace.Index - (brace.Column - 1), Column = 1 };
+      return new TextChange(Span.Empty(lineStart), string.Concat(functions.Select(f => $"{indent}  {f}\n")));
+    }
+
+    return new TextChange(Span.Empty(brace), string.Concat(functions.Select(f => $"\n{indent}  {f}")) + $"\n{indent}");
+  }
 }
