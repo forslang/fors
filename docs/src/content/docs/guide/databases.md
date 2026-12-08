@@ -96,6 +96,43 @@ A field whose type a column can't hold (a list, say) is a compile error at the
 query, as is reading rows into such a type. `rows` gives rows as they are, each
 column's `sqlite.Value` by its name, for a query whose shape isn't known.
 
+## Times
+
+The types of `std.time` can be parameters and fields too. A `Timestamp` is
+written as SQLite writes its own times, in UTC with a space
+(`2026-12-08 14:30:00.25`), so it sorts and compares with `datetime('now')`
+and a column defaulting to `current_timestamp`. It is read back from that, from
+text with a zone (`…Z`, `…+01:00`), or from seconds since 1970, as
+`unixepoch()` gives. A `DateTime` is written the same way without the UTC, a
+`Date` as `2026-12-08`, a `Time` as `14:30:00` and a `Duration` as its
+nanoseconds:
+
+```fors
+use std.sqlite
+use std.time.timestamps
+
+struct Post { title: string, created_at: timestamps.Timestamp }
+
+fn go(): Result[none, sqlite.SqlError] {
+  sqlite.memory()? -> db
+  db >> sqlite.script("create table posts (title text, created_at text not null default current_timestamp)")?
+  timestamps.Timestamp(nanoseconds: 1765203000250000000) -> at
+  db >> sqlite.execute("insert into posts values (?, ?)", ("Hello", at))? -> _
+  db >> sqlite.query("select created_at from posts", none)? -> raw: [string]
+  raw >> print
+  db >> sqlite.query("select * from posts", none)? -> posts: [Post]
+  posts >> for post { "{post.title} {post.created_at >> timestamps.format}" >> print }
+  Ok(none)
+}
+
+go() -> _
+```
+
+```text title="Output"
+["2025-12-08 14:10:00.25"]
+Hello 2025-12-08T14:10:00.25Z
+```
+
 ## Failures
 
 A `SqlError` has a `kind` and SQLite's message. The kinds are `CantOpen`,

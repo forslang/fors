@@ -113,7 +113,11 @@ trait Param {
 ```
 
 One parameter's value: an int, float, text, bool (as 0 or 1), bytes, a
-`Value` as it is, or an optional of one (none being NULL).
+`Value` as it is, a time from `std.time`, or an optional of one (none
+being NULL). A `Timestamp` is written as SQLite writes its own times,
+in UTC with a space, `2026-12-08 14:30:00.25`, so it sorts and compares
+with `datetime('now')`; a `DateTime` the same way, a `Date` as
+`2026-12-08`, a `Time` as `14:30:00` and a `Duration` as nanoseconds.
 
 ### Bindable
 
@@ -135,8 +139,10 @@ trait Readable {
 ```
 
 What a column can be read into: ints, floats, text, bools (0 and 1),
-bytes, a `Value` as it is, and an optional of any of them (NULL being
-none).
+bytes, a `Value` as it is, the times of `std.time` (as `Param` writes
+them; a `Timestamp` also from text with a zone, `…Z` or `…+01:00`, or
+from an int of seconds since 1970, as `unixepoch()` gives), and an
+optional of any of them (NULL being none).
 
 ## Functions
 
