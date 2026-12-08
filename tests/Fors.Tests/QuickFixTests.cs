@@ -345,5 +345,25 @@ public class QuickFixTests
 
     Assert.Equal(expected + use, Fixed(declaration + use, "P isn't ordered, which 'sort' needs", "Derive Ordered"));
   }
+
+  // A value of another type, when a conversion gives the one wanted.
+
+  [Theory]
+  [InlineData("fn f(n: int): string { n * 2 }", "expected string, found int", "Turn it into text with string(…)",
+    "fn f(n: int): string { string(n * 2) }")]
+  [InlineData("fn f(n: int): float { n }", "expected float, found int", "Turn it into a float with float(…)",
+    "fn f(n: int): float { float(n) }")]
+  [InlineData("fn f(n: float): int { n }", "expected int, found float", "Turn it into an int with int(…), dropping the fraction",
+    "fn f(n: float): int { int(n) }")]
+  [InlineData("fn f(s: string): int { s }", "expected int, found string", "Read it as an int with int(…)",
+    "fn f(s: string): int { int(s) }")]
+  [InlineData("fn f(xs: [int]): int { xs >> get(0) }", "expected int, found int?", "Fall back to 0 when it is none",
+    "fn f(xs: [int]): int { xs >> get(0) ?? 0 }")]
+  [InlineData("fn f(xs: [int]): int { xs >> get(0) }", "expected int, found int?", "Stop the program when it is none, with expect(…)",
+    "fn f(xs: [int]): int { expect(xs >> get(0), \"a value\") }")]
+  public void AConversion_GivesTheTypeWanted(string source, string message, string title, string expected)
+  {
+    Assert.Equal(expected + "\n1 -> _x", Fixed(source + "\n1 -> _x", message, title));
+  }
 }
 

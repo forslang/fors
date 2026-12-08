@@ -330,4 +330,53 @@ internal partial class TypeChecker
         => (d.Name, d.NameSpan, d.Derives, d.Span.End),
       _ => null,
     };
+
+  // A value of one type where another is wanted, when a conversion gives
+  // it: `string(…)` around a number or bool, `float(…)` and `int(…)`
+  // between numbers and from text; an optional where its value is wanted
+  // gets a fallback (`?? 0`) or `expect`.
+  private static IReadOnlyList<DiagnosticFix>? ConversionFixes(TypeSymbol expected, TypeSymbol actual, Span span)
+  {
+    if (span.Start.Index == span.End.Index)
+    {
+      return null;
+    }
+
+    DiagnosticFix Around(string title, string before, string after) =>
+      new(title, [new TextChange(Span.Empty(span.Start), before), new TextChange(Span.Empty(span.End), after)]);
+
+    var fixes = new List<DiagnosticFix>();
+    var from = actual == TypeSymbol.Int ? "int" : actual == TypeSymbol.Float ? "float" : actual == TypeSymbol.String ? "string"
+      : actual == TypeSymbol.Bool ? "bool" : null;
+    if (expected == TypeSymbol.String && from is "int" or "float" or "bool")
+    {
+      fixes.Add(Around("Turn it into text with string(…)", "string(", ")"));
+    }
+    else if (expected == TypeSymbol.Float && from is "int" or "string")
+    {
+      fixes.Add(Around("Turn it into a float with float(…)", "float(", ")"));
+    }
+    else if (expected == TypeSymbol.Int && from is "float")
+    {
+      fixes.Add(Around("Turn it into an int with int(…), dropping the fraction", "int(", ")"));
+    }
+    else if (expected == TypeSymbol.Int && from is "string")
+    {
+      fixes.Add(Around("Read it as an int with int(…)", "int(", ")"));
+    }
+    else if (actual is OptionalTypeSymbol { Inner: var inner } && TypeSymbol.IsAssignable(expected, inner))
+    {
+      var fallback = inner == TypeSymbol.Int ? "0" : inner == TypeSymbol.Float ? "0.0" : inner == TypeSymbol.String ? "\"\""
+        : inner == TypeSymbol.Bool ? "false" : inner is ListTypeSymbol ? "[]" : inner is MapTypeSymbol ? "[:]" : null;
+      if (fallback is not null)
+      {
+        fixes.Add(new DiagnosticFix($"Fall back to {fallback} when it is none",
+          [new TextChange(Span.Empty(span.End), $" ?? {fallback}")]));
+      }
+
+      fixes.Add(Around("Stop the program when it is none, with expect(…)", "expect(", ", \"a value\")"));
+    }
+
+    return fixes;
+  }
 }

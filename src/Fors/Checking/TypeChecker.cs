@@ -2354,7 +2354,8 @@ internal partial class TypeChecker(
       : [new DiagnosticLabel(returnTypeNode.Span, $"{name} returns {returnType}")];
     if (body.Statements is [.., ExpressionStatement])
     {
-      _diagnostics.Report($"expected {returnType}, found {bodyType}", ValueSpan(body), related: related);
+      _diagnostics.Report($"expected {returnType}, found {bodyType}", ValueSpan(body), related: related,
+        fixes: ConversionFixes(Resolve(returnType), bodyType, ValueSpan(body)));
       return;
     }
 
@@ -3202,7 +3203,8 @@ internal partial class TypeChecker(
       related: related is null ? null : [related],
       notes: fromFor
         ? ["take one with '>> get(0)', search with std.lists.find, or change a variable in the loop with '=>'"]
-        : null);
+        : null,
+      fixes: ConversionFixes(expected, actual, span));
   }
 
   // Where a `for` gave a list (or a name bound from one does): the places,
