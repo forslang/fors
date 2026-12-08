@@ -79,7 +79,7 @@ public sealed class WasmTests : IDisposable
     LlvmTests.AssertSameOutput(vmOutput.ToString(), output, exitCode, errors);
     var vmError = vmErrors.Select(e => $"{path}:{e.Span.Start.Line}:{e.Span.Start.Column}: error: {e.Message}\n");
     Assert.Equal(vmDebug + string.Concat(vmError), errors);
-    Assert.Equal(vmExit ?? (vmErrors.Count == 0 ? 0 : 1), exitCode);
+    Assert.Equal(LlvmTests.ExitStatus(vmExit ?? (vmErrors.Count == 0 ? 0 : 1)), exitCode);
   }
 
   [Fact]
