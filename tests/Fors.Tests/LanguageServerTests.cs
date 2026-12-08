@@ -1338,7 +1338,7 @@ public class LanguageServerTests
   private const int ModuleKind = 9;
   private const int KeywordKind = 14;
 
-  private static readonly string[] StdModules = ["binary", "bits", "env", "floats", "http", "io", "js", "json", "lists", "maps", "math", "net", "panics", "paths", "project", "reflect", "seqs", "sets", "sqlite", "strings", "tasks", "time"];
+  private static readonly string[] StdModules = ["binary", "bits", "env", "floats", "http", "io", "js", "json", "lists", "maps", "math", "net", "panics", "paths", "project", "reflect", "results", "seqs", "sets", "sqlite", "strings", "tasks", "time"];
 
   [Fact]
   public void Initialize_AdvertisesCompletionAfterADotAndASpace()
@@ -2442,6 +2442,7 @@ public class LanguageServerTests
       + "- `std.paths`: Taking paths apart and putting them together, as text.\n"
       + "- `std.project`: Projects: their file, and paths inside them.\n"
       + "- `std.reflect`: Reading types while compiling.\n"
+      + "- `std.results`: Working with a `Result` past `match`, `?` and `?>>`: changing its error, or trying something else when it failed.\n"
       + "- `std.seqs`: Lazy sequences: items worked out one at a time, only when they are asked for.\n"
       + "- `std.sets`: Making sets and combining them.\n"
       + "- `std.sqlite`: SQLite databases: tables in a file (or in memory), read and changed with SQL.\n"

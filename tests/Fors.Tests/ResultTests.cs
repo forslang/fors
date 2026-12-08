@@ -305,4 +305,37 @@ public class ResultTests
     Assert.Empty(compiled.Diagnostics);
     Assert.Empty(compiled.Warnings);
   }
+
+  // std.results
+
+  [Fact]
+  public void MapError_ChangesAnErr_WithACaseAsTheFunction()
+  {
+    Assert.Equal("Err(Bad(\"can't convert \\\"x\\\" to int\"))\nOk(5)\n", Run("""
+      use std.results
+      enum AppError { Bad(string), Missing }
+      fn read(t: string): Result[int, AppError] {
+        t >> parse_int >> results.map_error(Bad)? -> n
+        Ok(n + 1)
+      }
+      "x" >> read >> print
+      "4" >> read >> print
+      """));
+  }
+
+  [Fact]
+  public void OrElse_TriesTheNext_OnlyWhenItFailed()
+  {
+    Assert.Equal("Ok(7)\nOk(3)\nErr(\"none left\")\n", Run("""
+      use std.results
+      fn first_of(texts: [string]): Result[int, string] {
+        texts >> get(0) ?? "" >> parse_int >> results.or_else(fn(_e) {
+          texts >> get(1) ?? "" >> parse_int >> results.map_error(fn(_e) { "none left" })
+        })
+      }
+      ["a", "7"] >> first_of >> print
+      ["3", "x"] >> first_of >> print
+      ["a", "b"] >> first_of >> print
+      """));
+  }
 }

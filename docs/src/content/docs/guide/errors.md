@@ -99,6 +99,34 @@ error: '?' found Err(SqlError(kind: CantOpen, message: "unable to open database 
 error: not a number: can't convert "x" to int
 ```
 
+## Changing an error, or trying again
+
+`?` passes an error on as it is, so it must already be the function's error type. `std.results`
+changes it on the way: `map_error` gives the `Err` to a function, most often a case of your own
+error type, and an `Ok` stays as it is. `or_else` tries something else when a result failed:
+
+```fors
+use std.results
+
+enum ConfigError { BadPort(string), Missing }
+
+fn port(text: string): Result[int, ConfigError] {
+  text >> parse_int >> results.map_error(BadPort)? -> n
+  Ok(n)
+}
+
+"80x" >> port >> print
+"x" >> parse_int >> results.or_else(fn(_e) { "8080" >> parse_int }) >> print
+```
+
+```text title="Output"
+Err(BadPort("can't convert \"80x\" to int"))
+Ok(8080)
+```
+
+To change an `Ok`'s value instead, `?>>` runs the next stage on it alone:
+`text >> parse_int ?>> double`.
+
 ## Runtime errors
 
 Some mistakes stop the program: an integer overflow, a division by zero, a failed `expect`.

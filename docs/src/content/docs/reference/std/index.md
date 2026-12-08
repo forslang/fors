@@ -36,6 +36,7 @@ use std.strings
 | [Prelude](prelude/) | Functions and types visible everywhere, without a `use`. |
 | [`std.project`](project/) | Projects: their file, and paths inside them. |
 | [`std.reflect`](reflect/) | Reading types while compiling. |
+| [`std.results`](results/) | Working with a `Result` past `match`, `?` and `?>>`: changing its error, or trying something else when it failed. |
 | [`std.seqs`](seqs/) | Lazy sequences: items worked out one at a time, only when they are asked for. |
 | [`std.sets`](sets/) | Making sets and combining them. |
 | [`std.sqlite`](sqlite/) | SQLite databases: tables in a file (or in memory), read and changed with SQL. |

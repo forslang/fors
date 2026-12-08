@@ -322,6 +322,18 @@ public sealed class LlvmTests : IDisposable
 
   public static TheoryData<string> Programs => new()
   {
+    // std.results: an error changed by a case as a function, and another try
+    """
+    use std.results
+    enum AppError { Bad(string), Missing }
+    fn read(t: string): Result[int, AppError] {
+      t >> parse_int >> results.map_error(Bad)? -> n
+      Ok(n + 1)
+    }
+    "x" >> read >> print
+    "4" >> read >> print
+    "y" >> parse_int >> results.or_else(fn(_e) { "8" >> parse_int }) >> print
+    """,
     // one case of an enum brought in by a use list, made and matched
     """
     use std.http.{Get, Post}
