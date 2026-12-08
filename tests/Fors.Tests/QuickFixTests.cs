@@ -365,5 +365,35 @@ public class QuickFixTests
   {
     Assert.Equal(expected + "\n1 -> _x", Fixed(source + "\n1 -> _x", message, title));
   }
-}
 
+  // A type or trait of a module the file doesn't use: written through the
+  // module with its use, brought in by name, or written in full; and one of
+  // a module the file uses, written through it.
+  [Theory]
+  [InlineData("Add 'use std.http' and write 'http.Request'",
+    "use std.http\n\nfn route(req: http.Request): int { 1 }\nroute >> print")]
+  [InlineData("Add 'use std.http.Request'",
+    "use std.http.Request\n\nfn route(req: Request): int { 1 }\nroute >> print")]
+  [InlineData("Write 'std.http.Request'", "fn route(req: std.http.Request): int { 1 }\nroute >> print")]
+  public void ATypeOfAnUnusedModule_IsFixed(string title, string expected)
+  {
+    Assert.Equal(expected,
+      Fixed("fn route(req: Request): int { 1 }\nroute >> print", "unknown type 'Request'", title));
+  }
+
+  [Fact]
+  public void ATypeOfAModuleTheFileUses_IsWrittenThroughIt()
+  {
+    Assert.Equal("use std.http\nfn route(req: http.Request): int { 1 }\nroute >> print",
+      Fixed("use std.http\nfn route(req: Request): int { 1 }\nroute >> print", "unknown type 'Request'",
+        "Write 'http.Request'"));
+  }
+
+  [Fact]
+  public void ATraitOfAnUnusedModule_IsFixed()
+  {
+    Assert.Equal("use std.json\n\nstruct Home: json.Jsonable {\n  message: string\n}\nHome(message: \"a\") >> print",
+      Fixed("struct Home: Jsonable {\n  message: string\n}\nHome(message: \"a\") >> print", "unknown trait 'Jsonable'",
+        "Add 'use std.json' and write 'json.Jsonable'"));
+  }
+}

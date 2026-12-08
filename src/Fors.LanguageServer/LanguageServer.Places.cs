@@ -251,6 +251,11 @@ internal partial class LanguageServer
     .. ModuleAliases(program),
   ];
 
+  // Whether an item of this kind can stand where a type or a trait goes.
+  private static bool Fits(Place place, CompletionItemKind kind) => place == Place.Trait
+    ? kind == CompletionItemKind.Interface
+    : kind is CompletionItemKind.Struct or CompletionItemKind.Enum or CompletionItemKind.TypeParameter;
+
   private static IEnumerable<CompletionItem> TraitItems(ProgramNode program, AnalysisResult analysis) =>
   [
     .. analysis.Traits.Select(t => new CompletionItem(t.Name, CompletionItemKind.Interface, t.Detail,

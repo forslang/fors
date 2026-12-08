@@ -278,6 +278,11 @@ internal abstract record TypeSymbol
           return new SetTypeSymbol(arguments[0]);
         }
 
+        if (UnknownTypeElsewhere(named, diagnostics, structs, enums, aliases))
+        {
+          return Unknown;
+        }
+
         diagnostics.ReportNear($"unknown type '{named.Name}'", named.Span, named.Name,
         [
           "int", "float", "string", "bool", "none", "range", "bytes", "Set", .. typeParameters,
@@ -286,6 +291,69 @@ internal abstract record TypeSymbol
         return Unknown;
       }
     }
+  }
+
+  // A type the file could name: through a module it uses (`http.Request`
+  // for `Request`), or from a standard module it doesn't use yet. Reported
+  // with fixes when so.
+  private static bool UnknownTypeElsewhere(NamedType named, DiagnosticBag diagnostics,
+    IReadOnlyDictionary<string, StructDefinition>? structs, IReadOnlyDictionary<string, EnumDefinition>? enums,
+    IReadOnlyDictionary<string, TypeAliasDefinition>? aliases) =>
+    UnknownElsewhere("type", named.Name, named.Span, diagnostics,
+      new[] { structs?.Keys, enums?.Keys, aliases?.Keys }.SelectMany(keys => keys ?? []));
+
+  // A type or trait (`what`) the file could name through a module it uses,
+  // or from a standard module it doesn't use yet; reported with fixes when
+  // so. `known` is every name the file has for its kind.
+  internal static bool UnknownElsewhere(string what, string name, Span span, DiagnosticBag diagnostics,
+    IEnumerable<string> known)
+  {
+    if (name.Contains('.'))
+    {
+      return false;
+    }
+
+    var written = known
+      .Where(k => k.EndsWith($".{name}", StringComparison.Ordinal) && !k.StartsWith($"{Runtime.Modules.Root}.", StringComparison.Ordinal))
+      .Order(StringComparer.Ordinal)
+      .ToList();
+    if (written.Count > 0)
+    {
+      diagnostics.Report($"unknown {what} '{name}'", span,
+        hint: $"did you mean {string.Join(" or ", written.Select(w => $"'{w}'"))}?",
+        fixes: [.. written.Select(w => new DiagnosticFix($"Write '{w}'", [new TextChange(span, w)]))]);
+      return true;
+    }
+
+    var homes = Pipeline.StandardModuleNames
+      .Where(m => m.Value.Contains(name) && !Pipeline.IsStandardLibraryOnly(m.Key))
+      .Select(m => m.Key)
+      .Order(StringComparer.Ordinal)
+      .ToList();
+    if (homes.Count == 0)
+    {
+      return false;
+    }
+
+    var fixes = new List<DiagnosticFix>();
+    foreach (var home in homes)
+    {
+      var last = home.Split('.')[^1];
+      if (diagnostics.UseInsertion is { } at)
+      {
+        fixes.Add(new DiagnosticFix($"Add 'use {home}' and write '{last}.{name}'",
+          [new TextChange(Span.Empty(at.Position), $"use {home}\n{at.After}"), new TextChange(span, $"{last}.{name}")]));
+        fixes.Add(new DiagnosticFix($"Add 'use {home}.{name}'",
+          [new TextChange(Span.Empty(at.Position), $"use {home}.{name}\n{at.After}")]));
+      }
+
+      fixes.Add(new DiagnosticFix($"Write '{home}.{name}'", [new TextChange(span, $"{home}.{name}")]));
+    }
+
+    diagnostics.Report($"unknown {what} '{name}'", span,
+      hint: $"it is {string.Join(" or ", homes.Select(h => $"'{h}.{name}'"))}: add 'use {homes[0]}'",
+      fixes: fixes);
+    return true;
   }
 
   // `LogLine[int]`: a type argument for each of a struct's or enum's type

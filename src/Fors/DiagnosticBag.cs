@@ -25,6 +25,9 @@ internal class DiagnosticBag : IEnumerable<Diagnostic>
       fixes: [.. close.Select(c => new DiagnosticFix($"Change to '{c}'", [new TextChange(span, c)]))]);
   }
 
+  // Where a fix adds a `use` in the file being checked, set by its checker.
+  internal (Position Position, string After)? UseInsertion { get; set; }
+
   internal int Count => _diagnostics.Count;
 
   // One reported before, in an earlier check (a module used again).

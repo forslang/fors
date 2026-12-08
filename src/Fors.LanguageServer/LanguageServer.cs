@@ -1203,14 +1203,21 @@ internal partial class LanguageServer(MessageTransport transport, TextWriter log
       var place = PlaceAfter([
         .. Pipeline.Parse(text).Tokens.Where(t => t.Kind != Lexing.TokenKind.EOF && t.Span.End.Index <= wordStart)
       ]);
-      if (place == Place.Type)
+      // where a type or trait goes: the file's own, then those of modules
+      // the file doesn't use yet, with the use
+      if (place is Place.Type or Place.Trait)
       {
-        return [.. TypeItems(program, analysis, offset).DistinctBy(i => i.Label)];
-      }
-
-      if (place == Place.Trait)
-      {
-        return [.. TraitItems(program, analysis).DistinctBy(i => i.Label)];
+        CompletionItem[] own = place == Place.Type
+          ? [.. TypeItems(program, analysis, offset).DistinctBy(i => i.Label)]
+          : [.. TraitItems(program, analysis).DistinctBy(i => i.Label)];
+        return
+        [
+          .. own,
+          .. ImportItems(program, text, CatalogOnce(text, offset))
+            .Where(i => i.Kind == CompletionItemKind.Module || Fits(place, i.Kind))
+            .Where(i => own.All(t => t.Label != i.Label))
+            .DistinctBy(i => (i.Label, i.LabelDetails?.Description)),
+        ];
       }
 
       CompletionItem[] all =
@@ -1287,7 +1294,9 @@ internal partial class LanguageServer(MessageTransport transport, TextWriter log
     }
 
     // `lists.` without `use std.lists`: its names, adding the use
-    if (UnusedModuleMembers(path[..dot], program, text, CatalogOnce(text, offset)) is { Length: > 0 } unused)
+    if (UnusedModuleMembers(path[..dot], program, text, CatalogOnce(text, offset))
+          ?.Where(i => pathPlace is not (Place.Type or Place.Trait) || Fits(pathPlace, i.Kind)).ToArray()
+        is { Length: > 0 } unused)
     {
       return unused;
     }

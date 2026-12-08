@@ -4117,6 +4117,37 @@ public class LanguageServerTests
     Assert.Equal(["use std.lists\n\n"], AddedText(first));
   }
 
+  // Where a type or a trait goes, those of modules the file doesn't use
+  // are offered too, adding the use; nothing else of those modules is.
+  [Fact]
+  public void WhereATypeGoes_TypesOfUnusedModulesAreOffered()
+  {
+    var items = CompleteAt("fn route(req: Req^): int { 1 }");
+    var item = ImportItem(items, "Request", "std.http");
+
+    Assert.Equal("http.Request", item.GetProperty("insertText").GetString());
+    Assert.Equal(["use std.http\n\n"], AddedText(item));
+    Assert.DoesNotContain(items, i => IsImport(i) && i.GetProperty("label").GetString() == "serve");
+  }
+
+  [Fact]
+  public void WhereATraitGoes_TraitsOfUnusedModulesAreOffered()
+  {
+    var items = CompleteAt("struct Home: Js^ {\n  message: string\n}");
+    var item = ImportItem(items, "Jsonable", "std.json");
+
+    Assert.Equal("json.Jsonable", item.GetProperty("insertText").GetString());
+    Assert.DoesNotContain(items, i => IsImport(i) && i.GetProperty("label").GetString() == "Request");
+  }
+
+  [Fact]
+  public void AfterAnUnusedModulesDot_WhereATraitGoes_OnlyItsTraits()
+  {
+    var labels = CompleteAt("struct Home: json.^ {\n  message: string\n}").Select(i => i.GetProperty("label").GetString());
+
+    Assert.Equal(["Jsonable"], labels);
+  }
+
   [Fact]
   public void AVariableNamedLikeAModule_IsntTakenForIt()
   {

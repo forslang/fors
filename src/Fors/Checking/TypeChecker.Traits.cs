@@ -416,7 +416,11 @@ internal partial class TypeChecker
       return trait;
     }
 
-    _diagnostics.ReportNear($"unknown trait '{name.Name}'", name.Span, name.Name, _traits.Keys);
+    if (!TypeSymbol.UnknownElsewhere("trait", name.Name, name.Span, _diagnostics, _traits.Keys))
+    {
+      _diagnostics.ReportNear($"unknown trait '{name.Name}'", name.Span, name.Name, _traits.Keys);
+    }
+
     return null;
   }
 

@@ -23,7 +23,8 @@ What it does:
 - **Quick fixes**, among them:
   - a typo changed to the close name it likely meant (names, fields, types, traits, a module's
     members);
-  - a missing `use` added, an unused one removed;
+  - a missing `use` added, an unused one removed; a type or trait of a module the file doesn't
+    use yet (`Request`, `Jsonable`) written through it with the `use` added;
   - a private name of your own module made `pub` there;
   - what a struct, a case or an impl is missing added, with `todo` bodies, and the arms a
     `match` is missing (or one `_` arm for the rest);
@@ -40,8 +41,9 @@ What it does:
   patterns its arms don't cover yet.
 - **Auto-import**: names from modules the file doesn't use yet are offered too, with their
   module beside them. Accepting `trim` writes `strings.trim` and adds `use std.strings`; when the
-  file already has a `use std.strings.{…}` list, the name goes into it instead. Your project's
-  own modules and its packages count as well.
+  file already has a `use std.strings.{…}` list, the name goes into it instead. Where a type or
+  trait goes, only types or traits are offered (`req: Req` offers `http.Request`). Your
+  project's own modules and its packages count as well.
 - **Completion after a pipe** offers only what takes the piped value first, from every module,
   so `"text" >> ` lists `strings.trim`, `strings.split`, `length` and the rest, much as other
   languages list a value's methods. What is made for the value's type comes before functions

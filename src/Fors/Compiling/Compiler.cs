@@ -137,15 +137,7 @@ internal partial class Compiler
     string? moduleRoot = null)
   {
     _program = program;
-    _useInsertion = program.Uses.Count > 0
-      ? (program.Uses.MinBy(u => u.Span.Start.Index)!.Span.Start, "")
-      : new[]
-        {
-          program.Functions.Select(f => f.Span), program.NativeFunctions.Select(f => f.Span),
-          program.Structs.Select(d => d.Span), program.Enums.Select(d => d.Span), program.Statements.Select(t => t.Span),
-        }.SelectMany(spans => spans).MinBy(span => span.Start.Index) is { } first
-        ? (first.Start, "\n")
-        : null;
+    _useInsertion = UseInsertionOf(program);
     _kind = kind;
     _mayUseSystem = kind == SourceKind.StandardLibrary;
     _standardFunctions = standardFunctions ?? [];
@@ -2722,6 +2714,20 @@ internal partial class Compiler
       yield return name;
     }
   }
+
+  // Where a fix adds a `use`: before the file's first `use`, or before its
+  // first line of code with a blank line after.
+  internal static (Position Position, string After)? UseInsertionOf(ProgramNode program) =>
+    program.Uses.Count > 0
+      ? (program.Uses.MinBy(u => u.Span.Start.Index)!.Span.Start, "")
+      : new[]
+        {
+          program.Functions.Select(f => f.Span), program.NativeFunctions.Select(f => f.Span),
+          program.Structs.Select(d => d.Span), program.Enums.Select(d => d.Span), program.Statements.Select(t => t.Span),
+          program.Traits.Select(d => d.Span), program.Impls.Select(d => d.Span), program.TypeAliases.Select(d => d.Span),
+        }.SelectMany(spans => spans).Where(span => span.Start.Line > 0).MinBy(span => span.Start.Index) is { } first
+        ? (first.Start, "\n")
+        : null;
 
   // Whether the project has a module of that name, a .fors file at its
   // root, that the file hasn't loaded.

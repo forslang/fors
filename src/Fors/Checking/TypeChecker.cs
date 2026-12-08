@@ -201,6 +201,7 @@ internal partial class TypeChecker(
 
   public void Check()
   {
+    _diagnostics.UseInsertion = Compiling.Compiler.UseInsertionOf(_program);
     // The prelude's enums first, so a native may give a Result.
     RegisterPreludeEnums();
     foreach (var ((module, name), shapes) in _natives)

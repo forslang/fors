@@ -17,6 +17,9 @@ public static partial class Pipeline
 
   private static StandardLibrary StandardLibrary => LazyStandardLibrary.Value;
 
+  // The pub names of each standard module written in Fors, by its path.
+  internal static IReadOnlyDictionary<string, IReadOnlyList<string>> StandardModuleNames => StandardLibrary.ModuleNames;
+
   public static IReadOnlyList<BuiltinInfo> Builtins => StandardLibrary.Builtins;
 
   public static IReadOnlyList<ModuleInfo> Modules => StandardLibrary.Modules;
@@ -1390,6 +1393,8 @@ public static partial class Pipeline
             .. program.Functions.Where(f => f.IsPublic).Select(f => f.Name),
             .. program.Structs.Where(d => d.IsPublic).Select(d => d.Name),
             .. program.Enums.Where(d => d.IsPublic).SelectMany(d => d.Cases.Select(c => c.Name).Prepend(d.Name)),
+            .. program.Traits.Where(d => d.IsPublic).Select(d => d.Name),
+            .. program.TypeAliases.Where(d => d.IsPublic).Select(d => d.Name),
             .. program.Statements.OfType<BindStatement>().Where(b => b.IsPublic).Select(b => b.Name),
           ];
           continue;
