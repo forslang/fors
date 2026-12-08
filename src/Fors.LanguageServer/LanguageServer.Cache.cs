@@ -26,6 +26,7 @@ internal partial class LanguageServer
   {
     _analyses.Clear();
     _compiles.Clear();
+    _catalogs.Clear();
   }
 
   private AnalysisResult AnalyzeOnce(string text, string? path, bool project = false)

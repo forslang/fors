@@ -1311,9 +1311,15 @@ public class LanguageServerTests
   private static JsonElement[] Complete(string text, int line, int character) =>
     CompletionsIn(Run(Initialize, DidOpen(text), CompletionRequest(line, character)));
 
-  // The labels of the completions at the end of a one-line text.
+  // An item for a name of a module the file doesn't use yet, which shows
+  // the module it comes from.
+  private static bool IsImport(JsonElement item) => item.TryGetProperty("labelDetails", out _);
+
+  // The labels of the completions at the end of a one-line text, leaving
+  // out names to import.
   private static string[] LabelsAfter(string text) =>
-    [.. Complete(text, 0, text.Length).Select(i => i.GetProperty("label").GetString()!).Order(StringComparer.Ordinal)];
+    [.. Complete(text, 0, text.Length).Where(i => !IsImport(i)).Select(i => i.GetProperty("label").GetString()!)
+      .Order(StringComparer.Ordinal)];
 
   private static int KindOf(JsonElement[] items, string label) =>
     items.Single(i => i.GetProperty("label").GetString() == label).GetProperty("kind").GetInt32();
@@ -1354,10 +1360,11 @@ public class LanguageServerTests
   [InlineData("keys")]
   [InlineData("sort")]
   [InlineData("abs")]
-  [InlineData("read_file")]
-  public void Completion_WithoutADot_LeavesOutModuleNatives(string name)
+  [InlineData("read")]
+  public void Completion_WithoutADot_OffersModuleNativesToImport(string name)
   {
     Assert.DoesNotContain(LabelsAfter(""), label => label == name);
+    Assert.Contains(Complete("", 0, 0), i => IsImport(i) && i.GetProperty("label").GetString() == name);
   }
 
   [Theory]
@@ -1443,7 +1450,7 @@ public class LanguageServerTests
   {
     var item = CompleteAtEnd("std.time.timestamps.").Single(i => i.GetProperty("label").GetString() == "now");
 
-    Assert.Equal("pub fn now(): Timestamp", item.GetProperty("detail").GetString());
+    Assert.Equal("fn now(): Timestamp", item.GetProperty("detail").GetString());
     Assert.Equal("The current moment.", item.GetProperty("documentation").GetProperty("value").GetString());
   }
 
@@ -1605,8 +1612,8 @@ public class LanguageServerTests
   private static string[] LabelsAtEnd(string text)
   {
     var lines = text.Split('\n');
-    return [.. Complete(text, lines.Length - 1, lines[^1].Length).Select(i => i.GetProperty("label").GetString()!)
-      .Order(StringComparer.Ordinal)];
+    return [.. Complete(text, lines.Length - 1, lines[^1].Length).Where(i => !IsImport(i))
+      .Select(i => i.GetProperty("label").GetString()!).Order(StringComparer.Ordinal)];
   }
 
   private static JsonElement[] CompleteAtEnd(string text)
@@ -1798,7 +1805,7 @@ public class LanguageServerTests
 
   [Theory]
   [InlineData("print")]
-  [InlineData("get_or")]
+  [InlineData("string")]
   [InlineData("std")]
   [InlineData("double")]
   [InlineData("math")]
@@ -1919,7 +1926,7 @@ public class LanguageServerTests
   }
 
   private static string[] LabelsAt(string marked) =>
-    [.. CompleteAt(marked).Select(i => i.GetProperty("label").GetString()!)];
+    [.. CompleteAt(marked).Where(i => !IsImport(i)).Select(i => i.GetProperty("label").GetString()!)];
 
   [Theory]
   [InlineData("fn f(count: int): int {\n  c^\n}", "count", "count: int")]
@@ -3370,7 +3377,7 @@ public class LanguageServerTests
 
     Assert.Equal(["double", "limit"], items.Select(i => i.GetProperty("label").GetString()).Order());
     var function = items.Single(i => i.GetProperty("label").GetString() == "double");
-    Assert.Equal("pub fn double(n: int): int", function.GetProperty("detail").GetString());
+    Assert.Equal("fn double(n: int): int", function.GetProperty("detail").GetString());
   }
 
   // A `use` line's names: hover and go-to-definition reach what they bring
@@ -3627,7 +3634,6 @@ public class LanguageServerTests
   [Theory]
   [InlineData("Pos(x: ^)")]
   [InlineData("[\"a\": ^]")]
-  [InlineData("Pos(x: 1) >> ^")]
   public void WhereAValueGoes_ValuesAreOffered(string marked)
   {
     var labels = LabelsAt(Traits + marked);
@@ -3849,4 +3855,161 @@ public class LanguageServerTests
     Assert.Contains("trim", labels);
     Assert.DoesNotContain("print", labels);
   }
+
+  // Auto-import: a name of a module the file doesn't use yet is offered,
+  // written as the file would (`strings.trim`), adding the `use` it needs.
+
+  private static JsonElement ImportItem(JsonElement[] items, string label, string module) =>
+    items.Single(i => IsImport(i) && i.GetProperty("label").GetString() == label
+      && i.GetProperty("labelDetails").GetProperty("description").GetString() == module);
+
+  private static string[] AddedText(JsonElement item) =>
+    item.TryGetProperty("additionalTextEdits", out var edits)
+      ? [.. edits.EnumerateArray().Select(e => e.GetProperty("newText").GetString()!)]
+      : [];
+
+  [Fact]
+  public void ANameOfAModuleNotUsed_IsWrittenThroughItAndAddsTheUse()
+  {
+    var item = ImportItem(CompleteAt("\"a\" >> tri^"), "trim", "std.strings");
+
+    Assert.Equal("strings.trim", item.GetProperty("insertText").GetString());
+    Assert.Equal(["use std.strings\n\n"], AddedText(item));
+    var at = item.GetProperty("additionalTextEdits")[0].GetProperty("range").GetProperty("start");
+    Assert.Equal(0, at.GetProperty("line").GetInt32());
+  }
+
+  [Fact]
+  public void TheUse_GoesBeforeTheFilesFirstUse()
+  {
+    var item = ImportItem(CompleteAt("# Header.\n\nuse std.math\n\n\"a\" >> tri^"), "trim", "std.strings");
+
+    Assert.Equal(["use std.strings\n"], AddedText(item));
+    Assert.Equal(2, item.GetProperty("additionalTextEdits")[0].GetProperty("range").GetProperty("start")
+      .GetProperty("line").GetInt32());
+  }
+
+  [Fact]
+  public void AModuleUsedWhole_IsWrittenThroughItsName()
+  {
+    var item = ImportItem(CompleteAt("use std.strings -> s\n\"a\" >> tri^"), "trim", "std.strings");
+
+    Assert.Equal("s.trim", item.GetProperty("insertText").GetString());
+    Assert.Empty(AddedText(item));
+  }
+
+  [Theory]
+  [InlineData("use std.strings.{split}\n\"a\" >> tri^", ", trim")]
+  [InlineData("use std.strings.{split,}\n\"a\" >> tri^", " trim")]
+  public void AModulesList_TakesTheName(string marked, string added)
+  {
+    var item = ImportItem(CompleteAt(marked), "trim", "std.strings");
+
+    Assert.Equal("trim", item.GetProperty("insertText").GetString());
+    Assert.Equal([added], AddedText(item));
+  }
+
+  [Fact]
+  public void ANameTheFileHas_IsntOfferedToImport()
+  {
+    Assert.DoesNotContain(CompleteAt("use std.strings.{trim}\ntri^"),
+      i => IsImport(i) && i.GetProperty("label").GetString() == "trim");
+    Assert.DoesNotContain(CompleteAt("5 -> count\ncou^"),
+      i => IsImport(i) && i.GetProperty("label").GetString() == "count");
+  }
+
+  [Fact]
+  public void TheProjectsOwnModules_AreOfferedToImport()
+  {
+    using var folder = new TempFolder();
+    folder.Write("utils.fors", "pub fn shout(text: string): string { text ++ \"!\" }\nfn hidden(): int { 1 }\n");
+    var main = TempFolder.UriOf(folder.Write("main.fors", ""));
+
+    var items = CompletionsIn(Run(Initialize, DidOpen("sh", main), CompletionRequest(0, 2, main)));
+
+    var item = ImportItem(items, "shout", "utils");
+    Assert.Equal("utils.shout", item.GetProperty("insertText").GetString());
+    Assert.Equal(["use utils\n\n"], AddedText(item));
+    Assert.DoesNotContain(items, i => i.GetProperty("label").GetString() == "hidden");
+  }
+
+  // After a pipe whose value's type is known: what takes it first.
+
+  private static string[] PipeLabels(string marked) =>
+    [.. CompleteAt(marked).OrderBy(i => i.GetProperty("sortText").GetString(), StringComparer.Ordinal)
+      .Select(i => i.GetProperty("label").GetString()!)];
+
+  [Fact]
+  public void AfterAPipe_OnlyWhatTakesTheValueIsOffered()
+  {
+    var text = PipeLabels("\"a b\" >> ^");
+    Assert.Contains("trim", text);
+    Assert.Contains("length", text);
+    Assert.DoesNotContain("sort", text);
+
+    var list = PipeLabels("[3, 1] >> ^");
+    Assert.Contains("sort", list);
+    Assert.Contains("for", list);
+    Assert.DoesNotContain("trim", list);
+  }
+
+  [Fact]
+  public void AfterAPipe_WhatIsMadeForTheValue_ComesBeforeWhatTakesAnything()
+  {
+    var labels = PipeLabels("[3, 1] >> ^");
+
+    Assert.True(Array.IndexOf(labels, "sort") < Array.IndexOf(labels, "print"));
+    Assert.True(Array.IndexOf(labels, "length") < Array.IndexOf(labels, "sort"));
+  }
+
+  [Fact]
+  public void AfterAPipe_ATraitsFunction_IsOfferedWhereTheTypeHasIt()
+  {
+    const string withImpl = Traits + "impl Show for Pos { fn show(value: Pos): string { \"p\" } }\n";
+
+    Assert.Contains("show", PipeLabels(withImpl + "Pos(x: 1) >> ^"));
+    Assert.DoesNotContain("show", PipeLabels(withImpl + "1 >> ^"));
+  }
+
+  [Fact]
+  public void AfterAPipe_AValueOfUnknownType_GetsTheGeneralList()
+  {
+    Assert.Contains("print", LabelsAt("nothing >> ^"));
+    Assert.Contains("if", LabelsAt("nothing >> ^").Concat(LabelsAt("i^")));
+  }
+
+  // A `use` line offers the modules it can name.
+
+  [Fact]
+  public void AUseLine_OffersStdAndTheProjectsModules()
+  {
+    using var folder = new TempFolder();
+    folder.Write("utils.fors", "pub fn f(): int { 1 }\n");
+    Directory.CreateDirectory(Path.Combine(folder.Path, "shared"));
+    folder.Write("shared/text.fors", "pub fn g(): int { 1 }\n");
+    var main = TempFolder.UriOf(folder.Write("main.fors", ""));
+
+    string[] Labels(string text) =>
+      [.. CompletionsIn(Run(Initialize, DidOpen(text, main), CompletionRequest(0, text.Length, main)))
+        .Select(i => i.GetProperty("label").GetString()!).Order(StringComparer.Ordinal)];
+
+    Assert.Equal(["shared", "std", "utils"], Labels("use "));
+    Assert.Equal(["shared", "std", "utils"], Labels("use ut"));
+    Assert.Equal(["text"], Labels("use shared."));
+  }
+
+  // Making a struct: the fields not named yet.
+
+  [Theory]
+  [InlineData("struct P { x: int, y: int = 0 }\nP(^", new[] { "x", "y" })]
+  [InlineData("struct P { x: int, y: int = 0 }\nP(x: 1, ^", new[] { "y" })]
+  [InlineData("struct P { x: int, y: int = 0 }\nP(y: 2, x^", new[] { "x" })]
+  public void MakingAStruct_OffersTheFieldsLeft(string marked, string[] fields)
+  {
+    var items = CompleteAt(marked);
+
+    Assert.Equal(fields, items.Select(i => i.GetProperty("label").GetString()));
+    Assert.All(items, i => Assert.EndsWith(": ", i.GetProperty("insertText").GetString()));
+  }
 }
+

@@ -1177,6 +1177,16 @@ internal partial class LanguageServer(MessageTransport transport, TextWriter log
       return [.. offered.Where(i => !written.Contains(i.Label)).DistinctBy(i => i.Label)];
     }
 
+    if (UseLineItems(before) is { } useItems)
+    {
+      return useItems;
+    }
+
+    if (FieldItems(text, offset, before) is { } fieldItems)
+    {
+      return fieldItems;
+    }
+
     var path = PathBeforeCursor(before);
     var dot = path.LastIndexOf('.');
     if (dot < 0)
@@ -1220,12 +1230,23 @@ internal partial class LanguageServer(MessageTransport transport, TextWriter log
         .. keywords.Select(k => new CompletionItem(k, CompletionItemKind.Keyword)),
       ];
 
+      CompletionItem[] bare = [.. all.Where(i => i.Label.Length > 0).DistinctBy(i => i.Label)];
+      var catalog = CatalogOnce(text, offset);
+
+      // After a pipe whose value is known: what takes it first.
+      if (afterPipe && catalog.PipedType is not null)
+      {
+        return [.. PipeItems(catalog, bare, program, text)];
+      }
+
       // A function can only be declared at the top level, so the snippet is
       // only offered for a word at the very start of a line.
       var atLineStart = before.Length == path.Length;
       return
       [
-        .. all.Where(i => i.Label.Length > 0).DistinctBy(i => i.Label),
+        .. bare,
+        .. ImportItems(program, text, catalog).Where(i => bare.All(b => b.Label != i.Label))
+          .DistinctBy(i => (i.Label, i.LabelDetails?.Description)),
         .. atLineStart ? [FunctionSnippet] : Array.Empty<CompletionItem>()
       ];
     }
@@ -1852,7 +1873,7 @@ internal partial class LanguageServer(MessageTransport transport, TextWriter log
         SymbolKind.Trait => CompletionItemKind.Interface,
         SymbolKind.TypeAlias => CompletionItemKind.TypeParameter,
         _ => CompletionItemKind.Variable,
-      }, m.Detail,
+      }, m.Detail.StartsWith("pub ", StringComparison.Ordinal) ? m.Detail[4..] : m.Detail,
       m.Documentation == "" ? null : new MarkupContent(m.Documentation));
 
   // The names a `use … .{` list on this line already holds, before and

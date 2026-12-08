@@ -25,7 +25,16 @@ What it does:
 - **Hover**: a name's type and documentation. At a generic call, it shows the types the call
   uses.
 - **Completion**, by context: names, a module's members after `.`, types where a type goes,
-  traits after `[T:`.
+  traits after `[T:`, a struct's fields when making one (`Point(` offers `x:` and `y:`), and the
+  modules a `use` line can name.
+- **Auto-import**: names from modules the file doesn't use yet are offered too, with their
+  module beside them. Accepting `trim` writes `strings.trim` and adds `use std.strings`; when the
+  file already has a `use std.strings.{…}` list, the name goes into it instead. Your project's
+  own modules and its packages count as well.
+- **Completion after a pipe** offers only what takes the piped value first, from every module,
+  so `"text" >> ` lists `strings.trim`, `strings.split`, `length` and the rest, much as other
+  languages list a value's methods. What is made for the value's type comes before functions
+  such as `print` that take anything.
 - **Signature help** while typing a call's arguments.
 - **Go to definition**, into the standard library too, plus find references, rename, and go to
   implementation for traits.

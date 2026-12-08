@@ -14,4 +14,17 @@ internal record CompletionItem(
   [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
   string? InsertText = null,
   [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-  InsertTextFormat? InsertTextFormat = null);
+  InsertTextFormat? InsertTextFormat = null,
+  [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+  CompletionItemLabelDetails? LabelDetails = null,
+  [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+  string? SortText = null,
+  [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+  TextEdit[]? AdditionalTextEdits = null);
+
+// Shown after the label, dimmed: the module a name comes from.
+internal record CompletionItemLabelDetails(
+  [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+  string? Detail = null,
+  [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+  string? Description = null);
