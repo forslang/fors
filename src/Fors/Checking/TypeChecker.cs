@@ -1261,9 +1261,38 @@ internal partial class TypeChecker(
     // its body, so a lambda it ends with takes its types from it:
     // `on_input(fn(typed) { fn(m) { m with(draft: typed) } })`
     var wanted = expected?.ReturnType is { } r && r != TypeSymbol.Unknown ? r : null;
+    if (ReferenceEquals(e, _inlinedLambda))
+    {
+      _inlinedLambda = null;
+      return new FunctionTypeSymbol(parameterTypes, CheckInlinedBody(e.Parameters, parameterTypes, e.Body));
+    }
+
     var returnType = CheckFunctionBody(e.Parameters, parameterTypes, declared, e.Body, e.ReturnType, "the lambda",
       wanted);
     return new FunctionTypeSymbol(parameterTypes, returnType);
+  }
+
+  // A lambda std.reflect writes out in place: its parameters are locals,
+  // and its returns, `?`s and breaks belong to what is around it.
+  private LambdaExpression? _inlinedLambda;
+
+  private TypeSymbol CheckInlinedBody(IReadOnlyList<ParameterDeclaration> parameters,
+    IReadOnlyList<TypeSymbol> parameterTypes, BlockExpression body)
+  {
+    var scope = new Dictionary<string, Variable>();
+    for (var i = 0; i < parameters.Count; i++)
+    {
+      var nameSpan = ParameterNameSpan(parameters[i]);
+      var variable = new Variable(parameterTypes[i], false, SymbolKind.Parameter, nameSpan);
+      scope[parameters[i].Name] = variable;
+      Record(nameSpan, parameters[i].Name, variable);
+      _reads.Add(variable);
+    }
+
+    PushScope(scope, body.Span.End);
+    var bodyType = CheckExpression(body);
+    PopScope();
+    return bodyType;
   }
 
   // The type the argument at `index` is expected to have, from the shape
@@ -1418,6 +1447,15 @@ internal partial class TypeChecker(
                                or IfExpression { Else: not null }
         ? ExpectedArgument(callee, calleeType, argumentTypes, argumentTypes.Count, e.Arguments.Count, holes, expected)
         : null;
+      // the function std.reflect.make, call and each_case are given is
+      // written out in place in each copy, so its `return` and `?` leave
+      // the function around it, and as written it is checked so
+      if (_inReflectingBody && bare is LambdaExpression inlined
+          && ReflectMember(e.Callee) is "make" or "call" or "each_case")
+      {
+        _inlinedLambda = inlined;
+      }
+
       var argumentType = CheckExpression(argument, argumentExpected);
       if (Resolve(argumentType) == TypeSymbol.Range
           && RangeAsList(callee, calleeType, argumentTypes, e.Arguments.Count))

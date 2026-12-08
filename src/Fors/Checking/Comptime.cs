@@ -383,6 +383,9 @@ internal sealed class ComptimeExpander(IComptimeHost host, List<Diagnostic> diag
     return false;
   }
 
+  private static bool IsPlainList(ComptimeValue? value) =>
+    value is ComptimeList list && list.Items.All(i => i is PlainValue || IsPlainList(i));
+
   // A name bound to a value known while compiling whose type is written,
   // kept as a typed bind too (see Statement).
   private static string TypedKey(string name) => "\u0001typed " + name;
@@ -474,6 +477,11 @@ internal sealed class ComptimeExpander(IComptimeHost host, List<Diagnostic> diag
       case CallExpression { Arguments: [var firstOf] } e when host.ListsMember(e.Callee) == "first"
                                                               && Evaluate(firstOf) is ComptimeList items:
         return items.Items.Count > 0 ? items.Items[0] : new PlainValue(null);
+      // std.lists' `flatten` of a known list of known lists
+      case CallExpression { Arguments: [var nested] } e when host.ListsMember(e.Callee) == "flatten"
+                                                              && Evaluate(nested) is ComptimeList outer
+                                                              && outer.Items.All(i => i is ComptimeList):
+        return new ComptimeList([.. outer.Items.SelectMany(i => ((ComptimeList)i).Items)]);
       // the prelude's `last` of a known list
       case CallExpression { Callee: NameExpression { Name: "last" }, Arguments: [var lastOf] }
         when !Bound("last") && Evaluate(lastOf) is ComptimeList items:
@@ -517,9 +525,9 @@ internal sealed class ComptimeExpander(IComptimeHost host, List<Diagnostic> diag
           _scopes.Add(new Dictionary<string, ComptimeValue?> { [e.Variable] = item });
           var value = Evaluate(each);
           _scopes.RemoveAt(_scopes.Count - 1);
-          // only plain values (names, numbers): anything else is left to
-          // the unrolled loop, which says what can't be code
-          if (value is not (PlainValue or FieldValue or ParameterValue))
+          // only plain values (names, numbers) and lists of them: anything
+          // else is left to the unrolled loop, which says what can't be code
+          if (value is not (PlainValue or FieldValue or ParameterValue) && !IsPlainList(value))
           {
             return null;
           }

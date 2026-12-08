@@ -468,4 +468,39 @@ public sealed class ComptimeParameterTests : IDisposable
       zero_of(float) >> print
       """));
   }
+
+  [Fact]
+  public void AReturnOrAQuestionMark_InReflectMakesFunction_LeavesTheFunctionAroundIt()
+  {
+    Assert.Equal("Ok(P(a: 1, b: 2))\nErr(\"no b\")\nErr(\"can't convert \\\"x\\\" to int\")\n", Run("""
+      use std.reflect
+      struct P { a: int, b: int }
+      fn parse(comptime t: type, text: [string: string]): Result[t, string] {
+        Ok(reflect.make(t, fn(f) { (text >> get(f.name) ?? return Err("no {f.name}")) >> parse_int? }))
+      }
+      parse(P, ["a": "1", "b": "2"]) >> print
+      parse(P, ["a": "1"]) >> print
+      parse(P, ["a": "x", "b": "2"]) >> print
+      """));
+  }
+
+  [Fact]
+  public void ListsOfKnownLists_AreKnownWhileCompiling()
+  {
+    var errors = Errors("""
+      use std.reflect
+      struct Q { a: int, b: int }
+      fn names[F](comptime handler: F) {
+        reflect.parameters(handler) >> for p {
+          if reflect.kind(p.type) == "struct" { reflect.fields(p.type) >> for f { f.name } } else { [p.name] }
+        } >> std.lists.flatten -> all
+        if !(all >> has("a") && all >> has("x")) { reflect.compile_error("missing") }
+        if all >> has("q") { reflect.compile_error("q isn't a name") }
+        if all >> length != 3 { reflect.compile_error("three names") }
+      }
+      fn h(x: int, q: Q): int { x }
+      fn go() { names(h) }
+      """);
+    Assert.Empty(errors);
+  }
 }
