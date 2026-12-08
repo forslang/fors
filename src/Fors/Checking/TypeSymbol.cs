@@ -278,7 +278,11 @@ internal abstract record TypeSymbol
           return new SetTypeSymbol(arguments[0]);
         }
 
-        diagnostics.Report($"unknown type '{named.Name}'", named.Span);
+        diagnostics.ReportNear($"unknown type '{named.Name}'", named.Span, named.Name,
+        [
+          "int", "float", "string", "bool", "none", "range", "bytes", "Set", .. typeParameters,
+          .. structs?.Keys ?? [], .. enums?.Keys ?? [], .. aliases?.Keys ?? [],
+        ]);
         return Unknown;
       }
     }

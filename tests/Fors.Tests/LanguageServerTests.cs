@@ -881,7 +881,7 @@ public class LanguageServerTests
   {
     var diagnostic = SingleDiagnostic(Initialize, DidOpen("native fn f(a: strng): int", StdUri("prelude.fors")));
 
-    Assert.Equal("unknown type 'strng'", Message(diagnostic));
+    Assert.Equal("unknown type 'strng' (did you mean 'string'?)", Message(diagnostic));
   }
 
   [Fact]
@@ -994,7 +994,7 @@ public class LanguageServerTests
     const string uri = "file:///home/fors/aoc/fors.project";
     var diagnostic = SingleDiagnostic(Initialize, DidOpen("Project(nam: \"x\", name: \"y\")", uri));
 
-    Assert.Equal("Project has no field 'nam'", Message(diagnostic));
+    Assert.Equal("Project has no field 'nam' (did you mean 'name'?)", Message(diagnostic));
   }
 
   [Fact]

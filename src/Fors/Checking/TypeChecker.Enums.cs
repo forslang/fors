@@ -479,7 +479,7 @@ internal partial class TypeChecker
       var place = names.IndexOf(named.Name);
       if (place < 0)
       {
-        _diagnostics.Report($"'{info.Name}' has no value '{named.Name}'", named.NameSpan,
+        _diagnostics.ReportNear($"'{info.Name}' has no value '{named.Name}'", named.NameSpan, named.Name, names,
           related: [new DiagnosticLabel(info.Declaration.Span, $"'{info.Name}' is declared here")]);
       }
       else if (!given.Add(named.Name))

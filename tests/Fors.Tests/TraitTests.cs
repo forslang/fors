@@ -216,7 +216,7 @@ public class TraitTests
     "'extra' is not a function of Show", "extra")]
   [InlineData("impl Show for Point {\n  fn show(p: Point): string { \"\" }\n  fn show(p: Point): string { \"\" }\n}",
     "'show' is already defined", "show")]
-  [InlineData("impl Shw for Point {}", "unknown trait 'Shw'", "Shw")]
+  [InlineData("impl Shw for Point {}", "unknown trait 'Shw' (did you mean 'Show'?)", "Shw")]
   [InlineData("impl Show for fn(int) {}",
     "an impl is for a struct, an enum, a built-in type such as int, or a list, map, set, optional or tuple, not fn(int): none",
     "fn(int)")]

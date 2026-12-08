@@ -234,4 +234,31 @@ public class QuickFixTests
 
     Assert.Equal(["Add a '_' arm for the rest"], problem.FixList.Select(f => f.Title));
   }
+
+  // A typo: the close names, as fixes.
+
+  [Theory]
+  [InlineData("\"a\" >> pirnt", "'pirnt' is not defined", "Change to 'print'", "\"a\" >> print")]
+  [InlineData("5 -> count\ncuont + 1 >> print", "'cuont' is not defined", "Change to 'count'", "5 -> count\ncount + 1 >> print")]
+  [InlineData("struct P { name: string }\nP(name: \"a\") -> p\np.nmae >> print", "P has no field 'nmae'", "Change to 'name'",
+    "struct P { name: string }\nP(name: \"a\") -> p\np.name >> print")]
+  [InlineData("struct P { name: string }\nP(nmae: \"a\") >> print", "P has no field 'nmae'", "Change to 'name'",
+    "struct P { name: string }\nP(name: \"a\") >> print")]
+  [InlineData("fn f(s: strng): string { s }\n\"a\" >> f >> print", "unknown type 'strng'", "Change to 'string'",
+    "fn f(s: string): string { s }\n\"a\" >> f >> print")]
+  [InlineData("use std.strings\n\"a,b\" >> strings.splitt(\",\") >> print", "'strings' has no member 'splitt'",
+    "Change to 'split'", "use std.strings\n\"a,b\" >> strings.split(\",\") >> print")]
+  [InlineData("use std.strings.{splitt}\n\"a\" >> print", "'std.strings' has no member 'splitt'", "Change to 'split'",
+    "use std.strings.{split}\n\"a\" >> print")]
+  public void ATypo_IsChangedToACloseName(string source, string message, string title, string expected)
+  {
+    Assert.Equal(expected, Fixed(source, message, title));
+  }
+
+  [Fact]
+  public void AShortName_GetsNoGuess()
+  {
+    Assert.Empty(ProblemWith("5 -> xs\nx >> print", "'x' is not defined").FixList);
+  }
 }
+

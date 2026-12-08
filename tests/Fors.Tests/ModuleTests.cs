@@ -82,7 +82,7 @@ public class ModuleTests
   [Theory]
   [InlineData("std.strings >> print", "'std.strings' is a module, not a value", "std.strings")]
   [InlineData("std >> print", "'std' is a module, not a value", "std")]
-  [InlineData("\"a\" >> std.strings.splitt(\",\")", "'std.strings' has no member 'splitt'", "std.strings.splitt")]
+  [InlineData("\"a\" >> std.strings.splitt(\",\")", "'std.strings' has no member 'splitt' (did you mean 'split'?)", "splitt")]
   [InlineData("\"a\" >> std.strng.split(\",\")", "'std' has no module 'strng' (did you mean 'std.strings'?)", "std.strng.split")]
   [InlineData("\"a\" >> std.lines", "'std' has no module 'lines' (did you mean 'std.io.files.lines' or 'std.strings.lines'?)", "std.lines")]
   [InlineData("1 -> x\nx.y", "int has no fields", "y")]
@@ -95,7 +95,7 @@ public class ModuleTests
   // A field on a name that isn't defined at all is reported at that name,
   // however long the chain.
   [Theory]
-  [InlineData("\"a\" >> strngs.trim", "'strngs' is not defined", "strngs")]
+  [InlineData("\"a\" >> strngs.trim", "'strngs' is not defined (did you mean 'string'?)", "strngs")]
   [InlineData("a.b.c", "'a' is not defined", "a")]
   [InlineData("\"a\" >> lines.x", "'lines' is not defined (did you mean 'std.strings.lines'?)", "lines")]
   public void FieldOnAnUndefinedName_IsReportedAtTheName(string source, string message, string covered)
@@ -212,8 +212,8 @@ public class ModuleTests
   [Theory]
   [InlineData("use strings", "'strings' is not a module", "strings")]
   [InlineData("use std.strng.split", "'std' has no module 'strng' (did you mean 'std.strings'?)", "strng")]
-  [InlineData("use std.strings.splitt", "'std.strings' has no member 'splitt'", "splitt")]
-  [InlineData("use std.strings.{trim, splitt}", "'std.strings' has no member 'splitt'", "splitt")]
+  [InlineData("use std.strings.splitt", "'std.strings' has no member 'splitt' (did you mean 'split'?)", "splitt")]
+  [InlineData("use std.strings.{trim, splitt}", "'std.strings' has no member 'splitt' (did you mean 'split'?)", "splitt")]
   [InlineData("use std.strng.{trim}", "'std' has no module 'strng' (did you mean 'std.strings'?)", "strng")]
   public void BadUse_IsAnErrorAtTheName(string source, string message, string covered)
   {

@@ -254,7 +254,8 @@ internal partial class TypeChecker
         sources.Add(structType);
         foreach (var left in spread.Without.Where(w => structType.Field(w.Text) is null))
         {
-          _diagnostics.Report($"{structType.Name} has no field '{left.Text}' to leave out", left.Span);
+          _diagnostics.ReportNear($"{structType.Name} has no field '{left.Text}' to leave out", left.Span, left.Text,
+            structType.Fields.Select(f => f.Name));
         }
 
         var extra = structType.Fields.Select(f => f.Name)
@@ -403,7 +404,8 @@ internal partial class TypeChecker
 
       if (structType.Field(named.Name) is not { } field)
       {
-        _diagnostics.Report($"{structType.Name} has no field '{named.Name}'", named.NameSpan);
+        _diagnostics.ReportNear($"{structType.Name} has no field '{named.Name}'", named.NameSpan, named.Name,
+          structType.Fields.Select(f => f.Name));
         CheckExpression(named.Value);
         continue;
       }
@@ -452,7 +454,8 @@ internal partial class TypeChecker
       case StructTypeSymbol structType:
         if (e.Name != "")
         {
-          _diagnostics.Report($"{structType.Name} has no field '{e.Name}'", nameSpan);
+          _diagnostics.ReportNear($"{structType.Name} has no field '{e.Name}'", nameSpan, e.Name,
+            structType.Fields.Select(f => f.Name));
         }
 
         return TypeSymbol.Unknown;

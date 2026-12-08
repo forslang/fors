@@ -1781,7 +1781,10 @@ internal partial class Compiler
           }
           else
           {
-            _diagnostics.Report($"'{targetPath}' has no member '{e.Name}'", e.Span);
+            // the member's own name is the end of the path
+            var end = e.Span.End;
+            var nameSpan = new Span(end with { Index = end.Index - e.Name.Length, Column = end.Column - e.Name.Length }, end);
+            _diagnostics.ReportNear($"'{targetPath}' has no member '{e.Name}'", nameSpan, e.Name, module.Keys);
           }
 
           EmitConstant(Value.None, e.Span);
@@ -2360,7 +2363,7 @@ internal partial class Compiler
       .Order(StringComparer.Ordinal)
       .ToList();
     var closest = children
-      .Select(c => (Path: c, Distance: EditDistance(c[(space.Length + 1)..], name.Text)))
+      .Select(c => (Path: c, Distance: Spelling.Distance(c[(space.Length + 1)..], name.Text)))
       .Where(c => c.Distance <= (name.Text.Length + 2) / 3)
       .OrderBy(c => c.Distance)
       .Select(c => c.Path)
@@ -2378,27 +2381,6 @@ internal partial class Compiler
       fixes: suggestions.Count > 0 && fixable
         ? [.. suggestions.Select(s => new DiagnosticFix($"Write '{s.Suggested}'", [new TextChange(name.Span, s.Replacement)]))]
         : null);
-  }
-
-  // How many letters must change, be added or be taken away to turn one
-  // name into the other (Levenshtein's distance).
-  private static int EditDistance(string a, string b)
-  {
-    var previous = Enumerable.Range(0, b.Length + 1).ToArray();
-    for (var i = 1; i <= a.Length; i++)
-    {
-      var current = new int[b.Length + 1];
-      current[0] = i;
-      for (var j = 1; j <= b.Length; j++)
-      {
-        current[j] = Math.Min(Math.Min(current[j - 1], previous[j]) + 1,
-          previous[j - 1] + (a[i - 1] == b[j - 1] ? 0 : 1));
-      }
-
-      previous = current;
-    }
-
-    return previous[b.Length];
   }
 
   // `use pkg` alone, or `use pkg.<name>` naming a package the lock file
@@ -2534,7 +2516,7 @@ internal partial class Compiler
   {
     if (!module.TryGetValue(member.Text, out var foundMember))
     {
-      _diagnostics.Report($"'{modulePath}' has no member '{member.Text}'", member.Span,
+      _diagnostics.ReportNear($"'{modulePath}' has no member '{member.Text}'", member.Span, member.Text, module.Keys,
         hint: modulePath.Split('.') is [Pipeline.PackageRoot, var package] ? Pipeline.OutsideHint(package) : null);
       return;
     }
@@ -2658,9 +2640,14 @@ internal partial class Compiler
       return;
     }
 
+    // A typo of a name that is here: a local, a global, a module's name.
+    var close = modules.Count > 0 || suggestions.Count > 0
+      ? []
+      : Spelling.Close(name, VisibleNames());
     var hint = modules.Count > 0 ? $"add {string.Join(" or ", modules.Select(m => $"'use {m}'"))} to use the module"
-      : suggestions.Count == 0 ? null
-      : $"did you mean {OneOf(suggestions)}?";
+      : suggestions.Count > 0 ? $"did you mean {OneOf(suggestions)}?"
+      : close.Count > 0 ? $"did you mean {OneOf([.. close.Select(c => $"'{c}'")])}?"
+      : null;
 
     // A module is brought in with a `use` (put before the file's first
     // `use`, or its first line of code, for fors fmt to sort), a standard
@@ -2689,7 +2676,36 @@ internal partial class Compiler
       }
     }
 
+    foreach (var near in close)
+    {
+      fixes.Add(new DiagnosticFix($"Change to '{near}'", [new TextChange(span, near)]));
+    }
+
     _diagnostics.Report($"'{name}' is not defined", span, hint: hint, fixes: fixes);
+  }
+
+  // The names code here can use by themselves: the locals around it (in
+  // the functions around it too), the globals (the program's functions and
+  // values, built-ins and names a use brought in) and modules' names.
+  private IEnumerable<string> VisibleNames()
+  {
+    for (var compiler = this; compiler is not null; compiler = compiler._enclosing)
+    {
+      foreach (var local in compiler._locals)
+      {
+        yield return local.Name;
+      }
+    }
+
+    foreach (var name in _globals.Keys)
+    {
+      yield return name;
+    }
+
+    foreach (var name in _modules.Keys.Where(k => !k.Contains('.') && k != Modules.Root))
+    {
+      yield return name;
+    }
   }
 
   // "a", "a or b", "a, b or c".
