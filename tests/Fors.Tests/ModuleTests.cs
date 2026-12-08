@@ -240,6 +240,41 @@ public class ModuleTests
     Assert.Equal(covered, source[error.Span.Start.Index..error.Span.End.Index]);
   }
 
+  // A case of a module's pub enum can be listed by itself, bare, as its
+  // enum's name would bring every case in.
+  [Fact]
+  public void AUseList_BringsInOneCaseOfAnEnum()
+  {
+    const string source = """
+      use std.http.{Get, Post, request}
+      fn verb(m: std.http.Method): string {
+        m >> match {
+          Get { "get" }
+          Post { "post" }
+          _ { "other" }
+        }
+      }
+      Get >> verb >> print
+      Post >> verb >> print
+      request(Get, "/x").path >> print
+      """;
+
+    Assert.Equal("get\npost\n/x\n", Run(source));
+  }
+
+  [Fact]
+  public void AnUndefinedNameInAString_HintsAtALiteralBrace()
+  {
+    AssertError("\"/books/{id}\" >> print", "'id' is not defined (inside a string, {…} is a value; write \\{ for a brace itself)",
+      "id");
+  }
+
+  [Fact]
+  public void AUseList_KeepsACasesName()
+  {
+    AssertError("use std.http.{Get -> Fetch}\nFetch >> print", "'Get' is a case of Method, which keeps its name (bring it in as 'Get')", "Fetch");
+  }
+
   // A list after a namespace uses each module in it, as lines of their own
   // would; a name in it that is no module there is reported at that name.
   [Fact]

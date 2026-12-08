@@ -22,6 +22,30 @@ public class WarningTests
     Assert.Equal(DiagnosticSeverity.Warning, warning.Severity);
   }
 
+  // A built-in replaced by a function of the file's own
+
+  [Fact]
+  public void AFunctionWithABuiltinsName_IsAWarning()
+  {
+    AssertWarning("fn get(path: string): string { path }\nget(\"/\") >> print",
+      "'get' replaces the built-in get in this file", "get");
+  }
+
+  [Fact]
+  public void APubFunctionWithABuiltinsName_IsNoWarning()
+  {
+    Assert.Empty(Warnings("pub fn get(path: string): string { path }\nget(\"/\") >> print"));
+  }
+
+  [Fact]
+  public void ACallNotFittingTheReplacement_SaysItReplacesTheBuiltin()
+  {
+    var error = Assert.Single(Pipeline.Compile("fn get(path: string): string { path }\n[\"a\": 1] >> get(\"a\") >> print").Diagnostics);
+
+    Assert.Equal("'get' takes 1 argument, got 2", error.Message);
+    Assert.Equal(["'get' here is the file's own function, which replaces the built-in get"], error.Notes);
+  }
+
   // Unused names
 
   [Theory]
@@ -180,7 +204,8 @@ public class WarningTests
   [Fact]
   public void AProgramsOwnTodo_IsNoWarning()
   {
-    Assert.Empty(Messages("fn todo(x: int): int { x }\ntodo(1) >> print"));
+    // the todo it replaces is warned of, its calls aren't
+    Assert.Equal(["'todo' replaces the built-in todo in this file"], Messages("fn todo(x: int): int { x }\ntodo(1) >> print"));
   }
 
   // Warnings never stop a program

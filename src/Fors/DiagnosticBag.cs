@@ -33,6 +33,18 @@ internal class DiagnosticBag : IEnumerable<Diagnostic>
   // One reported before, in an earlier check (a module used again).
   internal void Add(Diagnostic diagnostic) => _diagnostics.Add(diagnostic);
 
+  // A note on each error reported since `start`.
+  internal void NoteFrom(int start, string note)
+  {
+    for (var i = start; i < _diagnostics.Count; i++)
+    {
+      if (_diagnostics[i] is { Severity: DiagnosticSeverity.Error } error)
+      {
+        _diagnostics[i] = error with { Notes = [.. error.Notes ?? [], note] };
+      }
+    }
+  }
+
   public IEnumerator<Diagnostic> GetEnumerator()
   {
     return _diagnostics.GetEnumerator();

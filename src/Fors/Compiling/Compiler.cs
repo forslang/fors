@@ -810,6 +810,11 @@ internal partial class Compiler
         ReportIfTooLong(e.Parts.Count, "an interpolated string holds", "parts", e.Span);
         foreach (var part in e.Parts)
         {
+          if (part is NameExpression name)
+          {
+            _interpolatedNames.Add(name.Span);
+          }
+
           CompileExpression(part);
         }
 
@@ -2285,6 +2290,17 @@ internal partial class Compiler
       return;
     }
 
+    // One case of a pub enum (`use std.http.{Get, Post}`), bare.
+    if (module.Enums.Values.SelectMany(c => c).FirstOrDefault(c => c.Shape.Name == member.Text) is { } oneCase)
+    {
+      if (used.Text != "" && !_cases.TryAdd(used.Text, oneCase) && _cases[used.Text] != oneCase)
+      {
+        _diagnostics.Report($"'{used.Text}' is already defined", used.Span);
+      }
+
+      return;
+    }
+
     if (module.Structs.TryGetValue(member.Text, out var compiled))
     {
       if (used.Text != "" && !_structs.TryAdd(used.Text, compiled))
@@ -2706,8 +2722,17 @@ internal partial class Compiler
       fixes.Add(new DiagnosticFix($"Change to '{near}'", [new TextChange(span, near)]));
     }
 
+    // `"/books/{id}"` meant as text, as in a path template
+    if (hint is null && _interpolatedNames.Contains(span))
+    {
+      hint = "inside a string, {…} is a value; write \\{ for a brace itself";
+    }
+
     _diagnostics.Report($"'{name}' is not defined", span, hint: hint, fixes: fixes);
   }
+
+  // The names written alone in an interpolated string's braces.
+  private readonly HashSet<Span> _interpolatedNames = [];
 
   // The names code here can use by themselves: the locals around it (in
   // the functions around it too), the globals (the program's functions and

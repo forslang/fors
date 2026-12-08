@@ -26,6 +26,15 @@ own test; the others still run.
 Tests don't run the file's top-level code, so a test can't use a value only the top-level code
 binds. Bind it inside the test, or have a function give it.
 
+JSON or other text full of quotes and braces is easiest as a raw `r"""` block, which holds both as
+written (see [text](../text/)):
+
+```fors fragment
+r"""
+  {"title": "Dune", "year": 1965}
+  """ -> body
+```
+
 ## Running them
 
 `fors test` runs the tests of every `.fors` file under the current folder, or of the files and

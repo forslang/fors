@@ -322,6 +322,19 @@ public sealed class LlvmTests : IDisposable
 
   public static TheoryData<string> Programs => new()
   {
+    // one case of an enum brought in by a use list, made and matched
+    """
+    use std.http.{Get, Post}
+    fn verb(m: std.http.Method): string {
+      m >> match {
+        Get { "get" }
+        Post { "post" }
+        _ { "other" }
+      }
+    }
+    Get >> verb >> print
+    Post >> verb >> print
+    """,
     // `?` in top-level code, and expect on a Result: the value, or the
     // program stopped with the failure
     """

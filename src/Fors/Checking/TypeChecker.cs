@@ -199,6 +199,14 @@ internal partial class TypeChecker(
 
   private Variable? _currentFunction;
 
+  // The built-ins a function of the file's own replaces, by name.
+  private readonly HashSet<string> _replacedBuiltins = [];
+
+  // A prelude native, or a function of a prelude trait.
+  private bool IsBuiltin(Variable? variable) =>
+    variable is { Declarations: not null, Function: null }
+    || (variable?.TraitFunction is { } info && _prelude?.Traits.Contains(info.Trait.Declaration) == true);
+
   public void Check()
   {
     _diagnostics.UseInsertion = Compiling.Compiler.UseInsertionOf(_program);
@@ -303,6 +311,17 @@ internal partial class TypeChecker(
       {
         _diagnostics.Report($"'{function.Name}' is already defined", function.NameSpan,
           related: [new DiagnosticLabel(traitFunction, "a trait's function here")]);
+      }
+
+      // A function of the file's own with a built-in's name replaces it in
+      // the whole file, lines above it too, which is easy to miss when the
+      // built-in was meant (`response.headers >> get(…)`). A pub one is a
+      // module's, named for its callers (`http.get`), so it isn't warned of.
+      if (!library && !function.IsPublic && IsBuiltin(Globals.GetValueOrDefault(function.Name)))
+      {
+        Warn($"'{function.Name}' replaces the built-in {function.Name} in this file", function.NameSpan,
+          hint: $"rename it to keep the built-in {function.Name}");
+        _replacedBuiltins.Add(function.Name);
       }
 
       RegisterConstraints(function);
@@ -1383,6 +1402,20 @@ internal partial class TypeChecker(
   }
 
   private TypeSymbol CheckCall(CallExpression e, TypeSymbol? expected = null)
+  {
+    var before = _diagnostics.Count;
+    var type = CheckCallOf(e, expected);
+    // a call that doesn't fit the file's own function may have meant the
+    // built-in it replaces
+    if (e.Callee is NameExpression { Name: var name } && _replacedBuiltins.Contains(name))
+    {
+      _diagnostics.NoteFrom(before, $"'{name}' here is the file's own function, which replaces the built-in {name}");
+    }
+
+    return type;
+  }
+
+  private TypeSymbol CheckCallOf(CallExpression e, TypeSymbol? expected)
   {
     if (CheckedProbe(e))
     {
@@ -2837,6 +2870,26 @@ internal partial class TypeChecker(
     {
       _typeAliases.TryAdd(used.Text, aliasDefinition);
       _structUseNames[used.Text] = used.Text;
+      _useNames.TryAdd(used.Text, used.Span);
+      return;
+    }
+
+    // one case of a pub enum, bare: `use std.http.{Get, Post}`
+    if (used.Text != "" && !module.Structs.ContainsKey(name)
+        && module.Enums.Values.SelectMany(e => e.Cases).FirstOrDefault(c => c.Name == name) is { } oneCase)
+    {
+      if (used.Text != name)
+      {
+        _diagnostics.Report($"'{name}' is a case of {oneCase.Enum.Name}, which keeps its name", used.Span,
+          hint: $"bring it in as '{name}'");
+        return;
+      }
+
+      if (_caseTable.TryAdd(used.Text, oneCase))
+      {
+        _caseUseNames[used.Text] = used.Text;
+      }
+
       _useNames.TryAdd(used.Text, used.Span);
       return;
     }

@@ -83,6 +83,10 @@ use common.{double -> twice, Point}
 A renamed name replaces the original. There is no `use common.*`: every name a file uses comes
 from somewhere you can see.
 
+An enum brought in by itself brings its cases in bare (`use std.http.Method`, then `Get`). A
+list can also name single cases, `use std.http.{Get, Post}`. A case keeps its name: it can't
+be renamed with `->`.
+
 A module can pass on names from another with `pub use`:
 
 ```fors fragment
@@ -109,6 +113,10 @@ use std.strings
 a
 b
 ```
+
+A function of your own with a built-in's name replaces the built-in in the whole file, lines
+above it too. That is allowed, but it's warned of (`'get' replaces the built-in get in this
+file`) unless the function is `pub`, a module's named for its callers (`http.get`).
 
 `std` is reserved: `use strings` always means a file of your own, and `use std.strings` the
 standard one. See the [standard library reference](../../reference/std/) for every module.
