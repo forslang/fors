@@ -25,12 +25,13 @@ internal partial class LanguageServer(MessageTransport transport, TextWriter log
 
   public int Run()
   {
-    while (_exitCode is null && ReadMessage() is { } message)
+    while (_exitCode is null && Next() is { Text: { } message } incoming)
     {
-      if (!TryParseEnvelope(message, out var envelope, out var error))
+      if (incoming is not { Envelope: { } envelope, Error: null })
       {
+        var error = incoming.Error!;
         Log(MessageType.Error, $"{error.Message}: {Shorten(message)}");
-        var response = new ResponseError(envelope?.Id, error);
+        var response = new ResponseError(incoming.Envelope?.Id, error);
         Send(response, LspJsonContext.Default.ResponseError);
         continue;
       }
@@ -50,6 +51,13 @@ internal partial class LanguageServer(MessageTransport transport, TextWriter log
         {
           BeforeHandling?.Invoke(envelope.Method);
           HandleNotification(envelope);
+          continue;
+        }
+
+        if (Outdated(id, envelope) is { } outdated)
+        {
+          Log(MessageType.Log, $"{envelope.Method} (id {id}): {outdated.Message}");
+          Send(new ResponseError(id, outdated), LspJsonContext.Default.ResponseError);
           continue;
         }
 
@@ -73,22 +81,6 @@ internal partial class LanguageServer(MessageTransport transport, TextWriter log
     }
 
     return _exitCode ?? (_shutdown && !_broken ? 0 : 1);
-  }
-
-  // The next message, or null at the end of the input or when the input
-  // isn't framed as messages (the stream can't be read past that).
-  private string? ReadMessage()
-  {
-    try
-    {
-      return _transport.Read();
-    }
-    catch (Exception e) when (e is InvalidDataException or EndOfStreamException or IOException)
-    {
-      Log(MessageType.Error, $"can't read the next message: {e.Message}");
-      _broken = true;
-      return null;
-    }
   }
 
   // Runs before each message is handled, with its method: for tests, to
@@ -245,6 +237,12 @@ internal partial class LanguageServer(MessageTransport transport, TextWriter log
       _textDocuments[textDocument.Uri] = lastContentChange.Text;
       ForgetResults();
       Log(MessageType.Log, $"didChange: changed {textDocument.Uri} ({lastContentChange.Text.Length} chars)");
+      // the next change is checked instead
+      if (ChangedAgain(textDocument.Uri))
+      {
+        return;
+      }
+
       Publish(textDocument.Uri, lastContentChange.Text);
       PublishOthers(textDocument.Uri);
     }

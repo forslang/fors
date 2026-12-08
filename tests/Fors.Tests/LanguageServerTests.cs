@@ -27,13 +27,23 @@ public class LanguageServerTests
 
   private static string Frame(string json) => $"Content-Length: {Encoding.UTF8.GetByteCount(json)}\r\n\r\n{json}";
 
-  private static Session Run(params string[] messages)
+  // Each message handled as if none came after it: what the server skips
+  // when later ones wait has tests of its own (RunReadingAhead).
+  private static Session Run(params string[] messages) => Run(lookAhead: false, messages);
+
+  private static Session RunReadingAhead(params string[] messages) => Run(lookAhead: true, messages);
+
+  private static Session Run(bool lookAhead, string[] messages)
   {
     var input = new MemoryStream(Encoding.UTF8.GetBytes(string.Concat(messages.Select(Frame))));
     var output = new MemoryStream();
     var log = new StringWriter();
 
-    var exitCode = new Server(new MessageTransport(input, output), log).Run();
+    var exitCode = new Server(new MessageTransport(input, output), log)
+    {
+      LookAhead = lookAhead,
+      ReadAllFirst = lookAhead,
+    }.Run();
 
     output.Position = 0;
     var reader = new MessageTransport(output, new MemoryStream());
@@ -4010,6 +4020,82 @@ public class LanguageServerTests
 
     Assert.Equal(fields, items.Select(i => i.GetProperty("label").GetString()));
     Assert.All(items, i => Assert.EndsWith(": ", i.GetProperty("insertText").GetString()));
+  }
+
+  // Messages waiting behind the one being handled: a request the editor
+  // cancelled, or one about how a document looks when a change to it waits,
+  // isn't worked out, and a change another change follows isn't checked.
+
+  private static string Cancel(int id) =>
+    $$$"""{"jsonrpc":"2.0","method":"$/cancelRequest","params":{"id":{{{id}}}}}""";
+
+  private static JsonElement ResponseTo(Session session, int id) =>
+    session.Responses.Single(r => r.TryGetProperty("id", out var i) && i.ValueKind == JsonValueKind.Number
+      && i.GetInt32() == id);
+
+  [Fact]
+  public void ACancelledRequest_IsAnsweredAsCancelled()
+  {
+    var session = RunReadingAhead(Initialize, DidOpen("1 >> print"), CompletionRequest(0, 3), Cancel(9));
+
+    Assert.Equal(-32800, ResponseTo(session, 9).GetProperty("error").GetProperty("code").GetInt32());
+  }
+
+  [Fact]
+  public void AViewOfADocumentAChangeWaitsFor_IsOutOfDate()
+  {
+    var session = RunReadingAhead(Initialize, DidOpen("1 >> print"), CompletionRequest(0, 3), DidChange("2 >> print"));
+
+    Assert.Equal(-32801, ResponseTo(session, 9).GetProperty("error").GetProperty("code").GetInt32());
+  }
+
+  [Fact]
+  public void AViewOfAnotherDocument_IsAnswered()
+  {
+    const string other = "file:///home/fors/other.fors";
+    var session = RunReadingAhead(Initialize, DidOpen("1 >> print"), DidOpen("2", other), CompletionRequest(0, 3),
+      DidChange("3", other));
+
+    Assert.True(ResponseTo(session, 9).TryGetProperty("result", out _));
+  }
+
+  [Fact]
+  public void AChangeAnotherChangeFollows_IsntChecked()
+  {
+    var published = Published(RunReadingAhead(Initialize, DidOpen("1"), DidChange("1 + )"), DidChange("1 + 2")));
+
+    Assert.Equal(2, published.Length);
+    Assert.Empty(Diagnostics(published[1]));
+  }
+
+  // Inside a match, where an arm starts: the patterns not covered yet.
+
+  private const string ArmEnum = "enum S { A(int), B, C(x: int, y: int) }\n";
+
+  [Theory]
+  [InlineData("fn f(s: S): int {\n  s >> match {\n    ^\n  }\n}", new[] { "A(_)", "B", "C", "_" })]
+  [InlineData("fn f(s: S): int {\n  s >> match {\n    A(n) { n }\n    ^\n  }\n}", new[] { "B", "C", "_" })]
+  [InlineData("fn f(s: S): int {\n  s >> match {\n    A(n) { n }\n    B^\n  }\n}", new[] { "B", "C", "_" })]
+  [InlineData("fn f(b: bool): int {\n  b >> match { ^ }\n}", new[] { "true", "false", "_" })]
+  public void AtAnArmsStart_TheMissingPatternsAreOffered(string marked, string[] patterns)
+  {
+    var items = CompleteAt(ArmEnum + marked);
+
+    Assert.Equal(patterns, items.Select(i => i.GetProperty("label").GetString()));
+    Assert.All(items, i => Assert.Equal(2, i.GetProperty("insertTextFormat").GetInt32()));
+  }
+
+  [Fact]
+  public void InsideAnArmsBody_TheGeneralListIsOffered()
+  {
+    Assert.Contains("print", LabelsAt(ArmEnum + "fn f(s: S): int {\n  s >> match {\n    A(n) { ^ }\n  }\n}"));
+  }
+
+  // Making a case whose values have names: those not named yet.
+  [Fact]
+  public void MakingACaseWithNamedValues_OffersThem()
+  {
+    Assert.Equal(["y"], CompleteAt(ArmEnum + "C(x: 1, ^").Select(i => i.GetProperty("label").GetString()));
   }
 }
 
