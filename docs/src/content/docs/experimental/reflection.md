@@ -246,7 +246,7 @@ Line {from: Point {x: int, y: int}, to: Point {x: int, y: int}, label: string}
 parameters, typed for that parameter, as `reflect.make` does for a struct's fields; and
 `reflect.returns(f)` is the type it gives. With them a library can call a function it was given
 with arguments it works out from the parameters' names and types, which is how
-[sluss](https://github.com/Sebbev/sluss) binds a web handler's parameters.
+[sluss](https://github.com/forslang/sluss) binds a web handler's parameters.
 
 `reflect.implements(T, Trait)` says whether a type has a trait (derived, written by hand,
 through a conditional impl, or given by the language, as `Ordered` and `Number` are), and

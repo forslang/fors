@@ -14,7 +14,7 @@ export default defineConfig({
 		starlight({
 			title: 'Fors',
 			description: 'A small programming language where data flows left to right.',
-			social: [{ icon: 'github', label: 'GitHub', href: 'https://github.com/Sebbev/fors-lang' }],
+			social: [{ icon: 'github', label: 'GitHub', href: 'https://github.com/forslang/fors' }],
 			customCss: ['./src/styles/custom.css'],
 			sidebar: [
 				{
