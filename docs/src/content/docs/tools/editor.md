@@ -20,9 +20,18 @@ ln -s "$PWD/src/Fors.LanguageServer/bin/Release/net10.0/linux-x64/publish/Fors.L
 What it does:
 
 - **Errors and warnings** as you type, in the same words as `fors run`. Unused names are faded.
-- **Quick fixes**: add a missing `use`, make a variable `mut`, rename an unused name to `_name`,
-  add the arms a `match` is missing (each with a `todo` body, or one `_` arm for the rest), and
-  more.
+- **Quick fixes**, among them:
+  - a typo changed to the close name it likely meant (names, fields, types, traits, a module's
+    members);
+  - a missing `use` added, an unused one removed;
+  - a private name of your own module made `pub` there;
+  - what a struct, a case or an impl is missing added, with `todo` bodies, and the arms a
+    `match` is missing (or one `_` arm for the rest);
+  - a trait a type parameter lacks required (`[T: Show]`), or derived or implemented for a type
+    of your own;
+  - a value converted to the type wanted (`string(…)`, `float(…)`, `int(…)`), or an optional
+    given a fallback (`?? 0`) or `expect`;
+  - a variable made `mut`, an unused name renamed to `_name`.
 - **Hover**: a name's type and documentation. At a generic call, it shows the types the call
   uses.
 - **Completion**, by context: names, a module's members after `.`, types where a type goes,

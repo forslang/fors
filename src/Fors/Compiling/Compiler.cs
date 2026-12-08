@@ -192,6 +192,10 @@ internal partial class Compiler
     public IReadOnlyDictionary<string, IReadOnlyList<CompiledCase>> Enums { get; init; } =
       new Dictionary<string, IReadOnlyList<CompiledCase>>();
 
+    // Where `pub ` goes to make each private name pub: before `fn`,
+    // `struct`, `enum` or `type`, or before a bound value's name.
+    public IReadOnlyDictionary<string, Position> PubAt { get; init; } = new Dictionary<string, Position>();
+
     // Its pub type aliases' names: nothing of them is left when compiling,
     // but a `use` may name them.
     public IReadOnlySet<string> TypeAliases { get; init; } = new HashSet<string>();
@@ -1777,7 +1781,7 @@ internal partial class Compiler
           }
           else if (used.Module is not null && used.Module.Private.TryGetValue(e.Name, out var declared))
           {
-            ReportPrivate(used.Path, e.Name, e.Span, declared);
+            ReportPrivate(used.Path, e.Name, e.Span, declared, used.Module.PubAt.GetValueOrDefault(e.Name));
           }
           else
           {
@@ -2299,17 +2303,18 @@ internal partial class Compiler
 
     if (!module.Members.ContainsKey(member.Text) && module.Private.TryGetValue(member.Text, out var declared))
     {
-      ReportPrivate(path, member.Text, member.Span, declared);
+      ReportPrivate(path, member.Text, member.Span, declared, module.PubAt.GetValueOrDefault(member.Text));
       return;
     }
 
     UseMember(path, module.Members, member, alias);
   }
 
-  private void ReportPrivate(string path, string name, Span span, Span declared)
+  private void ReportPrivate(string path, string name, Span span, Span declared, Position? pubAt)
   {
     _diagnostics.Report($"'{name}' is private in {path}", span, hint: $"mark it 'pub' in {path}",
-      related: [new DiagnosticLabel(declared, $"'{name}' is declared here without 'pub'")]);
+      related: [new DiagnosticLabel(declared, $"'{name}' is declared here without 'pub'")],
+      fixes: pubAt is null ? null : [new DiagnosticFix($"Make '{name}' pub in {path}", [new TextChange(Span.Empty(pubAt), "pub ")])]);
   }
 
   private static bool IsStandardPath(string path) =>
@@ -2421,6 +2426,7 @@ internal partial class Compiler
   {
     var members = new Dictionary<string, Global>();
     var hidden = new Dictionary<string, Span>();
+    var pubAt = new Dictionary<string, Position>();
     foreach (var function in _program!.Functions.Where(f => f.Name != ""))
     {
       if (function.IsPublic && _globals.TryGetValue(function.Name, out var global))
@@ -2430,6 +2436,7 @@ internal partial class Compiler
       else if (!function.IsPublic)
       {
         hidden[function.Name] = function.NameSpan;
+        pubAt[function.Name] = function.Span.Start;
       }
     }
 
@@ -2442,22 +2449,26 @@ internal partial class Compiler
       else if (!bind.IsPublic)
       {
         hidden[bind.Name] = bind.NameSpan;
+        pubAt[bind.Name] = bind.NameSpan.Start;
       }
     }
 
     foreach (var declaration in _program.Structs.Where(s => s.Name != "" && !s.IsPublic))
     {
       hidden[declaration.Name] = declaration.NameSpan;
+      pubAt[declaration.Name] = declaration.Span.Start;
     }
 
     foreach (var declaration in _program.Enums.Where(e => e.Name != "" && !e.IsPublic))
     {
       hidden[declaration.Name] = declaration.NameSpan;
+      pubAt[declaration.Name] = declaration.Span.Start;
     }
 
     foreach (var declaration in _program.TypeAliases.Where(a => a.Name != "" && !a.IsPublic))
     {
       hidden[declaration.Name] = declaration.NameSpan;
+      pubAt[declaration.Name] = declaration.Span.Start;
     }
 
     var aliases = _program.TypeAliases.Where(a => a.IsPublic && a.Name != "").Select(a => a.Name).ToHashSet();
@@ -2508,6 +2519,7 @@ internal partial class Compiler
 
     return new CompiledModule(members, structs, hidden)
     {
+      PubAt = pubAt,
       Enums = enums, Traits = traits, ImplSlots = _implSlots, TypeAliases = aliases,
     };
   }

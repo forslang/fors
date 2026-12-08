@@ -571,5 +571,20 @@ public sealed class LanguageServerReferenceTests : IDisposable
     Assert.True(action.GetProperty("isPreferred").GetBoolean());
     Assert.Equal(expected, Applied(text, action, uri));
   }
+
+  // A private name of the program's own module: made pub there, an edit to
+  // the module's file.
+  [Theory]
+  [InlineData("fn helper(): int { 1 }\n", "use common\ncommon.helper() >> print", 1, 8, "pub fn helper(): int { 1 }\n")]
+  [InlineData("3 -> limit\n", "use common.limit\nlimit >> print", 0, 12, "3 -> pub limit\n")]
+  [InlineData("struct P { x: int }\n", "use common.P\nP(x: 1) >> print", 0, 11, "pub struct P { x: int }\n")]
+  public void APrivateName_IsMadePubInItsModule(string module, string text, int line, int character, string expected)
+  {
+    var common = Write("common.fors", module);
+    var action = ActionAt(text, line, character, "Make '" + (module.Contains("helper") ? "helper" : module.Contains("limit") ? "limit" : "P")
+      + "' pub in common");
+
+    Assert.Equal(expected, Applied(module, action, common));
+  }
 }
 
