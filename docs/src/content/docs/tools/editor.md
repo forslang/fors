@@ -21,12 +21,14 @@ What it does:
 
 - **Errors and warnings** as you type, in the same words as `fors run`. Unused names are faded.
 - **Quick fixes**: add a missing `use`, make a variable `mut`, rename an unused name to `_name`,
-  and more.
+  add the arms a `match` is missing (each with a `todo` body, or one `_` arm for the rest), and
+  more.
 - **Hover**: a name's type and documentation. At a generic call, it shows the types the call
   uses.
 - **Completion**, by context: names, a module's members after `.`, types where a type goes,
-  traits after `[T:`, a struct's fields when making one (`Point(` offers `x:` and `y:`), and the
-  modules a `use` line can name.
+  traits after `[T:`, a struct's fields when making one (`Point(` offers `x:` and `y:`, and a
+  case's named values likewise), the modules a `use` line can name, and inside a `match` the
+  patterns its arms don't cover yet.
 - **Auto-import**: names from modules the file doesn't use yet are offered too, with their
   module beside them. Accepting `trim` writes `strings.trim` and adds `use std.strings`; when the
   file already has a `use std.strings.{…}` list, the name goes into it instead. Your project's

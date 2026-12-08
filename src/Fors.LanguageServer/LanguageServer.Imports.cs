@@ -267,8 +267,9 @@ internal partial class LanguageServer
     return children.Length > 0 ? children : null;
   }
 
-  // `Point(` or `Point(x: 1, `, where Point is a struct: its fields not
-  // named yet, as `y: `; null anywhere else.
+  // `Point(` or `Point(x: 1, `, where Point is a struct (or a case whose
+  // values have names): its fields not named yet, as `y: `; null anywhere
+  // else.
   private CompletionItem[]? FieldItems(string text, int offset, string before)
   {
     if (FindOpenCall(text, offset) is not { } call)
@@ -289,8 +290,12 @@ internal partial class LanguageServer
       return null;
     }
 
+    // a struct's fields, or the named values of an enum's case
     var analysis = Analyze(text);
-    if (analysis.Structs.FirstOrDefault(st => st.Name == callee || st.Name == callee.Split('.')[^1]) is not { } structure)
+    var last = callee.Split('.')[^1];
+    var fields = analysis.Structs.FirstOrDefault(st => st.Name == callee || st.Name == last)?.Fields
+      ?? analysis.Cases.FirstOrDefault(c => c.Name == last && c.Values.Count > 0)?.Values;
+    if (fields is null)
     {
       return null;
     }
@@ -300,9 +305,52 @@ internal partial class LanguageServer
       .ToHashSet();
     return
     [
-      .. structure.Fields.Where(f => !named.Contains(f.Name)).Select((f, i) =>
+      .. fields.Where(f => !named.Contains(f.Name)).Select((f, i) =>
         new CompletionItem(f.Name, CompletionItemKind.Field, f.Detail, InsertText: $"{f.Name}: ",
           SortText: $"{i:D3}"))
     ];
   }
+
+  // At the start of an arm inside a match (after its `{`, or after an arm's
+  // `}`): the patterns its arms don't cover yet, each with a body to fill
+  // in, and `_`; null anywhere else.
+  private CompletionItem[]? MatchItems(string text, int offset, string before)
+  {
+    var word = PathBeforeCursor(before);
+    var rest = text[..(offset - word.Length)].TrimEnd();
+    if (word.Contains('.') || !(rest.EndsWith('{') || rest.EndsWith('}')))
+    {
+      return null;
+    }
+
+    static bool Inside(Span span, int at) => span.Start.Index < at && at < span.End.Index;
+    var match = Analyze(text).Matches
+      .Where(m => Inside(m.Span, offset))
+      .MinBy(m => m.Span.End.Index - m.Span.Start.Index);
+    if (match is null || match.Bodies.Any(b => Inside(b, offset)))
+    {
+      return null;
+    }
+
+    // `{` must be the match's own, not a block's around the cursor
+    var brace = text.IndexOf('{', match.Span.Start.Index);
+    if (brace < 0 || brace >= offset)
+    {
+      return null;
+    }
+
+    return
+    [
+      .. match.Missing.Select((pattern, i) => new CompletionItem(pattern, CompletionItemKind.EnumMember,
+        "an arm for what the match doesn't cover yet",
+        FilterText: pattern, InsertText: $"{SnippetText(pattern)} {{\n\t$0\n}}",
+        InsertTextFormat: InsertTextFormat.Snippet, SortText: $"{i:D3}")),
+      new CompletionItem("_", CompletionItemKind.Keyword, "an arm for anything else",
+        InsertText: "_ {\n\t$0\n}", InsertTextFormat: InsertTextFormat.Snippet, SortText: "999"),
+    ];
+  }
+
+  // A snippet's `$`, `}` and `\` are its own.
+  private static string SnippetText(string text) =>
+    text.Replace("\\", "\\\\").Replace("$", "\\$").Replace("}", "\\}");
 }

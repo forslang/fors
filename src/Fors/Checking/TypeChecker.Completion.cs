@@ -140,4 +140,58 @@ internal partial class TypeChecker
       "Number" => type == TypeSymbol.Int || type == TypeSymbol.Float,
       _ => LookupTrait(c) is not { } trait || FindImpl(trait, type) is not null,
     });
+
+  // Each match whose value's type is known: where its arms' bodies are, and
+  // the patterns its arms don't cover yet, for completion inside it.
+  internal sealed record CheckedMatch(Span Span, IReadOnlyList<Span> Bodies, IReadOnlyList<string> Missing);
+
+  private readonly List<CheckedMatch> _matches = [];
+
+  internal IReadOnlyList<CheckedMatch> MatchSites => _matches;
+
+  // An arm for each pattern a match misses, with a todo body, and a `_` arm
+  // for the rest. The checker has no text, so the arms are indented from
+  // the match's spans: under the first arm, or two spaces in from where
+  // the match's statement starts.
+  private static IReadOnlyList<DiagnosticFix> MissingArmFixes(MatchExpression e, IReadOnlyList<string> missing)
+  {
+    var fixes = new List<DiagnosticFix>();
+    if (missing.Count > 0)
+    {
+      var title = missing.Count == 1 ? $"Add an arm for {missing[0]}" : "Add the missing arms";
+      fixes.Add(new DiagnosticFix(title, [Arms(e, missing)]));
+    }
+
+    fixes.Add(new DiagnosticFix("Add a '_' arm for the rest", [Arms(e, ["_"])]));
+    return fixes;
+  }
+
+  private static TextChange Arms(MatchExpression e, IReadOnlyList<string> patterns)
+  {
+    static string Arm(string pattern) => $"{pattern} {{ \"write this arm\" >> todo }}";
+
+    if (e.Arms.Count > 0)
+    {
+      var first = e.Arms[0].Span.Start;
+      var last = e.Arms[^1].Span.End;
+      var at = Span.Empty(last);
+      return first.Line == e.KeywordSpan.Start.Line
+        ? new TextChange(at, string.Concat(patterns.Select(p => $" {Arm(p)}")))
+        : new TextChange(at, string.Concat(patterns.Select(p => $"\n{new string(' ', first.Column - 1)}{Arm(p)}")));
+    }
+
+    // `match {}`: the arms go before the closing brace, on lines of their
+    // own; when the brace has a line of its own, at that line's start
+    var indent = new string(' ', Math.Max(0, e.Span.Start.Column - 1));
+    var close = e.Span.End;
+    var brace = close with { Index = close.Index - 1, Column = close.Column - 1 };
+    if (brace.Line != e.KeywordSpan.Start.Line)
+    {
+      var lineStart = brace with { Index = brace.Index - (brace.Column - 1), Column = 1 };
+      return new TextChange(Span.Empty(lineStart), string.Concat(patterns.Select(p => $"{indent}  {Arm(p)}\n")));
+    }
+
+    return new TextChange(Span.Empty(brace),
+      string.Concat(patterns.Select(p => $"\n{indent}  {Arm(p)}")) + $"\n{indent}");
+  }
 }

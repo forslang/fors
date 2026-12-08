@@ -55,7 +55,15 @@ public sealed record AnalysisResult(
   // Each call to a trait's function whose impl is known, and the function
   // it goes to: the impl's, or the trait's default body.
   public IReadOnlyList<ImplCallInfo> ImplCalls { get; init; } = [];
+
+  // Each match whose value's type is known, for completion inside it.
+  public IReadOnlyList<MatchInfo> Matches { get; init; } = [];
 }
+
+// A match: its span, its arms' bodies (an arm being typed has none yet), and
+// the patterns its arms don't cover yet, as they are written (`Rect(_, _)`,
+// `none`, `(true, false)`).
+public sealed record MatchInfo(Span Span, IReadOnlyList<Span> Bodies, IReadOnlyList<string> Missing);
 
 // `impl Show for Point`: Trait is the trait's name where it is declared,
 // Type the impl's type as written, TraitFunctions where each of the trait's
@@ -76,7 +84,12 @@ public sealed record TraitInfo(string Name, string Detail, string Documentation)
 public sealed record TraitMemberInfo(string Name, string Detail, string Documentation);
 
 // A case by the name the file uses, Detail as hover shows it: `Circle(int): Shape`.
-public sealed record CaseInfo(string Name, string Detail, string Documentation);
+public sealed record CaseInfo(string Name, string Detail, string Documentation)
+{
+  // A case whose values have names (`Rect(width: int, height: int)`): them,
+  // for completion when making one.
+  public IReadOnlyList<FieldInfo> Values { get; init; } = [];
+}
 
 // An enum by the name the file uses, Detail its declaration.
 public sealed record EnumInfo(string Name, string Detail, string Documentation);

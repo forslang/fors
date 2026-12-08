@@ -182,4 +182,56 @@ public class QuickFixTests
       Fixed("fn f(): int {\n  \"1\" >> parse_int\n  2\n}\nf() >> print", "this Result[int, string] is thrown away",
         "Drop it with '-> _'"));
   }
+
+  // A match that misses cases: an arm for each, with a todo body, or a `_`
+  // arm for the rest.
+
+  private const string Shapes = "enum Shape { Circle(int), Rect(int, int), Empty }\n";
+
+  [Fact]
+  public void AMatchesMissingArms_AreAdded_UnderItsArms()
+  {
+    const string source = Shapes + "fn area(s: Shape): int {\n  s >> match {\n    Circle(r) { r }\n  }\n}\n";
+
+    Assert.Equal(Shapes + "fn area(s: Shape): int {\n  s >> match {\n    Circle(r) { r }\n"
+      + "    Rect(_, _) { \"write this arm\" >> todo }\n    Empty { \"write this arm\" >> todo }\n  }\n}\n",
+      Fixed(source, "this match doesn't cover Rect(_, _) and Empty", "Add the missing arms"));
+  }
+
+  [Fact]
+  public void AnEmptyMatch_GetsItsArmsOnLinesOfTheirOwn()
+  {
+    const string source = Shapes + "fn area(s: Shape): int {\n  s >> match {}\n}\n";
+
+    Assert.Equal(Shapes + "fn area(s: Shape): int {\n  s >> match {\n"
+      + "    Circle(_) { \"write this arm\" >> todo }\n    Rect(_, _) { \"write this arm\" >> todo }\n"
+      + "    Empty { \"write this arm\" >> todo }\n  }\n}\n",
+      Fixed(source, "this match doesn't cover Circle(_), Rect(_, _) and Empty", "Add the missing arms"));
+  }
+
+  [Fact]
+  public void AMatchWhoseBraceHasALineOfItsOwn_GetsTheArmsAboveIt()
+  {
+    const string source = Shapes + "fn area(s: Shape): int {\n  s >> match {\n  }\n}\n";
+
+    Assert.Equal(Shapes + "fn area(s: Shape): int {\n  s >> match {\n    _ { \"write this arm\" >> todo }\n  }\n}\n",
+      Fixed(source, "this match doesn't cover Circle(_), Rect(_, _) and Empty", "Add a '_' arm for the rest"));
+  }
+
+  [Fact]
+  public void AOneLineMatch_GetsItsArmsOnTheSameLine()
+  {
+    const string source = "fn f(b: bool): int { b >> match { true { 1 } } }\n";
+
+    Assert.Equal("fn f(b: bool): int { b >> match { true { 1 } false { \"write this arm\" >> todo } } }\n",
+      Fixed(source, "this match doesn't cover false", "Add an arm for false"));
+  }
+
+  [Fact]
+  public void AMatchMissingEveryInt_OnlyGetsAWildcard()
+  {
+    var problem = ProblemWith("fn f(n: int): int { n >> match { 1 { 1 } } }\n", "this match doesn't cover every int");
+
+    Assert.Equal(["Add a '_' arm for the rest"], problem.FixList.Select(f => f.Title));
+  }
 }

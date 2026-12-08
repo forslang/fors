@@ -674,7 +674,20 @@ internal partial class TypeChecker
       _diagnostics.Report($"this match doesn't cover {JoinedWithAnd(missing)}", e.KeywordSpan,
         hint: enumerable && missing.Count > 1 ? "add an arm for each, or '_ { … }' for the rest"
           : enumerable ? $"add an arm for {missing[0]}, or '_ {{ … }}' for the rest"
-          : "add a '_ { … }' arm for the rest");
+          : "add a '_ { … }' arm for the rest",
+        fixes: MissingArmFixes(e, enumerable ? missing : []));
+    }
+
+    if (valueType != TypeSymbol.Unknown && valueType != TypeSymbol.Never)
+    {
+      // an arm still being typed (its pattern written, its body not yet)
+      // doesn't count as covering anything
+      var typed = e.Arms.Where(a => a.Body.Span.Start.Index < a.Body.Span.End.Index).ToList();
+      var open = typed.Count == e.Arms.Count
+        ? missing
+        : MatchCoverage(valueType, [.. typed.Select(a => a.Pattern)]).Missing;
+      _matches.Add(new CheckedMatch(e.Span, [.. typed.Select(a => a.Body.Span)],
+        [.. open.Where(m => !m.StartsWith("every ", StringComparison.Ordinal))]));
     }
 
     RecordStage(e.Span, type);

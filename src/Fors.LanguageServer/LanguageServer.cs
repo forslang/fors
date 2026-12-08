@@ -1187,6 +1187,11 @@ internal partial class LanguageServer(MessageTransport transport, TextWriter log
       return fieldItems;
     }
 
+    if (MatchItems(text, offset, before) is { } matchItems)
+    {
+      return matchItems;
+    }
+
     var path = PathBeforeCursor(before);
     var dot = path.LastIndexOf('.');
     if (dot < 0)

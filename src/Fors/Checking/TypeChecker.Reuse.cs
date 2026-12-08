@@ -118,6 +118,7 @@ internal partial class TypeChecker
     Own(ref Unsafe.AsRef(in fork._comptimeGlobals));
     Own(ref Unsafe.AsRef(in fork._comptimeExpressions));
     Own(ref Unsafe.AsRef(in fork._comptimeSeen));
+    Own(ref Unsafe.AsRef(in fork._matches));
     OwnSets(ref Unsafe.AsRef(in fork._comptimeReaches));
     OwnLists(ref Unsafe.AsRef(in fork._globalReads));
     Own(ref Unsafe.AsRef(in fork._comptimeFunctions));

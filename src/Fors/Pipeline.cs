@@ -318,10 +318,16 @@ public static partial class Pipeline
           [.. st.Fields.Select(f => new FieldInfo(f.Name, f.Type.ToString(), $"{f.Name}: {f.Type}"))]))
       ],
       ModuleMembers = [.. ModuleMembers(parsed.Program, types, FileOf)],
+      Matches = [.. checker.MatchSites.Select(m => new MatchInfo(m.Span, m.Bodies, m.Missing))],
       Cases =
       [
         .. checker.CaseNames.Select(c => new CaseInfo(c.Name, CaseDetail(c.Info, c.Info.Enum.Generic),
-          CaseDocumentation(c.Info, FileOf(c.Info.Declaration.Span).Parsed)))
+          CaseDocumentation(c.Info, FileOf(c.Info.Declaration.Span).Parsed))
+        {
+          Values = c.Info.Declaration.ValueNames is { } names
+            ? [.. names.Select((n, i) => new FieldInfo(n.Text, $"{c.Info.Types[i]}", $"{n.Text}: {c.Info.Types[i]}"))]
+            : [],
+        })
       ],
       TypeAliases =
       [
