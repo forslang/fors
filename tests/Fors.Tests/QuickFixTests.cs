@@ -302,5 +302,48 @@ public class QuickFixTests
     Assert.Equal("struct C { rank: int }\nimpl Ordered for C {\n  fn compare(a: C, b: C): int { \"compare\" >> todo }\n}\n",
       Fixed(source, "impl Ordered for C is missing 'compare'", "Add 'compare'"));
   }
+
+  // A trait a type parameter or a type of the file lacks.
+
+  private const string Show = "trait Show { fn show(value: Self): string }\n";
+
+  [Theory]
+  [InlineData("fn f[T](x: T): string { x >> show }\n", "'T' doesn't have Show", "fn f[T: Show](x: T): string { x >> show }\n")]
+  [InlineData("trait Other { fn other(value: Self): int }\nfn f[T: Other](x: T): string { x >> show }\n", "'T' doesn't have Show",
+    "trait Other { fn other(value: Self): int }\nfn f[T: Other + Show](x: T): string { x >> show }\n")]
+  [InlineData("fn g[T: Show](x: T): string { x >> show }\nfn f[T](x: T): string { x >> g }\n", "'T' doesn't have Show, which 'g' needs",
+    "fn g[T: Show](x: T): string { x >> show }\nfn f[T: Show](x: T): string { x >> g }\n")]
+  public void ATypeParameter_IsMadeToRequireTheTrait(string tail, string message, string expected)
+  {
+    Assert.Equal(Show + expected, Fixed(Show + tail, message, "Require Show of 'T'"));
+  }
+
+  [Fact]
+  public void ATypeOfTheFile_GetsAnImplWritten()
+  {
+    const string source = Show + "struct P { x: int }\nP(x: 1) >> show >> print\n";
+
+    Assert.Equal(Show + "struct P { x: int }\n\nimpl Show for P {\n  fn show(value: P): string { \"show\" >> todo }\n}\n"
+      + "P(x: 1) >> show >> print\n", Fixed(source, "P doesn't implement Show", "Write impl Show for P"));
+  }
+
+  [Fact]
+  public void ATraitWithDefaults_IsDerived()
+  {
+    const string trait = "trait Hello { fn hello(value: Self): string { \"hi\" } }\n";
+
+    Assert.Equal(trait + "struct P: Hello { x: int }\nP(x: 1) >> hello >> print\n",
+      Fixed(trait + "struct P { x: int }\nP(x: 1) >> hello >> print\n", "P doesn't implement Hello", "Derive Hello"));
+  }
+
+  [Theory]
+  [InlineData("struct P { x: int }\n", "struct P: Ordered { x: int }\n")]
+  [InlineData("enum P { A, B }\n", "enum P: Ordered { A, B }\n")]
+  public void AnUnorderedTypeOfTheFile_DerivesOrdered(string declaration, string expected)
+  {
+    var use = declaration.StartsWith("struct") ? "[P(x: 1)] >> std.lists.sort >> print\n" : "[A] >> std.lists.sort >> print\n";
+
+    Assert.Equal(expected + use, Fixed(declaration + use, "P isn't ordered, which 'sort' needs", "Derive Ordered"));
+  }
 }
 

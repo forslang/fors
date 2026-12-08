@@ -322,7 +322,8 @@ internal partial class TypeChecker
         true => "it derives Ordered, but what it holds isn't ordered",
         false => $"derive it: {(type is StructTypeSymbol ? "struct" : "enum")} {type}: Ordered, or write impl Ordered for {type}",
         null => "ints, floats, text, bools, and tuples and lists of them are ordered",
-      });
+      },
+      fixes: derives == false ? OrderedFixes(type) : type is TypeParameterSymbol p ? RequireFixes(p.Name, null) : null);
   }
 
   private static bool MentionsSelf(TypeSymbol type) => type switch
@@ -561,6 +562,7 @@ internal partial class TypeChecker
   // The constraints of the function whose body is checked, by type parameter.
   private void EnterConstraints(FunctionDeclaration function)
   {
+    _constrainedFunction = function;
     _constraints = [];
     if (!_functionConstraints.TryGetValue(function, out var constraints))
     {
@@ -1234,7 +1236,7 @@ internal partial class TypeChecker
       }
 
       _diagnostics.Report($"'{parameter.Name}' doesn't have {trait.Name}", span,
-        hint: $"write [{parameter.Name}: {trait.Name}] to require it");
+        hint: $"write [{parameter.Name}: {trait.Name}] to require it", fixes: RequireFixes(parameter.Name, trait));
       return null;
     }
 
@@ -1253,7 +1255,8 @@ internal partial class TypeChecker
       return InnerDictionaries(impl, bindings, name, span) is { } inner ? new ConditionalImplTarget(function, inner) : null;
     }
 
-    _diagnostics.Report($"{self} doesn't implement {trait.Name}", span, hint: ImplHint(trait, self));
+    _diagnostics.Report($"{self} doesn't implement {trait.Name}", span, hint: ImplHint(trait, self),
+      fixes: TraitFixes(self, trait));
     return null;
   }
 
@@ -1399,7 +1402,7 @@ internal partial class TypeChecker
       }
 
       _diagnostics.Report($"'{parameter.Name}' doesn't have {trait.Name}, which '{function}' needs", span,
-        hint: $"write [{parameter.Name}: {trait.Name}] to require it");
+        hint: $"write [{parameter.Name}: {trait.Name}] to require it", fixes: RequireFixes(parameter.Name, trait));
       return null;
     }
 
@@ -1421,7 +1424,8 @@ internal partial class TypeChecker
     }
 
     _diagnostics.Report($"{type} doesn't implement {trait.Name}, which '{function}' needs", span,
-      hint: SameTrait(trait, _number) ? "only ints and floats are numbers" : ImplHint(trait, type));
+      hint: SameTrait(trait, _number) ? "only ints and floats are numbers" : ImplHint(trait, type),
+      fixes: SameTrait(trait, _number) ? null : TraitFixes(type, trait));
     return null;
   }
 }

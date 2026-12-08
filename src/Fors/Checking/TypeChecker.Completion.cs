@@ -250,4 +250,84 @@ internal partial class TypeChecker
 
     return new TextChange(Span.Empty(brace), string.Concat(functions.Select(f => $"\n{indent}  {f}")) + $"\n{indent}");
   }
+
+  // The function whose type parameters' traits are in force, to add one to.
+  private FunctionDeclaration? _constrainedFunction;
+
+  // `[T]` that should be `[T: Show]`: the trait added to the type parameter
+  // where the function declares it (null for the standard library's
+  // Ordered, by name).
+  private IReadOnlyList<DiagnosticFix>? RequireFixes(string parameter, TraitDefinition? trait)
+  {
+    var name = trait?.Name ?? "Ordered";
+    if (_constrainedFunction?.TypeParameters.FirstOrDefault(t => t.Name == parameter && t.Span.Start.Line > 0)
+        is not { } declared)
+    {
+      return null;
+    }
+
+    var change = declared.Constraints.Count == 0
+      ? new TextChange(Span.Empty(declared.Span.End), $": {name}")
+      : new TextChange(Span.Empty(declared.Constraints[^1].Span.End), $" + {name}");
+    return [new DiagnosticFix($"Require {name} of '{parameter}'", [change])];
+  }
+
+  // A struct or enum of this file without type parameters that lacks the
+  // trait: derive it when every function has a default body, or write an
+  // impl for it after its declaration, with todo bodies.
+  private IReadOnlyList<DiagnosticFix>? TraitFixes(TypeSymbol type, TraitDefinition trait)
+  {
+    if (OwnDeclaration(type) is not var (name, nameSpan, derives, declarationEnd))
+    {
+      return null;
+    }
+
+    var fixes = new List<DiagnosticFix>();
+    if (trait.Declaration.Functions.All(f => f.Default is not null))
+    {
+      fixes.Add(DeriveFix(trait.Name, nameSpan, derives));
+    }
+
+    var missing = trait.Declaration.Functions.Where(f => f.Default is null).Select(f =>
+      $"  fn {f.Name}({string.Join(", ", f.Parameters.Select(p => $"{p.Name}: {ForSelf(Printer.Print(p.Type), name)}"))})"
+      + (f.ReturnType is { } returned ? $": {ForSelf(Printer.Print(returned), name)}" : "")
+      + $" {{ \"{f.Name}\" >> todo }}");
+    fixes.Add(new DiagnosticFix($"Write impl {trait.Name} for {name}",
+      [new TextChange(Span.Empty(declarationEnd), $"\n\nimpl {trait.Name} for {name} {{\n{string.Join("\n", missing)}\n}}")]));
+    return fixes;
+  }
+
+  // `P isn't ordered`: derive Ordered, or write the order by hand.
+  private IReadOnlyList<DiagnosticFix>? OrderedFixes(TypeSymbol type)
+  {
+    if (OwnDeclaration(type) is not var (name, nameSpan, derives, declarationEnd))
+    {
+      return null;
+    }
+
+    return
+    [
+      DeriveFix("Ordered", nameSpan, derives),
+      new DiagnosticFix($"Write impl Ordered for {name}", [new TextChange(Span.Empty(declarationEnd),
+        $"\n\nimpl Ordered for {name} {{\n  fn compare(a: {name}, b: {name}): int {{ \"compare\" >> todo }}\n}}")]),
+    ];
+  }
+
+  private static DiagnosticFix DeriveFix(string trait, Span nameSpan, IReadOnlyList<NamedType> derives) =>
+    new($"Derive {trait}", [derives.Count == 0
+      ? new TextChange(Span.Empty(nameSpan.End), $": {trait}")
+      : new TextChange(Span.Empty(derives[^1].Span.End), $" + {trait}")]);
+
+  // The struct or enum the type is, when this file declares it without
+  // type parameters: its name, where it is, what it derives, and where its
+  // declaration ends.
+  private (string Name, Span NameSpan, IReadOnlyList<NamedType> Derives, Position End)? OwnDeclaration(TypeSymbol type) =>
+    type switch
+    {
+      StructTypeSymbol { Definition.Declaration: var d } when _program.Structs.Contains(d) && d.TypeParameters.Count == 0
+        => (d.Name, d.NameSpan, d.Derives, d.Span.End),
+      EnumTypeSymbol { Definition.Declaration: var d } when _program.Enums.Contains(d) && d.TypeParameters.Count == 0
+        => (d.Name, d.NameSpan, d.Derives, d.Span.End),
+      _ => null,
+    };
 }
