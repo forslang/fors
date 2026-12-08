@@ -407,7 +407,13 @@ internal partial class TypeChecker : IComptimeHost
     var variable = new Variable((FunctionTypeSymbol)TypeSymbol.Substitute(signature, NoBindings), false,
       SymbolKind.Function, copy.NameSpan, copy, Signature: signature);
     Globals[copy.Name] = variable;
-    _copiesToCheck.Add((copy, function, signature, types));
+    // a copy that says what is wrong with its call isn't checked: what is
+    // wrong in it follows from that
+    if (expander.Raised.Count == 0)
+    {
+      _copiesToCheck.Add((copy, function, signature, types));
+    }
+
     return copy;
   }
 
@@ -562,6 +568,31 @@ internal partial class TypeChecker : IComptimeHost
   }
 
   string? IComptimeHost.ReflectMember(Expression callee) => ReflectMember(callee);
+
+  TraitDefinition? IComptimeHost.TraitNamed(Expression expression) => TraitNamed(expression);
+
+  private TraitDefinition? TraitNamed(Expression expression) =>
+    CalleeName(expression) is { } name ? _traits.GetValueOrDefault(name) ?? _traits.GetValueOrDefault(ResolveAlias(name)) : null;
+
+  bool IComptimeHost.Implements(TypeSymbol type, TraitDefinition trait)
+  {
+    if (type == TypeSymbol.Unknown || type == TypeSymbol.Never)
+    {
+      return false;
+    }
+
+    if (_ordered is not null && SameTrait(trait, _ordered))
+    {
+      return IsOrdered(type);
+    }
+
+    if (_number is not null && SameTrait(trait, _number))
+    {
+      return type == TypeSymbol.Int || type == TypeSymbol.Float;
+    }
+
+    return FindImpl(trait, type) is not null;
+  }
 
   string? IComptimeHost.StringsMember(Expression callee) => MemberOf(callee, "std.strings");
 

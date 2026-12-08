@@ -103,7 +103,9 @@ public class TraitParserTests
   [Fact]
   public void TraitAndImpl_AreKeywords()
   {
-    Assert.Equal(("expected identifier after '->'", "trait"), Errors("1 -> trait")[0]);
-    Assert.Equal(("expected identifier after '->'", "impl"), Errors("1 -> impl")[0]);
+    Assert.Equal(("expected identifier after '->' ('trait' is a keyword, so it can't be a name)", "trait"),
+      Errors("1 -> trait")[0]);
+    Assert.Equal(("expected identifier after '->' ('impl' is a keyword, so it can't be a name)", "impl"),
+      Errors("1 -> impl")[0]);
   }
 }

@@ -187,4 +187,52 @@ public sealed class ComptimeParameterTests : IDisposable
     Assert.Equal("no 'idd'", error.Message);
     Assert.Equal((10, 1), (error.Span.Start.Line, error.Span.Start.Column));
   }
+
+  // std.reflect.implements asks whether a type has a trait (derived,
+  // written, conditional, or given by the language), and
+  // std.reflect.arguments gives a type's type arguments.
+  [Fact]
+  public void Implements_AndArguments_AreKnownWhileCompiling()
+  {
+    Assert.Equal("""
+      true true false false
+      false false false false
+      false false true false
+      false true true true
+      false true false false
+      User / ApiError
+
+      """, Run("""
+      use std.reflect
+      use std.json
+      trait Show { fn show(x: Self): string }
+      struct A: json.Jsonable { n: int }
+      struct B { n: int }
+      struct C: Ordered { n: int }
+      impl Show for A { fn show(_a: A): string { "A" } }
+      fn check[T](_x: T): string {
+        "{reflect.implements(T, Show)} {reflect.implements(T, json.Jsonable)} {reflect.implements(T, Ordered)} {reflect.implements(T, Number)}"
+      }
+      check(A(n: 1)) >> print
+      check(B(n: 1)) >> print
+      check(C(n: 1)) >> print
+      check(5) >> print
+      check([A(n: 1)]) >> print
+      struct User { n: int }
+      enum ApiError { Gone }
+      fn parts[T](_x: T): string {
+        reflect.arguments(T) -> types
+        "{reflect.name(types >> std.lists.first)} / {reflect.name(types >> last)}"
+      }
+      fn give(): Result[User, ApiError] { Err(Gone) }
+      give() >> parts >> print
+      """));
+  }
+
+  [Fact]
+  public void AKeywordWhereANameGoes_SaysSo()
+  {
+    Assert.Contains(Errors("fn f(trait: int): int { 1 }"),
+      d => d.Message == "expected a parameter name ('trait' is a keyword, so it can't be a name)");
+  }
 }

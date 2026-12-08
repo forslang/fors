@@ -922,7 +922,7 @@ internal partial class TypeChecker(
 
           // the compiler, which reports names that aren't there, only sees a
           // reflecting function's copies
-          if (_inReflectingBody && !_typeParameters.Contains(e.Name) && TypeNamed(e) is null
+          if (_inReflectingBody && !_typeParameters.Contains(e.Name) && TypeNamed(e) is null && TraitNamed(e) is null
               && !_moduleAliases.ContainsKey(e.Name) && e.Name != Runtime.Modules.Root)
           {
             _diagnostics.Report($"'{e.Name}' is not defined", e.Span);

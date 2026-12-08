@@ -183,7 +183,7 @@ public class ThenTests
 
   // then is a keyword, so it can't be a name any more.
   [Theory]
-  [InlineData("5 -> then", "expected identifier after '->'")]
+  [InlineData("5 -> then", "expected identifier after '->' ('then' is a keyword, so it can't be a name)")]
   [InlineData("fn then() {}", null)]
   [InlineData("then >> print", null)]
   public void Then_IsAKeyword(string source, string? message)

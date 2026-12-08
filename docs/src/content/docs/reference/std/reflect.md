@@ -111,6 +111,27 @@ fn returns(function: unknown): unknown
 
 What the function gives: `std.reflect.returns(handler)`, a type.
 
+### arguments
+
+```fors
+fn arguments(type: unknown): [unknown]
+```
+
+A type's type arguments, in order: `Result[User, ApiError]` gives `User`
+and `ApiError`, `[int]` gives `int`, `[string: int]` its key and value
+types, `T?` what it holds; any other type none.
+
+### implements
+
+```fors
+fn implements(type: unknown, wanted: unknown): bool
+```
+
+Whether the type has the trait, derived, implemented (a conditional impl
+included) or given by the language (`Ordered`, `Number`):
+`std.reflect.implements(E, json.Jsonable)`, for an error at the right
+place with `compile_error` rather than one inside the code it guards.
+
 ### compile_error
 
 ```fors

@@ -58,6 +58,9 @@ internal sealed record PlainValue(object? Value) : ComptimeValue;
 // A case holding no values (`json.Snake`), given to an attribute's field.
 internal sealed record CaseNameValue(EnumCaseInfo Info) : ComptimeValue;
 
+// A trait named in code (`sluss.Problem`), for std.reflect.implements.
+internal sealed record TraitValue(TraitDefinition Trait) : ComptimeValue;
+
 // Names code made while compiling uses for a struct or an enum's case it
 // can't name itself: a library's copy of a derive building the program's
 // `User` (`User·4(…)`) or matching its cases. The name holds a `·`, which
@@ -229,6 +232,13 @@ internal static class HiddenTypeNames
 internal interface IComptimeHost
 {
   string? ReflectMember(Expression callee);
+
+  // The trait a name or path names, or null.
+  TraitDefinition? TraitNamed(Expression expression);
+
+  // Whether the type has the trait: derived, implemented (a conditional
+  // impl included), or one the language gives it (Ordered, Number).
+  bool Implements(TypeSymbol type, TraitDefinition trait);
 
   // The std.strings function a callee names, or null.
   string? StringsMember(Expression callee);
@@ -412,6 +422,8 @@ internal sealed class ComptimeExpander(IComptimeHost host, List<Diagnostic> diag
         return new TypeValue(type);
       case NameExpression e when Bound(e.Name):
         return null;
+      case NameExpression or FieldExpression when host.TraitNamed(expression) is { } trait:
+        return new TraitValue(trait);
       case NameExpression or FieldExpression when host.FunctionNamed(expression) is { } function:
         return function;
       case FieldExpression e when Evaluate(e.Target) is { } target:
@@ -441,6 +453,10 @@ internal sealed class ComptimeExpander(IComptimeHost host, List<Diagnostic> diag
       case CallExpression { Arguments: [var firstOf] } e when host.ListsMember(e.Callee) == "first"
                                                               && Evaluate(firstOf) is ComptimeList items:
         return items.Items.Count > 0 ? items.Items[0] : new PlainValue(null);
+      // the prelude's `last` of a known list
+      case CallExpression { Callee: NameExpression { Name: "last" }, Arguments: [var lastOf] }
+        when !Bound("last") && Evaluate(lastOf) is ComptimeList items:
+        return items.Items.Count > 0 ? items.Items[^1] : new PlainValue(null);
       // the prelude's `get` of a known list at a known place
       case CallExpression { Callee: NameExpression { Name: "get" }, Arguments: [var listed, var index] }
         when !Bound("get") && Evaluate(listed) is ComptimeList items && Evaluate(index) is PlainValue { Value: long at }:
@@ -590,6 +606,22 @@ internal sealed class ComptimeExpander(IComptimeHost host, List<Diagnostic> diag
     var arguments = e.Arguments.Select(Evaluate).ToList();
     switch (member, arguments)
     {
+      case ("arguments", [TypeValue { Type: var type }]):
+        return new ComptimeList(type switch
+        {
+          StructTypeSymbol t => [.. t.TypeArguments.Select(a => (ComptimeValue)new TypeValue(a))],
+          EnumTypeSymbol t => [.. t.TypeArguments.Select(a => (ComptimeValue)new TypeValue(a))],
+          ListTypeSymbol t => [new TypeValue(t.Element)],
+          OptionalTypeSymbol t => [new TypeValue(t.Inner)],
+          SetTypeSymbol t => [new TypeValue(t.Element)],
+          MapTypeSymbol t => [new TypeValue(t.Key), new TypeValue(t.Value)],
+          _ => [],
+        });
+      case ("implements", [TypeValue { Type: var type }, TraitValue { Trait: var trait }]):
+        return new PlainValue(host.Implements(type, trait));
+      case ("implements", _):
+        diagnostics.Add(new Diagnostic("std.reflect.implements takes a type and a trait", e.Span));
+        return new PlainValue(false);
       case ("returns", [FunctionValue function]):
         return new TypeValue(function.ReturnType);
       case ("fields", [TypeValue { Type: var type }]):

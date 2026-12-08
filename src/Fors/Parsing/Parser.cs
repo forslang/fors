@@ -2546,6 +2546,12 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
       return Advance();
     }
 
+    // a keyword where a name goes (`trait: unknown`) says so
+    if (kind == TokenKind.Identifier && Lexer.Keywords.ContainsKey(Peek().Text))
+    {
+      message = $"{message} ('{Peek().Text}' is a keyword, so it can't be a name)";
+    }
+
     ReportError(message, MissingSpan(Peek().Span));
     return new Token(kind, "", null, Span.Empty(Previous().Span.End));
   }

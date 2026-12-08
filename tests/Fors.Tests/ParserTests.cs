@@ -258,7 +258,8 @@ public class ParserTests
     var (tree, diagnostics) = ParseWithDiagnostics(source);
 
     var error = Assert.Single(diagnostics);
-    Assert.Equal("expected an identifier after '.'", error.Message);
+    // after a keyword (`strings.then`) it says the word is one
+    Assert.StartsWith("expected an identifier after '.'", error.Message);
     Assert.Equal((line, column), (error.Span.Start.Line, error.Span.Start.Column));
     Assert.Equal(expected, tree);
   }

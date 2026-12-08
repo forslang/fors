@@ -30,6 +30,8 @@ internal static class Reflect
     Native("compile_error", 1),
     Native("call", 2),
     Native("returns", 1),
+    Native("implements", 2),
+    Native("arguments", 1),
   ];
 
   private static NativeFunctionObject Native(string name, int arity) =>

@@ -220,6 +220,12 @@ parameters, typed for that parameter, as `reflect.make` does for a struct's fiel
 with arguments it works out from the parameters' names and types, which is how
 [sluss](https://github.com/Sebbev/sluss) binds a web handler's parameters.
 
+`reflect.implements(T, Trait)` says whether a type has a trait (derived, written by hand,
+through a conditional impl, or given by the language, as `Ordered` and `Number` are), and
+`reflect.arguments(T)` gives a type's type arguments (`Result[User, ApiError]` gives `User` and
+`ApiError`). Together with `compile_error` they let a library check what it was given and say
+what is missing at the program's own line, rather than fail somewhere inside the library.
+
 `reflect.compile_error(message)` stops compiling with the message, reported at the call that
 asked for the copy, when the copy keeps it. Put it in an `if` decided while compiling, so a
 library can check what it was given:
