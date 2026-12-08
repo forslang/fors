@@ -303,7 +303,8 @@ public static class Packages
   {
     version ??= LatestVersion(url)
                 ?? throw new FetchError($"{url} has no version tags (such as v1.0.0); give one with --version");
-    var commit = Clone(null, url, version, null, status);
+    // named by the repository until its project file says otherwise
+    var commit = Clone(NameFromUrl(url), url, version, null, status);
     var name = ReadPackageProject(CacheFolder(url, commit))?.Name?.Replace('-', '_');
     return (version, name is not null && Pipeline.IsPackageName(name) ? name : null);
   }
@@ -314,7 +315,7 @@ public static class Packages
   {
     var version = LatestVersion(url)
                   ?? throw new FetchError($"{url} has no version tags (such as v1.0.0) to take a template from");
-    var commit = Clone(null, url, version, null, status);
+    var commit = Clone(NameFromUrl(url), url, version, null, status);
     return (CacheFolder(url, commit), version);
   }
 
