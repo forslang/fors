@@ -383,6 +383,23 @@ internal sealed class ComptimeExpander(IComptimeHost host, List<Diagnostic> diag
     return false;
   }
 
+  // A name bound to a value known while compiling whose type is written,
+  // kept as a typed bind too (see Statement).
+  private static string TypedKey(string name) => "\u0001typed " + name;
+
+  private bool IsTyped(string name)
+  {
+    for (var i = _scopes.Count - 1; i >= 0; i--)
+    {
+      if (_scopes[i].ContainsKey(name))
+      {
+        return _scopes[i].ContainsKey(TypedKey(name)) && _scopes[i][name] is not null;
+      }
+    }
+
+    return false;
+  }
+
   private ComptimeValue? Lookup(string name)
   {
     for (var i = _scopes.Count - 1; i >= 0; i--)
@@ -1036,6 +1053,11 @@ internal sealed class ComptimeExpander(IComptimeHost host, List<Diagnostic> diag
     // and conditions read names as types
     var typeName = expression is NameExpression or FieldExpression && host.TypeNamed(expression) is not null
                    && !(expression is NameExpression { Name: var own } && Lookup(own) is not null);
+    if (expression is NameExpression { Name: var typed } && IsTyped(typed))
+    {
+      return new NameExpression(typed, Map(expression.Span));
+    }
+
     if (!typeName && Evaluate(expression) is { } known)
     {
       if (Literal(known, Map(expression.Span)) is { } literal)
@@ -1433,6 +1455,17 @@ internal sealed class ComptimeExpander(IComptimeHost host, List<Diagnostic> diag
         return [s with { Expression = For(loop, statement: true), Span = Map(s.Span) }];
       case ExpressionStatement s:
         return [s with { Expression = Expression(s.Expression), Span = Map(s.Span) }];
+      // a value whose type is written stays a typed bind too, which its
+      // reads write back as (a bare `[]` would lose its type)
+      case BindStatement { Mutable: false, Type: not null } s when Evaluate(s.Value) is ComptimeList or PlainValue
+                                                                  && (_inFunction || Evaluate(s.Value) is ComptimeList):
+      {
+        var known = Evaluate(s.Value)!;
+        var value = Expression(s.Value);
+        _scopes[^1][s.Name] = known;
+        _scopes[^1][TypedKey(s.Name)] = known;
+        return [s with { Value = value, NameSpan = Map(s.NameSpan), Span = Map(s.Span), Type = Type(s.Type) }];
+      }
       case BindStatement { Mutable: false } s when Evaluate(s.Value) is { } known
                                                    && (known is TypeValue or FieldValue or ComptimeStruct or ComptimeList
                                                      or CaseValue or CaseFieldValue or ParameterValue
@@ -1441,6 +1474,7 @@ internal sealed class ComptimeExpander(IComptimeHost host, List<Diagnostic> diag
                                                      || (_inFunction && known is PlainValue)):
         // kept while compiling only
         _scopes[^1][s.Name] = known;
+        _scopes[^1].Remove(TypedKey(s.Name));
         return [];
       case BindStatement s:
       {

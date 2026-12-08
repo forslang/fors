@@ -454,6 +454,21 @@ public sealed class LlvmTests : IDisposable
     describe(int) >> print
     greet("ada") >> print
     """,
+    // a value known while compiling whose type is written keeps it: an
+    // empty list taken apart in a loop
+    """
+    use std.reflect
+    trait Tagged { fn tag(x: Self): int }
+    struct P { a: int }
+    struct Q { b: int }
+    impl Tagged for Q { fn tag(q: Q): int { q.b } }
+    fn tagged(comptime t: type): [string] {
+      if reflect.implements(t, Tagged) { [("x", 1)] } else { [] } -> pairs: [(string, int)]
+      pairs >> for (name, n) { "{name}={n}" }
+    }
+    tagged(P) >> print
+    tagged(Q) >> print
+    """,
     // a type given to `comptime t: type` used as a type, and a `_` in a
     // return type worked out from each copy
     """
