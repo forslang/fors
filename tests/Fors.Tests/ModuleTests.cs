@@ -269,6 +269,17 @@ public class ModuleTests
       "id");
   }
 
+  // The standard library's own functions name modules by their full paths,
+  // so a module's name in the program can't clash with their locals
+  // (std.lists.map has `items` and `results`).
+  [Theory]
+  [InlineData("use std.results\n")]
+  [InlineData("use std.math -> items\n")]
+  public void AModulesNameInTheProgram_DoesntReachTheStandardLibrary(string use)
+  {
+    Assert.Equal("[2, 4]\n", RunWithDiagnostics(use + "[1, 2] >> std.lists.map(fn(x) { x * 2 }) >> print").Output);
+  }
+
   [Fact]
   public void AUseList_KeepsACasesName()
   {

@@ -1296,10 +1296,17 @@ internal partial class TypeChecker
       EnumTypeSymbol e => program.Enums.Contains(e.Definition.Declaration),
       _ => false,
     };
-    return mayWrite
-      ? $"write impl {trait.Name} for {type} {{ … }}"
-      : $"only the module declaring {trait.Name} or {type} can implement it, so use a type that has it here "
-        + $"(text, say) and convert where the value is made and read";
+    if (mayWrite)
+    {
+      return $"write impl {trait.Name} for {type} {{ … }}";
+    }
+
+    // the types that have it, in the order their impls are written
+    var having = trait.Impls.Values.SelectMany(impls => impls).Select(impl => impl.Type.ToString()).Distinct().ToList();
+    var shown = having.Count == 0 ? ""
+      : having.Count <= 8 ? $": {string.Join(", ", having)}"
+      : $": {string.Join(", ", having.Take(8))}, …";
+    return $"only the module declaring {trait.Name} or {type} can implement it, so use a type that has it{shown}";
   }
 
   // The dictionaries a call to a generic function with traits passes, one
@@ -1312,8 +1319,24 @@ internal partial class TypeChecker
       return;
     }
 
-    RecordDictionaries(e, function.Name, constraints, bindings);
+    RecordDictionaries(e, function.Name, constraints, bindings, spanFor: typeParameter =>
+      function.Parameters.Select((p, i) => (p, i))
+        .FirstOrDefault(x => x.i < e.Arguments.Count && Mentions(x.p.Type, typeParameter)) is ({ } _, var index)
+        ? e.Arguments[index].Span
+        : null);
   }
+
+  // Whether a type as written names the type parameter (`[T]`, `T?`).
+  private static bool Mentions(TypeNode? type, string name) => type switch
+  {
+    NamedType t => t.Name == name || (t.Arguments ?? []).Any(a => Mentions(a, name)),
+    ListType t => Mentions(t.Element, name),
+    MapType t => Mentions(t.Key, name) || Mentions(t.Value, name),
+    FunctionType t => t.Parameters.Any(p => Mentions(p, name)) || Mentions(t.ReturnType, name),
+    OptionalType t => Mentions(t.Inner, name),
+    TupleType t => t.Elements.Any(x => Mentions(x, name)),
+    _ => false,
+  };
 
   // Ordered takes no dictionary: it is only checked. A type parameter still
   // an open hole (`text >> json.decode` in a flow whose bind, further on,
@@ -1321,7 +1344,7 @@ internal partial class TypeChecker
   // (ResolvePendingDictionaries); only one nothing ever tells is an error.
   private void RecordDictionaries(CallExpression e, string function,
     IEnumerable<(string TypeParameter, TraitDefinition Trait, string Written)> constraints,
-    IReadOnlyDictionary<string, TypeSymbol> bindings, bool last = false)
+    IReadOnlyDictionary<string, TypeSymbol> bindings, bool last = false, Func<string, Span?>? spanFor = null)
   {
     // a reflecting body as written is never compiled (its copies are), and
     // its types are often only known in each copy
@@ -1342,7 +1365,8 @@ internal partial class TypeChecker
     foreach (var (typeParameter, trait, _) in list)
     {
       var type = Resolve(bindings.GetValueOrDefault(typeParameter, TypeSymbol.Unknown));
-      var span = e.Arguments.Count > 0 ? e.Arguments[0].Span : e.Span;
+      // the argument the type parameter comes from, as far as it can tell
+      var span = spanFor?.Invoke(typeParameter) ?? (e.Arguments.Count > 0 ? e.Arguments[0].Span : e.Span);
       if (SameTrait(trait, _ordered))
       {
         if (!IsOrdered(type))

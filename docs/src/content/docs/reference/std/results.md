@@ -16,8 +16,11 @@ Working with a `Result` past `match`, `?` and `?>>`: changing its
 error, or trying something else when it failed. (`?>>` already changes
 the value of an `Ok`: `text >> parse_int ?>> double`.)
 
+    enum BookError { Database(sqlite.SqlError), NotFound }
+
     fn find(id: int, db: sqlite.Db): Result[Book, BookError] {
-      db >> sqlite.query_one("select … where id = ?", [id]) >> results.map_error(Database)? -> book
+      db >> sqlite.query_one("select … where id = ?", id) >> results.map_error(Database)? -> found
+      found ?? return Err(NotFound) -> book
       Ok(book)
     }
 

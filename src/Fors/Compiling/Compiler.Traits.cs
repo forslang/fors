@@ -207,7 +207,7 @@ internal partial class Compiler
     {
       compiled = new FunctionObject(function.Name, function.Parameters.Count, new Chunk());
       _standardImplFunctions[function] = compiled;
-      var compiler = new Compiler(_globals, _modules, _diagnostics, compiled.Chunk, [], hideSpans: true,
+      var compiler = new Compiler(_globals, StandardModuleScope(), _diagnostics, compiled.Chunk, [], hideSpans: true,
         mayUseSystem: true);
       compiler.CompileFunction(function);
     }

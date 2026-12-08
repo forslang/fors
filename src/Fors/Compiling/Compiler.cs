@@ -370,6 +370,7 @@ internal partial class Compiler
 
     var bodyUses = new Dictionary<int, HashSet<int>>();
     var moduleScopes = new Dictionary<string, Dictionary<string, Global>>();
+    var standardModules = StandardModuleScope();
     foreach (var (fnObj, standard) in standardFuncs)
     {
       var scope = preludeScope;
@@ -387,7 +388,7 @@ internal partial class Compiler
         }
       }
 
-      var compiler = new Compiler(scope, _modules, _diagnostics, fnObj.Chunk, [], hideSpans: true, mayUseSystem: true)
+      var compiler = new Compiler(scope, standardModules, _diagnostics, fnObj.Chunk, [], hideSpans: true, mayUseSystem: true)
       {
         _cases = PreludeCases(), _caseFunctions = _caseFunctions, _standardImplFunctions = _standardImplFunctions,
         TraitTargets = StandardResolutions?.Value.TraitTargets ?? new Dictionary<Expression, TraitTarget>(),
@@ -2829,6 +2830,13 @@ internal partial class Compiler
         hint: "build a bigger one with a loop");
     }
   }
+
+  // The modules the standard library's own code sees: by their full paths,
+  // never by the names the program's `use` lines give them, so
+  // `use std.results` can't clash with a local `results` in std.lists.map.
+  private Dictionary<string, Dictionary<string, Global>> StandardModuleScope() =>
+    _modules.Where(m => m.Key == Modules.Root || m.Key.StartsWith($"{Modules.Root}.", StringComparison.Ordinal))
+      .ToDictionary(m => m.Key, m => m.Value);
 
   private void ReportIfModule(string name, Span span)
   {

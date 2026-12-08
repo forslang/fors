@@ -226,4 +226,24 @@ public sealed class TraitModuleTests : IDisposable
     var path = Path.Combine(_folder, "main.fors");
     Assert.Empty(Pipeline.Compile(File.ReadAllText(path), path: path).Warnings);
   }
+
+  // A type missing a trait a reflecting function needs is one error, at
+  // the argument it comes from, not again from inside the function's copy;
+  // its hint names types that have the trait.
+  [Fact]
+  public void AMissingTraitOfAReflectingFunction_IsOneErrorAtItsArgument()
+  {
+    const string source = """
+      use std.sqlite
+      struct Row { n: int }
+      sqlite.open(":memory:")? -> db
+      db >> sqlite.query_one("select ? as n", [1]) -> _r: Result[Row?, sqlite.SqlError]
+      """;
+    var error = Assert.Single(Pipeline.Compile(source).Diagnostics);
+
+    Assert.Equal("[int] doesn't implement Bindable, which 'query_one' needs", error.Message);
+    Assert.Equal("[1]", source[error.Span.Start.Index..error.Span.End.Index]);
+    Assert.StartsWith("only the module declaring Bindable or [int] can implement it, so use a type that has it: int, float,",
+      error.Hint);
+  }
 }

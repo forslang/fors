@@ -1739,17 +1739,28 @@ internal partial class TypeChecker(
         new DiagnosticLabel(ParameterNameSpan(function.Parameters[i]), $"'{function.Parameters[i].Shown}' is declared here"));
     }
 
-    WorkOutReturnType(e, function, signature, withHoles);
+    // with the holes, so a type parameter told only later (the flow binding
+    // what the call gives) is still found (see RecordDictionaries); before
+    // the copy is worked out, since a type missing a trait the function
+    // needs would only fail again inside it
+    var beforeTraits = _diagnostics.Count;
+    RecordDictionaries(e, function, withHoles);
+    var traitsFit = _diagnostics.Count == beforeTraits;
+
+    if (traitsFit)
+    {
+      WorkOutReturnType(e, function, signature, withHoles);
+    }
 
     if (CalleeNameSpan(e.Callee) is { } span)
     {
       _functionCalls.Add(new CheckedFunctionCall(span, function, signature, bindings));
     }
 
-    // with the holes, so a type parameter told only later (the flow binding
-    // what the call gives) is still found (see RecordDictionaries)
-    RecordDictionaries(e, function, withHoles);
-    QueueComptimeCall(e, function, signature, withHoles);
+    if (traitsFit)
+    {
+      QueueComptimeCall(e, function, signature, withHoles);
+    }
 
     return TypeSymbol.Substitute(signature.ReturnType, withHoles);
   }
