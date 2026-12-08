@@ -3130,7 +3130,7 @@ internal partial class TypeChecker(
     }
 
     Record(nameSpan, name, variable);
-    if (_scopeEnds.Count > 0 && name != "")
+    if (_scopeEnds.Count > 0 && name != "" && !name.StartsWith(ParameterDeclaration.HiddenPrefix))
     {
       _locals.Add(new CheckedLocal(name, SymbolKind.Variable, mutable, type, nameSpan,
         new Span(nameSpan.End, _scopeEnds[^1])));

@@ -97,6 +97,23 @@ starts with hi
 no words
 ```
 
+A tuple can be taken apart as it is bound, as with `-> (a, b)`:
+
+```fors
+fn describe(scores: [string: (int, int)], name: string): string {
+  if scores >> get(name) -> (won, lost) { "{name}: {won} won, {lost} lost" } else { "{name}: no games" }
+}
+
+["ada": (3, 1)] -> scores
+scores >> describe("ada") >> print
+scores >> describe("bo") >> print
+```
+
+```text title="Output"
+ada: 3 won, 1 lost
+bo: no games
+```
+
 ## When it must be there
 
 `expect` gives the value, or stops the program with your message. Use it where `none` would be

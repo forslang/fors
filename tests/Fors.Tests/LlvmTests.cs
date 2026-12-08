@@ -1925,6 +1925,20 @@ public sealed class LlvmTests : IDisposable
       "{response.status} {response.headers} {body}" >> print
     }
     """,
+    // a binding if taking a tuple apart, nested and with `_`, in an else chain
+    """
+    fn find(m: [int: (int, (string, bool))], k: int): string {
+      if m >> get(k) -> (n, (s, _)) {
+        "{n} {s}"
+      } else m >> get(k + 1) -> (n, _) {
+        "next {n}"
+      } else {
+        "none"
+      }
+    }
+    [1: (2, ("x", true)), 5: (6, ("y", false))] -> m
+    [1, 4, 9] >> for k { m >> find(k) >> print }
+    """,
     // conditional impls: one for every list, optional and map of a trait's
     // types, json's among them
     """

@@ -355,13 +355,41 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
     var condition = ParseCondition("if");
 
     // `if value -> name { … }`: run when the value isn't none, with it bound.
-    Token? bind = null;
+    // `if value -> (a, b) { … }` binds it under a hidden name that the
+    // then-branch's first statement takes apart, as a tuple parameter is.
+    string? bindName = null;
+    Span? bindSpan = null;
+    TuplePattern? bindPattern = null;
     if (Match(TokenKind.Arrow))
     {
-      bind = Expect(TokenKind.Identifier, "expected an identifier after '->'");
+      if (Check(TokenKind.LeftParen))
+      {
+        bindPattern = ParseTupleTarget();
+        bindName = $"{ParameterDeclaration.HiddenPrefix}{++_tupleParameters}";
+        bindSpan = bindPattern.Span;
+      }
+      else
+      {
+        var bind = Expect(TokenKind.Identifier, "expected an identifier after '->'");
+        bindName = bind.Text;
+        bindSpan = bind.Span;
+      }
     }
 
     var thenBlock = ParseBlock();
+    if (bindPattern is not null)
+    {
+      thenBlock = thenBlock with
+      {
+        Statements =
+        [
+          new TupleBindStatement(new NameExpression(bindName!, bindPattern.Span), bindPattern, false,
+            bindPattern.Span) { FromParameter = true },
+          .. thenBlock.Statements,
+        ],
+      };
+    }
+
     Expression? elseExp = null;
     if (Match(TokenKind.Else))
     {
@@ -389,7 +417,7 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
     }
 
     return new IfExpression(condition, thenBlock, elseExp, new Span(start, (elseExp?.Span ?? thenBlock.Span).End),
-      bind?.Text, bind?.Span);
+      bindName, bindSpan) { BindPattern = bindPattern };
   }
 
   private Expression ParseExpression()

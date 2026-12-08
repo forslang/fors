@@ -53,7 +53,13 @@ public sealed record IfExpression(
   Expression? Else,
   Span Span,
   string? Bind = null,
-  Span? BindSpan = null) : Expression(Span);
+  Span? BindSpan = null) : Expression(Span)
+{
+  // `if value -> (a, b) { … }`: Bind is then a hidden name, which the
+  // then-branch's first statement (a TupleBindStatement marked
+  // FromParameter) takes apart.
+  public TuplePattern? BindPattern { get; init; }
+}
 
 public sealed record ForExpression(
   Expression Iterable,

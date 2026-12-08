@@ -28,7 +28,8 @@ public static class Printer
         : Node("..", Print(ex.Start), Print(ex.End)),
       ListLiteralExpression ex => Node("list", ex.Elements.Select(Print)),
       IfExpression ex => Node("if", [
-        ex.Bind is { } bind ? Node("->", Print(ex.Condition), NameOrMissing(bind)) : Print(ex.Condition),
+        ex.BindPattern is { } bindPattern ? Node("->", Print(ex.Condition), Print(bindPattern))
+          : ex.Bind is { } bind ? Node("->", Print(ex.Condition), NameOrMissing(bind)) : Print(ex.Condition),
         Print(ex.Then), .. ex.Else is { } el ? [Print(el)] : Array.Empty<string>()
       ]),
       ForExpression ex => Node("for", ex.Pattern is { } forPattern ? Print(forPattern) : NameOrMissing(ex.Variable),

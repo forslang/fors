@@ -45,7 +45,8 @@ public sealed record TupleBindStatement(Expression Value, TuplePattern Pattern, 
   : Statement(Span)
 {
   // Made by the parser for a parameter written as a tuple (see
-  // ParameterDeclaration.Pattern), so the printer leaves it out.
+  // ParameterDeclaration.Pattern) or a binding if's tuple (see
+  // IfExpression.BindPattern), so the printer leaves it out.
   public bool FromParameter { get; init; }
 }
 

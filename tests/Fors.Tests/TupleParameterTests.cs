@@ -131,4 +131,43 @@ public class TupleParameterTests
     Assert.Equal("string", analysis.Symbols.First(s => s.Name == "b").Type);
     Assert.Equal(2, analysis.Symbols.Count(s => s.Name == "a"));
   }
+
+  // A binding if takes the value apart the same way, `if x -> (a, b) { … }`.
+  [Fact]
+  public void ABindingIf_ParsesItsTupleAsWritten()
+  {
+    Assert.Equal("(if (-> x (a (b _))) (block a) (block 0))", Parsed("if x -> (a, (b, _)) { a } else { 0 }"));
+  }
+
+  [Fact]
+  public void ABindingIf_TakesItsTupleApart()
+  {
+    Assert.Equal("b 5\nempty\nnext 3\n", Run("""
+      fn best(xs: [(string, int)]): (string, int)? { xs >> std.lists.max_by(fn((_, n)) { n }) }
+      if [("a", 1), ("b", 5)] >> best -> (name, score) { "{name} {score}" >> print } else { "none" >> print }
+      if [] >> best -> (name, _) { name >> print } else { "empty" >> print }
+      [2: (3, "c")] -> m
+      if m >> get(1) -> (n, _) { n >> print } else m >> get(2) -> (n, _) { "next {n}" >> print }
+      """));
+  }
+
+  [Fact]
+  public void ABindingIfsNames_AreOnlyInTheThenBranch()
+  {
+    Assert.Contains("'a' is not defined", Errors("if (1, 2) -> (a, b) { a + b } else { a } -> x\nx >> print"));
+  }
+
+  [Fact]
+  public void ABindingIf_NeedsATupleOfTheRightSize()
+  {
+    Assert.Contains("this (int, int) has 2 items, but the pattern takes apart 3",
+      Errors("fn f(p: (int, int)?): int { if p -> (a, b, c) { a } else { 0 } }\nf(none) >> print"));
+  }
+
+  [Fact]
+  public void ABindingIfsUnusedName_Warns_AndItsHiddenNameDoesnt()
+  {
+    Assert.Equal(["'b' is never used"],
+      Warnings("fn f(p: (int, int)?): int { if p -> (a, b) { a } else { 0 } }\nf(none) >> print"));
+  }
 }
