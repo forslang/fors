@@ -322,6 +322,20 @@ public sealed class LlvmTests : IDisposable
 
   public static TheoryData<string> Programs => new()
   {
+    // a list whose items nothing tells, joined with ++, takes the other side's items
+    """
+    struct T { name: string }
+    fn f(): [T] {
+      [none] >> for t { t ?? continue } -> a
+      a ++ [T(name: "x")]
+    }
+    fn g(): [T] {
+      [T(name: "y")] ++ ([none] >> for t { t ?? continue })
+    }
+    [f(), g(), f()] >> std.lists.flatten >> print
+    [none] >> for t { t ?? continue } -> a
+    a ++ [T(name: "z")] >> print
+    """,
     // numbers in another base, and ranges where a list of ints is wanted
     """
     use std.lists

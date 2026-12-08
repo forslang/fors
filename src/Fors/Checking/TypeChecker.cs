@@ -2209,10 +2209,18 @@ internal partial class TypeChecker(
       return TypeSymbol.String;
     }
 
-    if (left is ListTypeSymbol || left == TypeSymbol.Bytes)
+    if (left == TypeSymbol.Bytes)
     {
       Expect(left, right, e.Right.Span);
       return left;
+    }
+
+    // Joined, so a list whose items nothing tells (`[]`, a `for` that
+    // always continues) takes the other side's items: `[] ++ [p]` is a [P].
+    if (left is ListTypeSymbol)
+    {
+      Expect(left, right, e.Right.Span);
+      return TypeSymbol.IsAssignable(left, right) && TypeSymbol.Join(left, right) is { } joined ? joined : left;
     }
 
     if (left == TypeSymbol.Unknown)

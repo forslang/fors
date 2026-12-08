@@ -211,7 +211,6 @@ internal sealed partial class LlvmEmitter
     return new V(found, TypeSymbol.Int);
   }
 
-
   // Functions compare by identity, so nothing holding one can be a map key
   // or a set's item: as on the VM, putting one in is a runtime error. Its
   // type says so (a none or an empty list of them, which the VM takes, is

@@ -280,4 +280,14 @@ public class InferenceTests
     Assert.Empty(result.Diagnostics);
     Assert.Contains("@fors_list_push(", result.Text);
   }
+
+  [Theory]
+  [InlineData("[] -> a\n(a ++ [1]) -> joined", "[int]")]
+  [InlineData("[none] >> for t { t ?? continue } -> a\n(a ++ [\"x\"]) -> joined", "[string]")]
+  [InlineData("[1] ++ [] -> joined", "[int]")]
+  public void JoiningLists_TakesTheItemsEitherSideTells(string source, string expected)
+  {
+    Assert.Equal(expected, TypeOf(source, "joined"));
+    Assert.Empty(Errors(source));
+  }
 }
