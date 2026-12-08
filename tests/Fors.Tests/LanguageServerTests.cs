@@ -1495,7 +1495,6 @@ public class LanguageServerTests
   [InlineData("1..")]
   [InlineData("x.")]
   [InlineData("std.nope.")]
-  [InlineData("strings.")]
   [InlineData("std.strings.split.")]
   public void AnUnknownPath_OffersNothing(string text)
   {
@@ -4096,6 +4095,32 @@ public class LanguageServerTests
   public void MakingACaseWithNamedValues_OffersThem()
   {
     Assert.Equal(["y"], CompleteAt(ArmEnum + "C(x: 1, ^").Select(i => i.GetProperty("label").GetString()));
+  }
+
+  // A module the file doesn't use: its name is offered, and after its dot
+  // its names, each adding the use.
+  [Fact]
+  public void AModulesName_IsOfferedWithItsUse()
+  {
+    var item = Assert.Single(CompleteAt("5 -> x\nlis^"), i => IsImport(i) && i.GetProperty("label").GetString() == "lists");
+
+    Assert.Equal(["use std.lists\n\n"], AddedText(item));
+  }
+
+  [Fact]
+  public void AfterAnUnusedModulesDot_ItsNamesAddTheUse()
+  {
+    var items = CompleteAt("[1] >> lists.^");
+    var first = Assert.Single(items, i => i.GetProperty("label").GetString() == "first");
+
+    Assert.False(first.TryGetProperty("insertText", out _));
+    Assert.Equal(["use std.lists\n\n"], AddedText(first));
+  }
+
+  [Fact]
+  public void AVariableNamedLikeAModule_IsntTakenForIt()
+  {
+    Assert.DoesNotContain(CompleteAt("[1] -> lists\nlists.^"), i => i.GetProperty("label").GetString() == "first");
   }
 }
 

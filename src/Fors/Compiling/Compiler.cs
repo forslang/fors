@@ -112,8 +112,9 @@ internal partial class Compiler
     DiagnosticBag diagnostics, Chunk chunk, Dictionary<string, CompiledStruct> structs, bool hideSpans = false,
     Compiler? enclosing = null, Dictionary<string, (string Path, CompiledModule Module)>? usedModules = null,
     IReadOnlyDictionary<string, CompiledModule>? imports = null, (Position, string)? useInsertion = null,
-    bool mayUseSystem = false)
+    bool mayUseSystem = false, string? moduleRoot = null)
   {
+    _moduleRoot = moduleRoot ?? enclosing?._moduleRoot;
     _mayUseSystem = mayUseSystem;
     _useInsertion = useInsertion;
     _usedModules = usedModules ?? [];
@@ -1252,6 +1253,7 @@ internal partial class Compiler
   // A compiler for the body of one of the file's functions.
   private Compiler FunctionCompiler(Chunk chunk) =>
     new(_globals, _modules, _diagnostics, chunk, _structs, _hideSpans, usedModules: _usedModules, imports: _imports,
+      moduleRoot: _moduleRoot,
       useInsertion: _useInsertion, mayUseSystem: _mayUseSystem)
     {
       TraceSource = TraceSource, _cases = _cases, _caseFunctions = _caseFunctions, ResultOperators = ResultOperators,
@@ -2637,7 +2639,8 @@ internal partial class Compiler
                   && (_mayUseSystem || !IsSystemPath(k)))
       .Order(StringComparer.Ordinal)
       .ToList();
-    var modules = _imports.ContainsKey(name) ? [name] : stdModules;
+    // a module of the program's own, loaded or not: `utils` is utils.fors
+    var modules = _imports.ContainsKey(name) || IsOwnModuleFile(name) ? [name] : stdModules;
 
     // A standard module the file already uses under another name is
     // written with that name.
@@ -2719,6 +2722,11 @@ internal partial class Compiler
       yield return name;
     }
   }
+
+  // Whether the project has a module of that name, a .fors file at its
+  // root, that the file hasn't loaded.
+  private bool IsOwnModuleFile(string name) =>
+    _moduleRoot is not null && !_mayUseSystem && Pipeline.IsModuleFileAt(_moduleRoot, name);
 
   // "a", "a or b", "a, b or c".
   private static string OneOf(IReadOnlyList<string> items) =>

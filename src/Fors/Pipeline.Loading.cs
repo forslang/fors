@@ -544,6 +544,11 @@ public static partial class Pipeline
       .ThenBy(d => d.Span.Start.Index)
   ];
 
+  // Whether `use name` would load a module of the program's own from the
+  // root: name.fors there, named exactly so.
+  internal static bool IsModuleFileAt(string root, string name) =>
+    name.Length > 0 && name.All(c => char.IsAsciiLetterOrDigit(c) || c == '_') && HasEntry(root, $"{name}.fors", directory: false);
+
   private static bool HasEntry(string folder, string name, bool directory)
   {
     var path = Path.Combine(folder, name);

@@ -1286,6 +1286,12 @@ internal partial class LanguageServer(MessageTransport transport, TextWriter log
       ];
     }
 
+    // `lists.` without `use std.lists`: its names, adding the use
+    if (UnusedModuleMembers(path[..dot], program, text, CatalogOnce(text, offset)) is { Length: > 0 } unused)
+    {
+      return unused;
+    }
+
     var prefix = Resolve(path[..dot], UsedNames(program.Uses));
     var modulePrefix = $"{prefix}.";
     if (prefix == Pipeline.PackageRoot)

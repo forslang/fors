@@ -586,5 +586,19 @@ public sealed class LanguageServerReferenceTests : IDisposable
 
     Assert.Equal(expected, Applied(module, action, common));
   }
+
+  // A module of the program's own the file doesn't use yet: the fix adds
+  // the use, though the module isn't loaded.
+  [Fact]
+  public void AnOwnModuleNotUsedYet_GetsItsUseAdded()
+  {
+    Write("utils.fors", "pub fn twice(n: int): int { n * 2 }\n");
+    const string text = "5 >> utils.twice >> print";
+    var uri = Write("main.fors", text);
+
+    var action = ActionAt(text, 0, 7, "Add 'use utils'");
+
+    Assert.Equal("use utils\n\n5 >> utils.twice >> print", Applied(text, action, uri));
+  }
 }
 

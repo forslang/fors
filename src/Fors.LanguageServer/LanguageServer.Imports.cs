@@ -41,6 +41,15 @@ internal partial class LanguageServer
       }
     }
 
+    // the modules themselves: `lists` gives `use std.lists`
+    foreach (var module in ImportableModules(catalog).Where(m => !used.ContainsKey(m.Split('.')[^1])))
+    {
+      var name = module.Split('.')[^1];
+      yield return new CompletionItem(name, CompletionItemKind.Module,
+        LabelDetails: new CompletionItemLabelDetails(Description: module), SortText: $"~{name}",
+        AdditionalTextEdits: [UseEdit(program, text, module)]);
+    }
+
     foreach (var member in catalog.Importable.Where(m => m.Kind != SymbolKind.Case))
     {
       if (ImportedItem(MemberItem(member), member.Module, program, text, used) is { } item)
@@ -202,10 +211,20 @@ internal partial class LanguageServer
       }
     }
 
-    // a path to a function goes on after these
+    // a path to a function goes on after these: the modules the file
+    // uses, and those it could, adding the use
     foreach (var module in bare.Where(i => i.Kind == CompletionItemKind.Module))
     {
       yield return module with { SortText = $"4{module.Label}" };
+    }
+
+    foreach (var module in ImportableModules(catalog).Where(m => !used.ContainsKey(m.Split('.')[^1])
+               && bare.All(b => b.Label != m.Split('.')[^1])))
+    {
+      var name = module.Split('.')[^1];
+      yield return new CompletionItem(name, CompletionItemKind.Module,
+        LabelDetails: new CompletionItemLabelDetails(Description: module), SortText: $"5{name}",
+        AdditionalTextEdits: [UseEdit(program, text, module)]);
     }
 
     foreach (var keyword in new[] { "for", "then", "match" })
@@ -353,4 +372,40 @@ internal partial class LanguageServer
   // A snippet's `$`, `}` and `\` are its own.
   private static string SnippetText(string text) =>
     text.Replace("\\", "\\\\").Replace("$", "\\$").Replace("}", "\\}");
+
+  // Every module a `use` can bring in whole: the standard library's (not
+  // namespaces, not std.system), the project's own and its packages'.
+  private IEnumerable<string> ImportableModules(CompletionCatalog catalog) =>
+    Pipeline.Modules.Where(m => !m.IsNamespace && !Pipeline.IsStandardLibraryOnly(m.Path)).Select(m => m.Path)
+      .Concat(catalog.Importable.Select(m => m.Module))
+      .Distinct();
+
+  // `lists.` or `utils.` naming a module the file doesn't use: its names,
+  // each adding the `use` (the module's own name is already written).
+  private CompletionItem[]? UnusedModuleMembers(string prefix, ProgramNode program, string text, CompletionCatalog catalog)
+  {
+    // a name of the file's own (a variable called `lists`) isn't a module
+    if (prefix.Contains('.') || UsedNames(program.Uses).ContainsKey(prefix) || Analyze(text).Symbols.Any(s => s.Name == prefix))
+    {
+      return null;
+    }
+
+    var modules = ImportableModules(catalog).Where(m => m.Split('.')[^1] == prefix).ToList();
+    if (modules.Count == 0)
+    {
+      return null;
+    }
+
+    return
+    [
+      .. modules.SelectMany(module =>
+        Pipeline.Builtins.Where(b => b.Module == module).Select(BuiltinItem)
+          .Concat(catalog.Importable.Where(m => m.Module == module && m.Kind != SymbolKind.Case).Select(MemberItem))
+          .Select(item => item with
+          {
+            LabelDetails = new CompletionItemLabelDetails(Description: module),
+            AdditionalTextEdits = [UseEdit(program, text, module)],
+          }))
+    ];
+  }
 }
