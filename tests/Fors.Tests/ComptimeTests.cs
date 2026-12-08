@@ -102,6 +102,32 @@ public sealed class ComptimeTests : IDisposable
   }
 
   [Fact]
+  public void AnUnrolledLoop_LeavesOutRoundsGivingNone_AsAnyForDoes()
+  {
+    Assert.Equal("[\"count\"]\n[]\n", Run("""
+      use std.reflect
+
+      # the int fields' names, or none for the others
+      fn ints[T](value: T): [string] {
+        reflect.fields(T) >> for field {
+          if reflect.name(field.type) == "int" { field.name }
+        } -> found
+        found
+      }
+
+      # none every round
+      fn nothing[T](value: T): [string] {
+        reflect.fields(T) >> for field { none } -> none_at_all
+        none_at_all ++ []
+      }
+
+      struct P { label: string, count: int, ok: bool }
+      P(label: "a", count: 1, ok: true) >> ints >> print
+      P(label: "a", count: 1, ok: true) >> nothing >> print
+      """));
+  }
+
+  [Fact]
   public void ALibraryInAModule_IsCopiedThere()
   {
     File.WriteAllText(Path.Combine(_folder, "fors.project"), "Project(name: \"v\")");

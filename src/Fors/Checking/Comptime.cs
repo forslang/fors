@@ -256,6 +256,10 @@ internal interface IComptimeHost
 
   FunctionValue? FunctionNamed(Expression expression);
 
+  // Whether the function a call goes to takes a type at that argument
+  // (`comptime t: type`).
+  bool TakesAType(Expression callee, int index);
+
   // A hidden name for a struct (StructDefinition) or a case (EnumCaseInfo),
   // known to this checker from now on.
   string HiddenName(object target);
@@ -307,7 +311,7 @@ internal sealed class ComptimeExpander(IComptimeHost host, List<Diagnostic> diag
     {
       Name = name,
       NameSpan = Map(function.NameSpan),
-      Parameters = [.. function.Parameters.Select(Parameter)],
+      Parameters = [.. function.Parameters.Where(p => values?.GetValueOrDefault(p.Name) is not TypeValue).Select(Parameter)],
       Body = Block(function.Body),
       Span = Map(function.Span),
     };
@@ -565,6 +569,13 @@ internal sealed class ComptimeExpander(IComptimeHost host, List<Diagnostic> diag
 
   private ComptimeValue? Binary(BinaryExpression e)
   {
+    // two lists known while compiling, joined
+    if (e.Operator == BinaryOperator.Concat && Evaluate(e.Left) is ComptimeList first
+                                              && Evaluate(e.Right) is ComptimeList second)
+    {
+      return new ComptimeList([.. first.Items, .. second.Items]);
+    }
+
     if (Evaluate(e.Left) is not PlainValue left)
     {
       return null;
@@ -936,12 +947,32 @@ internal sealed class ComptimeExpander(IComptimeHost host, List<Diagnostic> diag
   // A function a copy writes back where it was known while compiling, so a
   // call in the copy passing it on to another comptime parameter passes
   // what it is.
-  private static readonly ConditionalWeakTable<Expression, FunctionValue> Forwarded = new();
+  private static readonly ConditionalWeakTable<Expression, ComptimeValue> Forwarded = new();
 
-  private static Expression Remembered(Expression written, FunctionValue function)
+  private static Expression Remembered(Expression written, ComptimeValue value)
   {
-    Forwarded.AddOrUpdate(written, function);
+    Forwarded.AddOrUpdate(written, value);
     return written;
+  }
+
+  // An argument given to a parameter taking a type: a type, standing in the
+  // call as `none` until the call is made a copy for it, which leaves the
+  // argument out.
+  private Expression Argument(CallExpression call, Expression argument, int index)
+  {
+    if (!host.TakesAType(call.Callee, index))
+    {
+      return Expression(argument);
+    }
+
+    if ((Evaluate(argument) as TypeValue
+         ?? ((host.TypeNamed(argument) ?? TypeChecker.BuiltinTypeNamed(argument)) is { } named ? new TypeValue(named) : null))
+        is { } type)
+    {
+      return Remembered(new NoneLiteralExpression(Map(argument.Span)), type);
+    }
+
+    return Expression(argument);
   }
 
   public static ComptimeValue? ForwardedArgument(Expression argument) =>
@@ -1029,7 +1060,8 @@ internal sealed class ComptimeExpander(IComptimeHost host, List<Diagnostic> diag
     {
       CallExpression e => e with
       {
-        Callee = Callee(e.Callee), Arguments = [.. e.Arguments.Select(Expression)], Span = Map(e.Span),
+        Callee = Callee(e.Callee), Arguments = [.. e.Arguments.Select((a, i) => Argument(e, a, i))],
+        Span = Map(e.Span),
       },
       IntLiteralExpression e => e with { Span = Map(e.Span) },
       FloatLiteralExpression e => e with { Span = Map(e.Span) },
@@ -1244,9 +1276,22 @@ internal sealed class ComptimeExpander(IComptimeHost host, List<Diagnostic> diag
         return RoundLoop(e, rounds, statement);
       }
 
-      return statement
-        ? new BlockExpression([.. rounds.Select(r => new ExpressionStatement(r, r.Span))], Map(e.Span))
-        : new ListLiteralExpression(rounds, Map(e.Span));
+      if (statement)
+      {
+        return new BlockExpression([.. rounds.Select(r => new ExpressionStatement(r, r.Span))], Map(e.Span));
+      }
+
+      // the rounds' values through a real `for`, so a round giving none adds
+      // nothing, as in any `for`: `[…] >> for _value· { _value· }`
+      var span = Map(e.Span);
+      if (rounds.Count == 0)
+      {
+        return new ListLiteralExpression([], span);
+      }
+
+      const string value = "_value·";
+      var each = new BlockExpression([new ExpressionStatement(new NameExpression(value, span), span)], span);
+      return new ForExpression(new ListLiteralExpression(rounds, span), value, Map(e.VariableSpan), each, span);
     }
 
     var iterable = Expression(e.Iterable);

@@ -235,4 +235,89 @@ public sealed class ComptimeParameterTests : IDisposable
     Assert.Contains(Errors("fn f(trait: int): int { 1 }"),
       d => d.Message == "expected a parameter name ('trait' is a keyword, so it can't be a name)");
   }
+
+  // `comptime t: type`: a copy per type given, a struct's name, a type
+  // parameter or a field's type found by reflection, so a function can call
+  // itself for each field's type; the parameter and its argument only exist
+  // while compiling.
+  [Fact]
+  public void AType_GoesToAComptimeParameter_AndARecursionWalksFieldTypes()
+  {
+    Assert.Equal("""
+      Line {from: Point {x: int, y: int}, label: string}
+      Point {x: int, y: int}
+      Line {from: Point {x: int, y: int}, label: string}
+
+      """, Run("""
+      use std.reflect
+      use std.strings
+
+      fn describe(comptime t: type): string {
+        if reflect.kind(t) == "struct" {
+          reflect.fields(t) >> for f { "{f.name}: {describe(f.type)}" } -> parts
+          "{reflect.name(t)} \{{parts >> strings.join(", ")}}"
+        } else {
+          reflect.name(t)
+        }
+      }
+
+      fn of[T](_value: T): string { describe(T) }
+
+      struct Point { x: int, y: int }
+      struct Line { from: Point, label: string }
+      describe(Line) >> print
+      describe(Point) >> print
+      Line(from: Point(x: 0, y: 0), label: "a") >> of >> print
+      """));
+  }
+
+  // A list given to a comptime parameter is known in the copy, `++` too, so
+  // a walk can carry the types it is inside and stop at one holding itself.
+  [Fact]
+  public void AListOfTypesSeen_EndsAWalkOverATypeHoldingItself()
+  {
+    Assert.Equal("[\"Node\", \"Tree\"]\n", Run("""
+      use std.reflect
+      fn named(comptime t: type, comptime seen: [string]): [string] {
+        reflect.name(t) -> name
+        if seen >> has(name) {
+          []
+        } else reflect.kind(t) == "struct" {
+          reflect.fields(t) >> for f { named(f.type, seen ++ [name]) } >> std.lists.flatten -> inner
+          [name] ++ inner
+        } else {
+          reflect.arguments(t) >> for a { named(a, seen ++ [name]) } >> std.lists.flatten
+        }
+      }
+      struct Node { value: int, next: Node? = none, tree: Tree? = none }
+      struct Tree { root: Node }
+      named(Node, []) >> std.lists.unique >> print
+      """));
+  }
+
+  [Fact]
+  public void AModule_TakesAType()
+  {
+    File.WriteAllText(Path.Combine(_folder, "lib.fors"), """
+      use std.reflect
+      pub fn names(comptime t: type): [string] { reflect.fields(t) >> for f { f.name } }
+      """);
+    var main = Path.Combine(_folder, "main.fors");
+    const string source = """
+      use lib
+      struct P { a: int, b: string }
+      lib.names(P) >> print
+      """;
+    File.WriteAllText(main, source);
+    Assert.Equal("[\"a\", \"b\"]\n", Run(source, main));
+  }
+
+  [Theory]
+  [InlineData("use std.reflect\nfn n(comptime t: type): string { reflect.name(t) }\nn(5) >> print",
+    "'t' takes a type, such as a struct's name or a field's type")]
+  [InlineData("5 -> x: type\nx >> print", "unknown type 'type'")]
+  public void AWrongType_IsReported(string source, string message)
+  {
+    Assert.Contains(Errors(source), d => d.Message == message);
+  }
 }

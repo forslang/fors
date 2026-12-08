@@ -322,6 +322,26 @@ public sealed class LlvmTests : IDisposable
 
   public static TheoryData<string> Programs => new()
   {
+    // a comptime parameter taking a type, walking field types by recursion,
+    // and a function with only plain comptime parameters
+    """
+    use std.reflect
+    use std.strings
+    fn describe(comptime t: type): string {
+      if reflect.kind(t) == "struct" {
+        reflect.fields(t) >> for f { "{f.name}: {describe(f.type)}" } -> parts
+        "{reflect.name(t)} \{{parts >> strings.join(", ")}}"
+      } else {
+        reflect.name(t)
+      }
+    }
+    fn greet(comptime who: string): string { "hi {who}" }
+    struct Point { x: int, y: int }
+    struct Line { from: Point, label: string }
+    describe(Line) >> print
+    describe(int) >> print
+    greet("ada") >> print
+    """,
     // a list whose items nothing tells, joined with ++, takes the other side's items
     """
     struct T { name: string }

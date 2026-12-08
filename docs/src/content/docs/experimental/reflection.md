@@ -214,6 +214,34 @@ A plain value given to a comptime parameter is known in the copy, so an `if` on 
 while compiling. Only a top-level function's parameters can be `comptime`, and an argument that
 isn't known while compiling (a variable) is an error at it.
 
+A parameter written `comptime t: type` takes a type: a struct's or enum's name, a built-in type
+(`int`), a type parameter (`T`), or a type found by reflection (`field.type`). Each type gets a
+copy, and the parameter only exists while compiling, so nothing is passed when the program runs.
+A function can call itself for its fields' types, to walk a type all the way down:
+
+```fors
+use std.reflect
+use std.strings
+
+fn describe(comptime t: type): string {
+  if reflect.kind(t) == "struct" {
+    reflect.fields(t) >> for f { "{f.name}: {describe(f.type)}" } -> parts
+    "{reflect.name(t)} \{{parts >> strings.join(", ")}}"
+  } else {
+    reflect.name(t)
+  }
+}
+
+struct Point { x: int, y: int }
+struct Line { from: Point, to: Point, label: string }
+
+describe(Line) >> print
+```
+
+```text title="Output"
+Line {from: Point {x: int, y: int}, to: Point {x: int, y: int}, label: string}
+```
+
 `reflect.call(f, fn(p) { … })` calls the function with the body written out for each of its
 parameters, typed for that parameter, as `reflect.make` does for a struct's fields; and
 `reflect.returns(f)` is the type it gives. With them a library can call a function it was given
@@ -250,5 +278,6 @@ A generic function that reflects needs its types known where it is called. Calli
 from another generic function, with a value of that function's own `U`, is an error:
 `'problems' reads its type while compiling, so it needs a known type here, not U`.
 
-A `break` or `continue` inside an unrolled loop makes it a real loop over its rounds, so it means
-what it means in any `for`.
+An unrolled loop gives what any `for` gives: a round whose value is `none` adds nothing, and a
+`break` or `continue` inside it makes it a real loop over its rounds, so it means what it means
+in any `for`.

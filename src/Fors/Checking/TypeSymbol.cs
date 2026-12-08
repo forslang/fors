@@ -283,6 +283,13 @@ internal abstract record TypeSymbol
           return Unknown;
         }
 
+        if (named.Name == "type")
+        {
+          diagnostics.Report("unknown type 'type'", named.Span,
+            hint: "'type' is only the type of a comptime parameter, as in 'comptime t: type'");
+          return Unknown;
+        }
+
         diagnostics.ReportNear($"unknown type '{named.Name}'", named.Span, named.Name,
         [
           "int", "float", "string", "bool", "none", "range", "bytes", "Set", .. typeParameters,

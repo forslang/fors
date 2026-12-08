@@ -442,6 +442,13 @@ internal sealed partial class LlvmEmitter(string file, NativeInputs inputs, Diag
 
   private void RegisterFunction(FunctionDeclaration function)
   {
+    // every call to a function with a comptime parameter goes to a copy made
+    // for what it was given, so the function as written is never compiled
+    if (function.TypeParameters.Count == 0 && function.Parameters.Any(p => p.IsComptime))
+    {
+      return;
+    }
+
     if (function.TypeParameters.Count > 0)
     {
       if (signatures.TryGetValue(function, out var signature))
@@ -456,13 +463,16 @@ internal sealed partial class LlvmEmitter(string file, NativeInputs inputs, Diag
       return;
     }
 
-    if (!declared.TryGetValue(function.NameSpan, out var type) || type is not FunctionTypeSymbol functionType)
+    // a copy made for a comptime parameter's value has the signature the
+    // checker gave it, and no name it declared
+    if ((declared.TryGetValue(function.NameSpan, out var type) ? type : signatures.GetValueOrDefault(function))
+        is not FunctionTypeSymbol functionType)
     {
       Unsupported("this function", function.NameSpan);
       return;
     }
 
-    _functions[function.Name] = new Function($"@fors.{function.Name}", functionType);
+    _functions[function.Name] = new Function($"@fors.{Mangle(function.Name)}", functionType);
     _byDeclaration[function] = _functions[function.Name];
   }
 

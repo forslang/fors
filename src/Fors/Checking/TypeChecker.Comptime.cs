@@ -260,7 +260,13 @@ internal partial class TypeChecker : IComptimeHost
             [new UseItem(new UseName(copy.Name, at), null, at)], at));
         }
 
-        var rewritten = call with { Callee = callee };
+        // the types given to `comptime t: type` parameters only existed
+        // while compiling: the copy knows them
+        var rewritten = call with
+        {
+          Callee = callee,
+          Arguments = [.. call.Arguments.Where((_, i) => i >= function.Parameters.Count || !TakesAType(function.Parameters[i]))],
+        };
         _functionTargets[rewritten] = copy;
         SpreadRewrites.Set(call, rewritten);
         _copyCalls.Add((call, rewritten));
@@ -403,6 +409,11 @@ internal partial class TypeChecker : IComptimeHost
     }
 
     _copies.Add((function, key, copy));
+    // a parameter given a type is left out of the copy, which knows it
+    signature = signature with
+    {
+      Parameters = [.. signature.Parameters.Where((_, i) => i >= function.Parameters.Count || !TakesAType(function.Parameters[i]))],
+    };
     _functionSignatures[copy] = signature;
     var variable = new Variable((FunctionTypeSymbol)TypeSymbol.Substitute(signature, NoBindings), false,
       SymbolKind.Function, copy.NameSpan, copy, Signature: signature);
@@ -465,6 +476,25 @@ internal partial class TypeChecker : IComptimeHost
 
       var argument = call.Arguments[i];
       var value = ComptimeExpander.ForwardedArgument(argument) ?? evaluator.Known(argument);
+      if (TakesAType(parameter))
+      {
+        if (value is not TypeValue && ComptimeExpander.ForwardedArgument(argument) is null
+            && BuiltinTypeNamed(argument) is { } builtin)
+        {
+          value = new TypeValue(builtin);
+        }
+
+        if (value is not TypeValue)
+        {
+          _diagnostics.Report($"'{parameter.Name}' takes a type, such as a struct's name or a field's type",
+            argument.Span, hint: "give it a type known while compiling (User, field.type, T)");
+          return null;
+        }
+
+        values[parameter.Name] = value;
+        continue;
+      }
+
       if (value is not (PlainValue or FunctionValue or ComptimeList))
       {
         _diagnostics.Report(
@@ -607,6 +637,12 @@ internal partial class TypeChecker : IComptimeHost
   IReadOnlyList<CaseValue>? IComptimeHost.CasesOf(TypeSymbol type) => CasesOf(type);
 
   FunctionValue? IComptimeHost.FunctionNamed(Expression expression) => FunctionNamed(expression);
+
+  bool IComptimeHost.TakesAType(Expression callee, int index) =>
+    CalleeName(callee) is { } name
+    && (name.Contains('.') ? _moduleNatives.GetValueOrDefault(ResolveAlias(name)) : Globals.GetValueOrDefault(name))
+      is { Kind: SymbolKind.Function, Function: { } function }
+    && index < function.Parameters.Count && TakesAType(function.Parameters[index]);
 
   string IComptimeHost.HiddenName(object target)
   {

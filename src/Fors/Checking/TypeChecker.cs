@@ -2440,11 +2440,34 @@ internal partial class TypeChecker(
     IReadOnlyDictionary<string, TypeAliasDefinition>? aliases = null)
   {
     return new FunctionTypeSymbol(
-      [.. parameters.Select(p => TypeSymbol.FromNode(p.Type, typeParameters, diagnostics, structs, enums, aliases))],
+      [
+        .. parameters.Select(p => TakesAType(p)
+          ? TypeSymbol.Unknown
+          : TypeSymbol.FromNode(p.Type, typeParameters, diagnostics, structs, enums, aliases)),
+      ],
       returnType is null
         ? TypeSymbol.None
         : TypeSymbol.FromNode(returnType, typeParameters, diagnostics, structs, enums, aliases));
   }
+
+  // `comptime t: type`: a parameter given a type, each call a copy of the
+  // function for it (`schema(User)`, `schema(field.type)`), which exists
+  // only while compiling.
+  internal static bool TakesAType(ParameterDeclaration parameter) =>
+    parameter is { IsComptime: true, Type: NamedType { Name: "type", Arguments: null or [] } };
+
+  // A built-in type's name given to such a parameter (`describe(int)`),
+  // which elsewhere is the function converting to it.
+  internal static TypeSymbol? BuiltinTypeNamed(Expression argument) => argument switch
+  {
+    NameExpression { Name: "int" } => TypeSymbol.Int,
+    NameExpression { Name: "float" } => TypeSymbol.Float,
+    NameExpression { Name: "string" } => TypeSymbol.String,
+    NameExpression { Name: "bool" } => TypeSymbol.Bool,
+    NameExpression { Name: "bytes" } => TypeSymbol.Bytes,
+    NoneLiteralExpression => TypeSymbol.None,
+    _ => null,
+  };
 
   private static HashSet<string> TypeParameterNames(IReadOnlyList<TypeParameter> typeParameters)
   {
