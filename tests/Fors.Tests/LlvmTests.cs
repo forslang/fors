@@ -1904,6 +1904,27 @@ public sealed class LlvmTests : IDisposable
     short >> print
     ["q": "a b", "x": "é&="] >> http.query >> print
     """,
+    // std.http's router: the most specific route, params, 404 and 405
+    """
+    use std.http
+    use std.http.{Method, Request, Response}
+
+    fn show(name: string): fn(Request): Response {
+      fn(request) { "{name} {request.params}" >> http.text }
+    }
+
+    http.router()
+      >> http.route("/*path", show("rest"))
+      >> http.route("GET /users/:id", show("user"))
+      >> http.route("GET /users/me", show("me"))
+      >> http.route("POST /users", show("add"))
+      -> app
+    [(Get, "/users/me"), (Get, "/users/42"), (Get, "/a/b%20c"), (Delete, "/users"), (Get, "/users/1/2")] >> for (method, target) {
+      http.request(method, target) >> http.dispatch(app) -> response
+      response.body >> std.binary.to_text ?? "" -> body
+      "{response.status} {response.headers} {body}" >> print
+    }
+    """,
     // conditional impls: one for every list, optional and map of a trait's
     // types, json's among them
     """

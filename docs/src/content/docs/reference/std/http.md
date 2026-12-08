@@ -13,8 +13,10 @@ use std.http
 ```
 
 Serving HTTP: a handler is a function from a Request to a Response,
-both plain data, so a test calls it with no server. A request's path is
-taken apart into segments for a `match`, a stage that may stop a request
+both plain data, so a test calls it with no server. A router sends each
+request to the handler for its method and path (`"GET /users/:id"`), and
+a request's path is taken apart into segments for a `match` too; a stage
+that may stop a request
 gives a `Result[Request, Response]` (its Err the response to send), and
 a runtime error in a handler is a 500 while the server goes on. Each
 connection is served by a task of its own, so requests are answered side
@@ -25,17 +27,20 @@ the GET it asks about, without the body. No TLS (serve behind a proxy for
 that).
 
     use std.http
-    use std.http.{Method, Request, Response}
+    use std.http.{Request, Response}
 
-    fn route(request: Request): Response {
-      (request.method, request.segments) >> match {
-        (Get, []) { "Hello from Fors" >> http.text }
-        (Get, ["users", id]) { "user {id}" >> http.text }
-        _ { http.not_found() }
-      }
+    fn home(_request: Request): Response { "Hello from Fors" >> http.text }
+
+    fn user(request: Request): Response {
+      "user {request.params >> get(\"id\") ?? \"?\"}" >> http.text
     }
 
-    http.Server(port: 8080) >> http.serve(route) -> _
+    http.router()
+      >> http.route("GET /", home)
+      >> http.route("GET /users/:id", user)
+      -> app
+
+    http.Server(port: 8080) >> http.serve(app >> http.handler) -> _
 
 ## Types
 
@@ -57,14 +62,16 @@ struct Request {
   query: [string: string] = [:]
   headers: [string: string] = [:]
   body: bytes = bytes("")
+  params: [string: string] = [:]
 }
 ```
 
 A request as data: its method, its path (`/users/42`, decoded) and the
 path's segments (`["users", "42"]`, for a `match`), its query
 (`?page=2&q=a+b` as `["page": "2", "q": "a b"]`), its headers (names in
-lower case, a repeated one's values joined with ", ") and its body, as
-bytes (`http.body_text` reads it as text).
+lower case, a repeated one's values joined with ", "), its body, as
+bytes (`http.body_text` reads it as text), and what a router's pattern
+matched (`/users/:id` gives `["id": "42"]`).
 
 ### Response
 
@@ -107,6 +114,38 @@ struct Call {
 A request a client sends: its method, its URL (`https://api.example.com/users?page=2`),
 its headers and its body, which may be left out (none and nothing).
 `get` and `post` make the usual ones.
+
+### Router
+
+```fors
+struct Router { routes: [Route] = [] }
+```
+
+Routes from a request's method and path to the handler answering it;
+made with `router` and `route`, used with `dispatch` or `handler`.
+
+### Route
+
+```fors
+struct Route {
+  method: Method?
+  pattern: string
+  parts: [RoutePart]
+  handler: fn(Request): Response
+}
+```
+
+One route: the method it takes (none for any), the pattern as written,
+its parts and its handler.
+
+### RoutePart
+
+```fors
+enum RoutePart { Literal(text: string), Wildcard(name: string), Rest(name: string) }
+```
+
+A segment of a route's pattern: written out (`users`), one segment of
+any text (`:id`), or every segment left (`*path`, last).
 
 ## Functions
 
@@ -271,6 +310,51 @@ fn either(result: Result[Response, Response]): Response
 
 The response either way, for the end of stages that may stop a request
 with one: `request >> authenticate ?>> route >> http.either`.
+
+### router
+
+```fors
+fn router(): Router
+```
+
+A router with no routes yet.
+
+### route
+
+```fors
+fn route(router: Router, pattern: string, handler: fn(Request): Response): Router
+```
+
+The router with a route added: `"GET /users/:id"`, or `"/health"` for
+any method. `:id` matches one segment and `*path`, at the end, every
+segment left (none too); what they match is in the request's `params`.
+Where several routes match, the most specific answers: a segment written
+out before `:id`, `:id` before `*path`, a method before none, whatever
+order they were added in.
+
+    http.router()
+      >> http.route("GET /", home)
+      >> http.route("GET /users/:id", user)
+      >> http.route("/files/*path", files)
+      -> app
+
+### dispatch
+
+```fors
+fn dispatch(request: Request, router: Router): Response
+```
+
+The response of the route the request matches, its `params` filled in:
+404 when no route's path matches, 405 (with an `allow` header) when one
+does but not for the request's method.
+
+### handler
+
+```fors
+fn handler(router: Router): fn(Request): Response
+```
+
+The router as a handler, for `serve`: `server >> http.serve(app >> http.handler)`.
 
 ### method
 

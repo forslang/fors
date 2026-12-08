@@ -37,6 +37,7 @@ export default defineConfig({
 						{ label: 'Errors with Result', slug: 'guide/errors' },
 						{ label: 'Modules and projects', slug: 'guide/modules' },
 						{ label: 'Testing', slug: 'guide/testing' },
+						{ label: 'Web servers', slug: 'guide/servers' },
 					],
 				},
 				{
