@@ -82,6 +82,33 @@ pub fn file_name(file: i64) -> &'static str {
     }
 }
 
+/// Fails again with a runtime error `std.panics.recover` caught, at the
+/// place it gave: the file by its name (as `file_name` gives it), its line
+/// and column.
+///
+/// # Safety
+///
+/// `message` and `file` must be live texts, whose references this gives up.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn fors_resume(
+    message: *const crate::text::Text,
+    file: *const crate::text::Text,
+    line: i64,
+    column: i64,
+) {
+    // SAFETY: the caller guarantees a live text, whose bytes are UTF-8
+    let name = unsafe { std::str::from_utf8(crate::text::bytes(file)).unwrap_or("") };
+    let number = FILES
+        .get()
+        .and_then(|names| names.iter().position(|n| n == name))
+        .map_or(0, |index| index as i64);
+    // SAFETY: as above; fors_fail_text gives the message's reference up
+    unsafe {
+        crate::text::fors_text_release(file.cast_mut());
+        fors_fail_text(message, number, line, column, line, column);
+    }
+}
+
 /// Writes a runtime error to stderr in the VM's format,
 /// `file:line:col: error: message` (or to the report `fors run` asked for,
 /// see the test module), and ends the program with exit code 1. Everything

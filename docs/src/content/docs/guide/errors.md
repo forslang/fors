@@ -80,3 +80,34 @@ In a function returning an optional, `?` on an optional returns `none` the same 
 Some mistakes stop the program: an integer overflow, a division by zero, a failed `expect`.
 They are bugs rather than expected failures, so they aren't `Result`s. Where a program must
 survive one, such as a server handling a request, `std.panics.recover` contains it.
+It runs a function and gives its value, or the runtime error that stopped it as an `Err` of a
+`Panic`, with the error's message and place.
+
+Code that has to clean up when work fails, then let the failure go on, can recover, clean up and
+call `panics.resume`, which fails again with the same message at the same place:
+
+```fors
+use std.panics
+
+fn guarded(work: fn(): int): int {
+  work >> panics.recover >> match {
+    Ok(value) { value }
+    Err(panic) {
+      "cleaning up after: {panic.message}" >> print
+      panic >> panics.resume
+    }
+  }
+}
+
+guarded(fn() { 10 / 2 }) >> print
+fn() { guarded(fn() { 10 / 0 }) } >> panics.recover >> match {
+  Ok(_) { "no error" >> print }
+  Err(panic) { "still failed: {panic.message}" >> print }
+}
+```
+
+```text title="Output"
+5
+cleaning up after: division by zero
+still failed: division by zero
+```

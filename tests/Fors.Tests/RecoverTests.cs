@@ -179,4 +179,60 @@ public class RecoverTests
     Assert.DoesNotMatch(@"%t\d+ = load i8, ptr @fors_failing", not.Text);
     Assert.Contains("@fors_fail(ptr, i64, i64, i64, i64, i64, i64) noreturn", not.Text);
   }
+
+  // std.panics.resume: clean up, then fail again with the same message at
+  // the same place, which an outer recover catches as it was, a module's
+  // file included.
+  [Fact]
+  public void Resume_FailsAgainWithTheSameMessageAndPlace()
+  {
+    var folder = Directory.CreateTempSubdirectory("fors-resume-").FullName;
+    try
+    {
+      File.WriteAllText(Path.Combine(folder, "maths.fors"), "pub fn divide(n: int): int {\n  10 / n\n}\n");
+      var path = Path.Combine(folder, "main.fors");
+      const string source = """
+        use maths
+        fn guarded(work: fn(): int): int {
+          work >> panics.recover >> match {
+            Ok(value) { value }
+            Err(panic) {
+              "cleaning up" >> print
+              panic >> panics.resume
+            }
+          }
+        }
+        fn() { guarded(fn() { maths.divide(0) }) } >> panics.recover >> match {
+          Ok(_) { "no error?" }
+          Err(p) { "{p.message} at {p.file >> std.paths.name}:{p.line}:{p.column}" }
+        } >> print
+        """;
+      File.WriteAllText(path, "use std.panics\n" + source);
+
+      Assert.Equal("cleaning up\ndivision by zero at maths.fors:2:3\n", Run(source, path));
+
+    }
+    finally
+    {
+      Directory.Delete(folder, true);
+    }
+  }
+
+  [Fact]
+  public void Resume_OutsideRecover_EndsTheProgramAtTheOriginalPlace()
+  {
+    var output = new StringWriter { NewLine = "\n" };
+
+    var errors = Pipeline.Run("""
+      use std.panics
+      fn() { 1 / 0 } >> panics.recover >> match {
+        Ok(_) { }
+        Err(p) { p >> panics.resume }
+      }
+      """, output);
+
+    var error = Assert.Single(errors);
+    Assert.Equal("division by zero", error.Message);
+    Assert.Equal((2, 8), (error.Span.Start.Line, error.Span.Start.Column));
+  }
 }

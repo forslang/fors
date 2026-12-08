@@ -40,6 +40,10 @@ native fn write_error(text: string): none
 # std.panics.recover makes it a Panic.
 native fn recover[T](work: fn(): T): Result[T, (string, string, int, int)]
 
+# Fails with the message at the place given (a file as recover gives it,
+# a line and a column), which std.panics.resume does with a Panic.
+native fn resume(message: string, file: string, line: int, column: int): never
+
 # Listens for TCP connections on the host (an address, or a name such as
 # `localhost`) and port; the listener's number. A failure's error is
 # (kind, message), the kind one of `in_use`, `not_allowed`, `timed_out`,

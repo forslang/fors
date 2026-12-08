@@ -26,3 +26,18 @@ pub fn recover[T](work: fn(): T): Result[T, Panic] {
     Err((message, file, line, column)) { Err(Panic(message: message, file: file, line: line, column: column)) }
   }
 }
+
+# Fails again with a runtime error `recover` caught, its message and place
+# as they were, for code that must clean up when work fails and then let
+# the failure go on (a transaction rolled back, a lock let go):
+#
+#     fn() { work() } >> panics.recover >> match {
+#       Ok(value) { value }
+#       Err(panic) {
+#         clean_up()
+#         panic >> panics.resume
+#       }
+#     }
+pub fn resume(panic: Panic): never {
+  std.system.resume(panic.message, panic.file, panic.line, panic.column)
+}

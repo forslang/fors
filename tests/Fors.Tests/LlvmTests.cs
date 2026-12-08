@@ -322,6 +322,25 @@ public sealed class LlvmTests : IDisposable
 
   public static TheoryData<string> Programs => new()
   {
+    // std.panics.resume: clean up, then fail again at the same place
+    """
+    use std.panics
+    fn guarded(work: fn(): int): int {
+      work >> panics.recover >> match {
+        Ok(value) { value }
+        Err(panic) {
+          "cleaning up after: {panic.message}" >> print
+          panic >> panics.resume
+        }
+      }
+    }
+    fn divide(n: int): int { 10 / n }
+    guarded(fn() { divide(2) }) >> print
+    fn() { guarded(fn() { divide(0) }) } >> panics.recover >> match {
+      Ok(_) { "no error?" >> print }
+      Err(p) { "caught again: {p.message} at {p.line}:{p.column}" >> print }
+    }
+    """,
     // a comptime parameter taking a type, walking field types by recursion,
     // and a function with only plain comptime parameters
     """

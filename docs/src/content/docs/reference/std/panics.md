@@ -49,3 +49,21 @@ it as an `Err` instead of ending the program. A lambda can't change the
 locals around it, so a failure leaves none of the caller's half-changed;
 a mut global the work changed before failing stays changed. `exit`
 still ends the program.
+
+### resume
+
+```fors
+fn resume(panic: Panic): never
+```
+
+Fails again with a runtime error `recover` caught, its message and place
+as they were, for code that must clean up when work fails and then let
+the failure go on (a transaction rolled back, a lock let go):
+
+    fn() { work() } >> panics.recover >> match {
+      Ok(value) { value }
+      Err(panic) {
+        clean_up()
+        panic >> panics.resume
+      }
+    }

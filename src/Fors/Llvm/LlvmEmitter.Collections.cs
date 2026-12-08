@@ -422,6 +422,11 @@ internal sealed partial class LlvmEmitter
       case ("std.system.fail", [var message]):
         FailWith(message.Ir, span);
         return V.Never;
+      // std.panics.resume: the runtime finds the file's number by its name
+      case ("std.system.resume", [var message, var file, var line, var column]):
+        Emit($"call void @fors_resume(ptr {message.Ir}, ptr {file.Ir}, i64 {line.Ir}, i64 {column.Ir})");
+        AfterFail([]);
+        return V.Never;
       case ("todo", [var message]):
       {
         var builder = Temp();

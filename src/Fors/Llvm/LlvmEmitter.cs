@@ -424,6 +424,7 @@ internal sealed partial class LlvmEmitter(string file, NativeInputs inputs, Diag
     declare void @fors_object_retain(ptr)
     declare zeroext i1 @fors_object_release(ptr)
     declare void @fors_check_leaks()
+    declare void @fors_resume(ptr, ptr, i64, i64)
     declare ptr @fors_js_call(ptr, ptr)
     declare i64 @fors_test_index(i32, ptr)
     declare void @fors_test_passed()

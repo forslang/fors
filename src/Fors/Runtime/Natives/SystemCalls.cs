@@ -106,6 +106,20 @@ internal static class SystemCalls
         ]));
     }),
 
+    // Fails with the message at the place given, as recover gave it: the
+    // main file as its path was given ("" for none), a module's in full.
+    Native("resume", 4, (context, arguments) =>
+    {
+      var file = arguments[1].AsString;
+      var line = (int)arguments[2].AsInt;
+      var column = (int)arguments[3].AsInt;
+      var at = new Position(0, line, column)
+      {
+        File = file == "" || file == context.SourcePath ? null : file,
+      };
+      throw new RuntimeError(arguments[0].AsString) { At = new Span(at, at) };
+    }),
+
     // Files and folders: each gives a Result whose error is (kind, message),
     // the kind one of not_found, not_allowed, is_a_directory,
     // not_a_directory, already_exists or other, which std.io.files turns
