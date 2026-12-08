@@ -1068,6 +1068,9 @@ internal partial class TypeChecker : IComptimeHost
     NameExpression or FieldExpression when AttributeCases.TryGetValue(expression, out var info) => new CaseNameValue(info),
     ListLiteralExpression e when e.Elements.Select(PlainOf).ToList() is var items && items.All(i => i is not null)
       => new ComptimeList(items!),
+    MapLiteralExpression e when e.Entries.Select(entry => (Key: PlainOf(entry.Key), Value: PlainOf(entry.Value))).ToList()
+                                  is var entries && entries.All(entry => entry.Key is not null && entry.Value is not null)
+      => new ComptimeMap([.. entries.Select(entry => (entry.Key!, entry.Value!))]),
     _ => null,
   };
 }

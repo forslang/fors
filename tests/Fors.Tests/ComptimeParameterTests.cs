@@ -503,4 +503,22 @@ public sealed class ComptimeParameterTests : IDisposable
       """);
     Assert.Empty(errors);
   }
+
+  [Fact]
+  public void AMapInAnAttribute_IsKnownWhileCompiling_AndWrittenBack()
+  {
+    Assert.Equal("[\"a\": \"first\", \"b\": \"second\"]\n[:]\n", Run("""
+      use std.reflect
+      struct Notes { said: [string: string] = [:] }
+      @Notes(said: ["b": "second", "a": "first"])
+      fn noted(): int { 1 }
+      fn plain(): int { 2 }
+      fn notes_of[F](comptime f: F): [string: string] {
+        reflect.attribute(f, Notes) ?? Notes() -> notes
+        notes.said
+      }
+      notes_of(noted) >> print
+      notes_of(plain) >> print
+      """));
+  }
 }

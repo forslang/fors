@@ -23,6 +23,10 @@ internal sealed record ComptimeStruct(StructDefinition Definition, IReadOnlyDict
 
 internal sealed record ComptimeList(IReadOnlyList<ComptimeValue> Items) : ComptimeValue;
 
+// A map written with values known while compiling (an attribute's
+// `headers: ["x-total": "how many"]`), its entries in the order written.
+internal sealed record ComptimeMap(IReadOnlyList<(ComptimeValue Key, ComptimeValue Value)> Entries) : ComptimeValue;
+
 // A case of an enum (`std.reflect.cases(T)`): its name and attributes, and
 // the case and enum it is, to make one and to read its values.
 internal sealed record CaseValue(string Name, IReadOnlyList<ComptimeStruct> Attributes, EnumCaseInfo Info,
@@ -456,6 +460,13 @@ internal sealed class ComptimeExpander(IComptimeHost host, List<Diagnostic> diag
       {
         var items = e.Elements.Select(Evaluate).ToList();
         return items.All(i => i is not null) ? new ComptimeList(items!) : null;
+      }
+      case MapLiteralExpression e:
+      {
+        var entries = e.Entries.Select(entry => (Key: Evaluate(entry.Key), Value: Evaluate(entry.Value))).ToList();
+        return entries.All(entry => entry.Key is not null && entry.Value is not null)
+          ? new ComptimeMap([.. entries.Select(entry => (entry.Key!, entry.Value!))])
+          : null;
       }
       // `std.reflect.attribute(field, Key) ?? Key()`: the attribute, or the
       // struct's defaults
@@ -1020,6 +1031,9 @@ internal sealed class ComptimeExpander(IComptimeHost host, List<Diagnostic> diag
     PlainValue { Value: null } => new NoneLiteralExpression(span),
     ComptimeList list when list.Items.Select(i => Literal(i, span)).ToList() is var items
                            && items.All(i => i is not null) => new ListLiteralExpression(items!, span),
+    ComptimeMap map when map.Entries.Select(e => (Key: Literal(e.Key, span), Value: Literal(e.Value, span))).ToList()
+                           is var entries && entries.All(e => e.Key is not null && e.Value is not null)
+      => new MapLiteralExpression([.. entries.Select(e => new MapEntry(e.Key!, e.Value!, span))], span),
     FunctionValue function => Remembered(Rewritten(function.Reference), function),
     CaseNameValue named => new NameExpression(host.HiddenName(named.Info), span),
     _ => null,
