@@ -1949,6 +1949,13 @@ internal partial class TypeChecker(
       return joined;
     }
 
+    // in a reflecting body as written, an `if` may be one each copy decides
+    // while compiling, keeping one branch; the copies are checked fully
+    if (_inReflectingBody)
+    {
+      return TypeSymbol.Unknown;
+    }
+
     var (shownThen, shownElse) = Shown(thenType, elseType);
     _diagnostics.Report($"'if' and 'else' have different types: {shownThen} and {shownElse}", ValueSpan(e.Else),
       related: [new DiagnosticLabel(ValueSpan(e.Then), $"this is {thenType}")]);

@@ -44,6 +44,9 @@ internal sealed record FunctionValue(
   // What tells it apart from another function of its name (its
   // declaration), for copies made per comptime argument.
   public object? Key { get; init; }
+
+  // What it gives (`std.reflect.returns(f)`).
+  public TypeSymbol ReturnType { get; init; } = TypeSymbol.Unknown;
 }
 
 // A function's parameter (`std.reflect.parameters(f)`).
@@ -227,6 +230,12 @@ internal interface IComptimeHost
 {
   string? ReflectMember(Expression callee);
 
+  // The std.strings function a callee names, or null.
+  string? StringsMember(Expression callee);
+
+  // The std.lists function a callee names, or null.
+  string? ListsMember(Expression callee);
+
   TypeSymbol? TypeNamed(Expression expression);
 
   IReadOnlyList<FieldValue>? FieldsOf(TypeSymbol type);
@@ -260,9 +269,12 @@ internal sealed class ComptimeExpander(IComptimeHost host, List<Diagnostic> diag
 
   private bool _roundJumps;
 
+  private bool _inFunction;
+
   public FunctionDeclaration Expand(FunctionDeclaration function, IReadOnlyDictionary<string, TypeSymbol> types,
     string name, IReadOnlyDictionary<string, ComptimeValue>? values = null)
   {
+    _inFunction = true;
     _scopes.Add(types.ToDictionary(t => t.Key, ComptimeValue? (t) => new TypeValue(t.Value)));
     foreach (var parameter in function.Parameters)
     {
@@ -421,6 +433,38 @@ internal sealed class ComptimeExpander(IComptimeHost host, List<Diagnostic> diag
         return Binary(e);
       case CallExpression e when host.ReflectMember(e.Callee) is { } member:
         return Reflect(member, e);
+      // an `if` whose condition is known: the value of the branch it takes
+      // (none for a missing else), when that is one expression
+      case IfExpression { Bind: null } e when Evaluate(e.Condition) is PlainValue { Value: bool taken }:
+        return taken ? Last(e.Then) : e.Else is null ? new PlainValue(null) : e.Else is BlockExpression elseBlock ? Last(elseBlock) : Evaluate(e.Else);
+      // std.lists' `first` of a known list
+      case CallExpression { Arguments: [var firstOf] } e when host.ListsMember(e.Callee) == "first"
+                                                              && Evaluate(firstOf) is ComptimeList items:
+        return items.Items.Count > 0 ? items.Items[0] : new PlainValue(null);
+      // the prelude's `get` of a known list at a known place
+      case CallExpression { Callee: NameExpression { Name: "get" }, Arguments: [var listed, var index] }
+        when !Bound("get") && Evaluate(listed) is ComptimeList items && Evaluate(index) is PlainValue { Value: long at }:
+        return at >= 0 && at < items.Items.Count ? items.Items[(int)at] : new PlainValue(null);
+      // std.strings on known text
+      case CallExpression e when host.StringsMember(e.Callee) is { } member
+                                  && e.Arguments.Select(Evaluate).ToList() is var known
+                                  && known.All(k => k is PlainValue { Value: string }):
+      {
+        var texts = known.Select(k => (string)((PlainValue)k!).Value!).ToList();
+        return (member, texts) switch
+        {
+          ("contains", [var text, var part]) => new PlainValue(text.Contains(part, StringComparison.Ordinal)),
+          ("starts_with", [var text, var start]) => new PlainValue(text.StartsWith(start, StringComparison.Ordinal)),
+          ("ends_with", [var text, var end]) => new PlainValue(text.EndsWith(end, StringComparison.Ordinal)),
+          ("replace", [var text, var old, var with]) when old != "" => new PlainValue(text.Replace(old, with, StringComparison.Ordinal)),
+          ("split", [var text, var separator]) when separator != "" =>
+            new ComptimeList([.. text.Split(separator).Select(t => (ComptimeValue)new PlainValue(t))]),
+          ("trim", [var text]) => new PlainValue(text.Trim()),
+          ("lower", [var text]) => new PlainValue(text.ToLowerInvariant()),
+          ("upper", [var text]) => new PlainValue(text.ToUpperInvariant()),
+          _ => null,
+        };
+      }
       // text whose parts are all known
       case InterpolatedStringExpression e
         when e.Parts.Select(Evaluate).ToList() is var parts && parts.All(p => p is PlainValue):
@@ -438,7 +482,7 @@ internal sealed class ComptimeExpander(IComptimeHost host, List<Diagnostic> diag
           _scopes.RemoveAt(_scopes.Count - 1);
           // only plain values (names, numbers): anything else is left to
           // the unrolled loop, which says what can't be code
-          if (value is not PlainValue)
+          if (value is not (PlainValue or FieldValue or ParameterValue))
           {
             return null;
           }
@@ -468,6 +512,15 @@ internal sealed class ComptimeExpander(IComptimeHost host, List<Diagnostic> diag
         return null;
     }
   }
+
+  // A block's value while compiling, when it is one expression (none when
+  // it is empty).
+  private ComptimeValue? Last(BlockExpression block) => block.Statements switch
+  {
+    [] => new PlainValue(null),
+    [ExpressionStatement { Expression: var only }] => Evaluate(only),
+    _ => null,
+  };
 
   // A plain value as interpolation shows it.
   private static string Shown(object? value) => value switch
@@ -521,6 +574,12 @@ internal sealed class ComptimeExpander(IComptimeHost host, List<Diagnostic> diag
       (BinaryOperator.Equal, var a, var b) => new PlainValue(Equals(a, b)),
       (BinaryOperator.NotEqual, var a, var b) => new PlainValue(!Equals(a, b)),
       (BinaryOperator.Concat, string a, string b) => new PlainValue(a + b),
+      (BinaryOperator.Less, long a, long b) => new PlainValue(a < b),
+      (BinaryOperator.Greater, long a, long b) => new PlainValue(a > b),
+      (BinaryOperator.LessEqual, long a, long b) => new PlainValue(a <= b),
+      (BinaryOperator.GreaterEqual, long a, long b) => new PlainValue(a >= b),
+      (BinaryOperator.Add, long a, long b) => new PlainValue(a + b),
+      (BinaryOperator.Subtract, long a, long b) => new PlainValue(a - b),
       _ => null,
     };
   }
@@ -531,6 +590,8 @@ internal sealed class ComptimeExpander(IComptimeHost host, List<Diagnostic> diag
     var arguments = e.Arguments.Select(Evaluate).ToList();
     switch (member, arguments)
     {
+      case ("returns", [FunctionValue function]):
+        return new TypeValue(function.ReturnType);
       case ("fields", [TypeValue { Type: var type }]):
         if (host.FieldsOf(type) is { } fields)
         {
@@ -577,7 +638,7 @@ internal sealed class ComptimeExpander(IComptimeHost host, List<Diagnostic> diag
         return new PlainValue(value.Info.Declaration.ValueNames is not null);
       case ("count", [CaseValue value]):
         return new PlainValue((long)value.Info.Types.Count);
-      case ("default" or "make" or "each_case", _):
+      case ("default" or "make" or "each_case" or "call" or "compile_error", _):
         // code, not a value: see Expression
         return null;
       case ("name", [FieldValue field]):
@@ -669,6 +730,18 @@ internal sealed class ComptimeExpander(IComptimeHost host, List<Diagnostic> diag
               Hint: "check what it is first: if std.reflect.kind(T) == \"struct\" { … }"));
             return new ErrorExpression(span);
         }
+      // the function called with the body written out for each of its
+      // parameters, as make does for a struct's fields
+      case ("call", [var target, LambdaExpression { Parameters: [var parameter] } each]):
+        if (Evaluate(target) is FunctionValue function && Literal(function, span) is { } called)
+        {
+          return Made(called, [.. function.Parameters.Select(p => (p.Name, p.Type, (ComptimeValue)p))], each,
+            parameter.Name, named: false, span);
+        }
+
+        diagnostics.Add(new Diagnostic("std.reflect.call takes a function known while compiling", target.Span,
+          Hint: "a function's name, or a comptime parameter given one"));
+        return new ErrorExpression(span);
       case ("each_case", [var matched, var type, LambdaExpression { Parameters: [var parameter] } each]):
       {
         if (Evaluate(type) is not TypeValue { Type: EnumTypeSymbol enumType } || host.CasesOf(enumType) is not { } cases)
@@ -1255,8 +1328,11 @@ internal sealed class ComptimeExpander(IComptimeHost host, List<Diagnostic> diag
       case ExpressionStatement s:
         return [s with { Expression = Expression(s.Expression), Span = Map(s.Span) }];
       case BindStatement { Mutable: false } s when Evaluate(s.Value) is { } known
-                                                   && known is TypeValue or FieldValue or ComptimeStruct or ComptimeList
-                                                     or CaseValue or CaseFieldValue or ParameterValue:
+                                                   && (known is TypeValue or FieldValue or ComptimeStruct or ComptimeList
+                                                     or CaseValue or CaseFieldValue or ParameterValue
+                                                     // in a function a plain one too (its reads become literals);
+                                                     // top-level values are globals functions read
+                                                     || (_inFunction && known is PlainValue)):
         // kept while compiling only
         _scopes[^1][s.Name] = known;
         return [];

@@ -162,6 +162,7 @@ internal partial class TypeChecker : IComptimeHost
     if (_comptimeFunctions.Contains(function))
     {
       _comptimeCalls.Add((e, function, signature, bindings, this, null));
+      _askedFrom[e] = _checkingAskedAt ?? StageSpan(e);
       return;
     }
 
@@ -171,6 +172,7 @@ internal partial class TypeChecker : IComptimeHost
                                     && !owner._inPlace.Contains(function))
       {
         _comptimeCalls.Add((e, function, signature, bindings, owner, path));
+        _askedFrom[e] = _checkingAskedAt ?? StageSpan(e);
         return;
       }
     }
@@ -240,7 +242,7 @@ internal partial class TypeChecker : IComptimeHost
 
         var writable = WriteInto(owner);
         writable.NoteWrite(this);
-        var copy = writable.CopyFor(function, signature, types, known, call.Span);
+        var copy = writable.CopyFor(function, signature, types, known, _askedFrom.GetValueOrDefault(call, call.Span));
         if (writable != this)
         {
           writable.CheckCopies();
@@ -267,6 +269,8 @@ internal partial class TypeChecker : IComptimeHost
       foreach (var (copy, function, signature, types) in _copiesToCheck.ToList())
       {
         _copiesToCheck.Remove((copy, function, signature, types));
+        // calls the copy makes are asked for by the call it was made for
+        _checkingAskedAt = _askedAt.GetValueOrDefault(copy);
         _typeParameters = TypeParameterNames(function.TypeParameters);
         EnterConstraints(function);
         if (_implCopyConditions.TryGetValue(copy, out var conditions))
@@ -313,6 +317,7 @@ internal partial class TypeChecker : IComptimeHost
         }
 
         _currentFunction = null;
+        _checkingAskedAt = null;
         _concreteTypes = null;
         _constraints = [];
         _typeParameters = NoTypeParameters;
@@ -380,6 +385,11 @@ internal partial class TypeChecker : IComptimeHost
     var expander = Expander(problems);
     var copy = expander.Expand(function, types, $"{function.Name}·{_copies.Count + 1}", values);
     _copyValueKeys[copy] = valueKeys;
+    if (askedAt is { } asked)
+    {
+      _askedAt[copy] = asked;
+    }
+
     foreach (var problem in problems)
     {
       _diagnostics.Report(problem.Message, problem.Span, hint: problem.Hint);
@@ -418,6 +428,20 @@ internal partial class TypeChecker : IComptimeHost
   };
 
   private static readonly object ComptimeNoneKey = new();
+
+  // The program's call each copy was first made for, which a copy made
+  // for a call inside it is asked for by too, so what a library says is
+  // wrong (std.reflect.compile_error) lands on the program's call.
+  private readonly Dictionary<FunctionDeclaration, Span> _askedAt = new(ReferenceEqualityComparer.Instance);
+
+  private readonly Dictionary<CallExpression, Span> _askedFrom = new(ReferenceEqualityComparer.Instance);
+
+  private Span? _checkingAskedAt;
+
+  // A call as written: a piped one from its callee (`sluss.get(…)` in a
+  // flow, not the whole flow before it).
+  private static Span StageSpan(CallExpression e) =>
+    e.IsPiped ? new Span(e.Callee.Span.Start, e.Span.End) : e.Span;
 
   // The values a call gives its function's comptime parameters, by name,
   // or null when one isn't known while compiling (reported at it).
@@ -539,6 +563,10 @@ internal partial class TypeChecker : IComptimeHost
 
   string? IComptimeHost.ReflectMember(Expression callee) => ReflectMember(callee);
 
+  string? IComptimeHost.StringsMember(Expression callee) => MemberOf(callee, "std.strings");
+
+  string? IComptimeHost.ListsMember(Expression callee) => MemberOf(callee, "std.lists");
+
   TypeSymbol? IComptimeHost.TypeNamed(Expression expression) => TypeNamed(expression);
 
   IReadOnlyList<FieldValue>? IComptimeHost.FieldsOf(TypeSymbol type) => FieldsOf(type);
@@ -646,20 +674,28 @@ internal partial class TypeChecker : IComptimeHost
       parameterTypes is not null && i < parameterTypes.Count ? parameterTypes[i] : TypeSymbol.Unknown,
       [.. p.Attributes.Select(AttributeValue).OfType<ComptimeStruct>()])).ToList();
     return new FunctionValue(function.Name, expression,
-      [.. function.Attributes.Select(AttributeValue).OfType<ComptimeStruct>()], parameters) { Key = function };
+      [.. function.Attributes.Select(AttributeValue).OfType<ComptimeStruct>()], parameters)
+    {
+      Key = function,
+      ReturnType = (variable.Signature ?? variable.Type as FunctionTypeSymbol)?.ReturnType ?? TypeSymbol.Unknown,
+    };
   }
 
   // The std.reflect function a callee names (`std.reflect.fields`,
   // `reflect.fields` after `use std.reflect`, or a name a `use` brings in),
   // or null.
-  private string? ReflectMember(Expression callee)
+  private string? ReflectMember(Expression callee) => MemberOf(callee, "std.reflect");
+
+  // The member of a standard module a callee names (`fields` for
+  // `std.reflect.fields`, `reflect.fields` after `use std.reflect`, or a
+  // name a `use` brings in), or null.
+  private string? MemberOf(Expression callee, string module)
   {
     if (CalleeName(callee) is not { } name)
     {
       return null;
     }
 
-    const string module = "std.reflect";
     var full = ResolveAlias(name);
     if (full.StartsWith(module + ".", StringComparison.Ordinal) && !full[(module.Length + 1)..].Contains('.'))
     {

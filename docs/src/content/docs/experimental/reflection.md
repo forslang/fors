@@ -214,6 +214,12 @@ A plain value given to a comptime parameter is known in the copy, so an `if` on 
 while compiling. Only a top-level function's parameters can be `comptime`, and an argument that
 isn't known while compiling (a variable) is an error at it.
 
+`reflect.call(f, fn(p) { … })` calls the function with the body written out for each of its
+parameters, typed for that parameter, as `reflect.make` does for a struct's fields; and
+`reflect.returns(f)` is the type it gives. With them a library can call a function it was given
+with arguments it works out from the parameters' names and types, which is how
+[sluss](https://github.com/Sebbev/sluss) binds a web handler's parameters.
+
 `reflect.compile_error(message)` stops compiling with the message, reported at the call that
 asked for the copy, when the copy keeps it. Put it in an `if` decided while compiling, so a
 library can check what it was given:

@@ -1304,6 +1304,13 @@ internal partial class TypeChecker
     IEnumerable<(string TypeParameter, TraitDefinition Trait, string Written)> constraints,
     IReadOnlyDictionary<string, TypeSymbol> bindings, bool last = false)
   {
+    // a reflecting body as written is never compiled (its copies are), and
+    // its types are often only known in each copy
+    if (_inReflectingBody)
+    {
+      return;
+    }
+
     var list = constraints.ToList();
     if (!last && list.Any(c => IsOpenHole(Resolve(bindings.GetValueOrDefault(c.TypeParameter, TypeSymbol.Unknown)))))
     {

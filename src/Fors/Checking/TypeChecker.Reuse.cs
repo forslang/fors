@@ -126,6 +126,8 @@ internal partial class TypeChecker
     Own(ref Unsafe.AsRef(in fork._copyUses));
     Own(ref Unsafe.AsRef(in fork._copies));
     Own(ref Unsafe.AsRef(in fork._copyValueKeys));
+    Own(ref Unsafe.AsRef(in fork._askedAt));
+    Own(ref Unsafe.AsRef(in fork._askedFrom));
     Unsafe.AsRef(in fork._copiesToCheck) = [.. _copiesToCheck.Select(c => c with { Types = new(c.Types) })];
     Own(ref Unsafe.AsRef(in fork._copyCalls));
     Own(ref Unsafe.AsRef(in fork._emptied));

@@ -93,6 +93,24 @@ fn get(value: unknown, field: unknown): unknown
 The field read from the value: `value >> std.reflect.get(field)`, which in
 the copy for a type is `value.age`, with the field's own type.
 
+### call
+
+```fors
+fn call(function: unknown, each: fn(unknown): unknown): unknown
+```
+
+The function called with `each`'s body written out for each of its
+parameters, in order, as `make` does for a struct's fields: the binding
+of a handler's arguments, `std.reflect.call(handler, fn(p) { … })`.
+
+### returns
+
+```fors
+fn returns(function: unknown): unknown
+```
+
+What the function gives: `std.reflect.returns(handler)`, a type.
+
 ### compile_error
 
 ```fors

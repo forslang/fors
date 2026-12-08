@@ -42,6 +42,14 @@ native fn attribute(field: unknown, attribute: unknown): unknown
 # the copy for a type is `value.age`, with the field's own type.
 native fn get(value: unknown, field: unknown): unknown
 
+# The function called with `each`'s body written out for each of its
+# parameters, in order, as `make` does for a struct's fields: the binding
+# of a handler's arguments, `std.reflect.call(handler, fn(p) { … })`.
+native fn call(function: unknown, each: fn(unknown): unknown): unknown
+
+# What the function gives: `std.reflect.returns(handler)`, a type.
+native fn returns(function: unknown): unknown
+
 # Stops compiling with the message, reported where the code reading types
 # was asked for: at the call of a function copied for its comptime
 # parameters or types, or at a derive. Only a call the copy keeps counts,

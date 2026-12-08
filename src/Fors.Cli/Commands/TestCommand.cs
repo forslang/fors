@@ -105,6 +105,13 @@ public class TestCommand : Command
           .Where(f => f.EndsWith(FileExtensions.Source, StringComparison.OrdinalIgnoreCase));
       foreach (var file in found)
       {
+        // the project's file checked and its packages fetched, as run does
+        if (!ProjectCheck.TryRead(file, format, out _))
+        {
+          failed = true;
+          continue;
+        }
+
         if (!Source.TryRead(file, out var source, out var error))
         {
           ConsoleWriter.Fail(error);

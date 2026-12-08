@@ -136,4 +136,55 @@ public sealed class ComptimeParameterTests : IDisposable
   {
     Assert.Contains(Errors(source), d => d.Message == message);
   }
+
+  // std.reflect.call writes the body out for each parameter, typed for
+  // it, and std.reflect.returns gives what the function gives; plain
+  // values bound in a copy, comparisons, text functions, `if`s, `get` and
+  // `first` are worked out while compiling, so the copy keeps one branch.
+  [Fact]
+  public void Call_BindsEachParameterByItsType()
+  {
+    Assert.Equal("db 5 / page 2 / string\n", Run("""
+      use std.reflect
+      use std.strings
+      struct Db { n: int = 5 }
+      struct Services { db: Db }
+      fn bind[S, F](services: S, comptime pattern: string, comptime h: F): string {
+        reflect.call(h, fn(p) {
+          reflect.name(p.type) -> type_name
+          reflect.fields(S) >> for f { if reflect.name(f.type) == type_name { f } } -> found
+          if found >> length > 0 {
+            services >> reflect.get(found >> std.lists.first)
+          } else "{pattern}/" >> strings.contains(":{p.name}/") {
+            2
+          } else {
+            "x"
+          }
+        }) -> result
+        "{result} / {reflect.name(reflect.returns(h))}"
+      }
+      fn one(db: Db, page: int): string { "db {db.n} / page {page}" }
+      bind(Services(db: Db()), "/items/:page", one) >> print
+      """));
+  }
+
+  [Fact]
+  public void AnErrorRaisedInACopyACopyAskedFor_LandsOnTheProgramsCall()
+  {
+    var errors = Errors("""
+      use std.reflect
+      fn check[F](comptime wanted: string, comptime h: F) {
+        if !(reflect.parameters(h) >> for p { p.name } >> has(wanted)) { reflect.compile_error("no '{wanted}'") }
+      }
+      fn route[F](comptime wanted: string, comptime h: F): string {
+        check(wanted, h)
+        wanted
+      }
+      fn one(id: int): string { "{id}" }
+      route("idd", one) >> print
+      """);
+    var error = Assert.Single(errors);
+    Assert.Equal("no 'idd'", error.Message);
+    Assert.Equal((10, 1), (error.Span.Start.Line, error.Span.Start.Column));
+  }
 }
