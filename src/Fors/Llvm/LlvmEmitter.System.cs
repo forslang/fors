@@ -46,6 +46,25 @@ internal sealed partial class LlvmEmitter
     declare void @fors_sys_tcp_park(i64, ptr)
     declare i64 @fors_sys_tcp_unpark(ptr)
     declare ptr @fors_sys_percent_decode(ptr)
+    declare i64 @fors_sys_sqlite_open(ptr, ptr, ptr)
+    declare void @fors_sys_sqlite_close(i64)
+    declare void @fors_sys_sqlite_exec(i64, ptr, ptr, ptr)
+    declare i64 @fors_sys_sqlite_prepare(i64, ptr, ptr, ptr)
+    declare i64 @fors_sys_sqlite_parameter_count(i64)
+    declare void @fors_sys_sqlite_bind_null(i64, i64)
+    declare void @fors_sys_sqlite_bind_int(i64, i64, i64)
+    declare void @fors_sys_sqlite_bind_float(i64, i64, double)
+    declare void @fors_sys_sqlite_bind_bytes(i64, i64, ptr, i1 zeroext)
+    declare zeroext i1 @fors_sys_sqlite_step(i64, ptr, ptr)
+    declare i64 @fors_sys_sqlite_column_count(i64)
+    declare ptr @fors_sys_sqlite_column_name(i64, i64)
+    declare i64 @fors_sys_sqlite_column_kind(i64, i64)
+    declare i64 @fors_sys_sqlite_column_int(i64, i64)
+    declare double @fors_sys_sqlite_column_float(i64, i64)
+    declare ptr @fors_sys_sqlite_column_bytes(i64, i64, i1 zeroext)
+    declare void @fors_sys_sqlite_finalize(i64)
+    declare i64 @fors_sys_sqlite_changes(i64)
+    declare i64 @fors_sys_sqlite_last_id(i64)
 
     """;
 
@@ -155,6 +174,84 @@ internal sealed partial class LlvmEmitter
         Emit($"{decoded} = call ptr @fors_sys_percent_decode(ptr {content.Ir})");
         Release(content);
         return new V(decoded, TypeSymbol.Optional(TypeSymbol.String));
+      }
+      // SQLite, for std.sqlite (runtime/src/sqlite.rs)
+      case ("std.system.sqlite_open", [var path]):
+        return Fallible(resultType, span, [path], (kind, detail) =>
+        {
+          var id = Temp();
+          Emit($"{id} = call i64 @fors_sys_sqlite_open(ptr {path.Ir}, ptr {kind}, ptr {detail})");
+          return new V(id, TypeSymbol.Int);
+        });
+      case ("std.system.sqlite_exec", [var database, var sql]):
+        return Fallible(resultType, span, [sql], (kind, detail) =>
+        {
+          Emit($"call void @fors_sys_sqlite_exec(i64 {database.Ir}, ptr {sql.Ir}, ptr {kind}, ptr {detail})");
+          return V.None;
+        });
+      case ("std.system.sqlite_prepare", [var database, var sql]):
+        return Fallible(resultType, span, [sql], (kind, detail) =>
+        {
+          var id = Temp();
+          Emit($"{id} = call i64 @fors_sys_sqlite_prepare(i64 {database.Ir}, ptr {sql.Ir}, ptr {kind}, ptr {detail})");
+          return new V(id, TypeSymbol.Int);
+        });
+      case ("std.system.sqlite_step", [var statement]):
+        return Fallible(resultType, span, [], (kind, detail) =>
+        {
+          var row = Temp();
+          Emit($"{row} = call zeroext i1 @fors_sys_sqlite_step(i64 {statement.Ir}, ptr {kind}, ptr {detail})");
+          return new V(row, TypeSymbol.Bool);
+        });
+      case ("std.system.sqlite_close" or "std.system.sqlite_finalize", [var id]):
+        Emit($"call void @fors_sys_{name["std.system.".Length..]}(i64 {id.Ir})");
+        return V.None;
+      case ("std.system.sqlite_parameter_count" or "std.system.sqlite_column_count" or "std.system.sqlite_changes"
+        or "std.system.sqlite_last_id", [var id]):
+      {
+        var count = Temp();
+        Emit($"{count} = call i64 @fors_sys_{name["std.system.".Length..]}(i64 {id.Ir})");
+        return new V(count, TypeSymbol.Int);
+      }
+      case ("std.system.sqlite_bind_null", [var statement, var at]):
+        Emit($"call void @fors_sys_sqlite_bind_null(i64 {statement.Ir}, i64 {at.Ir})");
+        return V.None;
+      case ("std.system.sqlite_bind_int", [var statement, var at, var value]):
+        Emit($"call void @fors_sys_sqlite_bind_int(i64 {statement.Ir}, i64 {at.Ir}, i64 {value.Ir})");
+        return V.None;
+      case ("std.system.sqlite_bind_float", [var statement, var at, var value]):
+        Emit($"call void @fors_sys_sqlite_bind_float(i64 {statement.Ir}, i64 {at.Ir}, double {value.Ir})");
+        return V.None;
+      case ("std.system.sqlite_bind_text" or "std.system.sqlite_bind_bytes", [var statement, var at, var value]):
+        Emit($"call void @fors_sys_sqlite_bind_bytes(i64 {statement.Ir}, i64 {at.Ir}, ptr {value.Ir}, " +
+             $"i1 zeroext {(name == "std.system.sqlite_bind_text" ? "true" : "false")})");
+        Release(value);
+        return V.None;
+      case ("std.system.sqlite_column_name", [var statement, var at]):
+      {
+        var text = Temp();
+        Emit($"{text} = call ptr @fors_sys_sqlite_column_name(i64 {statement.Ir}, i64 {at.Ir})");
+        return new V(text, TypeSymbol.String);
+      }
+      case ("std.system.sqlite_column_kind" or "std.system.sqlite_column_int", [var statement, var at]):
+      {
+        var value = Temp();
+        Emit($"{value} = call i64 @fors_sys_{name["std.system.".Length..]}(i64 {statement.Ir}, i64 {at.Ir})");
+        return new V(value, TypeSymbol.Int);
+      }
+      case ("std.system.sqlite_column_float", [var statement, var at]):
+      {
+        var value = Temp();
+        Emit($"{value} = call double @fors_sys_sqlite_column_float(i64 {statement.Ir}, i64 {at.Ir})");
+        return new V(value, TypeSymbol.Float);
+      }
+      case ("std.system.sqlite_column_text" or "std.system.sqlite_column_bytes", [var statement, var at]):
+      {
+        var value = Temp();
+        var isText = name == "std.system.sqlite_column_text";
+        Emit($"{value} = call ptr @fors_sys_sqlite_column_bytes(i64 {statement.Ir}, i64 {at.Ir}, " +
+             $"i1 zeroext {(isText ? "true" : "false")})");
+        return new V(value, isText ? TypeSymbol.String : TypeSymbol.Bytes);
       }
       // a list changed in place when nothing else holds it: the list and the
       // item are taken over, so neither is released here

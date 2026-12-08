@@ -134,12 +134,20 @@ pub unsafe extern "C" fn fors_list_new(desc: *const Desc, length: i64) -> *mut L
 /// program.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn fors_list_of_range(desc: *const Desc, start: i64, end: i64) -> *mut List {
-    let count = if end > start { end.wrapping_sub(start) as u64 } else { 0 };
+    let count = if end > start {
+        end.wrapping_sub(start) as u64
+    } else {
+        0
+    };
     let count = usize::try_from(count).expect("a list fits in memory");
     let list = make(desc, count);
     for i in 0..count {
         // SAFETY: the list was made with room for `count` ints
-        unsafe { slot(list, i).cast::<i64>().write_unaligned(start.wrapping_add(i as i64)) }
+        unsafe {
+            slot(list, i)
+                .cast::<i64>()
+                .write_unaligned(start.wrapping_add(i as i64))
+        }
     }
 
     list

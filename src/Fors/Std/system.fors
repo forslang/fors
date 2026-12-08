@@ -107,6 +107,76 @@ native fn tcp_unpark(key: string): int?
 # `%` isn't followed by two hex digits, or the bytes aren't UTF-8.
 native fn percent_decode(text: string): string?
 
+# SQLite, for std.sqlite: its own small C API, connections and statements
+# as numbers. Errors are (kind, message), the kind cant_open, constraint,
+# busy, invalid (SQL that can't be prepared) or other.
+#
+# Opens a database file, made when it isn't there (":memory:" for one in
+# memory only), serialized so tasks sharing it take turns.
+native fn sqlite_open(path: string): Result[int, (string, string)]
+
+# Closes the database and any statement still open on it.
+native fn sqlite_close(database: int): none
+
+# Runs SQL that may hold several statements, giving no rows.
+native fn sqlite_exec(database: int, sql: string): Result[none, (string, string)]
+
+# Prepares one statement, to bind, step and finalize.
+native fn sqlite_prepare(database: int, sql: string): Result[int, (string, string)]
+
+# How many `?` the statement has.
+native fn sqlite_parameter_count(statement: int): int
+
+# Binds the parameter at the place, counting from 1.
+native fn sqlite_bind_null(statement: int, place: int): none
+
+# Binds an int.
+native fn sqlite_bind_int(statement: int, place: int, value: int): none
+
+# Binds a float.
+native fn sqlite_bind_float(statement: int, place: int, value: float): none
+
+# Binds text.
+native fn sqlite_bind_text(statement: int, place: int, value: string): none
+
+# Binds bytes.
+native fn sqlite_bind_bytes(statement: int, place: int, value: bytes): none
+
+# Runs the statement to its next row: true when there is one to read,
+# false once it is done.
+native fn sqlite_step(statement: int): Result[bool, (string, string)]
+
+# How many columns the statement's rows have.
+native fn sqlite_column_count(statement: int): int
+
+# The column's name, counting from 0.
+native fn sqlite_column_name(statement: int, column: int): string
+
+# What the column of the current row holds: 1 an int, 2 a float, 3 text,
+# 4 bytes, 5 null.
+native fn sqlite_column_kind(statement: int, column: int): int
+
+# The column of the current row as an int.
+native fn sqlite_column_int(statement: int, column: int): int
+
+# The column of the current row as a float.
+native fn sqlite_column_float(statement: int, column: int): float
+
+# The column of the current row as text.
+native fn sqlite_column_text(statement: int, column: int): string
+
+# The column of the current row as bytes.
+native fn sqlite_column_bytes(statement: int, column: int): bytes
+
+# Finishes the statement; finishing it again does nothing.
+native fn sqlite_finalize(statement: int): none
+
+# How many rows the last insert, update or delete changed.
+native fn sqlite_changes(database: int): int
+
+# The id of the last row inserted.
+native fn sqlite_last_id(database: int): int
+
 # Runs `body` with a new scope and gives what it gives, once every task
 # started in the scope has ended. The first failure, of a task or of the
 # body, cancels the others and is what the scope fails with.

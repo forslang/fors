@@ -29,7 +29,7 @@ public sealed class WasmTests : IDisposable
   [
     "std.io", "files.", "std.env", "arguments", "read_line", "read_all", "sleep", "now()", "clock", "since(",
     "project.path", "utc_offset", "today(", "to_local", "from_local", "format_local", "http", "std.net", "net.",
-    "tasks", "std.system.environment",
+    "tasks", "std.system.environment", "sqlite",
   ];
 
   // What only differs by the JavaScript engine's call stack (about a
@@ -124,6 +124,14 @@ public sealed class WasmTests : IDisposable
     var error = Assert.Single(Pipeline.EmitLlvm(serving, path, wasm: true).Diagnostics,
       d => d.Message == "WebAssembly has no sockets (std.net and std.http): they need an operating system");
     Assert.Equal(2, error.Span.Start.Line);
+  }
+
+  [Fact]
+  public void SQLite_IsRefused()
+  {
+    var error = Assert.Single(Pipeline.EmitLlvm("use std.sqlite\nsqlite.memory() >> print\n", "x.fors", wasm: true).Diagnostics);
+    Assert.Equal("WebAssembly has no SQLite (std.sqlite): it needs an operating system", error.Message);
+    Assert.Equal(1, error.Span.Start.Line);
   }
 
   // A program talking to the page: calling a page function, then serving

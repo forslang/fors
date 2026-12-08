@@ -33,7 +33,7 @@ public sealed class LlvmTests : IDisposable
                                    + "30 >> fib >> print", "fib.fors");
 
     Assert.Empty(result.Diagnostics);
-    Assert.Contains("define internal i64 @fors.fib(i64 %p.n)", result.Text);
+    Assert.Contains("define internal i64 @fn.fib(i64 %p.n)", result.Text);
     Assert.Contains("define i32 @main(i32 %argc, ptr %argv)", result.Text);
     Assert.Contains("call void @fors_set_file(", result.Text);
     Assert.Contains("@llvm.ssub.with.overflow.i64", result.Text);
@@ -74,8 +74,8 @@ public sealed class LlvmTests : IDisposable
       fn h(n: int): int { f(n) + 1 }
       [f(1), g(1, 2), h(3)] >> print
       """);
-    Assert.Contains("musttail call i64 @fors.f(i64", ir);
-    Assert.Matches(@"= tail call i64 @fors\.f\(i64 [^\n]*\n\s*ret i64", ir);
+    Assert.Contains("musttail call i64 @fn.f(i64", ir);
+    Assert.Matches(@"= tail call i64 @fn\.f\(i64 [^\n]*\n\s*ret i64", ir);
     Assert.Single(System.Text.RegularExpressions.Regex.Matches(ir, "musttail"));
   }
 
@@ -117,7 +117,7 @@ public sealed class LlvmTests : IDisposable
       }
       run(5) >> print
       """);
-    var body = ir.Split("\ndefine ").Single(f => f.Split('\n')[0].Contains("@fors.run("));
+    var body = ir.Split("\ndefine ").Single(f => f.Split('\n')[0].Contains("@fn.run("));
     Assert.Equal(handedOver, body.Split('\n').Count(line => line.Contains("store ptr null, ptr %v.state.")));
   }
 
@@ -130,7 +130,7 @@ public sealed class LlvmTests : IDisposable
   public void AReadBeforeAReturn_HandsTheValueOver()
   {
     static string Body(string ir, string name) =>
-      ir.Split("\ndefine ").Single(f => f.Split('\n')[0].Contains($"@fors.{name}("));
+      ir.Split("\ndefine ").Single(f => f.Split('\n')[0].Contains($"@fn.{name}("));
 
     var ir = Ir("""
       fn grow(xs: [int], n: int): [int] {
@@ -220,7 +220,7 @@ public sealed class LlvmTests : IDisposable
   {
     var ir = Ir("fn shout(s: string): string { s ++ \"!\" }\n\"hi\" -> mut t\nt >> shout => t\nt >> print");
 
-    Assert.Contains("define internal ptr @fors.shout(ptr %p.s)", ir);
+    Assert.Contains("define internal ptr @fn.shout(ptr %p.s)", ir);
     Assert.Contains("@g.t.", ir);
     Assert.Contains("internal global ptr null", ir);
   }
@@ -322,6 +322,51 @@ public sealed class LlvmTests : IDisposable
 
   public static TheoryData<string> Programs => new()
   {
+    // std.sqlite: rows into structs and single columns, parameters as a
+    // tuple with none as NULL, failures as kinds, and transactions that roll
+    // back on an Err or a runtime error
+    """
+    use std.panics
+    use std.sqlite
+    struct User { id: int, @sqlite.Column(name: "user_name") name: string, email: string? = none, admin: bool = false }
+    fn count(db: sqlite.Db): int {
+      db >> sqlite.query("select count(*) from users", none) >> match {
+        Ok(counts) { counts >> get(0) ?? -1 }
+        Err(_) { -1 }
+      }
+    }
+    fn go(): Result[none, sqlite.SqlError] {
+      sqlite.memory()? -> db
+      db >> sqlite.script("create table users (id integer primary key, user_name text not null unique, email text, admin integer not null default 0)")?
+      db >> sqlite.execute("insert into users (user_name, email) values (?, ?)", ("Ada", "ada@example.com"))? >> print
+      db >> sqlite.execute("insert into users (user_name, email) values (?, ?)", ("Grace", none))? -> _
+      db >> sqlite.query("select * from users order by id", none)? -> users: [User]
+      users >> print
+      db >> sqlite.query_one("select user_name from users where id = ?", 2)? -> name: string?
+      name >> print
+      db >> sqlite.rows("select id from users order by id desc limit 1", none)? >> print
+      db >> sqlite.execute("insert into users (user_name) values (?)", "Ada") >> print
+      db >> sqlite.transaction(fn(db) {
+        db >> sqlite.execute("insert into users (user_name) values (?)", "Edsger")?
+        db >> sqlite.execute("insert into users (user_name) values (?)", "Ada")
+      }) >> print
+      db >> count >> print
+      fn() {
+        db >> sqlite.transaction(fn(db) {
+          db >> sqlite.execute("insert into users (user_name) values (?)", "Barbara")?
+          [1] >> get(5) >> expect("no fifth item") -> _
+          Ok(1)
+        }) -> _
+      } >> panics.recover >> match {
+        Ok(_) { "no error?" >> print }
+        Err(p) { "rolled back after: {p.message}" >> print }
+      }
+      db >> count >> print
+      db >> sqlite.close
+      Ok(none)
+    }
+    go() >> print
+    """,
     // std.panics.resume: clean up, then fail again at the same place
     """
     use std.panics

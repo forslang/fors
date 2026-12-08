@@ -98,7 +98,7 @@ internal sealed partial class LlvmEmitter
     if (!_instances.TryGetValue(key, out var function))
     {
       var type = (FunctionTypeSymbol)TypeSymbol.Substitute(signature, bindings);
-      function = new Function($"@fors.{Mangle(name)}.{_instances.Count}", type, IsLibrary(declaration.Span));
+      function = new Function($"@fn.{Mangle(name)}.{_instances.Count}", type, IsLibrary(declaration.Span));
       _instances[key] = function;
       _pending.Enqueue((declaration, function, bindings));
     }

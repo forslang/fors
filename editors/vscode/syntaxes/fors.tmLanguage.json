@@ -205,14 +205,14 @@
     "modules": {
       "patterns": [
         {
-          "match": "(?<=\\b(?:strings|maps|json|io|files|console|paths|seqs|reflect|lists|math|floats|sets|project|env|system|time|timestamps|durations|dates|times|date_times|panics|http|net|binary|bits|js|tasks)\\.)([A-Za-z_][A-Za-z0-9_]*)",
+          "match": "(?<=\\b(?:strings|maps|json|io|files|console|paths|seqs|sqlite|reflect|lists|math|floats|sets|project|env|system|time|timestamps|durations|dates|times|date_times|panics|http|net|binary|bits|js|tasks)\\.)([A-Za-z_][A-Za-z0-9_]*)",
           "captures": {
             "1": { "patterns": [{ "include": "#builtins" }] }
           }
         },
         {
           "name": "entity.name.namespace.fors",
-          "match": "(?<=\\.)\\b(?:strings|maps|json|io|files|console|paths|seqs|reflect|lists|math|floats|sets|project|env|system|time|timestamps|durations|dates|times|date_times|panics|http|net|binary|bits|js|tasks)\\b|\\b(?:strings|maps|json|io|files|console|paths|seqs|reflect|lists|math|floats|sets|project|env|system|time|timestamps|durations|dates|times|date_times|panics|http|net|binary|bits|js|tasks)\\b(?=\\s*\\.)"
+          "match": "(?<=\\.)\\b(?:strings|maps|json|io|files|console|paths|seqs|sqlite|reflect|lists|math|floats|sets|project|env|system|time|timestamps|durations|dates|times|date_times|panics|http|net|binary|bits|js|tasks)\\b|\\b(?:strings|maps|json|io|files|console|paths|seqs|sqlite|reflect|lists|math|floats|sets|project|env|system|time|timestamps|durations|dates|times|date_times|panics|http|net|binary|bits|js|tasks)\\b(?=\\s*\\.)"
         },
         {
           "name": "variable.language.std.fors",

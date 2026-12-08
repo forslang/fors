@@ -333,6 +333,7 @@ internal sealed partial class LlvmEmitter(string file, NativeInputs inputs, Diag
                  || n.StartsWith("std.system.channel_", StringComparison.Ordinal) => "tasks and channels (std.tasks)",
       var n when n.StartsWith("std.system.tcp_", StringComparison.Ordinal)
                  || n.StartsWith("std.system.tls_", StringComparison.Ordinal) => "sockets (std.net and std.http)",
+      var n when n.StartsWith("std.system.sqlite_", StringComparison.Ordinal) => "SQLite (std.sqlite)",
       _ => null,
     };
     if (what is null || !_refusedOutsideWasm.Add(what))
@@ -340,11 +341,14 @@ internal sealed partial class LlvmEmitter(string file, NativeInputs inputs, Diag
       return;
     }
 
-    var modules = what.Contains("tasks", StringComparison.Ordinal) ? ["std.tasks"] : new[] { "std.net", "std.http" };
+    var modules = what.Contains("tasks", StringComparison.Ordinal) ? ["std.tasks"]
+      : what.Contains("SQLite", StringComparison.Ordinal) ? ["std.sqlite"]
+      : new[] { "std.net", "std.http" };
     var place = _program?.Uses.FirstOrDefault(u =>
       modules.Any(m => string.Join('.', u.Path.Select(p => p.Text)).StartsWith(m, StringComparison.Ordinal)))?.Span;
-    diagnostics.Report($"WebAssembly has no {what}: they need an operating system", place ?? call.Span,
-      hint: "build without --target wasm to use them");
+    var one = what.StartsWith("SQLite", StringComparison.Ordinal);
+    diagnostics.Report($"WebAssembly has no {what}: {(one ? "it needs" : "they need")} an operating system",
+      place ?? call.Span, hint: $"build without --target wasm to use {(one ? "it" : "them")}");
   }
 
   private bool? _usesTasks;
@@ -473,7 +477,7 @@ internal sealed partial class LlvmEmitter(string file, NativeInputs inputs, Diag
       return;
     }
 
-    _functions[function.Name] = new Function($"@fors.{Mangle(function.Name)}", functionType);
+    _functions[function.Name] = new Function($"@fn.{Mangle(function.Name)}", functionType);
     _byDeclaration[function] = _functions[function.Name];
   }
 

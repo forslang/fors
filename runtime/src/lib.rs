@@ -64,6 +64,8 @@ pub mod memory;
 pub mod net;
 pub mod print;
 pub mod recover;
+#[cfg(not(target_family = "wasm"))]
+pub mod sqlite;
 pub mod stack;
 pub mod strings;
 pub mod system;

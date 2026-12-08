@@ -19,6 +19,9 @@ mio = { version = "1.2.5", features = ["net", "os-poll"] }
 # C compiler (clang is needed anyway), where the default aws-lc needs cmake.
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 webpki-roots = "1"
+# SQLite for std.sqlite, its C source compiled into the runtime with the C
+# compiler clang already is, so nothing needs installing on the system.
+libsqlite3-sys = { version = "0.40", features = ["bundled"] }
 
 # A panic must never unwind into the compiled Fors code, which knows nothing
 # about Rust's unwinding: it stops the process instead.

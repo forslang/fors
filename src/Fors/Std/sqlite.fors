@@ -1,0 +1,440 @@
+# SQLite databases: tables in a file (or in memory), read and changed with
+# SQL. A query's parameters are one value, a tuple of them or `none`, and
+# its rows are read into the type wanted where it stands, a struct by its
+# fields' names or a single column's values:
+#
+#     use std.sqlite
+#
+#     struct User { id: int, name: string, email: string? = none }
+#
+#     sqlite.open("app.db")? -> db
+#     db >> sqlite.script("create table if not exists users (id integer primary key, name text not null, email text)")?
+#     db >> sqlite.execute("insert into users (name) values (?)", "Ada")? -> change
+#     db >> sqlite.query("select id, name, email from users where id > ?", 0)? -> users: [User]
+#     db >> sqlite.query("select count(*) from users", none)? -> counts: [int]
+#
+# A connection is serialized: tasks sharing one take turns, one call at a
+# time. A transaction on a connection tasks share sees their statements
+# too, so a task that needs one should open a connection of its own.
+
+use std.panics
+use std.reflect
+
+# A connection to a database, from `open` or `memory`.
+pub struct Db { id: int }
+
+# What went wrong: its kind, and SQLite's message (or ours, for a
+# mismatch).
+pub struct SqlError { kind: ErrorKind, message: string }
+
+# The kinds of failure, so a program can answer each its own way (a
+# `Constraint` as a conflict, say).
+pub enum ErrorKind {
+  # The database file couldn't be opened or made.
+  CantOpen
+  # A constraint was broken: unique, not null, a foreign key or a check.
+  Constraint
+  # The database is locked by another connection.
+  Busy
+  # The SQL can't run: its syntax, or a table or column that isn't there.
+  Invalid
+  # A column doesn't fit what it is read into, or the parameters don't fit
+  # the statement.
+  Mismatch
+  # Anything else.
+  Other
+}
+
+# What an insert, update or delete did: how many rows it changed, and the
+# id of the last row inserted.
+pub struct Change { rows: int, last_id: int }
+
+# A value as SQLite holds it, for a column read as it is or a parameter
+# given as one.
+pub enum Value { Null, Int(int), Float(float), Text(string), Blob(bytes) }
+
+# Written before a field, the column it is read from when that isn't the
+# field's name: `@sqlite.Column(name: "user_name") name: string`.
+pub struct Column { name: string? = none }
+
+# One parameter's value: an int, float, text, bool (as 0 or 1), bytes, a
+# `Value` as it is, or an optional of one (none being NULL).
+pub trait Param {
+  # The value given for a `?`.
+  fn to_param(value: Self): Value
+}
+
+# What can be given as a query's parameters: one `Param`, a tuple of them
+# (each a `?` in the SQL, in order), or `none` for no parameters.
+pub trait Bindable {
+  # The values for the statement's `?`s.
+  fn to_sql(value: Self): [Value]
+}
+
+# What a column can be read into: ints, floats, text, bools (0 and 1),
+# bytes, a `Value` as it is, and an optional of any of them (NULL being
+# none).
+pub trait Readable {
+  # The column's value read as this type, or a Mismatch naming the column.
+  fn from_sql(value: Value, column: string): Result[Self, SqlError]
+}
+
+# Opens the database file, made when it isn't there.
+pub fn open(path: string): Result[Db, SqlError] {
+  std.system.sqlite_open(path) >> failed? -> id
+  Ok(Db(id: id))
+}
+
+# A new database in memory only, gone when it is closed.
+pub fn memory(): Result[Db, SqlError] { ":memory:" >> open }
+
+# Closes the connection; closing it again does nothing.
+pub fn close(db: Db) { std.system.sqlite_close(db.id) }
+
+# Runs SQL that may hold several statements and gives no rows, for
+# setting up tables.
+pub fn script(db: Db, sql: string): Result[none, SqlError] { std.system.sqlite_exec(db.id, sql) >> failed }
+
+# Runs an insert, update or delete with its parameters, giving what it
+# changed.
+pub fn execute[P: Bindable](db: Db, sql: string, parameters: P): Result[Change, SqlError] {
+  db >> run(sql, parameters >> to_sql)? -> _
+  Ok(Change(rows: std.system.sqlite_changes(db.id), last_id: std.system.sqlite_last_id(db.id)))
+}
+
+# Runs a query with its parameters, giving its rows as the type wanted
+# where it stands: a struct, its fields read from the columns of their
+# names (a field with a default may have none), or a single column's
+# values.
+pub fn query[T, P: Bindable](db: Db, sql: string, parameters: P): Result[[T], SqlError] {
+  if reflect.kind(T) != "struct" && !reflect.implements(T, Readable) {
+    reflect.compile_error("a row can't be read into {reflect.name(T)}: read it into a struct, or one column's values")
+  }
+
+  db >> run(sql, parameters >> to_sql)? -> (columns, rows)
+  if reflect.kind(T) != "struct" && columns >> length != 1 {
+    return Err(SqlError(kind: Mismatch, message: "the query gives {columns >> length} columns, but one is read"))
+  }
+
+  [] -> mut found: [T]
+  rows >> for row {
+    if reflect.kind(T) == "struct" {
+      reflect.make(T, fn(field) {
+        if !reflect.implements(field.type, Readable) {
+          reflect.compile_error("'{field.name}' is a {reflect.name(field.type)}, which a column can't be read into")
+        }
+
+        reflect.attribute(field, Column) ?? Column() -> column
+        column.name ?? field.name -> name
+        if columns >> std.lists.index_of(name) -> at {
+          from_sql(row >> get(at) ?? Null, name)?
+        } else {
+          if reflect.has_default(field) {
+            reflect.default(field)
+          } else {
+            return Err(SqlError(kind: Mismatch, message: "the query gives no column '{name}'"))
+          }
+        }
+      }) -> item
+      found >> push(item) => found
+    } else {
+      row >> single(columns)? -> item: T
+      found >> push(item) => found
+    }
+  }
+
+  Ok(found)
+}
+
+# Runs a query, giving its first row as `query` reads one, or none when it
+# gives none.
+pub fn query_one[T, P: Bindable](db: Db, sql: string, parameters: P): Result[T?, SqlError] {
+  if reflect.kind(T) != "struct" && !reflect.implements(T, Readable) {
+    reflect.compile_error("a row can't be read into {reflect.name(T)}: read it into a struct, or one column's values")
+  }
+
+  db >> query(sql, parameters)? -> rows: [T]
+  Ok(rows >> get(0))
+}
+
+# Runs a query, giving its rows as they are: each column's value by its
+# name.
+pub fn rows[P: Bindable](db: Db, sql: string, parameters: P): Result[[[string: Value]], SqlError] {
+  db >> run(sql, parameters >> to_sql)? -> (columns, table)
+  Ok(table >> for row {
+    columns >> std.lists.zip(row) >> std.maps.from_entries
+  })
+}
+
+# Runs the work in a transaction: its changes are kept when it gives `Ok`,
+# and undone when it gives `Err` or a runtime error stops it, which then
+# goes on as it was.
+pub fn transaction[T](db: Db, work: fn(Db): Result[T, SqlError]): Result[T, SqlError] {
+  db >> script("begin")?
+  fn() { work(db) } >> panics.recover >> match {
+    Ok(Ok(value)) {
+      db >> script("commit") >> match {
+        Ok(_) { Ok(value) }
+        Err(error) {
+          db >> script("rollback") -> _
+          Err(error)
+        }
+      }
+    }
+    Ok(Err(error)) {
+      db >> script("rollback") -> _
+      Err(error)
+    }
+    Err(panic) {
+      db >> script("rollback") -> _
+      panic >> panics.resume
+    }
+  }
+}
+
+# The statement run with the values bound: its columns' names, and its
+# rows' values.
+fn run(db: Db, sql: string, values: [Value]): Result[([string], [[Value]]), SqlError] {
+  std.system.sqlite_prepare(db.id, sql) >> failed? -> statement
+  std.system.sqlite_parameter_count(statement) -> wanted
+  if wanted != values >> length {
+    std.system.sqlite_finalize(statement)
+    return Err(SqlError(kind: Mismatch,
+      message: "the SQL takes {wanted} parameters, but {values >> length} were given"))
+  }
+
+  values >> std.lists.enumerate >> for (index, value) { bind(statement, index + 1, value) }
+  std.system.sqlite_column_count(statement) -> count
+  0..count >> for at { std.system.sqlite_column_name(statement, at) } -> columns
+  [] -> mut rows: [[Value]]
+  while true {
+    std.system.sqlite_step(statement) >> failed >> match {
+      Ok(true) { rows >> push(0..count >> for at { column(statement, at) }) => rows }
+      Ok(false) { break }
+      Err(error) {
+        std.system.sqlite_finalize(statement)
+        return Err(error)
+      }
+    }
+  }
+
+  std.system.sqlite_finalize(statement)
+  Ok((columns, rows))
+}
+
+# A row of one column read as the type.
+fn single[T: Readable](row: [Value], columns: [string]): Result[T, SqlError] {
+  from_sql(row >> get(0) ?? Null, columns >> get(0) ?? "")
+}
+
+fn bind(statement: int, place: int, value: Value) {
+  value >> match {
+    Null { std.system.sqlite_bind_null(statement, place) }
+    Int(n) { std.system.sqlite_bind_int(statement, place, n) }
+    Float(f) { std.system.sqlite_bind_float(statement, place, f) }
+    Text(t) { std.system.sqlite_bind_text(statement, place, t) }
+    Blob(b) { std.system.sqlite_bind_bytes(statement, place, b) }
+  }
+}
+
+fn column(statement: int, at: int): Value {
+  std.system.sqlite_column_kind(statement, at) >> match {
+    1 { Int(std.system.sqlite_column_int(statement, at)) }
+    2 { Float(std.system.sqlite_column_float(statement, at)) }
+    3 { Text(std.system.sqlite_column_text(statement, at)) }
+    4 { Blob(std.system.sqlite_column_bytes(statement, at)) }
+    _ { Null }
+  }
+}
+
+fn failed[T](result: Result[T, (string, string)]): Result[T, SqlError] {
+  result >> match {
+    Ok(value) { Ok(value) }
+    Err((kind, message)) { Err(SqlError(kind: kind_of(kind), message: message)) }
+  }
+}
+
+fn kind_of(kind: string): ErrorKind {
+  kind >> match {
+    "cant_open" { CantOpen }
+    "constraint" { Constraint }
+    "busy" { Busy }
+    "invalid" { Invalid }
+    _ { Other }
+  }
+}
+
+# What a value is, for a mismatch's message.
+fn shown(value: Value): string {
+  value >> match {
+    Null { "null" }
+    Int(_) { "an int" }
+    Float(_) { "a float" }
+    Text(_) { "text" }
+    Blob(_) { "bytes" }
+  }
+}
+
+fn mismatch[T](value: Value, column: string, wanted: string): Result[T, SqlError] {
+  Err(SqlError(kind: Mismatch, message: "'{column}' holds {value >> shown}, not {wanted}"))
+}
+
+impl Param for int {
+  fn to_param(value: int): Value { Int(value) }
+}
+
+impl Param for float {
+  fn to_param(value: float): Value { Float(value) }
+}
+
+impl Param for string {
+  fn to_param(value: string): Value { Text(value) }
+}
+
+impl Param for bool {
+  fn to_param(value: bool): Value { Int(if value { 1 } else { 0 }) }
+}
+
+impl Param for bytes {
+  fn to_param(value: bytes): Value { Blob(value) }
+}
+
+impl Param for Value {
+  fn to_param(value: Value): Value { value }
+}
+
+impl Param for none {
+  fn to_param(_value: none): Value { Null }
+}
+
+impl[T: Param] Param for T? {
+  fn to_param(value: T?): Value { if value -> found { found >> to_param } else { Null } }
+}
+
+impl Bindable for int {
+  fn to_sql(value: int): [Value] { [value >> to_param] }
+}
+
+impl Bindable for float {
+  fn to_sql(value: float): [Value] { [value >> to_param] }
+}
+
+impl Bindable for string {
+  fn to_sql(value: string): [Value] { [value >> to_param] }
+}
+
+impl Bindable for bool {
+  fn to_sql(value: bool): [Value] { [value >> to_param] }
+}
+
+impl Bindable for bytes {
+  fn to_sql(value: bytes): [Value] { [value >> to_param] }
+}
+
+impl Bindable for Value {
+  fn to_sql(value: Value): [Value] { [value] }
+}
+
+impl Bindable for none {
+  fn to_sql(_value: none): [Value] { [] }
+}
+
+impl[T: Param] Bindable for T? {
+  fn to_sql(value: T?): [Value] { [value >> to_param] }
+}
+
+impl[A: Param, B: Param] Bindable for (A, B) {
+  fn to_sql(value: (A, B)): [Value] {
+    value -> (a, b)
+    [a >> to_param, b >> to_param]
+  }
+}
+
+impl[A: Param, B: Param, C: Param] Bindable for (A, B, C) {
+  fn to_sql(value: (A, B, C)): [Value] {
+    value -> (a, b, c)
+    [a >> to_param, b >> to_param, c >> to_param]
+  }
+}
+
+impl[A: Param, B: Param, C: Param, D: Param] Bindable for (A, B, C, D) {
+  fn to_sql(value: (A, B, C, D)): [Value] {
+    value -> (a, b, c, d)
+    [a >> to_param, b >> to_param, c >> to_param, d >> to_param]
+  }
+}
+
+impl[A: Param, B: Param, C: Param, D: Param, E: Param] Bindable for (A, B, C, D, E) {
+  fn to_sql(value: (A, B, C, D, E)): [Value] {
+    value -> (a, b, c, d, e)
+    [a >> to_param, b >> to_param, c >> to_param, d >> to_param, e >> to_param]
+  }
+}
+
+impl[A: Param, B: Param, C: Param, D: Param, E: Param, F: Param] Bindable for (A, B, C, D, E, F) {
+  fn to_sql(value: (A, B, C, D, E, F)): [Value] {
+    value -> (a, b, c, d, e, f)
+    [a >> to_param, b >> to_param, c >> to_param, d >> to_param, e >> to_param, f >> to_param]
+  }
+}
+
+impl Readable for int {
+  fn from_sql(value: Value, column: string): Result[int, SqlError] {
+    value >> match {
+      Int(n) { Ok(n) }
+      _ { mismatch(value, column, "an int") }
+    }
+  }
+}
+
+impl Readable for float {
+  fn from_sql(value: Value, column: string): Result[float, SqlError] {
+    value >> match {
+      Float(f) { Ok(f) }
+      Int(n) { Ok(float(n)) }
+      _ { mismatch(value, column, "a float") }
+    }
+  }
+}
+
+impl Readable for string {
+  fn from_sql(value: Value, column: string): Result[string, SqlError] {
+    value >> match {
+      Text(t) { Ok(t) }
+      _ { mismatch(value, column, "text") }
+    }
+  }
+}
+
+impl Readable for bool {
+  fn from_sql(value: Value, column: string): Result[bool, SqlError] {
+    value >> match {
+      Int(0) { Ok(false) }
+      Int(1) { Ok(true) }
+      _ { mismatch(value, column, "a bool (0 or 1)") }
+    }
+  }
+}
+
+impl Readable for bytes {
+  fn from_sql(value: Value, column: string): Result[bytes, SqlError] {
+    value >> match {
+      Blob(b) { Ok(b) }
+      Text(t) { Ok(t >> bytes) }
+      _ { mismatch(value, column, "bytes") }
+    }
+  }
+}
+
+impl Readable for Value {
+  fn from_sql(value: Value, _column: string): Result[Value, SqlError] { Ok(value) }
+}
+
+impl[T: Readable] Readable for T? {
+  fn from_sql(value: Value, column: string): Result[T?, SqlError] {
+    if value == Null { return Ok(none) }
+    from_sql(value, column) -> result: Result[T, SqlError]
+    result? -> found
+    Ok(found)
+  }
+}

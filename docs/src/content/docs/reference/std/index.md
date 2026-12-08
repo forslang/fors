@@ -38,6 +38,7 @@ use std.strings
 | [`std.reflect`](reflect/) | Reading types while compiling. |
 | [`std.seqs`](seqs/) | Lazy sequences: items worked out one at a time, only when they are asked for. |
 | [`std.sets`](sets/) | Making sets and combining them. |
+| [`std.sqlite`](sqlite/) | SQLite databases: tables in a file (or in memory), read and changed with SQL. |
 | [`std.strings`](strings/) | Taking text apart. |
 | [`std.tasks`](tasks/) | Running work side by side. |
 | [`std.time.date_times`](time/date_times/) | A date and a time of day together, without a time zone. |
