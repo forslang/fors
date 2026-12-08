@@ -307,6 +307,14 @@ internal partial class TypeChecker : IComptimeHost
           _copyRequester = site.Requester;
         }
 
+        // a function's copy reports at the call that asked for it, since
+        // what is wrong comes from what the call gave it
+        var asked = site.Requester is null && _askedAt.TryGetValue(copy, out var at) ? at : null;
+        if (asked is not null)
+        {
+          _diagnostics = new DiagnosticBag();
+        }
+
         CheckFunctionBody(copy.Parameters, (FunctionTypeSymbol)TypeSymbol.Substitute(signature, types), copy.Body,
           copy.ReturnType, $"'{function.Name}'");
         if (site.Requester is not null)
@@ -322,6 +330,24 @@ internal partial class TypeChecker : IComptimeHost
           _copyRequester = null;
         }
 
+        if (asked is not null)
+        {
+          foreach (var problem in _diagnostics)
+          {
+            // one the body as written has too is the function's own mistake
+            if (bag.Any(d => d.Message == problem.Message && SamePlace(d.Span, problem.Span)))
+            {
+              continue;
+            }
+
+            bag.Report(problem.Message, asked, hint: problem.Hint,
+              related: [.. problem.RelatedLabels, new DiagnosticLabel(problem.Span, $"in '{function.Name}', for this call")],
+              notes: problem.NoteLines);
+          }
+
+          _diagnostics = bag;
+        }
+
         _currentFunction = null;
         _checkingAskedAt = null;
         _concreteTypes = null;
@@ -330,6 +356,11 @@ internal partial class TypeChecker : IComptimeHost
       }
     }
   }
+
+  // Whether two spans cover the same text, one of them maybe in a copy.
+  private static bool SamePlace(Span a, Span b) =>
+    a.Start.File == b.Start.File && a.Start.Line == b.Start.Line && a.Start.Column == b.Start.Column &&
+    a.End.Line == b.End.Line && a.End.Column == b.End.Column;
 
   // A module's copies asked for by another file, checked and resolved at
   // once (this module's own Check is over).

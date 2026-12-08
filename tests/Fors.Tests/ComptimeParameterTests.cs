@@ -320,4 +320,71 @@ public sealed class ComptimeParameterTests : IDisposable
   {
     Assert.Contains(Errors(source), d => d.Message == message);
   }
+
+  // The shape of a fluent validation library: a field named by text,
+  // checked while compiling, with a getter of its own type.
+  private const string Fields = """
+    use std.reflect
+    struct Field[T, U] { name: string, get: fn(T): U }
+    fn field[T, U](comptime t: type, comptime name: string): Field[T, U] {
+      reflect.fields(t) >> for f {
+        if f.name == name { return Field(name: name, get: fn(v: T): U { v >> reflect.get(f) }) }
+      }
+      reflect.compile_error("{reflect.name(t)} has no field '{name}'")
+    }
+    fn longer[T](f: Field[T, string], than: int): fn(T): bool { fn(v: T): bool { (v >> f.get >> length) > than } }
+    struct User { name: string, age: int }
+
+    """;
+
+  [Fact]
+  public void WhatFollowsAReturnWorkedOutWhileCompiling_IsLeftOut()
+  {
+    Assert.Equal("Ada 36\ntrue\n", Run(Fields + """
+      fn show(u: User): string {
+        field(User, "name") -> n: Field[User, string]
+        field(User, "age") -> a: Field[User, int]
+        "{u >> n.get} {u >> a.get}"
+      }
+      User(name: "Ada", age: 36) >> show >> print
+      fn check(u: User): bool { longer(field(User, "name"), 2)(u) }
+      User(name: "Ada", age: 36) >> check >> print
+      """));
+  }
+
+  [Fact]
+  public void ACompileErrorAfterTheLoop_IsRaisedWhenNothingReturned()
+  {
+    var error = Assert.Single(Errors(Fields + """
+      fn f(u: User): string { field(User, "nmae") -> n: Field[User, string]
+        u >> n.get }
+      """));
+    Assert.Equal("User has no field 'nmae'", error.Message);
+    Assert.Equal(11, error.Span.Start.Line);
+  }
+
+  [Fact]
+  public void AMistakeInACopy_IsReportedAtTheCallThatAskedForIt()
+  {
+    var error = Assert.Single(Errors(Fields + """
+      fn f(u: User): bool { longer(field(User, "age"), 2)(u) }
+      """));
+    Assert.Equal("expected string, found int", error.Message);
+    Assert.Equal(11, error.Span.Start.Line);
+    Assert.Contains(error.RelatedLabels, l => l.Text == "in 'field', for this call" && l.Span.Start.Line == 5);
+  }
+
+  [Fact]
+  public void AMistakeOfTheFunctionsOwn_IsReportedOnceInIt()
+  {
+    var errors = Errors("""
+      use std.reflect
+      fn names(comptime t: type): int { reflect.fields(t) >> for f { f.name } -> all
+        "x" + 1 }
+      struct P { x: int }
+      fn g(): int { names(P) }
+      """);
+    var error = Assert.Single(errors);
+    Assert.Equal(3, error.Span.Start.Line);
+  }
 }

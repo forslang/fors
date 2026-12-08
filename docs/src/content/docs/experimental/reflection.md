@@ -266,6 +266,42 @@ fn route[F](comptime pattern: string, comptime handler: F): string {
 }
 ```
 
+What follows a `return` worked out while compiling is left out of the copy, so a search over a
+type's fields can return from inside the unrolled loop and put the error after it. This
+gives a field by its name, with a getter typed for it, and refuses a name the struct doesn't
+have:
+
+```fors
+use std.reflect
+
+struct Field[T, U] { name: string, get: fn(T): U }
+
+fn field[T, U](comptime t: type, comptime name: string): Field[T, U] {
+  reflect.fields(t) >> for f {
+    if f.name == name { return Field(name: name, get: fn(v: T): U { v >> reflect.get(f) }) }
+  }
+  reflect.compile_error("{reflect.name(t)} has no field '{name}'")
+}
+
+struct User { name: string, age: int }
+
+fn show(u: User): string {
+  field(User, "age") -> age: Field[User, int]
+  "{age.name} is {u >> age.get}"
+}
+
+User(name: "Ada", age: 36) >> show >> print
+```
+
+```text title="Output"
+age is 36
+```
+
+Any other mistake a copy makes is reported at the call that asked for it too, with the place
+inside the function as a related label: `field(User, "age")` where a `Field[User, string]` is
+wanted is `expected string, found int` at that call. A mistake the function makes whatever it
+is given is reported once, in the function.
+
 ## Where reflection works
 
 Reflection works in code that can be worked out while compiling: a generic function using its

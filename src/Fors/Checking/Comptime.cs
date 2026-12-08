@@ -1269,6 +1269,11 @@ internal sealed class ComptimeExpander(IComptimeHost host, List<Diagnostic> diag
         }));
         jumps |= _roundJumps;
         (_ordinal, _loopsInRound, _roundJumps) = outer;
+        // the rounds after one that always returns never run
+        if (AlwaysReturns(rounds[^1]))
+        {
+          break;
+        }
       }
 
       if (jumps)
@@ -1388,10 +1393,34 @@ internal sealed class ComptimeExpander(IComptimeHost host, List<Diagnostic> diag
     {
       // a loop with statements after it is one; the last is the block's value
       statements.AddRange(Statement(block.Statements[i], last: i == block.Statements.Count - 1));
+      // what follows a return worked out while compiling never runs, so it
+      // isn't worked out (a compile_error after a loop that found what it
+      // looked for isn't raised)
+      if (statements.Count > 0 && AlwaysReturns(statements[^1]))
+      {
+        break;
+      }
     }
 
     return block with { Statements = statements, Span = Map(block.Span) };
   });
+
+  // A statement, as worked out, that always leaves the function: a return,
+  // a block holding one, or an if both of whose branches do.
+  private static bool AlwaysReturns(Statement statement) => statement switch
+  {
+    ReturnStatement => true,
+    ExpressionStatement { Expression: var e } => AlwaysReturns(e),
+    _ => false,
+  };
+
+  private static bool AlwaysReturns(Expression expression) => expression switch
+  {
+    BlockExpression b => b.Statements.Any(AlwaysReturns),
+    IfExpression { Else: not null } i => AlwaysReturns(i.Then) && AlwaysReturns(i.Else),
+    ParenthesizedExpression p => AlwaysReturns(p.Inner),
+    _ => false,
+  };
 
   private Statement Single(Statement statement) =>
     Statement(statement).ToList() is [var one] ? one : new ExpressionStatement(new NoneLiteralExpression(Map(statement.Span)), Map(statement.Span));

@@ -454,6 +454,25 @@ public sealed class LlvmTests : IDisposable
     describe(int) >> print
     greet("ada") >> print
     """,
+    // a field found by name while compiling, returning from inside the
+    // unrolled loop, with a compile_error after it for a name not there
+    """
+    use std.reflect
+    struct Field[T, U] { name: string, get: fn(T): U }
+    fn field[T, U](comptime t: type, comptime name: string): Field[T, U] {
+      reflect.fields(t) >> for f {
+        if f.name == name { return Field(name: name, get: fn(v: T): U { v >> reflect.get(f) }) }
+      }
+      reflect.compile_error("{reflect.name(t)} has no field '{name}'")
+    }
+    struct User { name: string, age: int }
+    fn show(u: User): string {
+      field(User, "name") -> n: Field[User, string]
+      field(User, "age") -> a: Field[User, int]
+      "{n.name}={u >> n.get} {a.name}={u >> a.get}"
+    }
+    User(name: "Ada", age: 36) >> show >> print
+    """,
     // a list whose items nothing tells, joined with ++, takes the other side's items
     """
     struct T { name: string }
