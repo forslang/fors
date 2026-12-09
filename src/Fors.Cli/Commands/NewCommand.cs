@@ -31,7 +31,7 @@ public class NewCommand : Command
 
   // What a new project's .gitignore holds.
   public const string GitIgnore =
-    $"# Built programs\n/{BuildCommand.BuildFolder}/\n# Fetched packages (fors.lock says which)\n/.fors/\n";
+    $"# Built programs\n/{BuildCommand.BuildFolder}/\n# Fetched packages (fors.lock says which)\n/.fors/\n# Local environment variables, which may hold secrets (fors run reads them)\n.env\n";
 
   public NewCommand() : base("new", "makes a new project")
   {

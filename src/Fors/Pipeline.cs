@@ -821,9 +821,10 @@ public static partial class Pipeline
 
   public static IReadOnlyList<Diagnostic> Run(string source, TextWriter output, TextWriter? debug = null,
     Action<IReadOnlyList<Diagnostic>>? warnings = null, string? path = null, bool trace = false,
-    Action<int>? exited = null, TextReader? input = null, IReadOnlyList<string>? arguments = null)
+    Action<int>? exited = null, TextReader? input = null, IReadOnlyList<string>? arguments = null,
+    IReadOnlyDictionary<string, string>? environment = null)
   {
-    if (path is null && input is null && arguments is null && !trace)
+    if (path is null && input is null && arguments is null && environment is null && !trace)
     {
       ProgramRun?.Invoke(source);
     }
@@ -835,7 +836,7 @@ public static partial class Pipeline
       warnings?.Invoke(found);
     }
 
-    return compiled ? RunChunk(chunk!, output, debug, exited, input, arguments) : diagnostics!;
+    return compiled ? RunChunk(chunk!, output, debug, exited, input, arguments, environment) : diagnostics!;
   }
 
   // readFile may give a module's text instead of the disk's (an editor's
@@ -1300,9 +1301,10 @@ public static partial class Pipeline
   }
 
   private static IReadOnlyList<Diagnostic> RunChunk(Chunk chunk, TextWriter output, TextWriter? debug,
-    Action<int>? exited, TextReader? input = null, IReadOnlyList<string>? arguments = null)
+    Action<int>? exited, TextReader? input = null, IReadOnlyList<string>? arguments = null,
+    IReadOnlyDictionary<string, string>? environment = null)
   {
-    var vm = new VirtualMachine(chunk, output, debug, input, arguments);
+    var vm = new VirtualMachine(chunk, output, debug, input, arguments, environment);
     var diagnostic = vm.Run();
     if (vm.ExitCode is { } code)
     {

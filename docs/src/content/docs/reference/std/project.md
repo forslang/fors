@@ -43,6 +43,18 @@ struct Project {
   # builds them all, `fors run` builds them before running the main file,
   # and `"app" >> project.built` is the folder one is built into.
   programs: [string: Program] = [:]
+  # The files `fors run` reads environment variables from before the
+  # program starts, relative to the project file, a later file winning over
+  # an earlier one; one that isn't there is skipped. Each holds `NAME=value`
+  # lines (see `env.get`). Keep secrets there, out of version control.
+  env_files: [string] = [".env"]
+  # Environment variables `fors run` sets before the program starts, for
+  # values that are fine to commit (no secrets):
+  # `["PORT": "8000", "API_URL": "https://staging.example.com"]`. The
+  # `env_files` win over them, and a variable the environment already has
+  # wins over both. Only `fors run` sets them: a built program, and `fors
+  # test`, see only their real environment.
+  run_env: [string: string] = [:]
 }
 ```
 

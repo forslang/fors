@@ -10,6 +10,11 @@ public sealed record ProjectFile(string? Name, string? Version, IReadOnlyList<Di
   public string Lib { get; init; } = "lib.fors";
   public IReadOnlyList<DependencyInfo> Dependencies { get; init; } = [];
   public IReadOnlyList<ProgramInfo> Programs { get; init; } = [];
+
+  // What `fors run` sets in the program's environment: the files to read
+  // (relative to the project file) and the values committed in the file.
+  public IReadOnlyList<string> EnvFiles { get; init; } = [".env"];
+  public IReadOnlyDictionary<string, string> RunEnv { get; init; } = new Dictionary<string, string>();
 }
 
 // A package a project uses, by the name its code uses it under (`use

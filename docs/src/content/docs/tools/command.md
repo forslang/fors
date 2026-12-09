@@ -15,7 +15,7 @@ fors new hello -o apps/hello
 ```
 
 Makes a project: `fors.project`, a `main.fors` that prints a greeting, and a `.gitignore` for the
-`build/` folder. In a folder that already holds files, it only adds the ones missing and never
+`build/` folder, fetched packages and the `.env` file. In a folder that already holds files, it only adds the ones missing and never
 overwrites anything. A folder that is a project already is refused.
 
 ### From a template
@@ -49,6 +49,11 @@ program's arguments come after its file, or after `--` (always when one starts w
 project's other [programs](../../guide/modules/#several-programs) are built first, when it runs
 the main file.
 
+The program starts with environment variables from the project's `.env` file and `run_env` in
+`fors.project` already set, under any it already has; see
+[environment variables for development](../../guide/modules/#environment-variables-for-development).
+With `--watch`, editing the `.env` file runs it again.
+
 If `clang` isn't installed, or the native backend doesn't support something the program uses,
 `fors run` runs it on Fors's virtual machine instead, with a note saying why. `--vm` asks for the
 VM directly.
@@ -59,6 +64,7 @@ VM directly.
 | `-c debug` / `-c release` | how to build: debug (the default, quick to build) or release (optimized) |
 | `-w`, `--watch` | run again whenever a source file changes; see [watch and hot reload](../../experimental/hot-reload/) |
 | `--hot` | take changed functions while the program runs |
+| `--env-file <path>` | read environment variables from this file instead of the project's `.env` files |
 | `--trace` | print every pipe stage's value as it runs, to stderr |
 | `--error-format short` | one line per error instead of a frame |
 | `--tokens`, `--ast`, `--bytecode` | print the compiler's view instead of running |

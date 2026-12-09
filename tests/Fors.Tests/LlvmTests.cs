@@ -3240,7 +3240,7 @@ public sealed class LlvmTests : IDisposable
 
   // clang, cargo and a runtime that defines what the compiled code calls
   // (by default what every program calls; text needs more).
-  private static bool ToolsAreThere(params string[] needed)
+  internal static bool ToolsAreThere(params string[] needed)
   {
     if (needed.Length == 0)
     {

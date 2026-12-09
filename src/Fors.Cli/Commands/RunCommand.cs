@@ -63,6 +63,13 @@ public partial class RunCommand : Command
     Description = "run on the VM and take changed functions while it runs, restarting for other changes",
   };
 
+  // Variables for the program from this file, instead of the project's
+  // env_files (see RunEnvironment).
+  private readonly Option<string> _envFile = new("--env-file")
+  {
+    Description = "read environment variables for the program from this file, instead of the project's env_files",
+  };
+
   // `--hot`'s program: runs on the VM, taking compatible changes itself and
   // exiting for the watcher to restart it otherwise.
   private readonly Option<bool> _hotReload = new("--hot-reload") { Hidden = true };
@@ -70,6 +77,11 @@ public partial class RunCommand : Command
   private bool _tracing;
 
   private string[] _programArguments = [];
+
+  // What RunEnvironment added, and the files it looked at.
+  private Dictionary<string, string> _environment = [];
+
+  private IReadOnlyList<string> _environmentFiles = [];
 
   private readonly (Option<bool> Option, DumpKind Kind)[] _dumps;
 
@@ -90,11 +102,27 @@ public partial class RunCommand : Command
     Add(_watch);
     Add(_hot);
     Add(_hotReload);
+    Add(_envFile);
     SetAction(Run);
 
     _dumps = [(_tokens, DumpKind.Tokens), (_ast, DumpKind.Ast), (_bytecode, DumpKind.Bytecode)];
 
     Validators.Add(FlagValidator);
+  }
+
+  private string? _envFileGiven;
+
+  // The variables the program gets (again for each run of a watch, so an
+  // edited .env counts); false after showing what's wrong.
+  private bool LoadEnvironment(string path)
+  {
+    if (RunEnvironment.Load(path, _envFileGiven, _format) is not { } loaded)
+    {
+      return false;
+    }
+
+    (_environment, _environmentFiles) = loaded;
+    return true;
   }
 
   private int Run(ParseResult result)
@@ -130,6 +158,11 @@ public partial class RunCommand : Command
 
     var configuration = ConfigurationOption.Parse(result.GetValue(_configuration));
     Pipeline.BuildConfiguration = ConfigurationOption.Name(configuration);
+    _envFileGiven = result.GetValue(_envFile);
+    if (dumpKind == DumpKind.None && !LoadEnvironment(path))
+    {
+      return ExitCode.Failure;
+    }
 
     if (result.GetValue(_hotReload))
     {
@@ -239,7 +272,8 @@ public partial class RunCommand : Command
     reloader.Start();
 
     var exitCode = ExitCode.Success;
-    var errors = program.Run(Console.Out, Console.Error, code => exitCode = code, Console.In, _programArguments);
+    var errors = program.Run(Console.Out, Console.Error, code => exitCode = code, Console.In, _programArguments,
+      _environment);
     watcher.Dispose();
     return Exited(Finish(errors, path, latest), exitCode);
   }
@@ -275,7 +309,7 @@ public partial class RunCommand : Command
       {
         Console.Error.Write('\n');
       }
-    }, path, _tracing, code => exitCode = code, Console.In, _programArguments);
+    }, path, _tracing, code => exitCode = code, Console.In, _programArguments, _environment);
     return Exited(Finish(errors, path, source), exitCode);
   }
 
@@ -379,6 +413,12 @@ public partial class RunCommand : Command
     {
       Environment = { ["FORS_ERROR_REPORT"] = report },
     };
+    // only names the environment doesn't have: the real one wins
+    foreach (var (name, value) in _environment)
+    {
+      start.Environment.TryAdd(name, value);
+    }
+
     foreach (var argument in _programArguments)
     {
       start.ArgumentList.Add(argument);

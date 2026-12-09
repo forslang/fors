@@ -61,10 +61,15 @@ internal static class SystemCalls
       return Value.None;
     }),
 
-    Native("environment", 1, (_, arguments) =>
+    // The real environment first, then what `fors run` adds (.env files and
+    // fors.project's run_env).
+    Native("environment", 1, (context, arguments) =>
     {
-      ComptimeInputs.Record("env", arguments[0].AsString);
-      return Environment.GetEnvironmentVariable(arguments[0].AsString) is { } value ? Value.String(value) : Value.None;
+      var name = arguments[0].AsString;
+      ComptimeInputs.Record("env", name);
+      return (Environment.GetEnvironmentVariable(name) ?? context.Environment?.GetValueOrDefault(name)) is { } value
+        ? Value.String(value)
+        : Value.None;
     }),
 
     Native("arguments", 0, (context, _) =>

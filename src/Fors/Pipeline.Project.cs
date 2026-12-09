@@ -88,6 +88,13 @@ public static partial class Pipeline
 
     var dependencies = Dependencies(project, fields, bag);
     var programs = Programs(project, fields, name, bag);
+    var envFiles = ((fields.GetValueOrDefault("env_files") as List<object?>) ?? [".env"]).OfType<string>().ToList();
+    if (envFiles.Contains(""))
+    {
+      bag.Report("an env file can't be empty: name a file such as \".env\"", FieldSpan(project, "env_files"));
+    }
+
+    var runEnv = RunEnv(project, fields, bag);
     if (bag.Any())
     {
       return new ProjectFile(null, null, [.. bag]);
@@ -99,7 +106,40 @@ public static partial class Pipeline
       Lib = lib,
       Dependencies = dependencies,
       Programs = programs,
+      EnvFiles = envFiles,
+      RunEnv = runEnv,
     };
+  }
+
+  // The values `fors run` sets, each under a name a variable can have.
+  private static Dictionary<string, string> RunEnv(CallExpression project, Dictionary<string, object?> fields,
+    DiagnosticBag bag)
+  {
+    var found = new Dictionary<string, string>(StringComparer.Ordinal);
+    if (fields.GetValueOrDefault("run_env") is not Dictionary<object, object?> map)
+    {
+      return found;
+    }
+
+    var entries = project.Arguments.OfType<NamedArgumentExpression>()
+      .FirstOrDefault(a => a.Name == "run_env")?.Value is MapLiteralExpression literal
+      ? literal.Entries
+      : [];
+    foreach (var (key, value) in map)
+    {
+      var name = (string)key;
+      if (!DotEnv.IsName(name))
+      {
+        var place = entries.FirstOrDefault(e => e.Key is StringLiteralExpression s && s.Value == name)?.Key.Span
+                    ?? FieldSpan(project, "run_env");
+        bag.Report($"'{name}' isn't a variable's name: letters, digits and '_', not starting with a digit", place);
+        continue;
+      }
+
+      found[name] = value as string ?? "";
+    }
+
+    return found;
   }
 
   // The other programs, each checked: a name that can name a folder, not

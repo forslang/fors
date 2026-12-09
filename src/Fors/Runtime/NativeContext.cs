@@ -46,6 +46,10 @@ internal sealed class NativeContext(
 
   public IReadOnlyList<string>? Arguments { get; } = arguments;
 
+  // Variables `fors run` adds to the program's environment (from .env files
+  // and fors.project), read when the real environment lacks a name.
+  public IReadOnlyDictionary<string, string>? Environment { get; init; }
+
   public Value Run(Value function, params ReadOnlySpan<Value> arguments) =>
     caller is not null
       ? caller(function, arguments)

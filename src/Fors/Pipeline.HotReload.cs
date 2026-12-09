@@ -98,9 +98,10 @@ public sealed class HotProgram
   // Runs it, as Pipeline.Run does; reloads may come from other threads
   // meanwhile.
   public IReadOnlyList<Diagnostic> Run(TextWriter output, TextWriter? debug = null, Action<int>? exited = null,
-    TextReader? input = null, IReadOnlyList<string>? arguments = null)
+    TextReader? input = null, IReadOnlyList<string>? arguments = null,
+    IReadOnlyDictionary<string, string>? environment = null)
   {
-    var vm = new VirtualMachine(_chunk, output, debug, input, arguments);
+    var vm = new VirtualMachine(_chunk, output, debug, input, arguments, environment);
     // always a scheduler, so a reload can wait for a turn
     _ = vm.Tasks;
     Volatile.Write(ref _vm, vm);

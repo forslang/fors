@@ -56,10 +56,13 @@ internal class VirtualMachine
 
   private readonly NativeContext _nativeContext;
 
+  private readonly IReadOnlyDictionary<string, string>? _environment;
+
   public VirtualMachine(Chunk chunk, TextWriter writer, TextWriter? debug = null, TextReader? input = null,
-    IReadOnlyList<string>? arguments = null)
+    IReadOnlyList<string>? arguments = null, IReadOnlyDictionary<string, string>? environment = null)
   {
     _input = input;
+    _environment = environment;
     _arguments = arguments ?? [];
     _stack = new Value[StackSize];
     _frames = new CallFrame[StackSize + 1];
@@ -75,6 +78,7 @@ internal class VirtualMachine
     {
       SourcePath = _program.SourcePath,
       Configuration = _program.Configuration,
+      Environment = _environment,
     };
 
     for (var i = 0; i < Builtins.Functions.Count; i++)
@@ -92,6 +96,7 @@ internal class VirtualMachine
   {
     _input = parent._input;
     _arguments = parent._arguments;
+    _environment = parent._environment;
     _stack = new Value[TaskStackSize];
     _frames = new CallFrame[TaskStackSize + 1];
     _frames[0] = new CallFrame(StopChunk, 0, 0);
@@ -109,6 +114,7 @@ internal class VirtualMachine
     {
       SourcePath = _program.SourcePath,
       Configuration = _program.Configuration,
+      Environment = _environment,
     };
   }
 

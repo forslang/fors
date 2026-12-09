@@ -51,6 +51,48 @@ http.serve(http.Server(port: 8080), fn(request) { request >> http.file(app) ?? h
 `project.configuration()` is `"debug"` or `"release"`, for anything else that should differ
 between the two.
 
+## Environment variables for development
+
+A program reads its configuration from environment variables with `env.get`, and in production
+they are set by whatever runs it. While developing, `fors run` sets them for you from two places:
+
+- **A `.env` file** next to `fors.project`, for values that differ per machine or are secret. Keep
+  it out of version control; `fors new` adds it to `.gitignore`.
+- **`run_env` in `fors.project`**, for values that are fine to commit.
+
+```fors fragment
+Project(
+  name: "weather",
+  run_env: ["API_URL": "https://staging.example.com", "PORT": "8000"],
+)
+```
+
+```sh title=".env"
+# local settings
+API_KEY="abc123"
+PORT=9000
+```
+
+```fors fragment
+use std.env
+
+env.get("API_KEY") ?? "" -> key
+env.get("PORT") ?? "8080" >> parse_int ?? 8080 -> port
+```
+
+A variable the environment already has wins (`PORT=7000 fors run` gives 7000), then the `.env`
+file, then `run_env`, so the program above gets port 9000. `env_files` names other files, relative
+to `fors.project` (`env_files: [".env", ".env.local"]`, a later one winning, one that isn't there
+skipped), and `fors run --env-file staging.env` reads that file instead.
+
+A `.env` file holds `NAME=value` lines, `#` comments and blank lines. A value may be in double
+quotes, where `\n`, `\t`, `\"` and `\\` are escapes, or in single quotes, taken as written; a
+line may start with `export `. Nothing is interpolated: `${HOME}` stays as it is written. A line
+that is none of these stops `fors run` with its file and line.
+
+Only `fors run` sets these. `fors build` makes a program that sees only its real environment, and
+`fors test` doesn't read them either, so tests don't depend on a file on one computer.
+
 ## Modules
 
 Every `.fors` file is a module, named by its path from the project's folder: `common.fors` is

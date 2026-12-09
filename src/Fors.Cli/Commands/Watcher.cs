@@ -148,6 +148,13 @@ public partial class RunCommand
         return false;
       }
 
+      // read again each run, so an edited .env counts
+      if (!command.LoadEnvironment(path))
+      {
+        WaitForChange();
+        return false;
+      }
+
       string? report = null;
       ProcessStartInfo? start = null;
       _readChanged = false;
@@ -179,7 +186,8 @@ public partial class RunCommand
         Pipeline.Compile(source, SourceKind.Program, path);
       }
 
-      WatchReads(Pipeline.TakeComptimeReads());
+      // the env files count as the program's sources too
+      WatchReads([.. Pipeline.TakeComptimeReads(), .. command._environmentFiles.Select(file => new ComptimeRead(false, file))]);
       if (start is null)
       {
         start = VmStart();
@@ -360,7 +368,8 @@ public partial class RunCommand
         start.ArgumentList.Add(Path.Combine(AppContext.BaseDirectory, $"{typeof(RunCommand).Assembly.GetName().Name}.dll"));
       }
 
-      foreach (var argument in (string[])["run", hot ? "--hot-reload" : "--vm", path, "--", .. command._programArguments])
+      string[] envFile = command._envFileGiven is { } given ? ["--env-file", given] : [];
+      foreach (var argument in (string[])["run", hot ? "--hot-reload" : "--vm", path, .. envFile, "--", .. command._programArguments])
       {
         start.ArgumentList.Add(argument);
       }

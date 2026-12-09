@@ -45,7 +45,8 @@ Hello from hello!
 
 - `fors.project`, which says this folder is a project: `Project(name: "hello")`.
 - `main.fors`, the file `fors run` starts from.
-- `.gitignore`, which leaves out the `build/` folder that builds go into.
+- `.gitignore`, which leaves out the `build/` folder that builds go into, and a `.env` file of
+  local settings.
 
 `main.fors` is one line:
 
