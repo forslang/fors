@@ -538,7 +538,7 @@ internal sealed class ComptimeExpander(IComptimeHost host, List<Diagnostic> diag
           _scopes.RemoveAt(_scopes.Count - 1);
           // only plain values (names, numbers) and lists of them: anything
           // else is left to the unrolled loop, which says what can't be code
-          if (value is not (PlainValue or FieldValue or ParameterValue) && !IsPlainList(value))
+          if (value is null || (value is not (PlainValue or FieldValue or ParameterValue) && !IsPlainList(value)))
           {
             return null;
           }
