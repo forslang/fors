@@ -29,7 +29,7 @@ public sealed class WasmTests : IDisposable
   [
     "std.io", "files.", "std.env", "arguments", "read_line", "read_all", "sleep", "now()", "clock", "since(",
     "project.path", "utc_offset", "today(", "to_local", "from_local", "format_local", "http", "std.net", "net.",
-    "tasks", "std.system.environment", "sqlite",
+    "tasks", "std.system.environment", "sqlite", "std.crypto",
   ];
 
   // What only differs by the JavaScript engine's call stack (about a

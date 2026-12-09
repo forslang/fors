@@ -15,6 +15,8 @@ internal sealed partial class LlvmEmitter
     declare ptr @fors_bytes_to_list(ptr, ptr)
     declare ptr @fors_bytes_to_hex(ptr)
     declare ptr @fors_bytes_from_hex(ptr)
+    declare ptr @fors_bytes_to_base64(ptr, i1 zeroext)
+    declare ptr @fors_bytes_from_base64(ptr, i1 zeroext)
     declare i64 @fors_bytes_index_of(ptr, ptr)
     declare zeroext i1 @fors_bytes_has_end(ptr, ptr, i1 zeroext)
     declare void @fors_write_byte_list(ptr, ptr)
@@ -45,6 +47,8 @@ internal sealed partial class LlvmEmitter
     Emit($"{number} = zext i8 {loaded} to i64");
     return new V(number, TypeSymbol.Int);
   }
+
+  private static string Url(string name) => name.EndsWith("url", StringComparison.Ordinal) ? "true" : "false";
 
   private V? EmitBinaryBuiltin(string name, List<V> arguments, Syntax.CallExpression e, TypeSymbol? resultType)
   {
@@ -164,6 +168,36 @@ internal sealed partial class LlvmEmitter
           return MakeCase(result, err, [new V(message, TypeSymbol.String)]);
         }, () => MakeCase(result, ok, [new V(made, TypeSymbol.Bytes)]), span);
         Release(hex);
+        return value;
+      }
+      case ("std.binary.to_base64" or "std.binary.to_base64url", [var data]):
+      {
+        var text = Temp();
+        Emit($"{text} = call ptr @fors_bytes_to_base64(ptr {data.Ir}, i1 zeroext {Url(name)})");
+        Release(data);
+        return new V(text, TypeSymbol.String);
+      }
+      case ("std.binary.from_base64" or "std.binary.from_base64url", [var text])
+        when resultType is EnumTypeSymbol result && IsResult(result):
+      {
+        var made = Temp();
+        Emit($"{made} = call ptr @fors_bytes_from_base64(ptr {text.Ir}, i1 zeroext {Url(name)})");
+        var failed = Temp();
+        Emit($"{failed} = icmp eq ptr {made}, null");
+        var ok = result.Definition.Cases[0];
+        var err = result.Definition.Cases[1];
+        var value = Branch(failed, result, () =>
+        {
+          var builder = Temp();
+          Emit($"{builder} = call ptr @fors_builder_new()");
+          WriteBytes(builder, "\"");
+          Emit($"call void @fors_write_text(ptr {builder}, ptr {text.Ir})");
+          WriteBytes(builder, name.EndsWith("url", StringComparison.Ordinal) ? "\" isn't base64url" : "\" isn't base64");
+          var message = Temp();
+          Emit($"{message} = call ptr @fors_builder_finish(ptr {builder})");
+          return MakeCase(result, err, [new V(message, TypeSymbol.String)]);
+        }, () => MakeCase(result, ok, [new V(made, TypeSymbol.Bytes)]), span);
+        Release(text);
         return value;
       }
       case ("std.binary.index_of", [var data, var part]):

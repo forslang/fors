@@ -53,6 +53,8 @@
 
 pub mod binary;
 pub mod builder;
+#[cfg(not(target_family = "wasm"))]
+pub mod crypto;
 pub mod desc;
 pub mod errors;
 pub mod host;

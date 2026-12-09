@@ -177,6 +177,34 @@ native fn sqlite_changes(database: int): int
 # The id of the last row inserted.
 native fn sqlite_last_id(database: int): int
 
+# Cryptography, for std.crypto, which checks every argument first.
+
+# The SHA-256 digest of the data: 32 bytes.
+native fn crypto_sha256(data: bytes): bytes
+
+# The SHA-512 digest of the data: 64 bytes.
+native fn crypto_sha512(data: bytes): bytes
+
+# The HMAC-SHA256 of the data with the key: 32 bytes.
+native fn crypto_hmac_sha256(data: bytes, key: bytes): bytes
+
+# The HMAC-SHA512 of the data with the key: 64 bytes.
+native fn crypto_hmac_sha512(data: bytes, key: bytes): bytes
+
+# `count` bytes from the operating system's secure random source.
+native fn crypto_random_bytes(count: int): bytes
+
+# Whether the bytes are the same, in a time that doesn't depend on where
+# they differ.
+native fn crypto_equal(left: bytes, right: bytes): bool
+
+# PBKDF2 with HMAC-SHA256: `length` bytes from the password and salt.
+native fn crypto_pbkdf2_sha256(password: bytes, salt: bytes, iterations: int, length: int): bytes
+
+# Argon2id, version 0x13: `length` bytes from the password and salt, using
+# `memory` KiB, `iterations` passes and `parallelism` lanes.
+native fn crypto_argon2id(password: bytes, salt: bytes, memory: int, iterations: int, parallelism: int, length: int): bytes
+
 # Runs `body` with a new scope and gives what it gives, once every task
 # started in the scope has ended. The first failure, of a task or of the
 # body, cancels the others and is what the scope fails with.

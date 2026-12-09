@@ -46,6 +46,13 @@ internal sealed partial class LlvmEmitter
     declare void @fors_sys_tcp_park(i64, ptr)
     declare i64 @fors_sys_tcp_unpark(ptr)
     declare ptr @fors_sys_percent_decode(ptr)
+    declare ptr @fors_sys_crypto_sha256(ptr)
+    declare ptr @fors_sys_crypto_sha512(ptr)
+    declare ptr @fors_sys_crypto_hmac(ptr, ptr, i1 zeroext)
+    declare ptr @fors_sys_crypto_random_bytes(i64)
+    declare zeroext i1 @fors_sys_crypto_equal(ptr, ptr)
+    declare ptr @fors_sys_crypto_pbkdf2_sha256(ptr, ptr, i64, i64)
+    declare ptr @fors_sys_crypto_argon2id(ptr, ptr, i64, i64, i64, i64)
     declare i64 @fors_sys_sqlite_open(ptr, ptr, ptr)
     declare void @fors_sys_sqlite_close(i64)
     declare void @fors_sys_sqlite_exec(i64, ptr, ptr, ptr)
@@ -174,6 +181,55 @@ internal sealed partial class LlvmEmitter
         Emit($"{decoded} = call ptr @fors_sys_percent_decode(ptr {content.Ir})");
         Release(content);
         return new V(decoded, TypeSymbol.Optional(TypeSymbol.String));
+      }
+      // Cryptography, for std.crypto (runtime/src/crypto.rs)
+      case ("std.system.crypto_sha256" or "std.system.crypto_sha512", [var data]):
+      {
+        var digest = Temp();
+        Emit($"{digest} = call ptr @fors_sys_{name["std.system.".Length..]}(ptr {data.Ir})");
+        Release(data);
+        return new V(digest, TypeSymbol.Bytes);
+      }
+      case ("std.system.crypto_hmac_sha256" or "std.system.crypto_hmac_sha512", [var data, var key]):
+      {
+        var signed = Temp();
+        Emit($"{signed} = call ptr @fors_sys_crypto_hmac(ptr {data.Ir}, ptr {key.Ir}, " +
+             $"i1 zeroext {(name.EndsWith("512", StringComparison.Ordinal) ? "true" : "false")})");
+        Release(data);
+        Release(key);
+        return new V(signed, TypeSymbol.Bytes);
+      }
+      case ("std.system.crypto_random_bytes", [var count]):
+      {
+        var made = Temp();
+        Emit($"{made} = call ptr @fors_sys_crypto_random_bytes(i64 {count.Ir})");
+        return new V(made, TypeSymbol.Bytes);
+      }
+      case ("std.system.crypto_equal", [var left, var right]):
+      {
+        var same = Temp();
+        Emit($"{same} = call zeroext i1 @fors_sys_crypto_equal(ptr {left.Ir}, ptr {right.Ir})");
+        Release(left);
+        Release(right);
+        return new V(same, TypeSymbol.Bool);
+      }
+      case ("std.system.crypto_pbkdf2_sha256", [var password, var salt, var iterations, var length]):
+      {
+        var derived = Temp();
+        Emit($"{derived} = call ptr @fors_sys_crypto_pbkdf2_sha256(ptr {password.Ir}, ptr {salt.Ir}, " +
+             $"i64 {iterations.Ir}, i64 {length.Ir})");
+        Release(password);
+        Release(salt);
+        return new V(derived, TypeSymbol.Bytes);
+      }
+      case ("std.system.crypto_argon2id", [var password, var salt, var memory, var iterations, var lanes, var length]):
+      {
+        var derived = Temp();
+        Emit($"{derived} = call ptr @fors_sys_crypto_argon2id(ptr {password.Ir}, ptr {salt.Ir}, " +
+             $"i64 {memory.Ir}, i64 {iterations.Ir}, i64 {lanes.Ir}, i64 {length.Ir})");
+        Release(password);
+        Release(salt);
+        return new V(derived, TypeSymbol.Bytes);
       }
       // SQLite, for std.sqlite (runtime/src/sqlite.rs)
       case ("std.system.sqlite_open", [var path]):

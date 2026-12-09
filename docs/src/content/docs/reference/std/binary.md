@@ -1,6 +1,6 @@
 ---
 title: "std.binary"
-description: "Bytes as text, as a list of ints and as hex, and searching them."
+description: "Bytes as text, as a list of ints, as hex and as base64, and searching them."
 sidebar:
   label: "binary"
 ---
@@ -12,7 +12,7 @@ sidebar:
 use std.binary
 ```
 
-Bytes as text, as a list of ints and as hex, and searching them. Make
+Bytes as text, as a list of ints, as hex and as base64, and searching them. Make
 bytes with the prelude's `bytes` (`"hé" >> bytes`, `[0, 255] >> bytes`),
 and count, read, slice and join them with `length`, `get`, `slice` and
 `++`; a `for` gives each byte as an int.
@@ -52,6 +52,43 @@ fn from_hex(text: string): Result[bytes, string]
 ```
 
 Gives the bytes hex names, two digits a byte, either case, or an `Err` for
+anything else.
+
+### to_base64
+
+```fors
+fn to_base64(data: bytes): string
+```
+
+Gives the bytes as base64, with the standard alphabet and padding:
+`"hi" >> bytes >> binary.to_base64` is "aGk=".
+
+### to_base64url
+
+```fors
+fn to_base64url(data: bytes): string
+```
+
+Gives the bytes as base64url, the alphabet with `-` and `_` that URLs and
+JWTs use, without padding: `[251, 255] >> bytes >> binary.to_base64url` is
+"-_8".
+
+### from_base64
+
+```fors
+fn from_base64(text: string): Result[bytes, string]
+```
+
+Gives the bytes base64 names, with or without padding, or an `Err` for
+anything else, whitespace included.
+
+### from_base64url
+
+```fors
+fn from_base64url(text: string): Result[bytes, string]
+```
+
+Gives the bytes base64url names, with or without padding, or an `Err` for
 anything else.
 
 ### index_of

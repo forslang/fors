@@ -2,7 +2,7 @@ using System.Text;
 
 namespace Fors.Runtime.Natives;
 
-// std.binary: bytes as text, as a list, as hex, and searching them. Making
+// std.binary: bytes as text, as a list, as hex and base64, and searching them. Making
 // them, counting, reading one, slicing and joining are the prelude's
 // `bytes`, `length`, `get`, `slice` and `++`.
 internal static class Binary
@@ -53,6 +53,17 @@ internal static class Binary
       return Results.Ok(Value.Bytes(Convert.FromHexString(text)));
     }),
 
+    // Base64 with the standard alphabet and padding, and the URL alphabet
+    // (`-` and `_`) without; reading takes padding or none, but nothing
+    // else around it, and only the form writing would give (no stray bits).
+    Native("to_base64", 1, (_, arguments) => Value.String(Convert.ToBase64String(arguments[0].AsBytes))),
+
+    Native("to_base64url", 1, (_, arguments) => Value.String(ToBase64Url(arguments[0].AsBytes))),
+
+    Native("from_base64", 1, (_, arguments) => FromBase64(arguments[0].AsString, url: false)),
+
+    Native("from_base64url", 1, (_, arguments) => FromBase64(arguments[0].AsString, url: true)),
+
     Native("index_of", 2, (_, arguments) =>
     {
       var at = arguments[0].AsBytes.IndexOf(arguments[1].AsBytes);
@@ -63,6 +74,32 @@ internal static class Binary
 
     Native("ends_with", 2, (_, arguments) => Value.Bool(arguments[0].AsBytes.EndsWith(arguments[1].AsBytes))),
   ];
+
+  private static string ToBase64Url(ReadOnlySpan<byte> data) =>
+    Convert.ToBase64String(data).TrimEnd('=').Replace('+', '-').Replace('/', '_');
+
+  private static Value FromBase64(string text, bool url)
+  {
+    var bad = Results.Err(Value.String($"\"{text}\" isn't {(url ? "base64url" : "base64")}"));
+    var unpadded = text.TrimEnd('=');
+    var padding = text.Length - unpadded.Length;
+    if (padding > 2 || (padding > 0 && text.Length % 4 != 0) || unpadded.Length % 4 == 1)
+    {
+      return bad;
+    }
+
+    var (plus, slash) = url ? ('-', '_') : ('+', '/');
+    if (!unpadded.All(c => char.IsAsciiLetterOrDigit(c) || c == plus || c == slash))
+    {
+      return bad;
+    }
+
+    var standard = url ? unpadded.Replace('-', '+').Replace('_', '/') : unpadded;
+    var data = Convert.FromBase64String(standard.PadRight((standard.Length + 3) / 4 * 4, '='));
+    // Only the form writing gives: no bits left over after the last byte.
+    var written = Convert.ToBase64String(data).TrimEnd('=');
+    return written == standard ? Results.Ok(Value.Bytes(data)) : bad;
+  }
 
   private static NativeFunctionObject Native(string name, int arity, NativeBody implementation) =>
     new(name, arity, implementation, Module);

@@ -1,0 +1,233 @@
+# Digests, signatures, secure random bytes and password hashes. Each works on
+# bytes, so text goes through the prelude's `bytes` first, and what comes
+# out reads as text through std.binary:
+#
+# ```fors
+# "abc" >> bytes >> crypto.sha256 >> binary.to_hex
+# ```
+#
+# Store a password as `hash_password` gives it, never as written, and check
+# one with `verify_password`. Compare a signature with `equal`, never `==`,
+# which stops at the first byte that differs and so tells an attacker how
+# much of a forged one was right.
+
+use std.binary
+use std.lists
+use std.maps
+use std.strings
+
+# Argon2id's settings: `memory` in KiB, `iterations` passes over it,
+# `parallelism` lanes and the `length` of what it gives in bytes. The
+# defaults are OWASP's recommendation, 19 MiB and 2 passes.
+pub struct Argon2 {
+  memory: int = 19456
+  iterations: int = 2
+  parallelism: int = 1
+  length: int = 32
+}
+
+# Gives the data's SHA-256 digest, 32 bytes.
+pub fn sha256(data: bytes): bytes {
+  data >> std.system.crypto_sha256
+}
+
+# Gives the data's SHA-512 digest, 64 bytes.
+pub fn sha512(data: bytes): bytes {
+  data >> std.system.crypto_sha512
+}
+
+# Signs the data with the key by HMAC-SHA256, giving 32 bytes. Anyone with
+# the key can sign the same data again and compare, with `equal`.
+pub fn hmac_sha256(data: bytes, key: bytes): bytes {
+  data >> std.system.crypto_hmac_sha256(key)
+}
+
+# Signs the data with the key by HMAC-SHA512, giving 64 bytes.
+pub fn hmac_sha512(data: bytes, key: bytes): bytes {
+  data >> std.system.crypto_hmac_sha512(key)
+}
+
+# Gives `count` bytes from the operating system's secure random source, for
+# keys, salts and session ids: `16 >> crypto.random_bytes >> binary.to_base64url`.
+pub fn random_bytes(count: int): bytes {
+  if count < 0 {
+    "can't make {count} random bytes" >> std.system.fail
+  }
+  if count > max_length {
+    "can't make more than {max_length} random bytes at once, not {count}" >> std.system.fail
+  }
+  count >> std.system.crypto_random_bytes
+}
+
+# Gives whether the bytes are the same, taking as long wherever they differ,
+# so comparing a secret (a signature, a token) tells nothing about how much
+# of a guess was right. Bytes of different lengths are never the same.
+pub fn equal(left: bytes, right: bytes): bool {
+  left >> std.system.crypto_equal(right)
+}
+
+# Derives `length` bytes from the password and salt by PBKDF2 with
+# HMAC-SHA256 over `iterations` rounds. For passwords, `hash_password` is
+# the better choice; this is for reading and making what other systems store.
+pub fn pbkdf2(password: bytes, salt: bytes, iterations: int, length: int): bytes {
+  if pbkdf2_problem(iterations, length) -> problem {
+    problem >> std.system.fail
+  }
+  password >> std.system.crypto_pbkdf2_sha256(salt, iterations, length)
+}
+
+# Derives bytes from the password and salt by Argon2id (version 0x13) with
+# the settings: `password >> bytes >> crypto.argon2id(salt, crypto.Argon2())`.
+# The salt takes 8 bytes or more.
+pub fn argon2id(password: bytes, salt: bytes, settings: Argon2): bytes {
+  if argon2_problem(salt, settings) -> problem {
+    problem >> std.system.fail
+  }
+  password >> std.system.crypto_argon2id(salt, settings.memory, settings.iterations,
+    settings.parallelism, settings.length)
+}
+
+# Hashes a password for storing, by Argon2id with the default settings and
+# a random salt, as the text other systems write too:
+# `$argon2id$v=19$m=19456,t=2,p=1$<salt>$<hash>`. The same password hashes
+# differently each time; `verify_password` checks one.
+pub fn hash_password(password: string): string {
+  Argon2() -> settings
+  16 >> random_bytes -> salt
+  password >> bytes >> argon2id(salt, settings) -> hash
+  "$argon2id$v=19$m={settings.memory},t={settings.iterations},p={settings.parallelism}" ++
+    "${salt >> unpadded}${hash >> unpadded}"
+}
+
+# Gives whether the password is the one a stored hash was made from. It
+# reads Argon2id hashes as `hash_password` and other systems write them, and
+# PBKDF2-SHA256 ones as passlib (`$pbkdf2-sha256$…`) and Django
+# (`pbkdf2_sha256$…`) write them; anything it can't read is `false`.
+pub fn verify_password(password: string, stored: string): bool {
+  if stored >> read_stored -> found {
+    found >> match {
+      Argon2id(settings, salt, hash) { password >> bytes >> argon2id(salt, settings) >> equal(hash) }
+      Pbkdf2(iterations, salt, hash) {
+        password >> bytes >> pbkdf2(salt, iterations, hash >> length) >> equal(hash)
+      }
+    }
+  } else {
+    false
+  }
+}
+
+# Gives whether a stored hash should be made again with `hash_password`: one
+# made another way, or with other settings than today's. Check it when a
+# password has just been verified, and store the new hash then.
+pub fn needs_rehash(stored: string): bool {
+  if stored >> read_stored -> found {
+    found >> match {
+      Argon2id(settings) { settings != Argon2() }
+      Pbkdf2 { true }
+    }
+  } else {
+    true
+  }
+}
+
+# The most bytes one call makes or derives.
+1048576 -> max_length
+
+# A stored password hash, read.
+enum Stored {
+  Argon2id(settings: Argon2, salt: bytes, hash: bytes)
+  Pbkdf2(iterations: int, salt: bytes, hash: bytes)
+}
+
+fn read_stored(stored: string): Stored? {
+  stored >> strings.split("$") >> match {
+    ["", "argon2id", "v=19", settings, salt, hash] { read_argon2(settings, salt, hash) }
+    ["", "pbkdf2-sha256", rounds, salt, hash] {
+      rounds >> strings.replace("i=", "") >> number? -> iterations
+      read_pbkdf2(iterations, salt >> passlib_base64?, hash >> passlib_base64?)
+    }
+    ["pbkdf2_sha256", rounds, salt, hash] {
+      read_pbkdf2(rounds >> number?, salt >> bytes, hash >> binary.from_base64 >> ok?)
+    }
+    _ { none }
+  }
+}
+
+fn read_argon2(text: string, salt: string, hash: string): Stored? {
+  text >> strings.split(",") >> for part { part >> strings.split_once("=") ?? return none }
+    >> maps.from_entries -> values
+  if values >> length != 3 {
+    return none
+  }
+  salt >> binary.from_base64 >> ok? -> salt
+  hash >> binary.from_base64 >> ok? -> hash
+  Argon2(
+    memory: values >> get("m")? >> number?,
+    iterations: values >> get("t")? >> number?,
+    parallelism: values >> get("p")? >> number?,
+    length: hash >> length,
+  ) -> settings
+  if argon2_problem(salt, settings) != none {
+    return none
+  }
+  Argon2id(settings: settings, salt: salt, hash: hash)
+}
+
+fn read_pbkdf2(iterations: int, salt: bytes, hash: bytes): Stored? {
+  if pbkdf2_problem(iterations, hash >> length) != none {
+    return none
+  }
+  Pbkdf2(iterations: iterations, salt: salt, hash: hash)
+}
+
+fn argon2_problem(salt: bytes, settings: Argon2): string? {
+  if salt >> length < 8 {
+    "an Argon2 salt takes 8 bytes or more, not {salt >> length}"
+  } else settings.parallelism < 1 || settings.parallelism > 16777215 {
+    "Argon2 takes from 1 to 16777215 lanes, not {settings.parallelism}"
+  } else settings.memory < 8 * settings.parallelism || settings.memory > 4194304 {
+    "Argon2 with {settings.parallelism} lanes takes from {8 * settings.parallelism} to 4194304 KiB of memory, " ++
+      "not {settings.memory}"
+  } else settings.iterations < 1 || settings.iterations > 2147483647 {
+    "Argon2 takes from 1 to 2147483647 iterations, not {settings.iterations}"
+  } else settings.length < 4 || settings.length > max_length {
+    "Argon2 gives from 4 to {max_length} bytes, not {settings.length}"
+  } else {
+    none
+  }
+}
+
+fn pbkdf2_problem(iterations: int, length: int): string? {
+  if iterations < 1 || iterations > 2147483647 {
+    "PBKDF2 takes from 1 to 2147483647 iterations, not {iterations}"
+  } else length < 1 || length > max_length {
+    "PBKDF2 gives from 1 to {max_length} bytes, not {length}"
+  } else {
+    none
+  }
+}
+
+# A whole number written plainly, as stored hashes write their settings.
+fn number(text: string): int? {
+  if text == "" || !(text >> strings.chars >> lists.all(strings.is_digit)) {
+    return none
+  }
+  text >> parse_int >> ok
+}
+
+fn ok[T](result: Result[T, string]): T? {
+  result >> match {
+    Ok(value) { value }
+    Err(_) { none }
+  }
+}
+
+# Base64 as PHC strings write it: the standard alphabet without padding.
+fn unpadded(data: bytes): string {
+  data >> binary.to_base64 >> strings.replace("=", "")
+}
+
+# passlib's base64, with `.` where the standard alphabet has `+`.
+fn passlib_base64(text: string): bytes? {
+  text >> strings.replace(".", "+") >> binary.from_base64 >> ok
+}

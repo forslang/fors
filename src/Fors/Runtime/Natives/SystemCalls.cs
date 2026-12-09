@@ -394,6 +394,7 @@ internal static class SystemCalls
     // TCP, for std.http
     .. Sockets.Functions,
     .. Sqlite.Functions,
+    .. Crypto.Functions,
 
     // Tasks, scopes and channels, for std.tasks (see TaskRuntime)
     Native("task_scope", 1, (context, arguments) => context.Tasks.Scope(arguments[0])),

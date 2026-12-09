@@ -39,6 +39,7 @@ export default defineConfig({
 						{ label: 'Testing', slug: 'guide/testing' },
 						{ label: 'Web servers', slug: 'guide/servers' },
 						{ label: 'Databases', slug: 'guide/databases' },
+						{ label: 'Hashing and passwords', slug: 'guide/crypto' },
 					],
 				},
 				{

@@ -19,6 +19,10 @@ mio = { version = "1.2.5", features = ["net", "os-poll"] }
 # C compiler (clang is needed anyway), where the default aws-lc needs cmake.
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 webpki-roots = "1"
+# std.crypto: digests, HMAC, PBKDF2 and the system's random bytes from ring,
+# which rustls already brings in, and Argon2id from RustCrypto (pure Rust).
+ring = "0.17"
+argon2 = { version = "0.6", default-features = false, features = ["alloc"] }
 # SQLite for std.sqlite, its C source compiled into the runtime with the C
 # compiler clang already is, so nothing needs installing on the system.
 libsqlite3-sys = { version = "0.40", features = ["bundled"] }

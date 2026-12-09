@@ -181,3 +181,83 @@ pub unsafe extern "C" fn fors_write_byte_list(builder: *mut Builder, data: *cons
         out.extend_from_slice(b"])");
     }
 }
+
+const STANDARD: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+const URL: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+
+/// The bytes as base64: the standard alphabet with padding, or the URL one
+/// (`url`) without.
+fn encode(data: &[u8], url: bool) -> Vec<u8> {
+    let alphabet = if url { URL } else { STANDARD };
+    let mut out = Vec::with_capacity(data.len().div_ceil(3) * 4);
+    for chunk in data.chunks(3) {
+        let bits = chunk
+            .iter()
+            .enumerate()
+            .fold(0u32, |all, (i, &b)| all | u32::from(b) << (16 - 8 * i));
+        let digits = chunk.len() + 1;
+        for i in 0..4 {
+            if i < digits {
+                out.push(alphabet[(bits >> (18 - 6 * i) & 63) as usize]);
+            } else if !url {
+                out.push(b'=');
+            }
+        }
+    }
+    out
+}
+
+/// `binary.to_base64` (`url` false) and `binary.to_base64url` (true).
+///
+/// # Safety
+///
+/// `data` must point to live bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn fors_bytes_to_base64(data: *const Text, url: bool) -> *mut Text {
+    // SAFETY: the caller guarantees live bytes
+    let data = unsafe { text::bytes(data) };
+    text::make(&encode(data, url))
+}
+
+/// `binary.from_base64` and `binary.from_base64url`: the bytes the text
+/// names, with or without padding, or null for anything else, a form
+/// writing wouldn't give (bits left over after the last byte) included.
+///
+/// # Safety
+///
+/// `text` must point to a live text.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn fors_bytes_from_base64(text: *const Text, url: bool) -> *mut Text {
+    // SAFETY: the caller guarantees a live text
+    let text = unsafe { text::bytes(text) };
+    let digits = text
+        .iter()
+        .rposition(|&c| c != b'=')
+        .map_or(0, |last| last + 1);
+    let unpadded = &text[..digits];
+    let padding = text.len() - digits;
+    if padding > 2 || (padding > 0 && text.len() % 4 != 0) || digits % 4 == 1 {
+        return std::ptr::null_mut();
+    }
+    let alphabet = if url { URL } else { STANDARD };
+    let mut data = Vec::with_capacity(digits / 4 * 3 + 2);
+    let mut bits = 0u32;
+    let mut count = 0;
+    for &c in unpadded {
+        let Some(value) = alphabet.iter().position(|&a| a == c) else {
+            return std::ptr::null_mut();
+        };
+        bits = bits << 6 | value as u32;
+        count += 6;
+        if count >= 8 {
+            count -= 8;
+            data.push((bits >> count) as u8);
+            bits &= (1 << count) - 1;
+        }
+    }
+    // only the form writing gives: no bits left over after the last byte
+    if bits != 0 {
+        return std::ptr::null_mut();
+    }
+    text::make(&data)
+}
