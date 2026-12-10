@@ -43,6 +43,7 @@ pub unsafe extern "C" fn fors_run_main(
     argc: i32,
     argv: *const *const std::ffi::c_char,
 ) -> i32 {
+    crate::memory::start();
     // raw pointers aren't Send; the strings outlive the thread, which is
     // joined before this returns
     let arguments = argv as usize;
@@ -81,6 +82,7 @@ pub unsafe extern "C" fn fors_run_main(
     argc: i32,
     argv: *const *const std::ffi::c_char,
 ) -> i32 {
+    crate::memory::start();
     // SAFETY: the compiled program defines it
     unsafe { fors_locals_set_stack_limit((WASM_STACK_SIZE / 8) as i64) };
     body(argc, argv)

@@ -13,33 +13,70 @@
 use std::alloc::{Layout, alloc, alloc_zeroed, dealloc, handle_alloc_error};
 use std::cell::Cell;
 use std::ptr::null_mut;
-use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 
-/// Objects allocated and not freed yet. A program runs on one thread, so
-/// the atomic only makes the static safe to share, and Relaxed is enough.
-static ALIVE: AtomicI64 = AtomicI64::new(0);
+/// Objects allocated and not freed yet, counted in shards: tasks allocate
+/// on several threads at once, and one shared counter would have every
+/// thread writing the same cache line on every allocation. Each thread
+/// counts in its own shard (an object freed on another thread than it was
+/// made on makes one shard go up and another down), and the leak check adds
+/// them up. Until a task starts, every count goes to the first shard.
+#[repr(align(64))]
+struct Shard(AtomicI64);
 
-/// Counts an object just allocated.
-pub(crate) fn allocated() {
-    ALIVE.fetch_add(1, Ordering::Relaxed);
+const SHARDS: usize = 64;
+static ALIVE: [Shard; SHARDS] = [const { Shard(AtomicI64::new(0)) }; SHARDS];
+static NEXT_SHARD: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+thread_local! {
+    static SHARD: usize = NEXT_SHARD.fetch_add(1, Ordering::Relaxed) % SHARDS;
 }
 
-/// Counts an object just freed.
+fn shard() -> &'static AtomicI64 {
+    // before any task starts, the program's thread is the only one
+    if SHARED.load(Ordering::Relaxed) {
+        &ALIVE[SHARD.with(|shard| *shard)].0
+    } else {
+        &ALIVE[0].0
+    }
+}
+
+/// Counts an object just allocated, when the leak check will look.
+pub(crate) fn allocated() {
+    if CHECK_LEAKS.load(Ordering::Relaxed) {
+        shard().fetch_add(1, Ordering::Relaxed);
+    }
+}
+
+/// Counts an object just freed, when the leak check will look.
 pub(crate) fn freed() {
-    ALIVE.fetch_sub(1, Ordering::Relaxed);
+    if CHECK_LEAKS.load(Ordering::Relaxed) {
+        shard().fetch_sub(1, Ordering::Relaxed);
+    }
+}
+
+/// Turns the leak check on when `FORS_CHECK_LEAKS` is set; called before
+/// the program makes anything, so every object is counted.
+pub(crate) fn start() {
+    if std::env::var_os("FORS_CHECK_LEAKS").is_some() {
+        CHECK_LEAKS.store(true, Ordering::Relaxed);
+    }
 }
 
 /// When `FORS_CHECK_LEAKS` is set and objects are still alive, says how many
 /// on stderr and ends the program with exit code 1; otherwise does nothing.
 #[unsafe(no_mangle)]
 pub extern "C" fn fors_check_leaks() {
-    if std::env::var_os("FORS_CHECK_LEAKS").is_none() && !CHECK_LEAKS.load(Ordering::Relaxed) {
+    if !CHECK_LEAKS.load(Ordering::Relaxed) {
         return;
     }
 
     crate::tasks::settle();
     crate::tasks::drop_frozen();
-    let alive = ALIVE.load(Ordering::Relaxed);
+    let alive: i64 = ALIVE
+        .iter()
+        .map(|shard| shard.0.load(Ordering::Relaxed))
+        .sum();
     if alive != 0 {
         let objects = if alive == 1 {
             "object was"
@@ -54,8 +91,10 @@ pub extern "C" fn fors_check_leaks() {
     }
 }
 
-/// Whether to check for leaks without `FORS_CHECK_LEAKS`: WebAssembly has
-/// no environment, so its loader asks with [`fors_set_check_leaks`].
+/// Whether to count objects and check for leaks at the end: set from
+/// `FORS_CHECK_LEAKS` ([`start`]), or by WebAssembly's loader, which has
+/// no environment, with [`fors_set_check_leaks`]. Without it nothing is
+/// counted, which spares every allocation an atomic write.
 static CHECK_LEAKS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// Asks [`fors_check_leaks`] to check, from a loader with no environment.
@@ -69,13 +108,38 @@ pub extern "C" fn fors_set_check_leaks() {
 /// the system allocator is asked: a program makes and drops many structs,
 /// enum values and short texts, and a free list is far cheaper than the
 /// system's allocator. A freed block's first 8 bytes point to the next
-/// free block of its size. The lists belong to the thread the program runs
-/// on (see the stack module), the only one that allocates.
+/// free block of its size. Each thread has lists of its own. Without tasks
+/// the program's thread is the only one, and its lists never hold more
+/// than it once had in use. With tasks a block made on one thread (a
+/// connection's task, by the thread that accepts) is often freed on
+/// another, so once a task has started a list keeps at most [`KEPT`] bytes
+/// of a class and gives the rest back to the system, or the freeing
+/// thread's lists would grow for as long as the program runs.
 const STEP: usize = 16;
 const CLASSES: usize = 16;
+const KEPT: usize = 256 * 1024;
+
+/// Whether a task has started: from then on, lists are capped.
+static SHARED: AtomicBool = AtomicBool::new(false);
+
+/// Called when the first task starts.
+pub(crate) fn tasks_started() {
+    SHARED.store(true, Ordering::Relaxed);
+}
+
+/// A thread's free lists: each class's first free block, and how many.
+struct Pool {
+    free: [Cell<*mut u8>; CLASSES],
+    count: [Cell<usize>; CLASSES],
+}
 
 thread_local! {
-    static FREE: [Cell<*mut u8>; CLASSES] = const { [const { Cell::new(null_mut()) }; CLASSES] };
+    static POOL: Pool = const {
+        Pool {
+            free: [const { Cell::new(null_mut()) }; CLASSES],
+            count: [const { Cell::new(0) }; CLASSES],
+        }
+    };
 }
 
 /// The size class of a block of `size` bytes, when it is pooled: 1 for up
@@ -96,11 +160,12 @@ fn block_layout(size: usize) -> Layout {
 /// its size is free, else from the system; its bytes zero when `zeroed`.
 pub(crate) fn allocate(size: usize, zeroed: bool) -> *mut u8 {
     if let Some(class) = class(size) {
-        let reused = FREE.with(|free| {
-            let head = free[class - 1].get();
+        let reused = POOL.with(|pool| {
+            let head = pool.free[class - 1].get();
             if !head.is_null() {
                 // SAFETY: a free block holds the next one's address first
-                free[class - 1].set(unsafe { head.cast::<*mut u8>().read() });
+                pool.free[class - 1].set(unsafe { head.cast::<*mut u8>().read() });
+                pool.count[class - 1].set(pool.count[class - 1].get() - 1);
             }
             head
         });
@@ -137,14 +202,22 @@ pub(crate) fn allocate(size: usize, zeroed: bool) -> *mut u8 {
 /// `block` must come from [`allocate`] with the same `size`, and may not
 /// be used again.
 pub(crate) unsafe fn release_block(block: *mut u8, size: usize) {
-    match class(size) {
-        Some(class) => FREE.with(|free| {
+    let kept = class(size).is_some_and(|class| {
+        POOL.with(|pool| {
+            let kept = pool.count[class - 1].get();
+            if kept * class * STEP >= KEPT && SHARED.load(Ordering::Relaxed) {
+                return false;
+            }
             // SAFETY: the block has room for an address, and is unused now
-            unsafe { block.cast::<*mut u8>().write(free[class - 1].get()) };
-            free[class - 1].set(block);
-        }),
+            unsafe { block.cast::<*mut u8>().write(pool.free[class - 1].get()) };
+            pool.free[class - 1].set(block);
+            pool.count[class - 1].set(kept + 1);
+            true
+        })
+    });
+    if !kept {
         // SAFETY: the caller guarantees a block allocated with this layout
-        None => unsafe { dealloc(block, block_layout(size)) },
+        unsafe { dealloc(block, block_layout(size)) };
     }
 }
 
@@ -224,5 +297,44 @@ pub unsafe extern "C" fn fors_object_freeze(object: *mut i64) {
             *object = -1;
             freed();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{CLASSES, KEPT, POOL, STEP, allocate, release_block, tasks_started};
+
+    fn kept(class: usize) -> usize {
+        POOL.with(|pool| pool.count[class - 1].get())
+    }
+
+    // Blocks made on one thread and freed on another (what a server's
+    // tasks do) stop piling up on the freeing thread once tasks run: its
+    // list keeps KEPT bytes of a class, and gives the rest to the system.
+    #[test]
+    fn a_thread_freeing_others_blocks_keeps_a_bounded_list() {
+        tasks_started();
+        let size = 48;
+        let class = size / STEP;
+        let made: Vec<usize> = std::thread::spawn(move || {
+            (0..20_000).map(|_| allocate(size, true) as usize).collect()
+        })
+        .join()
+        .expect("the thread making them ends");
+        std::thread::spawn(move || {
+            for block in made {
+                // SAFETY: each block came from allocate with this size
+                unsafe { release_block(block as *mut u8, size) };
+            }
+            assert_eq!(kept(class), KEPT.div_ceil(class * STEP));
+            // the list still serves blocks first
+            let again = allocate(size, true);
+            assert_eq!(kept(class), KEPT.div_ceil(class * STEP) - 1);
+            // SAFETY: as above
+            unsafe { release_block(again, size) };
+        })
+        .join()
+        .expect("the freeing thread ends");
+        assert!(CLASSES * STEP >= size);
     }
 }

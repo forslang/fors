@@ -541,7 +541,10 @@ pub fn outside<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> 
 // Timers
 
 struct TimerEntry {
-    task: Arc<Task>,
+    /// The task to wake; let go once the timer fires or is stopped, so a
+    /// stopped timer waiting in the heap for its time doesn't keep a
+    /// finished task (and what it held) alive.
+    task: Mutex<Option<Arc<Task>>>,
     /// Fired or stopped: the count of things outside is down by one then.
     done: AtomicBool,
     fired: AtomicBool,
@@ -573,6 +576,10 @@ impl Ord for Due {
 struct Timers {
     heap: Mutex<BinaryHeap<Due>>,
     changed: Condvar,
+    /// Timers stopped before their time, still in the heap: once they are
+    /// most of it, it is pruned. A server stops one for every read that
+    /// doesn't time out.
+    stopped: AtomicUsize,
 }
 
 fn timers() -> &'static Timers {
@@ -582,6 +589,7 @@ fn timers() -> &'static Timers {
         Timers {
             heap: Mutex::new(BinaryHeap::new()),
             changed: Condvar::new(),
+            stopped: AtomicUsize::new(0),
         }
     })
 }
@@ -596,10 +604,18 @@ fn run_timers() {
                 break;
             };
             if !entry.done.swap(true, Ordering::Relaxed) {
+                let task = entry.task.lock().unwrap_or_else(|p| p.into_inner()).take();
                 let mut held = lock();
                 held.outside -= 1;
                 entry.fired.store(true, Ordering::Relaxed);
-                wake(&entry.task, &mut held);
+                if let Some(task) = task {
+                    wake(&task, &mut held);
+                }
+            } else {
+                // one stopped before its time
+                let _ = timers
+                    .stopped
+                    .try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_sub(1));
             }
         }
 
@@ -620,7 +636,7 @@ fn run_timers() {
 /// Wakes the task after `wait`.
 fn start_timer(task: &Arc<Task>, wait: Duration) -> Arc<TimerEntry> {
     let entry = Arc::new(TimerEntry {
-        task: task.clone(),
+        task: Mutex::new(Some(task.clone())),
         done: AtomicBool::new(false),
         fired: AtomicBool::new(false),
     });
@@ -636,8 +652,20 @@ fn start_timer(task: &Arc<Task>, wait: Duration) -> Arc<TimerEntry> {
 }
 
 fn stop_timer(entry: &TimerEntry) {
-    if !entry.done.swap(true, Ordering::Relaxed) {
-        lock().outside -= 1;
+    if entry.done.swap(true, Ordering::Relaxed) {
+        return;
+    }
+
+    entry.task.lock().unwrap_or_else(|p| p.into_inner()).take();
+    lock().outside -= 1;
+    let timers = timers();
+    let stopped = timers.stopped.fetch_add(1, Ordering::Relaxed) + 1;
+    if stopped >= 1024 {
+        let mut heap = timers.heap.lock().unwrap_or_else(|p| p.into_inner());
+        if stopped * 2 > heap.len() {
+            heap.retain(|due| !due.1.done.load(Ordering::Relaxed));
+            timers.stopped.store(0, Ordering::Relaxed);
+        }
     }
 }
 
@@ -1128,6 +1156,7 @@ pub unsafe extern "C" fn fors_task_spawn(
         state.children.push(child.clone());
         held.active += 1;
     }
+    crate::memory::tasks_started();
     RUNNING.fetch_add(1, Ordering::AcqRel);
     workers()[worker].push(Work::Start(child.clone(), closure as usize, entry));
     handle(Target::Task(child))
