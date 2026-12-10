@@ -94,7 +94,8 @@ internal sealed partial class LlvmEmitter
       bindings.TryAdd(parameter, TypeSymbol.Unknown);
     }
 
-    var key = $"{id}[{string.Join(", ", parameters.Select(p => bindings[p]))}]";
+    // by each type's identity, not its name: two modules' Nodes are two types
+    var key = $"{id}[{string.Join(", ", parameters.Select(p => TypeId(bindings[p])))}]";
     if (!_instances.TryGetValue(key, out var function))
     {
       var type = (FunctionTypeSymbol)TypeSymbol.Substitute(signature, bindings);
@@ -193,7 +194,7 @@ internal sealed partial class LlvmEmitter
   // printed and compared, as nothing can call it.
   private V WrapperValue(string key, string shown, FunctionTypeSymbol type, Span span, Func<List<V>, V> body)
   {
-    var cacheKey = $"{key} {type}";
+    var cacheKey = $"{key} {TypeId(type)}";
     if (!_functionBlocks.TryGetValue(cacheKey, out var block))
     {
       block = $"@closure.{_functionBlocks.Count}";
@@ -330,8 +331,8 @@ internal sealed partial class LlvmEmitter
     return bindings;
   }
 
-  private static string LocalKey(FunctionDeclaration function, Dictionary<string, TypeSymbol> bindings) =>
-    string.Join(", ", function.TypeParameters.Select(p => bindings[p.Name]));
+  private string LocalKey(FunctionDeclaration function, Dictionary<string, TypeSymbol> bindings) =>
+    string.Join(", ", function.TypeParameters.Select(p => TypeId(bindings[p.Name])));
 
   // The copy of a generic local function a use of its name goes to: the
   // local holding it, or the one a closure copied it into.

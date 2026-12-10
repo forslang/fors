@@ -2684,6 +2684,52 @@ public sealed class LlvmTests : IDisposable
   // the lowest 8 elsewhere (so `exit(-2147483648)` exits with 0 on Linux).
   internal static int ExitStatus(int code) => OperatingSystem.IsWindows() ? code : code & 0xFF;
 
+  // Two types of one name, the program's struct and a module's enum, each
+  // get their own copy of a generic function and of a wrapper value: copies
+  // are told apart by the type itself, not its name.
+  [Fact]
+  public void SameNamedTypes_GetCopiesOfTheirOwn()
+  {
+    File.WriteAllText(Path.Combine(_folder, "shapes.fors"), """
+      enum Node { Leaf(n: int), Pair(left: Node, right: Node) }
+      fn value(node: Node): int { node >> match { Leaf(n) { n } Pair(left, right) { value(left) + value(right) } } }
+      pub fn demo(): int {
+        0 -> mut total
+        [Leaf(n: 1), Pair(left: Leaf(n: 2), right: Leaf(n: 3))] >> std.lists.enumerate >> for (_, node) {
+          total + (node >> value) => total
+        }
+        total + ([1, 2] >> std.lists.map(Leaf) >> std.lists.first ?? Leaf(n: 0) >> value)
+      }
+      """);
+    const string source = """
+      use shapes
+      struct Node { value: int }
+      [Node(value: 4)] >> std.lists.enumerate >> print
+      [Node(value: 5)] >> std.lists.first >> print
+      shapes.demo() >> print
+      """;
+    var path = Path.Combine(_folder, "main.fors");
+    File.WriteAllText(path, source);
+    var emitted = Pipeline.EmitLlvm(source, path);
+    Assert.Empty(emitted.Diagnostics);
+    if (!ToolsAreThere(RuntimeFunctionsCalled(emitted.Text)))
+    {
+      return;
+    }
+
+    var ir = Path.Combine(_folder, "main.ll");
+    var executable = NativeBuild.ExecutableName(Path.Combine(_folder, "main"));
+    File.WriteAllText(ir, emitted.Text);
+    Assert.True(NativeBuild.TryLink(ir, executable, out var error), error);
+    var vmOutput = new StringWriter { NewLine = "\n" };
+    Assert.Empty(Pipeline.Run(source, vmOutput, path: path));
+    var (exitCode, output, errors) = Execute(executable);
+
+    AssertSameOutput(vmOutput.ToString(), output, exitCode, errors);
+    Assert.Equal("", errors);
+    Assert.Equal(0, exitCode);
+  }
+
   // A program using a module of its own: its functions, generic ones too,
   // its structs and enums, through the module's name or by name.
   [Fact]
