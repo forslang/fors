@@ -50,7 +50,7 @@ public static class Packages
         // a path package's own dependencies may have changed since
         var folder = Path.GetFullPath(Path.Combine(root, path));
         if (!Directory.Exists(folder) || ReadPackageProject(folder) is not { } own
-                                      || own.Dependencies.Any(d => !byName.ContainsKey(d.Name)))
+                                      || own.Dependencies.Any(d => !Covered(d, folder)))
         {
           return false;
         }
@@ -62,6 +62,13 @@ public static class Packages
     }
 
     return true;
+
+    // the lock holds what a path package asks for: as new a version, or the
+    // project's own path for that name, which wins over anything
+    bool Covered(DependencyInfo dependency, string folder) =>
+      byName.TryGetValue(dependency.Name, out var entry)
+      && (Matches(root, folder, dependency, entry)
+          || entry.Path is not null && project.Dependencies.Any(d => d.Name == dependency.Name && d.Path is not null));
   }
 
   // Fetches what the project needs, as fors.lock says where it can.

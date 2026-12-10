@@ -536,6 +536,40 @@ public sealed class PackageTests : IDisposable
     Assert.Equal("4\n", Runs(main));
   }
 
+  // A path package asking for a newer version of its own package than the
+  // lock holds makes the project fetch again; one asking for a name the
+  // project has by path is covered by that path.
+  [Fact]
+  public void APathPackageAskingForANewerVersion_IsntUpToDate()
+  {
+    if (!HasGit)
+    {
+      return;
+    }
+
+    var mathx = Repository("mathx", "v0.1.0", ("lib.fors", "pub fn n(): int { 1 }\n"));
+    Write("util/fors.project", $"Project(name: \"util\", dependencies: [\"mathx\": Dependency(git: \"{mathx}\", version: \"0.1.0\")])\n");
+    Write("util/lib.fors", "use pkg.mathx\npub fn n(): int { mathx.n() }\n");
+    Write("local/lib.fors", "pub fn n(): int { 99 }\n");
+    var app = App("\"util\": Dependency(path: \"../util\")");
+    var main = Write("app/main.fors", "use pkg.util\nutil.n() >> print\n");
+    Assert.True(Fetch(app));
+    Assert.True(Packages.IsUpToDate(app, Project(app)));
+    Assert.Equal("1\n", Runs(main));
+
+    Repository("mathx", "v0.2.0", ("lib.fors", "pub fn n(): int { 2 }\n"));
+    Write("util/fors.project", $"Project(name: \"util\", dependencies: [\"mathx\": Dependency(git: \"{mathx}\", version: \"0.2.0\")])\n");
+    Assert.False(Packages.IsUpToDate(app, Project(app)));
+    Assert.True(ProjectCheck.TryRead(main, ErrorFormat.Short, out _));
+    Assert.True(Packages.IsUpToDate(app, Project(app)));
+    Assert.Equal("2\n", Runs(main));
+
+    App("\"util\": Dependency(path: \"../util\"), \"mathx\": Dependency(path: \"../local\")");
+    Assert.True(Fetch(app));
+    Assert.True(Packages.IsUpToDate(app, Project(app)));
+    Assert.Equal("99\n", Runs(main));
+  }
+
   [Fact]
   public void Updating_MovesToTheLatestVersion()
   {
