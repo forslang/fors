@@ -1,0 +1,942 @@
+# Regular expressions: patterns that find text and take it apart. Write a
+# pattern in a raw string, so its backslashes stay as they are:
+#
+#     regex.compile(r"(?<year>\d{4})-(?<month>\d\d)") >> expect("a date") -> date
+#     "due 2026-12-10" >> regex.find(date) ?>> regex.named("year")  # "2026"
+#
+# A pattern can hold characters, `.` (any but a line break), classes
+# (`[a-z_]`, `[^,]`), `\d`, `\w` and `\s` (ASCII digits, ASCII letters,
+# digits and `_`, any white space) and their opposites `\D`, `\W`, `\S`,
+# anchors (`^` and `$` at the start and end of the text, `\b` and `\B` at
+# a word's edge or not, `\A` and `\z`), groups (`(…)`, `(?:…)` that
+# captures nothing, `(?<name>…)`), alternatives (`a|b`), repeats (`*`, `+`,
+# `?`, `{3}`, `{2,}`, `{2,5}`, each taking as much as it can, or as little
+# with a `?` after it: `*?`), backreferences (`\1`, `\k<name>`) and
+# lookaround (`(?=…)`, `(?!…)`, `(?<=…)`, `(?<!…)`). Flags change what
+# follows them in their group: `(?i)` ignores case, `(?m)` makes `^` and `$`
+# match at every line's start and end, `(?s)` lets `.` match a line break;
+# `(?i:…)` sets them for its group alone. `\n`, `\t`, `\xFF` and `\u{1F600}`
+# write characters, and a backslash before anything else that isn't a
+# letter or digit writes it as it is.
+#
+# Matching takes the first alternative that works, as Perl, Python and
+# JavaScript do, and a repeat's round that takes no characters ends the
+# repeat, as in Perl. Positions count characters, as `length` and `slice`
+# do. The matcher remembers where it has failed, so a pattern without
+# backreferences never takes exponential time, however it is written
+# (`(a*)*b` on a long run of `a`s is quick); one with them can.
+
+use std.lists
+use std.math
+use std.strings
+
+# A compiled pattern. `regex.compile` makes one.
+pub struct Regex {
+  # the pattern as written
+  pattern: string
+  # the program the matcher runs, and those of its lookarounds
+  program: [Inst]
+  looks: [[Inst]]
+  # how many groups capture, the whole match not counted
+  groups: int
+  # the named groups, by name
+  names: [string: int]
+  # how many positions a match keeps: each group's start and end, and
+  # where each loop's round started
+  slots: int
+  # whether the matcher may remember where it failed (it may unless the
+  # pattern has backreferences)
+  memo: bool
+}
+
+# Why a pattern can't be compiled, and where in it (counting characters
+# from 0).
+pub struct RegexError {
+  message: string
+  position: int
+}
+
+# What a group captured: its text and where it starts and ends in the text
+# searched.
+pub struct Group {
+  text: string
+  start: int
+  end: int
+}
+
+# A match: its text, where it starts and ends, and what each group
+# captured (none for a group that took no part), group 0 being the whole
+# match.
+pub struct Match {
+  text: string
+  start: int
+  end: int
+  groups: [Group?]
+  names: [string: int]
+}
+
+# The pattern compiled, or why it can't be:
+# `regex.compile("[a-z]+") ?? …`. Compile a pattern once and use it many
+# times; `comptime regex.compile(…)` compiles it while compiling the program.
+pub fn compile(pattern: string): Result[Regex, RegexError] {
+  pattern >> strings.chars -> chars
+  parse_alt(Parser(chars: chars), 0, Flags())? -> (node, state, i)
+  if i < (chars >> length) {
+    return Err(problem("this ) has no ( before it", i))
+  }
+  state.refs >> for (group, position) {
+    if group > state.groups {
+      return Err(problem("there is no group {group} for this to refer to", position))
+    }
+  }
+  state.refs == [] -> memo
+  Out(slots: 2 * (state.groups + 1), memo: memo) >> add(Save(slot: 0)) >> emit(node) >> add(Save(slot: 1)) >> add(Done) -> out
+  Ok(Regex(pattern: pattern, program: out.prog, looks: out.looks, groups: state.groups, names: state.names, slots: out.slots, memo: memo))
+}
+
+# Whether the pattern matches somewhere in the text.
+pub fn is_match(text: string, re: Regex): bool { (text >> find(re)) != none }
+
+# The first match in the text, or none.
+pub fn find(text: string, re: Regex): Match? { search(re, text >> strings.chars, 0) }
+
+# Every match in the text, from the start, none overlapping. After a match
+# that is empty, the search goes on a character later.
+pub fn find_all(text: string, re: Regex): [Match] {
+  text >> strings.chars -> chars
+  [] -> mut found: [Match]
+  0 -> mut at
+  while at <= (chars >> length) {
+    search(re, chars, at) ?? break -> m
+    found >> push(m) => found
+    after(m) => at
+  }
+  found
+}
+
+# The match of the whole text, or none: as if the pattern began with `\A`
+# and ended with `\z`.
+pub fn full_match(text: string, re: Regex): Match? {
+  text >> strings.chars -> chars
+  run(re, re.program, chars, 0, chars >> length, lists.repeat(-1, re.slots), Set([])) -> (found, _)
+  found ?>> then s { matched(re, chars, s) }
+}
+
+# What group `index` captured (0 for the whole match), or none when it took
+# no part.
+pub fn group(m: Match, index: int): string? {
+  if m.groups >> get(index) -> g { g.text } else { none }
+}
+
+# What the group named so captured, or none when it took no part or there
+# is no such group.
+pub fn named(m: Match, name: string): string? {
+  if m.names >> get(name) -> index { m >> group(index) } else { none }
+}
+
+# The text with its first match replaced by the template, in which `$1` is
+# what group 1 captured, `${name}` what a named group did, `$0` the whole
+# match and `$$` a dollar sign.
+pub fn replace(text: string, re: Regex, template: string): string {
+  replaced(text, re, false, fn(m: Match): string { template >> expand(m) })
+}
+
+# The text with every match replaced by the template, as `replace` writes
+# it.
+pub fn replace_all(text: string, re: Regex, template: string): string {
+  replaced(text, re, true, fn(m: Match): string { template >> expand(m) })
+}
+
+# The text with every match replaced by what the function gives for it.
+pub fn replace_with(text: string, re: Regex, change: fn(Match): string): string {
+  replaced(text, re, true, change)
+}
+
+# The text split at every match: `"a, b,c" >> regex.split(comma)` is
+# `["a", "b", "c"]` for `,\s*`.
+pub fn split(text: string, re: Regex): [string] {
+  text >> strings.chars -> chars
+  [] -> mut pieces: [string]
+  0 -> mut kept
+  0 -> mut at
+  while at <= (chars >> length) {
+    search(re, chars, at) ?? break -> m
+    pieces >> push(chars >> slice(kept..m.start) >> strings.join("")) => pieces
+    m.end => kept
+    after(m) => at
+  }
+  pieces >> push(chars >> slice(kept..(chars >> length)) >> strings.join(""))
+}
+
+# The text with a backslash before every character a pattern gives a
+# meaning to, so a pattern made from it matches the text itself.
+pub fn escape(text: string): string {
+  text >> strings.chars >> lists.map(fn(c: string): string {
+    if c != "" && r"\.^$|?*+()[]{}-" >> strings.contains(c) { "\\{c}" } else { c }
+  }) >> strings.join("")
+}
+
+# Where the search after a match goes on.
+fn after(m: Match): int { if m.end == m.start { m.end + 1 } else { m.end } }
+
+fn replaced(text: string, re: Regex, all: bool, change: fn(Match): string): string {
+  text >> strings.chars -> chars
+  [] -> mut pieces: [string]
+  0 -> mut kept
+  0 -> mut at
+  while at <= (chars >> length) {
+    search(re, chars, at) ?? break -> m
+    pieces >> push(chars >> slice(kept..m.start) >> strings.join("")) >> push(m >> change) => pieces
+    m.end => kept
+    after(m) => at
+    if !all { break }
+  }
+  pieces >> push(chars >> slice(kept..(chars >> length)) >> strings.join("")) >> strings.join("")
+}
+
+fn expand(template: string, m: Match): string {
+  template >> strings.chars -> chars
+  chars >> length -> n
+  [] -> mut out: [string]
+  0 -> mut i
+  while i < n {
+    chars >> std.system.item(i) -> c
+    chars >> get(i + 1) ?? "" -> next
+    if c != "$" || next == "" {
+      out >> push(c) => out
+      i + 1 => i
+    } else next == "$" {
+      out >> push("$") => out
+      i + 2 => i
+    } else next >> strings.is_digit {
+      digits_of(chars, i + 1) -> (text, j)
+      out >> push(m >> group(text >> parse_int ?? -1) ?? "") => out
+      j => i
+    } else next == "\{" {
+      chars >> lists.drop(i + 2) >> lists.index_of("}") -> close
+      if close -> k {
+        chars >> slice((i + 2)..(i + 2 + k)) >> strings.join("") -> name
+        if name != "" && name >> strings.chars >> lists.all(fn(d: string): bool { d >> strings.is_digit }) {
+          out >> push(m >> group(name >> parse_int ?? -1) ?? "") => out
+        } else {
+          out >> push(m >> named(name) ?? "") => out
+        }
+        i + 3 + k => i
+      } else {
+        out >> push(c) => out
+        i + 1 => i
+      }
+    } else {
+      out >> push(c) => out
+      i + 1 => i
+    }
+  }
+  out >> strings.join("")
+}
+
+fn digits_of(chars: [string], start: int): (string, int) {
+  start -> mut i
+  while (chars >> get(i) ?? "") >> strings.is_digit { i + 1 => i }
+  (chars >> slice(start..i) >> strings.join(""), i)
+}
+
+fn problem(message: string, position: int): RegexError { RegexError(message: message, position: position) }
+
+# Parsing: a pattern becomes a tree of nodes.
+
+enum Anchor { TextStart, TextEnd, LineStart, LineEnd, Boundary, NotBoundary }
+
+enum Item {
+  One(c: string)
+  Range(low: int, high: int)
+  Digit(negated: bool)
+  Word(negated: bool)
+  Space(negated: bool)
+}
+
+enum Node {
+  Empty
+  Literal(c: string, fold: bool)
+  Dot(newline: bool)
+  Chars(items: [Item], negated: bool, fold: bool)
+  At(anchor: Anchor)
+  Capture(index: int, node: Node)
+  Concat(nodes: [Node])
+  Alt(nodes: [Node])
+  Repeat(node: Node, min: int, max: int?, greedy: bool)
+  Backref(group: int, fold: bool)
+  Around(node: Node, ahead: bool, negated: bool)
+}
+
+struct Flags {
+  fold: bool = false
+  multi: bool = false
+  dot: bool = false
+}
+
+struct Parser {
+  chars: [string]
+  groups: int = 0
+  names: [string: int] = [:]
+  # each backreference's group and position
+  refs: [(int, int)] = []
+}
+
+# The character at a position, or "" past the end.
+fn at(p: Parser, i: int): string { p.chars >> get(i) ?? "" }
+
+fn parse_alt(p: Parser, start: int, flags: Flags): Result[(Node, Parser, int), RegexError] {
+  [] -> mut branches: [Node]
+  p -> mut state
+  start -> mut i
+  flags -> mut f
+  while true {
+    parse_concat(state, i, f)? -> (node, next, j, g)
+    branches >> push(node) => branches
+    next => state
+    j => i
+    g => f
+    if state >> at(i) == "|" { i + 1 => i } else { break }
+  }
+  if branches >> length == 1 { branches >> std.system.item(0) } else { Alt(nodes: branches) } -> node
+  Ok((node, state, i))
+}
+
+fn parse_concat(p: Parser, start: int, flags: Flags): Result[(Node, Parser, int, Flags), RegexError] {
+  [] -> mut nodes: [Node]
+  p -> mut state
+  start -> mut i
+  flags -> mut f
+  while true {
+    state >> at(i) -> c
+    if c == "" || c == "|" || c == ")" { break }
+    if c == "(" && state >> at(i + 1) == "?" {
+      if read_flags(state, i + 2, f) -> (g, j, closer) {
+        if closer == ")" {
+          g => f
+          j + 1 => i
+          continue
+        }
+      }
+    }
+    parse_repeat(state, i, f)? -> (node, next, j)
+    nodes >> push(node) => nodes
+    next => state
+    j => i
+  }
+  if nodes >> length == 1 { nodes >> std.system.item(0) } else nodes == [] { Empty } else { Concat(nodes: nodes) } -> node
+  Ok((node, state, i, f))
+}
+
+# Flag letters from `start` to a `:` or `)`: the flags they give, where
+# that closer is, and which it is; none for anything else.
+fn read_flags(p: Parser, start: int, flags: Flags): (Flags, int, string)? {
+  flags -> mut f
+  true -> mut on
+  start -> mut i
+  while true {
+    p >> at(i) -> c
+    if c == "i" {
+      f with(fold: on) => f
+    } else c == "m" {
+      f with(multi: on) => f
+    } else c == "s" {
+      f with(dot: on) => f
+    } else c == "-" && on {
+      false => on
+    } else c == ":" || c == ")" {
+      return (f, i, c)
+    } else {
+      return none
+    }
+    i + 1 => i
+  }
+  none
+}
+
+fn parse_repeat(p: Parser, start: int, flags: Flags): Result[(Node, Parser, int), RegexError] {
+  parse_atom(p, start, flags)? -> (atom, state, j)
+  atom -> mut node
+  j -> mut i
+  while true {
+    state >> at(i) -> c
+    if c == "*" {
+      (0, none, i + 1)
+    } else c == "+" {
+      (1, none, i + 1)
+    } else c == "?" {
+      (0, 1, i + 1)
+    } else c == "\{" {
+      counts(state, i + 1) ?? break
+    } else {
+      break
+    } -> quantifier: (int, int?, int)
+    quantifier -> (low, high, next)
+    if high -> most {
+      if most < low {
+        return Err(problem("this repeat's least, {low}, is more than its most, {most}", i))
+      }
+    }
+    if low > 1000 || (high ?? 0) > 1000 {
+      return Err(problem("a repeat's count can be at most 1000", i))
+    }
+    state >> at(next) == "?" -> lazy
+    Repeat(node: node, min: low, max: high, greedy: !lazy) => node
+    if lazy { next + 1 } else { next } => i
+  }
+  Ok((node, state, i))
+}
+
+# The counts of a `{…}` repeat from after its `{`, and where it ends; none
+# when it isn't one, so the `{` is a character.
+fn counts(p: Parser, start: int): (int, int?, int)? {
+  digits_of(p.chars, start) -> (low_text, i)
+  if p >> at(i) == "}" {
+    low_text >> parse_int ?? return none -> exactly
+    return (exactly, exactly, i + 1)
+  }
+  if p >> at(i) != "," { return none }
+  digits_of(p.chars, i + 1) -> (high_text, j)
+  if p >> at(j) != "}" || (low_text == "" && high_text == "") { return none }
+  if low_text == "" { 0 } else { low_text >> parse_int ?? return none } -> low
+  if high_text == "" { none } else { high_text >> parse_int ?? return none } -> high: int?
+  (low, high, j + 1)
+}
+
+fn parse_atom(p: Parser, start: int, f: Flags): Result[(Node, Parser, int), RegexError] {
+  p >> at(start) -> c
+  start + 1 -> i
+  if c == "." {
+    Ok((Dot(newline: f.dot), p, i))
+  } else c == "^" {
+    Ok((At(anchor: if f.multi { LineStart } else { TextStart }), p, i))
+  } else c == "$" {
+    Ok((At(anchor: if f.multi { LineEnd } else { TextEnd }), p, i))
+  } else c == "*" || c == "+" || c == "?" {
+    Err(problem("there is nothing before this {c} to repeat", start))
+  } else c == "[" {
+    parse_class(p, i, f)
+  } else c == "(" {
+    parse_group(p, start, f)
+  } else c == "\\" {
+    parse_escape(p, i, f)
+  } else {
+    Ok((Literal(c: c, fold: f.fold), p, i))
+  }
+}
+
+fn close(node: Node, state: Parser, i: int, open: int): Result[(Node, Parser, int), RegexError] {
+  if state >> at(i) == ")" { Ok((node, state, i + 1)) } else { Err(problem("this ( isn't closed", open)) }
+}
+
+fn parse_group(p: Parser, open: int, f: Flags): Result[(Node, Parser, int), RegexError] {
+  open + 1 -> i
+  if p >> at(i) != "?" {
+    p.groups + 1 -> index
+    parse_alt(p with(groups: index), i, f)? -> (inner, state, j)
+    return close(Capture(index: index, node: inner), state, j, open)
+  }
+  p >> at(i + 1) -> kind
+  if kind == "=" || kind == "!" {
+    parse_alt(p, i + 2, f)? -> (inner, state, j)
+    return close(Around(node: inner, ahead: true, negated: kind == "!"), state, j, open)
+  }
+  p >> at(i + 2) -> third
+  if kind == "<" && (third == "=" || third == "!") {
+    parse_alt(p, i + 3, f)? -> (inner, state, j)
+    return close(Around(node: inner, ahead: false, negated: third == "!"), state, j, open)
+  }
+  if kind == "<" || (kind == "P" && third == "<") {
+    if kind == "<" { i + 2 } else { i + 3 } -> name_start
+    name_of(p, name_start) -> (name, j)
+    if name == "" || p >> at(j) != ">" {
+      return Err(problem("a group's name is letters, digits and '_', closed with '>'", name_start))
+    }
+    if p.names >> has(name) {
+      return Err(problem("there is already a group named '{name}'", name_start))
+    }
+    p.groups + 1 -> index
+    parse_alt(p with(groups: index, names: p.names >> set(name, index)), j + 1, f)? -> (inner, state, k)
+    return close(Capture(index: index, node: inner), state, k, open)
+  }
+  if read_flags(p, i + 1, f) -> (g, j, closer) {
+    if closer == ":" {
+      parse_alt(p, j + 1, g)? -> (inner, state, k)
+      return close(inner, state, k, open)
+    }
+  }
+  Err(problem("'(?{kind}' starts no kind of group (or holds a flag that isn't i, m or s)", open))
+}
+
+fn name_of(p: Parser, start: int): (string, int) {
+  start -> mut i
+  while is_word(p >> at(i)) { i + 1 => i }
+  (p.chars >> slice(start..i) >> strings.join(""), i)
+}
+
+# An escape, from after its backslash.
+fn parse_escape(p: Parser, i: int, f: Flags): Result[(Node, Parser, int), RegexError] {
+  p >> at(i) -> c
+  i + 1 -> next
+  if c == "" {
+    Err(problem("the pattern ends in a lone \\", i - 1))
+  } else c != "" && "dDwWsS" >> strings.contains(c) {
+    Ok((Chars(items: [class_item(c)], negated: false, fold: false), p, next))
+  } else c == "b" {
+    Ok((At(anchor: Boundary), p, next))
+  } else c == "B" {
+    Ok((At(anchor: NotBoundary), p, next))
+  } else c == "A" {
+    Ok((At(anchor: TextStart), p, next))
+  } else c == "z" {
+    Ok((At(anchor: TextEnd), p, next))
+  } else c == "k" {
+    if p >> at(next) != "<" { return Err(problem("\\k names a group in <…>: \\k<name>", i - 1)) }
+    name_of(p, next + 1) -> (name, j)
+    if p >> at(j) != ">" { return Err(problem("\\k names a group in <…>: \\k<name>", i - 1)) }
+    p.names >> get(name) ?? return Err(problem("there is no group named '{name}' before this", i - 1)) -> index
+    Ok((Backref(group: index, fold: f.fold), p with(refs: p.refs >> push((index, i - 1))), j + 1))
+  } else c != "0" && c >> strings.is_digit {
+    digits_of(p.chars, i) -> (text, j)
+    text >> parse_int ?? 1000000 -> index
+    Ok((Backref(group: index, fold: f.fold), p with(refs: p.refs >> push((index, i - 1))), j))
+  } else {
+    char_escape(p, i)? -> found
+    if found -> (character, j) {
+      Ok((Literal(c: character, fold: f.fold), p, j))
+    } else {
+      Err(problem("unknown escape \\{c}", i - 1))
+    }
+  }
+}
+
+fn class_item(c: string): Item {
+  if c == "d" {
+    Digit(negated: false)
+  } else c == "D" {
+    Digit(negated: true)
+  } else c == "w" {
+    Word(negated: false)
+  } else c == "W" {
+    Word(negated: true)
+  } else c == "s" {
+    Space(negated: false)
+  } else {
+    Space(negated: true)
+  }
+}
+
+# A character an escape writes, from after its backslash, and where it
+# ends; none when the escape writes no character.
+fn char_escape(p: Parser, i: int): Result[(string, int)?, RegexError] {
+  p >> at(i) -> c
+  if c == "n" {
+    Ok(("\n", i + 1))
+  } else c == "t" {
+    Ok(("\t", i + 1))
+  } else c == "r" {
+    Ok(("\r", i + 1))
+  } else c == "f" {
+    Ok((strings.from_code(12), i + 1))
+  } else c == "v" {
+    Ok((strings.from_code(11), i + 1))
+  } else c == "0" {
+    Ok((strings.from_code(0), i + 1))
+  } else c == "x" || c == "u" {
+    if p >> at(i + 1) == "\{" {
+      hex_of(p, i + 2, 8) -> (text, j)
+      if p >> at(j) != "}" || text == "" { return Err(problem("\\{c}\{…} holds a character's code in hexadecimal", i - 1)) }
+      character(text, i - 1)? -> written
+      Ok((written, j + 1))
+    } else {
+      if c == "x" { 2 } else { 4 } -> width
+      hex_of(p, i + 1, width) -> (text, j)
+      if text >> length != width { return Err(problem("\\{c} takes {width} hexadecimal digits", i - 1)) }
+      character(text, i - 1)? -> written
+      Ok((written, j))
+    }
+  } else c != "" && !(c >> strings.is_letter) && !(c >> strings.is_digit) {
+    Ok((c, i + 1))
+  } else {
+    Ok(none)
+  }
+}
+
+fn hex_of(p: Parser, start: int, most: int): (string, int) {
+  start -> mut i
+  while i - start < most && "0123456789abcdefABCDEF" >> strings.contains(p >> at(i)) && p >> at(i) != "" { i + 1 => i }
+  (p.chars >> slice(start..i) >> strings.join(""), i)
+}
+
+fn character(hex: string, position: int): Result[string, RegexError] {
+  hex >> math.parse_base(16) ?? -1 -> code
+  if code < 0 || code > 1114111 || (code >= 55296 && code <= 57343) {
+    return Err(problem("\\x\{{hex}\} isn't a character", position))
+  }
+  Ok(strings.from_code(code))
+}
+
+# A class, from after its `[`.
+fn parse_class(p: Parser, start: int, f: Flags): Result[(Node, Parser, int), RegexError] {
+  start -> mut i
+  false -> mut negated
+  if p >> at(i) == "^" {
+    true => negated
+    i + 1 => i
+  }
+  [] -> mut items: [Item]
+  true -> mut first
+  while true {
+    p >> at(i) -> c
+    if c == "" { return Err(problem("this [ isn't closed", start - 1)) }
+    if c == "]" && !first { break }
+    false => first
+    class_atom(p, i)? -> (item, j)
+    if single(item) -> low {
+      if p >> at(j) == "-" && p >> at(j + 1) != "]" && p >> at(j + 1) != "" {
+        class_atom(p, j + 1)? -> (upper, k)
+        single(upper) ?? return Err(problem("a range ends in a character, not a class", j + 1)) -> high
+        if (low >> strings.code) > (high >> strings.code) {
+          return Err(problem("the range {low}-{high} is backwards", i))
+        }
+        items >> push(Range(low: low >> strings.code, high: high >> strings.code)) => items
+        k => i
+      } else {
+        items >> push(item) => items
+        j => i
+      }
+    } else {
+      items >> push(item) => items
+      j => i
+    }
+  }
+  Ok((Chars(items: items, negated: negated, fold: f.fold), p, i + 1))
+}
+
+fn single(item: Item): string? {
+  item >> match {
+    One(c) { c }
+    _ { none }
+  }
+}
+
+fn class_atom(p: Parser, i: int): Result[(Item, int), RegexError] {
+  p >> at(i) -> c
+  if c != "\\" { return Ok((One(c: c), i + 1)) }
+  p >> at(i + 1) -> e
+  if e != "" && "dDwWsS" >> strings.contains(e) { return Ok((class_item(e), i + 2)) }
+  if e == "b" { return Ok((One(c: strings.from_code(8)), i + 2)) }
+  char_escape(p, i + 1)? -> found
+  if found -> (written, j) { Ok((One(c: written), j)) } else { Err(problem("unknown escape \\{e}", i)) }
+}
+
+# Compiling: a tree of nodes becomes a program for the matcher.
+
+enum Inst {
+  Char(c: string, fold: bool)
+  AnyChar(newline: bool)
+  Class(items: [Item], negated: bool, fold: bool)
+  Assert(anchor: Anchor)
+  # go on at `first`, and if that fails at `second`; `marks` are the
+  # slots where the loops around it started, which its outcome depends on
+  Split(first: int, second: int, marks: [int])
+  Jump(to: int)
+  Save(slot: int)
+  # leave a loop at `exit` when its round took no characters
+  Progress(slot: int, exit: int)
+  Ref(group: int, fold: bool)
+  Look(index: int, ahead: bool, negated: bool)
+  Done
+}
+
+struct Out {
+  prog: [Inst] = []
+  slots: int
+  looks: [[Inst]] = []
+  memo: bool
+  # the marks of the loops being compiled, around what comes next
+  marks: [int] = []
+}
+
+fn add(out: Out, inst: Inst): Out { out with(prog: out.prog >> push(inst)) }
+
+fn here(out: Out): int { out.prog >> length }
+
+fn patch(out: Out, index: int, inst: Inst): Out { out with(prog: out.prog >> set(index, inst)) }
+
+fn choice(next: int, skip: int, greedy: bool, marks: [int]): Inst {
+  if greedy { Split(first: next, second: skip, marks: marks) } else { Split(first: skip, second: next, marks: marks) }
+}
+
+fn emit(out: Out, node: Node): Out {
+  node >> match {
+    Empty { out }
+    Literal(c, fold) { out >> add(Char(c: c, fold: fold)) }
+    Dot(newline) { out >> add(AnyChar(newline: newline)) }
+    Chars(items, negated, fold) { out >> add(Class(items: items, negated: negated, fold: fold)) }
+    At(anchor) { out >> add(Assert(anchor: anchor)) }
+    Capture(index, node: inner) { out >> add(Save(slot: 2 * index)) >> emit(inner) >> add(Save(slot: 2 * index + 1)) }
+    Concat(nodes) {
+      out -> mut o
+      nodes >> for n { o >> emit(n) => o }
+      o
+    }
+    Alt(nodes) {
+      out -> mut o
+      [] -> mut ends: [int]
+      nodes >> length -> count
+      nodes >> lists.enumerate >> for (k, branch) {
+        if k < count - 1 {
+          o >> here -> split
+          o >> add(Jump(to: 0)) >> emit(branch) => o
+          ends >> push(o >> here) => ends
+          o >> add(Jump(to: 0)) => o
+          o >> patch(split, Split(first: split + 1, second: o >> here, marks: o.marks)) => o
+        } else {
+          o >> emit(branch) => o
+        }
+      }
+      o >> here -> end
+      ends >> for e { o >> patch(e, Jump(to: end)) => o }
+      o
+    }
+    Repeat(node: inner, min, max, greedy) {
+      out -> mut o
+      0..min >> for _ { o >> emit(inner) => o }
+      if max -> most {
+        [] -> mut splits: [int]
+        min..most >> for _ {
+          splits >> push(o >> here) => splits
+          o >> add(Jump(to: 0)) >> emit(inner) => o
+        }
+        o >> here -> end
+        splits >> for s { o >> patch(s, choice(s + 1, end, greedy, o.marks)) => o }
+        o
+      } else {
+        o >> here -> top
+        o >> add(Jump(to: 0)) => o
+        if !nullable(inner) {
+          o >> emit(inner) >> add(Jump(to: top)) => o
+          o >> patch(top, choice(top + 1, o >> here, greedy, o.marks))
+        } else {
+          # a round taking no characters ends the loop, as in Perl
+          o.slots -> mark
+          o with(slots: mark + 1, marks: o.marks >> push(mark)) >> add(Save(slot: mark)) >> emit(inner) -> body
+          body >> here -> check
+          body >> add(Progress(slot: mark, exit: 0)) >> add(Jump(to: top)) -> looped
+          looped >> here -> exit
+          looped with(marks: o.marks) >> patch(top, choice(top + 1, exit, greedy, o.marks)) >> patch(check, Progress(slot: mark, exit: exit))
+        }
+      }
+    }
+    Backref(group, fold) { out >> add(Ref(group: group, fold: fold)) }
+    Around(node: inner, ahead, negated) {
+      Out(slots: out.slots, looks: out.looks, memo: out.memo) >> emit(inner) >> add(Done) -> sub
+      out with(slots: sub.slots, looks: sub.looks >> push(sub.prog)) >> add(Look(index: sub.looks >> length, ahead: ahead, negated: negated))
+    }
+  }
+}
+
+# Whether a node can match without taking a character.
+fn nullable(node: Node): bool {
+  node >> match {
+    Empty { true }
+    Literal { false }
+    Dot { false }
+    Chars { false }
+    At { true }
+    Capture(node: inner) { nullable(inner) }
+    Concat(nodes) { nodes >> lists.all(nullable) }
+    Alt(nodes) { nodes >> lists.any(nullable) }
+    Repeat(node: inner, min) { min == 0 || nullable(inner) }
+    Backref { true }
+    Around { true }
+  }
+}
+
+# Matching: backtracking over the program, remembering each place (an
+# instruction at a position) found to fail, so it is never tried again.
+
+fn search(re: Regex, chars: [string], from: int): Match? {
+  chars >> length -> n
+  lists.repeat(-1, re.slots) -> blank
+  Set([]) -> mut seen: Set[(int, [int])]
+  from -> mut start
+  while start <= n {
+    run(re, re.program, chars, start, none, blank, seen) -> (found, visited)
+    visited => seen
+    if found -> s { return matched(re, chars, s) }
+    start + 1 => start
+  }
+  none
+}
+
+fn matched(re: Regex, chars: [string], saves: [int]): Match {
+  0..(re.groups + 1) >> lists.map(fn(g: int): Group? {
+    saves >> std.system.item(2 * g) -> a
+    saves >> std.system.item(2 * g + 1) -> b
+    if a >= 0 && b >= 0 { Group(text: chars >> slice(a..b) >> strings.join(""), start: a, end: b) } else { none }
+  }) -> groups
+  groups >> get(0) ?? none ?? Group(text: "", start: 0, end: 0) -> whole
+  Match(text: whole.text, start: whole.start, end: whole.end, groups: groups, names: re.names)
+}
+
+# Runs a program from a position: the saved positions when it gets to its
+# end (at `target`, when there is one), and the places found to fail.
+fn run(re: Regex, program: [Inst], chars: [string], start: int, target: int?, saves: [int], seen: Set[(int, [int])]): ([int]?, Set[(int, [int])]) {
+  chars >> length -> n
+  [(0, start, saves)] -> mut stack
+  seen -> mut visited
+  while true {
+    stack >> last ?? break -> (resume, from, kept)
+    stack >> slice(0..((stack >> length) - 1)) => stack
+    resume -> mut pc
+    from -> mut pos
+    kept -> mut s
+    while true {
+      program >> std.system.item(pc) >> match {
+        Char(c, fold) {
+          if pos < n && same(chars >> std.system.item(pos), c, fold) {
+            pos + 1 => pos
+            pc + 1 => pc
+          } else {
+            break
+          }
+        }
+        AnyChar(newline) {
+          if pos < n && (newline || (chars >> std.system.item(pos)) != "\n") {
+            pos + 1 => pos
+            pc + 1 => pc
+          } else {
+            break
+          }
+        }
+        Class(items, negated, fold) {
+          if pos < n && holds(chars >> std.system.item(pos), items, negated, fold) {
+            pos + 1 => pos
+            pc + 1 => pc
+          } else {
+            break
+          }
+        }
+        Assert(anchor) {
+          if asserts(anchor, chars, pos) { pc + 1 => pc } else { break }
+        }
+        Split(first, second, marks) {
+          if re.memo {
+            (pc * (n + 1) + pos, marks >> for m { s >> std.system.item(m) }) -> key
+            if visited >> has(key) { break }
+            visited >> push(key) => visited
+          }
+          stack >> push((second, pos, s)) => stack
+          first => pc
+        }
+        Jump(to) { to => pc }
+        Save(slot) {
+          s >> set(slot, pos) => s
+          pc + 1 => pc
+        }
+        Progress(slot, exit) {
+          if (s >> std.system.item(slot)) == pos { exit => pc } else { pc + 1 => pc }
+        }
+        Ref(group, fold) {
+          if referred(chars, s, group, pos, fold) -> taken {
+            pos + taken => pos
+            pc + 1 => pc
+          } else {
+            break
+          }
+        }
+        Look(index, ahead, negated) {
+          look(re, index, ahead, chars, pos, s) -> result
+          if negated {
+            if result != none { break }
+          } else {
+            result ?? break => s
+          }
+          pc + 1 => pc
+        }
+        Done {
+          if target == none || target == pos { return (s, visited) }
+          break
+        }
+      }
+    }
+  }
+  (none, visited)
+}
+
+fn look(re: Regex, index: int, ahead: bool, chars: [string], pos: int, saves: [int]): [int]? {
+  re.looks >> std.system.item(index) -> program
+  if ahead {
+    run(re, program, chars, pos, none, saves, Set([])) -> (found, _)
+    return found
+  }
+  pos -> mut from
+  while from >= 0 {
+    run(re, program, chars, from, pos, saves, Set([])) -> (found, _)
+    if found != none { return found }
+    from - 1 => from
+  }
+  none
+}
+
+# How many characters the group's text takes at the position, when it is
+# there.
+fn referred(chars: [string], saves: [int], group: int, pos: int, fold: bool): int? {
+  saves >> std.system.item(2 * group) -> a
+  saves >> std.system.item(2 * group + 1) -> b
+  if a < 0 || b < 0 || pos + (b - a) > (chars >> length) { return none }
+  0..(b - a) >> for k {
+    if !same(chars >> std.system.item(a + k), chars >> std.system.item(pos + k), fold) { return none }
+  }
+  b - a
+}
+
+fn same(a: string, b: string, fold: bool): bool {
+  a == b || (fold && (a >> strings.lower) == (b >> strings.lower))
+}
+
+fn holds(c: string, items: [Item], negated: bool, fold: bool): bool {
+  admitted(c, items) || (fold && (admitted(c >> strings.lower, items) || admitted(c >> strings.upper, items))) -> inside
+  inside != negated
+}
+
+fn admitted(c: string, items: [Item]): bool {
+  items >> lists.any(fn(item: Item): bool { item >> admits(c) })
+}
+
+fn admits(item: Item, c: string): bool {
+  item >> match {
+    One(c: one) { one == c }
+    Range(low, high) {
+      c >> strings.code -> code
+      low <= code && code <= high
+    }
+    Digit(negated) { (c >> strings.is_digit) != negated }
+    Word(negated) { is_word(c) != negated }
+    Space(negated) { (c >> strings.is_space) != negated }
+  }
+}
+
+fn asserts(anchor: Anchor, chars: [string], pos: int): bool {
+  chars >> length -> n
+  anchor >> match {
+    TextStart { pos == 0 }
+    TextEnd { pos == n }
+    LineStart { pos == 0 || (chars >> std.system.item(pos - 1)) == "\n" }
+    LineEnd { pos == n || (chars >> std.system.item(pos)) == "\n" }
+    Boundary { word_at(chars, pos - 1) != word_at(chars, pos) }
+    NotBoundary { word_at(chars, pos - 1) == word_at(chars, pos) }
+  }
+}
+
+fn word_at(chars: [string], i: int): bool {
+  if i < 0 || i >= (chars >> length) { false } else { is_word(chars >> std.system.item(i)) }
+}
+
+fn is_word(c: string): bool {
+  if c == "" { return false }
+  c >> strings.code -> k
+  (k >= 48 && k <= 57) || (k >= 65 && k <= 90) || (k >= 97 && k <= 122) || k == 95
+}

@@ -157,3 +157,66 @@ use std.math
 Ok(255)
 Err("can't read \"0xff\" as a number in base 16")
 ```
+
+## Regular expressions
+
+`std.regex` finds patterns in text. Compile a pattern once with `regex.compile`, which gives a
+`Result` (a pattern can be wrong), and write it as a raw string so its backslashes stay as they
+are. `find` gives the first match or none, `find_all` every match, `is_match` whether there is
+one, and `full_match` the match of the whole text:
+
+```fors
+use std.regex
+
+regex.compile(r"(?<year>\d{4})-(?<month>\d\d)") >> expect("a date pattern") -> date
+"due 2026-12-10" >> regex.find(date) -> found
+found ?>> regex.named("year") >> print
+found ?>> regex.group(2) >> print
+found ?>> then m { (m.start, m.end) } >> print
+"2026-12, 2027-01" >> regex.find_all(date) >> std.lists.map(fn(m: regex.Match): string { m.text }) >> print
+```
+
+```text title="Output"
+2026
+12
+(4, 11)
+["2026-12", "2027-01"]
+```
+
+A match holds its text, where it starts and ends (counting characters, as `slice` does), and
+what each group captured: `regex.group(m, 1)` by number, `regex.named(m, "year")` by name, none for
+a group that took no part. `replace` and `replace_all` write a template in a match's place, `$1`
+and `${name}` being what a group captured and `$$` a dollar sign; `replace_with` asks a function;
+`split` cuts the text at every match; `escape` makes a pattern that matches a text exactly.
+
+```fors
+use std.regex
+
+regex.compile(r"(\w+)=(\d+)") >> expect("a pair") -> pair
+"x=1, y=22" >> regex.replace_all(pair, r"$2:$1") >> print
+regex.compile(r",\s*") >> expect("a comma") -> comma
+"a, b,c" >> regex.split(comma) >> print
+"1+1" >> regex.escape >> print
+```
+
+```text title="Output"
+1:x, 22:y
+["a", "b", "c"]
+1\+1
+```
+
+Patterns are Perl's, as Python and JavaScript have them: classes (`[a-z]`, `[^,]`, `\d`, `\w`,
+`\s`), anchors (`^`, `$`, `\b`), groups (`(…)`, `(?:…)`, `(?<name>…)`), repeats (`*`, `+`, `?`,
+`{2,5}`, and lazy ones with a `?` after), backreferences (`\1`, `\k<name>`), lookaround (`(?=…)`,
+`(?!…)`, `(?<=…)`, `(?<!…)`) and the flags `(?i)`, `(?m)` and `(?s)`. `\d` and `\w` are ASCII;
+`\s` is any white space. The first alternative that works wins. The engine is written in Fors and
+remembers where it has failed, so a pattern without backreferences never takes exponential
+time, however it is written (`(a*)*b` on a long run of `a`s is quick); one with backreferences
+can.
+
+A pattern known while writing the program can be compiled while compiling it, so a mistake in it
+is found then rather than when the program runs:
+
+```fors fragment
+comptime regex.compile(r"\d+") >> expect("a number pattern") -> number
+```

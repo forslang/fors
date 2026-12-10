@@ -712,6 +712,8 @@ public sealed class LlvmTests : IDisposable
     // std.crypto's digests, signatures, key derivation and passwords, and
     // std.binary's base64
     CryptoTests.Program,
+    // std.regex, written in Fors: patterns checked against .NET's on the VM
+    RegexTests.NativeProgram(),
     // std.bits, every function, and CRC-32 written with them
     "use std.bits\n" + BitsTests.Crc32Program
     + "\n[12 >> bits.and(10), 12 >> bits.or(10), 12 >> bits.xor(10), bits.not(5), 1 >> bits.shift_left(63), "

@@ -1,0 +1,130 @@
+# std.regex's own tests, run by RegexTests through `fors test`.
+
+use std.regex
+use std.regex.{Match}
+
+fn re(pattern: string): regex.Regex { regex.compile(pattern) >> expect("the pattern compiles") }
+
+fn texts(found: [Match]): [string] { found >> std.lists.map(fn(m: Match): string { m.text }) }
+
+test "groups, by number and by name" {
+  "due 2026-12-10" >> regex.find(re(r"(?<year>\d{4})-(?<month>\d\d)-(\d\d)")) -> found
+  found ?>> regex.group(0) >> assert_eq("2026-12-10")
+  found ?>> regex.named("year") >> assert_eq("2026")
+  found ?>> regex.named("month") >> assert_eq("12")
+  found ?>> regex.group(3) >> assert_eq("10")
+  found ?>> regex.named("day") >> assert_eq(none)
+  found ?>> regex.group(9) >> assert_eq(none)
+}
+
+test "where a match is" {
+  "say hello" >> regex.find(re("hel+o")) -> found
+  found ?>> then m { (m.start, m.end) } >> assert_eq((4, 9))
+}
+
+test "positions count characters" {
+  "héllo wörld" >> regex.find(re("w.r")) ?>> then m { (m.start, m.end, m.text) } >> assert_eq((6, 9, "wör"))
+  "👋👋 hi" >> regex.find(re(r"\w+")) ?>> then m { m.start } >> assert_eq(3)
+}
+
+test "a group that took no part is none" {
+  "b" >> regex.find(re("(a)|b")) ?>> regex.group(1) >> assert_eq(none)
+}
+
+test "no match is none" {
+  "abc" >> regex.find(re(r"\d")) >> assert_eq(none)
+  "abc" >> regex.is_match(re(r"\d")) >> assert_eq(false)
+  "a1c" >> regex.is_match(re(r"\d")) >> assert_eq(true)
+}
+
+test "every match" {
+  "a1 b22 c333" >> regex.find_all(re(r"\d+")) >> texts >> assert_eq(["1", "22", "333"])
+  "aaa" >> regex.find_all(re("a*")) >> texts >> assert_eq(["aaa", ""])
+}
+
+test "a whole match" {
+  "2026" >> regex.full_match(re(r"\d+")) ?>> regex.group(0) >> assert_eq("2026")
+  "2026x" >> regex.full_match(re(r"\d+")) >> assert_eq(none)
+  "aaa" >> regex.full_match(re("a+?")) ?>> regex.group(0) >> assert_eq("aaa")
+}
+
+test "replacing" {
+  "x=1, y=22" >> regex.replace_all(re(r"(\w)=(\d+)"), "$2:$1") >> assert_eq("1:x, 22:y")
+  "x=1, y=22" >> regex.replace(re(r"(\w)=(\d+)"), "[$0]") >> assert_eq("[x=1], y=22")
+  "2026-12" >> regex.replace(re(r"(?<y>\d+)-(?<m>\d+)"), r"${m}/${y} $$5") >> assert_eq("12/2026 $5")
+  "a1b2" >> regex.replace(re(r"\d"), r"${1}x") >> assert_eq("axb2")
+  "abxd" >> regex.replace_all(re("x*"), "-") >> assert_eq("-a-b--d-")
+  "one two" >> regex.replace_with(re(r"\w+"), fn(m: Match): string { m.text >> std.strings.upper }) >> assert_eq("ONE TWO")
+}
+
+test "splitting" {
+  "a, b,c" >> regex.split(re(r",\s*")) >> assert_eq(["a", "b", "c"])
+  "a1b22c" >> regex.split(re(r"\d+")) >> assert_eq(["a", "b", "c"])
+  "abc" >> regex.split(re(",")) >> assert_eq(["abc"])
+}
+
+test "escaping" {
+  "1+1=2 (really?)" >> regex.escape -> written
+  "is 1+1=2 (really?) yes" >> regex.find(re(written)) ?>> regex.group(0) >> assert_eq("1+1=2 (really?)")
+}
+
+test "flags" {
+  "Hello" >> regex.is_match(re("(?i)hello")) >> assert_eq(true)
+  "Hello" >> regex.is_match(re("hello")) >> assert_eq(false)
+  "HELLO there" >> regex.find(re("(?i:hello) there")) ?>> regex.group(0) >> assert_eq("HELLO there")
+  "HELLO THERE" >> regex.is_match(re("(?i:hello) there")) >> assert_eq(false)
+  "one\ntwo" >> regex.find_all(re(r"(?m)^\w+$")) >> texts >> assert_eq(["one", "two"])
+  "one\ntwo" >> regex.find_all(re(r"^\w+$")) >> texts >> assert_eq([])
+  "a\nb" >> regex.is_match(re("a.b")) >> assert_eq(false)
+  "a\nb" >> regex.is_match(re("(?s)a.b")) >> assert_eq(true)
+  "Ä ä" >> regex.find_all(re("(?i)ä")) >> texts >> assert_eq(["Ä", "ä"])
+}
+
+test "backreferences and lookaround" {
+  "hello hello world" >> regex.find(re(r"\b(\w+) \1\b")) ?>> regex.group(1) >> assert_eq("hello")
+  "abab" >> regex.is_match(re(r"^(?<x>ab)\k<x>$")) >> assert_eq(true)
+  "price: 30 dollars, 40 euros" >> regex.find_all(re(r"\d+(?= dollars)")) >> texts >> assert_eq(["30"])
+  "price: 30 dollars, 40 euros" >> regex.find_all(re(r"\d+(?! dollars)")) >> texts >> assert_eq(["3", "40"])
+  "$5 and 6" >> regex.find_all(re(r"(?<=\$)\d")) >> texts >> assert_eq(["5"])
+  "$5 and 6" >> regex.find_all(re(r"(?<!\$)\b\d")) >> texts >> assert_eq(["6"])
+}
+
+test "characters written by escapes" {
+  "a\tb" >> regex.is_match(re(r"a\tb")) >> assert_eq(true)
+  "AB" >> regex.is_match(re(r"\x41\u{42}")) >> assert_eq(true)
+  "😀" >> regex.is_match(re(r"\u{1F600}")) >> assert_eq(true)
+  "a.b*c" >> regex.is_match(re(r"a\.b\*c")) >> assert_eq(true)
+  "x-y" >> regex.is_match(re(r"[a-z\-]+")) >> assert_eq(true)
+}
+
+test "patterns that can't be compiled" {
+  regex.compile("a(b") >> assert_eq(Err(regex.RegexError(message: "this ( isn't closed", position: 1)))
+  regex.compile("ab)") >> assert_eq(Err(regex.RegexError(message: "this ) has no ( before it", position: 2)))
+  regex.compile("*a") >> assert_eq(Err(regex.RegexError(message: "there is nothing before this * to repeat", position: 0)))
+  regex.compile("[ab") >> assert_eq(Err(regex.RegexError(message: "this [ isn't closed", position: 0)))
+  regex.compile("[z-a]") >> assert_eq(Err(regex.RegexError(message: "the range z-a is backwards", position: 1)))
+  regex.compile(r"a{3,1}") >> assert_eq(Err(regex.RegexError(message: "this repeat's least, 3, is more than its most, 1", position: 1)))
+  regex.compile(r"a{1001}") >> assert_eq(Err(regex.RegexError(message: "a repeat's count can be at most 1000", position: 1)))
+  regex.compile(r"\q") >> assert_eq(Err(regex.RegexError(message: "unknown escape \\q", position: 0)))
+  regex.compile(r"(a)\2") >> assert_eq(Err(regex.RegexError(message: "there is no group 2 for this to refer to", position: 3)))
+  regex.compile(r"\k<x>(?<x>a)") >> assert_eq(Err(regex.RegexError(message: "there is no group named 'x' before this", position: 0)))
+  regex.compile("(?<x>a)(?<x>b)") >> assert_eq(Err(regex.RegexError(message: "there is already a group named 'x'", position: 10)))
+  regex.compile("(?q)") >> assert_eq(Err(regex.RegexError(message: "'(?q' starts no kind of group (or holds a flag that isn't i, m or s)", position: 0)))
+  regex.compile(r"a\") >> assert_eq(Err(regex.RegexError(message: "the pattern ends in a lone \\", position: 1)))
+}
+
+test "a brace that starts no repeat is a character" {
+  r"a{b}" >> regex.is_match(re(r"a{b}")) >> assert_eq(true)
+}
+
+test "nested repeats take linear time" {
+  std.lists.repeat("a", 2000) >> std.strings.join("") -> text
+  text ++ "b" >> regex.is_match(re("(a*)*c")) >> assert_eq(false)
+  text >> regex.full_match(re("(a|aa)+")) ?>> regex.group(0) >> assert_eq(text)
+}
+
+test "a pattern compiled while compiling" {
+  comptime regex.compile(r"\d+") -> number
+  number >> expect("compiles") -> compiled
+  "abc 42" >> regex.find(compiled) ?>> regex.group(0) >> assert_eq("42")
+}
