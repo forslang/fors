@@ -9,6 +9,7 @@
 # 64 bits is read as a float); an object is a map, so its keys come out in
 # sorted order.
 
+use std.binary
 use std.floats
 use std.lists
 use std.maps
@@ -82,6 +83,9 @@ pub enum Style {
 # none, the name as it is.
 pub fn styled(name: string, style: Style?): string {
   if style -> s {
+    # a field's or case's name is ASCII, and written faster as bytes
+    name >> bytes -> data
+    if data >> for b { if b >= 128 { break true } } == [] { return data >> ascii_styled(s) }
     name_words(name) -> words
     s >> match {
       Camel {
@@ -105,6 +109,66 @@ fn capitalized(word: string): string {
 fn is_upper(c: string): bool { c != (c >> strings.lower) }
 
 fn is_lower(c: string): bool { c != (c >> strings.upper) }
+
+# Where each word of an ASCII name starts and ends, found as name_words
+# finds them.
+fn word_ranges(data: bytes): [(int, int)] {
+  data >> length -> n
+  [] -> mut words: [(int, int)]
+  0 -> mut start
+  0..n >> for i {
+    data >> get(i) ?? 0 -> b
+    if b == 95 || b == 45 {
+      if i > start { words >> push((start, i)) => words }
+      i + 1 => start
+      continue
+    }
+
+    if is_upper_byte(b) && i > start {
+      data >> get(i - 1) ?? 0 -> before
+      data >> get(i + 1) ?? 0 -> after
+      if is_lower_byte(before) || (before >= 48 && before <= 57) || (is_upper_byte(before) && is_lower_byte(after)) {
+        words >> push((start, i)) => words
+        i => start
+      }
+    }
+  }
+
+  if n > start { words >> push((start, n)) => words }
+  words
+}
+
+fn is_upper_byte(b: int): bool { b >= 65 && b <= 90 }
+
+fn is_lower_byte(b: int): bool { b >= 97 && b <= 122 }
+
+fn upper_byte(b: int): int { if is_lower_byte(b) { b - 32 } else { b } }
+
+fn lower_byte(b: int): int { if is_upper_byte(b) { b + 32 } else { b } }
+
+# An ASCII name written in a style, as styled writes any name.
+fn ascii_styled(data: bytes, style: Style): string {
+  style >> match {
+    Snake | Upper { 95 }
+    Kebab { 45 }
+    Camel | Pascal { 0 }
+  } -> separator
+  [] -> mut out: [int]
+  data >> word_ranges >> std.lists.enumerate >> for (k, (a, b)) {
+    if k > 0 && separator != 0 { out >> push(separator) => out }
+    a..b >> for i {
+      data >> get(i) ?? 0 -> c
+      style >> match {
+        Upper { upper_byte(c) }
+        Snake | Kebab { lower_byte(c) }
+        Camel { if i == a && k > 0 { upper_byte(c) } else { lower_byte(c) } }
+        Pascal { if i == a { upper_byte(c) } else { lower_byte(c) } }
+      } -> written
+      out >> push(written) => out
+    }
+  }
+  out >> bytes >> binary.to_text ?? ""
+}
 
 fn name_words(name: string): [string] {
   name >> strings.chars -> cs
@@ -524,11 +588,13 @@ fn kind_name(json: Json): string {
 # `"[1, 2]" >> json.parse` is `Ok(Array([Int(1), Int(2)]))`. JSON is read
 # strictly: no trailing commas, comments, single quotes or `NaN`.
 pub fn parse(text: string): Result[Json, JsonError] {
-  text >> strings.chars -> cs
-  cs >> parse_value(cs >> skip_space(0))? -> (value, after)
-  cs >> skip_space(after) -> end
-  if end < cs >> length {
-    return Err(cs >> expected(end, "the end of the text"))
+  # read as bytes: every character JSON gives a meaning to is ASCII, and
+  # UTF-8 never uses an ASCII byte inside another character
+  text >> bytes -> data
+  data >> parse_value(data >> skip_space(0))? -> (value, after)
+  data >> skip_space(after) -> end
+  if end < data >> length {
+    return Err(data >> expected(end, "the end of the text"))
   }
 
   Ok(value)
@@ -633,279 +699,300 @@ pub fn as_object(value: Json): [string: Json]? {
 # gives what it read and where it stopped.
 
 # The character at `i`, or "" past the end.
-fn at(cs: [string], i: int): string {
-  cs >> get(i) ?? ""
+# The byte at `i`, or -1 past the end.
+fn at(data: bytes, i: int): int {
+  data >> get(i) ?? -1
 }
 
-fn is_space(c: string): bool {
-  c == " " || c == "\n" || c == "\t" || c == "\r"
+# The character starting at byte `i`, or "" past the end, for messages.
+fn char_at(data: bytes, i: int): string {
+  data >> at(i) -> b
+  if b < 0 { return "" }
+  if b < 128 { 1 } else b >= 240 { 4 } else b >= 224 { 3 } else { 2 } -> size
+  data >> slice(i..i + size) >> binary.to_text ?? ""
 }
 
-fn skip_space(cs: [string], from: int): int {
+fn cut_text(data: bytes, from: int, to: int): string {
+  data >> slice(from..to) >> binary.to_text ?? ""
+}
+
+fn is_space(b: int): bool {
+  b == 32 || b == 10 || b == 9 || b == 13
+}
+
+fn is_digit(b: int): bool { b >= 48 && b <= 57 }
+
+fn skip_space(data: bytes, from: int): int {
   from -> mut i
-  while cs >> at(i) >> is_space {
+  while data >> at(i) >> is_space {
     i + 1 => i
   }
 
   i
 }
 
-fn digits(cs: [string], from: int): int {
+fn digits(data: bytes, from: int): int {
   from -> mut i
-  while cs >> at(i) >> strings.is_digit {
+  while data >> at(i) >> is_digit {
     i + 1 => i
   }
 
   i
 }
 
-fn parse_value(cs: [string], i: int): Result[(Json, int), JsonError] {
-  cs >> at(i) -> c
-  if c == "\{" {
-    cs >> parse_object(i)
-  } else c == "[" {
-    cs >> parse_array(i)
-  } else c == "\"" {
-    cs >> parse_text(i) ?>> then (text, next) { (Text(text), next) }
-  } else c == "-" || c >> strings.is_digit {
-    cs >> parse_number(i)
-  } else c == "t" {
-    cs >> keyword(i, "true", Bool(true))
-  } else c == "f" {
-    cs >> keyword(i, "false", Bool(false))
-  } else c == "n" {
-    cs >> keyword(i, "null", Null)
+fn parse_value(data: bytes, i: int): Result[(Json, int), JsonError] {
+  data >> at(i) -> c
+  if c == 123 {
+    data >> parse_object(i)
+  } else c == 91 {
+    data >> parse_array(i)
+  } else c == 34 {
+    data >> parse_text(i) ?>> then (text, next) { (Text(text), next) }
+  } else c == 45 || c >> is_digit {
+    data >> parse_number(i)
+  } else c == 116 {
+    data >> keyword(i, "true", Bool(true))
+  } else c == 102 {
+    data >> keyword(i, "false", Bool(false))
+  } else c == 110 {
+    data >> keyword(i, "null", Null)
   } else {
-    Err(cs >> expected(i, "a value"))
+    Err(data >> expected(i, "a value"))
   }
 }
 
-fn keyword(cs: [string], i: int, word: string, value: Json): Result[(Json, int), JsonError] {
+fn keyword(data: bytes, i: int, word: string, value: Json): Result[(Json, int), JsonError] {
   word >> length -> n
-  if (cs >> slice(i..i + n) >> strings.join("")) == word {
+  if data >> slice(i..i + n) == (word >> bytes) {
     Ok((value, i + n))
   } else {
-    Err(cs >> expected(i, "a value"))
+    Err(data >> expected(i, "a value"))
   }
 }
 
 # -?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?
-fn parse_number(cs: [string], i: int): Result[(Json, int), JsonError] {
+fn parse_number(data: bytes, i: int): Result[(Json, int), JsonError] {
   i -> mut j
-  if cs >> at(j) == "-" {
+  if data >> at(j) == 45 {
     j + 1 => j
   }
 
-  if cs >> at(j) == "0" {
+  if data >> at(j) == 48 {
     j + 1 => j
-  } else cs >> at(j) >> strings.is_digit {
-    cs >> digits(j) => j
+  } else data >> at(j) >> is_digit {
+    data >> digits(j) => j
   } else {
-    return Err(cs >> expected(j, "a digit"))
+    return Err(data >> expected(j, "a digit"))
   }
 
   false -> mut is_float
-  if cs >> at(j) == "." {
-    if !(cs >> at(j + 1) >> strings.is_digit) {
-      return Err(cs >> expected(j + 1, "a digit after '.'"))
+  if data >> at(j) == 46 {
+    if !(data >> at(j + 1) >> is_digit) {
+      return Err(data >> expected(j + 1, "a digit after '.'"))
     }
 
-    cs >> digits(j + 1) => j
+    data >> digits(j + 1) => j
     true => is_float
   }
 
-  if cs >> at(j) == "e" || cs >> at(j) == "E" {
+  if data >> at(j) == 101 || data >> at(j) == 69 {
     j + 1 => j
-    if cs >> at(j) == "+" || cs >> at(j) == "-" {
+    if data >> at(j) == 43 || data >> at(j) == 45 {
       j + 1 => j
     }
 
-    if !(cs >> at(j) >> strings.is_digit) {
-      return Err(cs >> expected(j, "a digit in the exponent"))
+    if !(data >> at(j) >> is_digit) {
+      return Err(data >> expected(j, "a digit in the exponent"))
     }
 
-    cs >> digits(j) => j
+    data >> digits(j) => j
     true => is_float
   }
 
-  cs >> slice(i..j) >> strings.join("") -> text
+  data >> cut_text(i, j) -> text
   if is_float {
-    cs >> float_number(text, i, j)
+    data >> float_number(text, i, j)
   } else {
     # an int too large for 64 bits is read as a float
     text >> parse_int >> match {
       Ok(n) { Ok((Int(n), j)) }
-      Err(_) { cs >> float_number(text, i, j) }
+      Err(_) { data >> float_number(text, i, j) }
     }
   }
 }
 
-fn float_number(cs: [string], text: string, i: int, j: int): Result[(Json, int), JsonError] {
+fn float_number(data: bytes, text: string, i: int, j: int): Result[(Json, int), JsonError] {
   text >> parse_float >> match {
     Ok(f) { Ok((Float(f), j)) }
-    Err(_) { Err(cs >> error_at(i, "this number is too large for a float")) }
+    Err(_) { Err(data >> error_at(i, "this number is too large for a float")) }
   }
 }
 
 # Text in double quotes, starting at the opening one.
-fn parse_text(cs: [string], i: int): Result[(string, int), JsonError] {
+fn parse_text(data: bytes, i: int): Result[(string, int), JsonError] {
   # runs of plain characters are cut out whole; escapes go between them
   i + 1 -> mut j
   j -> mut run
   [] -> mut parts: [string]
-  cs >> at(j) -> mut c
-  while c != "\"" {
-    if c == "\\" {
-      parts >> push(cs >> slice(run..j) >> strings.join("")) => parts
-      cs >> escape(j)? -> (character, next)
+  data >> at(j) -> mut c
+  while c != 34 {
+    if c == 92 {
+      parts >> push(data >> cut_text(run, j)) => parts
+      data >> escape(j)? -> (character, next)
       parts >> push(character) => parts
       next => j
       j => run
-    } else c < " " {
-      # "" is past the end; the rest are control characters
-      return Err(if c == "" {
-        cs >> error_at(i, "this text has no closing '\"'")
+    } else c < 32 {
+      # -1 is past the end; the rest are control characters
+      return Err(if c < 0 {
+        data >> error_at(i, "this text has no closing '\"'")
       } else {
-        cs >> error_at(j, "a control character in text must be escaped")
+        data >> error_at(j, "a control character in text must be escaped")
       })
     } else {
       j + 1 => j
     }
 
-    cs >> at(j) => c
+    data >> at(j) => c
   }
 
-  cs >> slice(run..j) >> strings.join("") -> last
+  data >> cut_text(run, j) -> last
   Ok((if parts >> length == 0 { last } else { parts >> push(last) >> strings.join("") }, j + 1))
 }
 
 # The escape starting with the `\` at `j`.
-fn escape(cs: [string], j: int): Result[(string, int), JsonError] {
-  cs >> at(j + 1) >> match {
-    "\"" { Ok(("\"", j + 2)) }
-    "\\" { Ok(("\\", j + 2)) }
-    "/" { Ok(("/", j + 2)) }
-    "b" { Ok((8 >> strings.from_code, j + 2)) }
-    "f" { Ok((12 >> strings.from_code, j + 2)) }
-    "n" { Ok(("\n", j + 2)) }
-    "r" { Ok(("\r", j + 2)) }
-    "t" { Ok(("\t", j + 2)) }
-    "u" { cs >> unicode(j) }
-    _ { Err(cs >> error_at(j, "unknown escape '\\{cs >> at(j + 1)}'")) }
+fn escape(data: bytes, j: int): Result[(string, int), JsonError] {
+  data >> at(j + 1) >> match {
+    34 { Ok(("\"", j + 2)) }
+    92 { Ok(("\\", j + 2)) }
+    47 { Ok(("/", j + 2)) }
+    98 { Ok((8 >> strings.from_code, j + 2)) }
+    102 { Ok((12 >> strings.from_code, j + 2)) }
+    110 { Ok(("\n", j + 2)) }
+    114 { Ok(("\r", j + 2)) }
+    116 { Ok(("\t", j + 2)) }
+    117 { data >> unicode(j) }
+    _ { Err(data >> error_at(j, "unknown escape '\\{data >> char_at(j + 1)}'")) }
   }
 }
 
 # A `\uXXXX` escape at `j`; a character past U+FFFF is two of them, a high
 # surrogate (D800–DBFF) followed by a low one (DC00–DFFF).
-fn unicode(cs: [string], j: int): Result[(string, int), JsonError] {
-  cs >> hex4(j + 2)? -> code
+fn unicode(data: bytes, j: int): Result[(string, int), JsonError] {
+  data >> hex4(j + 2)? -> code
   if code >= 55296 && code <= 56319 {
-    if cs >> at(j + 6) == "\\" && cs >> at(j + 7) == "u" {
-      cs >> hex4(j + 8)? -> low
+    if data >> at(j + 6) == 92 && data >> at(j + 7) == 117 {
+      data >> hex4(j + 8)? -> low
       if low >= 56320 && low <= 57343 {
         return Ok((((code - 55296) * 1024 + (low - 56320) + 65536) >> strings.from_code, j + 12))
       }
     }
 
-    return Err(cs >> error_at(j, "this \\u escape starts a surrogate pair, but no second half follows"))
+    return Err(data >> error_at(j, "this \\u escape starts a surrogate pair, but no second half follows"))
   }
 
   if code >= 56320 && code <= 57343 {
-    return Err(cs >> error_at(j, "this \\u escape is the second half of a surrogate pair, without the first"))
+    return Err(data >> error_at(j, "this \\u escape is the second half of a surrogate pair, without the first"))
   }
 
   Ok((code >> strings.from_code, j + 6))
 }
 
-fn hex4(cs: [string], from: int): Result[int, JsonError] {
+fn hex4(data: bytes, from: int): Result[int, JsonError] {
   0 -> mut value
   from..from + 4 >> for k {
-    if cs >> at(k) >> hex_digit -> digit {
+    if data >> at(k) >> hex_digit -> digit {
       value * 16 + digit => value
     } else {
-      return Err(cs >> expected(k, "a hex digit"))
+      return Err(data >> expected(k, "a hex digit"))
     }
   }
 
   Ok(value)
 }
 
-fn hex_digit(c: string): int? {
-  if c >> length != 1 {
-    none
+fn hex_digit(b: int): int? {
+  if b >= 48 && b <= 57 {
+    b - 48
+  } else b >= 97 && b <= 102 {
+    b - 87
+  } else b >= 65 && b <= 70 {
+    b - 55
   } else {
-    "0123456789abcdef" >> strings.index_of(c >> strings.lower)
+    none
   }
 }
 
-fn parse_array(cs: [string], i: int): Result[(Json, int), JsonError] {
-  cs >> skip_space(i + 1) -> j
-  if cs >> at(j) == "]" {
+fn parse_array(data: bytes, i: int): Result[(Json, int), JsonError] {
+  data >> skip_space(i + 1) -> j
+  if data >> at(j) == 93 {
     Ok((Array([]), j + 1))
   } else {
-    cs >> array_items(j, [])
+    data >> array_items(j, [])
   }
 }
 
-fn array_items(cs: [string], i: int, items: [Json]): Result[(Json, int), JsonError] {
-  cs >> parse_value(i)? -> (value, after)
+fn array_items(data: bytes, i: int, items: [Json]): Result[(Json, int), JsonError] {
+  data >> parse_value(i)? -> (value, after)
   items >> push(value) -> more
-  cs >> skip_space(after) -> j
-  cs >> at(j) >> match {
-    "," { cs >> array_items(cs >> skip_space(j + 1), more) }
-    "]" { Ok((Array(more), j + 1)) }
-    _ { Err(cs >> expected(j, "',' or ']'")) }
+  data >> skip_space(after) -> j
+  data >> at(j) >> match {
+    44 { data >> array_items(data >> skip_space(j + 1), more) }
+    93 { Ok((Array(more), j + 1)) }
+    _ { Err(data >> expected(j, "',' or ']'")) }
   }
 }
 
-fn parse_object(cs: [string], i: int): Result[(Json, int), JsonError] {
-  cs >> skip_space(i + 1) -> j
-  if cs >> at(j) == "}" {
+fn parse_object(data: bytes, i: int): Result[(Json, int), JsonError] {
+  data >> skip_space(i + 1) -> j
+  if data >> at(j) == 125 {
     Ok((Object([:]), j + 1))
   } else {
-    cs >> object_entries(j, [:])
+    data >> object_entries(j, [:])
   }
 }
 
-fn object_entries(cs: [string], i: int, entries: [string: Json]): Result[(Json, int), JsonError] {
-  if cs >> at(i) != "\"" {
-    return Err(cs >> expected(i, "a key in double quotes"))
+fn object_entries(data: bytes, i: int, entries: [string: Json]): Result[(Json, int), JsonError] {
+  if data >> at(i) != 34 {
+    return Err(data >> expected(i, "a key in double quotes"))
   }
 
-  cs >> parse_text(i)? -> (key, after_key)
-  cs >> skip_space(after_key) -> colon
-  if cs >> at(colon) != ":" {
-    return Err(cs >> expected(colon, "':'"))
+  data >> parse_text(i)? -> (key, after_key)
+  data >> skip_space(after_key) -> colon
+  if data >> at(colon) != 58 {
+    return Err(data >> expected(colon, "':'"))
   }
 
-  cs >> parse_value(cs >> skip_space(colon + 1))? -> (value, after)
+  data >> parse_value(data >> skip_space(colon + 1))? -> (value, after)
   entries >> set(key, value) -> more
-  cs >> skip_space(after) -> j
-  cs >> at(j) >> match {
-    "," { cs >> object_entries(cs >> skip_space(j + 1), more) }
-    "}" { Ok((Object(more), j + 1)) }
-    _ { Err(cs >> expected(j, "',' or '}'")) }
+  data >> skip_space(after) -> j
+  data >> at(j) >> match {
+    44 { data >> object_entries(data >> skip_space(j + 1), more) }
+    125 { Ok((Object(more), j + 1)) }
+    _ { Err(data >> expected(j, "',' or '}'")) }
   }
 }
 
-fn expected(cs: [string], i: int, what: string): JsonError {
-  cs >> at(i) -> c
+fn expected(data: bytes, i: int, what: string): JsonError {
+  data >> char_at(i) -> c
   if c == "" {
-    cs >> error_at(i, "expected {what}, found the end of the text")
+    data >> error_at(i, "expected {what}, found the end of the text")
   } else {
-    cs >> error_at(i, "expected {what}, found '{c}'")
+    data >> error_at(i, "expected {what}, found '{c}'")
   }
 }
 
-# The line and column of `at`, counting from 1.
-fn error_at(cs: [string], at: int, message: string): JsonError {
+# The line and column of the byte `at`, counting from 1, columns in
+# characters.
+fn error_at(data: bytes, at: int, message: string): JsonError {
   1 -> mut line
   1 -> mut column
-  cs >> slice(0..at) >> for c {
-    if c == "\n" {
+  data >> slice(0..at) >> for b {
+    if b == 10 {
       line + 1 => line
       1 => column
-    } else {
+    } else b < 128 || b >= 192 {
+      # a byte that doesn't continue a character starts one
       column + 1 => column
     }
   }
@@ -920,6 +1007,11 @@ fn float_text(f: float): string {
 }
 
 fn quote(text: string): string {
+  # most text has nothing to escape, which its bytes tell faster than its
+  # characters: a quote, a backslash or a control character
+  if text >> bytes >> for b { if b < 32 || b == 34 || b == 92 { break true } } == [] {
+    return "\"{text}\""
+  }
   text >> strings.chars >> for c { c >> escape_char } >> strings.join("") -> inner
   "\"{inner}\""
 }
