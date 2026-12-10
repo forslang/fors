@@ -198,7 +198,7 @@ internal partial class TypeChecker
 
   private Span UseSpanOf(string name) => _useNames.TryGetValue(name, out var span) ? span : Span.Hidden;
 
-  private TypeSymbol CheckStructCreation(CallExpression e, StructDefinition structType)
+  private TypeSymbol CheckStructCreation(CallExpression e, StructDefinition structType, TypeSymbol? expected = null)
   {
     if (e.Arguments.Any(a => a is SpreadExpression))
     {
@@ -206,7 +206,7 @@ internal partial class TypeChecker
     }
 
     var bindings = new Dictionary<string, TypeSymbol>();
-    var given = CheckFieldArguments(structType.Generic, e.Arguments, bindings);
+    var given = CheckFieldArguments(structType.Generic, e.Arguments, bindings, ExpectedArguments(structType, expected));
 
     // With positional arguments, which are already reported, the fields they
     // were meant for would only show up again as missing.
@@ -227,6 +227,25 @@ internal partial class TypeChecker
     Record(e.Callee.Span, structType.Name,
       new Variable(created, false, SymbolKind.Struct, structType.Declaration.NameSpan));
     return created;
+  }
+
+  // The type arguments the type wanted where a struct is made gives it.
+  private static Dictionary<string, TypeSymbol> ExpectedArguments(StructDefinition definition, TypeSymbol? expected)
+  {
+    var bindings = new Dictionary<string, TypeSymbol>();
+    var inner = expected is OptionalTypeSymbol optional ? optional.Inner : expected;
+    if (inner is StructTypeSymbol expectedStruct && ReferenceEquals(expectedStruct.Definition, definition))
+    {
+      foreach (var (parameter, argument) in definition.TypeParameters.Zip(expectedStruct.TypeArguments))
+      {
+        if (argument != TypeSymbol.Unknown)
+        {
+          bindings[parameter] = argument;
+        }
+      }
+    }
+
+    return bindings;
   }
 
   private int _spreadPlaces;
@@ -383,8 +402,9 @@ internal partial class TypeChecker
   // creating a generic struct), the values decide its type parameters, and
   // are checked once all are known.
   private HashSet<string> CheckFieldArguments(StructTypeSymbol structType, IReadOnlyList<Expression> arguments,
-    Dictionary<string, TypeSymbol>? bindings = null)
+    Dictionary<string, TypeSymbol>? bindings = null, Dictionary<string, TypeSymbol>? fromContext = null)
   {
+    fromContext ??= [];
     var checks = new List<(TypeSymbol Declared, TypeSymbol Actual, Span Span)>();
     var given = new HashSet<string>();
     foreach (var argument in arguments)
@@ -417,7 +437,10 @@ internal partial class TypeChecker
       }
 
       Record(named.NameSpan, named.Name, FieldVariable(field));
-      var expected = bindings is null ? field.Type : TypeSymbol.Substitute(field.Type, bindings);
+      var expected = bindings is null
+        ? field.Type
+        : TypeSymbol.Substitute(field.Type,
+          bindings.Concat(fromContext.Where(b => !bindings.ContainsKey(b.Key))).ToDictionary());
       var actual = CheckExpression(named.Value, expected);
       if (bindings is not null)
       {
@@ -425,6 +448,16 @@ internal partial class TypeChecker
       }
 
       checks.Add((field.Type, actual, named.Value.Span));
+    }
+
+    // a type parameter the values leave open takes the type wanted where
+    // the struct is made (`Store(inbox: sender)` returned as a Store[T])
+    if (bindings is not null)
+    {
+      foreach (var (parameter, argument) in fromContext)
+      {
+        bindings.TryAdd(parameter, argument);
+      }
     }
 
     foreach (var (declared, actual, span) in checks)

@@ -1436,7 +1436,7 @@ internal partial class TypeChecker(
 
     if (StructCreatedBy(e) is { } structType)
     {
-      return CheckStructCreation(e, structType);
+      return CheckStructCreation(e, structType, expected);
     }
 
     // A lambda called on the spot (`fn(n) { … }(x)`) takes its parameter

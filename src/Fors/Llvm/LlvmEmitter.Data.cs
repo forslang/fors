@@ -99,9 +99,19 @@ internal sealed partial class LlvmEmitter
         return Unsupported("a struct missing a field", span);
       }
 
+      // a generic struct's default is typed with its type parameters
+      // (`all: [T] = []`), which are this struct's type arguments here
+      var saved = _bindings;
+      if (type.TypeArguments.Count > 0)
+      {
+        _bindings = new Dictionary<string, TypeSymbol>(saved.Concat(type.Bindings)
+          .GroupBy(p => p.Key).ToDictionary(g => g.Key, g => g.Last().Value));
+      }
+
       var value = BytesLiterals.ValueOf(fallback) is { } data
         ? new V(BytesConstant(data), TypeSymbol.Bytes)
         : Coerce(EmitExpression(fallback), fields[i].Type, span);
+      _bindings = saved;
       if (IsDead(value))
       {
         return V.Never;

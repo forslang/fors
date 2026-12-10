@@ -42,7 +42,7 @@ internal sealed record StructTypeSymbol(StructDefinition Definition, IReadOnlyLi
   private StructField Instantiate(StructField field) =>
     TypeArguments.Count == 0 ? field : field with { Type = Substitute(field.Type, Bindings) };
 
-  private Dictionary<string, TypeSymbol> Bindings =>
+  internal Dictionary<string, TypeSymbol> Bindings =>
     Definition.TypeParameters.Zip(TypeArguments).ToDictionary(p => p.First, p => p.Second);
 
   // The same declaration, not just the same name: two modules may each

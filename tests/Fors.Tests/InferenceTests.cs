@@ -178,6 +178,28 @@ public class InferenceTests
     Assert.Contains(Errors(source), e => e.Message == "expected string, list or bytes, found int");
   }
 
+  // A generic struct takes a type argument its values leave open from the
+  // type wanted where it is made, so a hole in a value is filled by it.
+  [Fact]
+  public void AGenericStruct_TakesWhatItsValuesLeaveOpenFromTheTypeWanted()
+  {
+    const string source = """
+      struct Box[T] { items: [T], first: T? = none }
+      fn empty[T](): Box[T] {
+        [] -> items
+        Box(items: items)
+      }
+      Box(items: []) -> b: Box[int]
+      b.first >> print
+      """;
+
+    Assert.Equal("[T]", TypeOf(source, "items"));
+    Assert.Equal("Box[int]", TypeOf(source, "b"));
+    Assert.Empty(Errors(source));
+    Assert.Contains(Errors(source.Replace("Box(items: []) -> b: Box[int]", "Box(items: [1]) -> b: Box[string]")),
+      e => e.Message == "expected Box[string], found Box[int]");
+  }
+
   // A generic call inside a generic function whose type is only told
   // further on, by the function's own return type, takes the function's
   // traits for it once the file is checked.

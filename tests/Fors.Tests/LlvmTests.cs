@@ -1858,6 +1858,48 @@ public sealed class LlvmTests : IDisposable
     [] >> get(0) -> nothing: [int]?
     nothing >> match { none { "none" } [] { "empty" } _ { "more" } } >> print
     """,
+    // a generic struct takes the type arguments its values leave open from
+    // the type wanted where it is made: a channel made in a generic
+    // function and returned in a Store[T] carries T's values, and a
+    // generic struct's default is of its type arguments
+    """
+    use std.tasks
+    struct Store[T] { inbox: tasks.Sender[Message[T]] }
+    enum Message[T] {
+      Put(value: T)
+      Get(reply: tasks.Sender[T?])
+    }
+    fn start[T](scope: tasks.Scope): Store[T] {
+      tasks.channel() -> (sender, inbox)
+      scope >> tasks.spawn(fn() { inbox >> run }) -> _
+      Store(inbox: sender)
+    }
+    fn run[T](inbox: tasks.Receiver[Message[T]]) {
+      none -> mut kept: T?
+      inbox >> for message {
+        message >> match {
+          Put(value) { value => kept }
+          Get(reply) { reply >> tasks.send(kept) }
+        }
+      }
+    }
+    tasks.scope(fn(scope) {
+      scope >> start -> store: Store[string]
+      store.inbox >> tasks.send(Put(value: "sunny"))
+      store.inbox >> tasks.ask(fn(reply) { Get(reply: reply) }) >> print
+      store.inbox >> tasks.close
+    }) -> _
+    struct Box[T] { item: T?, all: [T] = [] }
+    fn empty[T](): Box[T] {
+      [] -> none_yet
+      Box(item: none, all: none_yet)
+    }
+    Box(item: none) -> b: Box[int]
+    b with(item: 3) >> print
+    Box(item: 5) >> print
+    empty() -> e: Box[string]
+    e with(all: ["a"]) >> print
+    """,
     // bounded channels and select: a sender waiting for room, the first
     // ready choice, a closed channel, an after, a select loop in a task,
     // and a message left unread on a top-level channel (freed at the end)
