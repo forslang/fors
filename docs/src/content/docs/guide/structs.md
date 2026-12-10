@@ -123,3 +123,18 @@ Box(value: "a") >> print
 Box(value: 1)
 Box(value: "a")
 ```
+
+A type parameter the values leave open, such as the items of an empty list
+or a `none`, takes the type wanted where the struct is made: a written type,
+a function's return type, or a parameter's.
+
+```fors
+struct Queue[T] { items: [T], first: T? = none }
+
+Queue(items: []) -> waiting: Queue[string]
+waiting with(items: ["a"]) >> print
+```
+
+```text title="Output"
+Queue(items: ["a"], first: none)
+```
