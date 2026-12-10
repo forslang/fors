@@ -19,7 +19,7 @@ internal partial class LanguageServer
     var key = (path, text, offset);
     if (!_catalogs.TryGetValue(key, out var catalog))
     {
-      catalog = Pipeline.Catalog(text, path, offset, ReadOpen, _modules);
+      catalog = Pipeline.Catalog(text, path, offset, ReadOpen, _catalogModules);
       _catalogs[key] = catalog;
     }
 

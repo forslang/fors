@@ -49,7 +49,15 @@ public static partial class Pipeline
     var at = Span.Empty(new Position(source.Length, 0, 0));
     var extra = modules.Select(m => new UseDeclaration(
       [.. m.Path.Split('.').Select(p => new UseName(p, at))], new UseName(m.Alias, at), null, at));
-    parsed = parsed with { Program = parsed.Program with { Uses = [.. parsed.Program.Uses, .. extra] } };
+    // Only a pipe's targets need the file checked; the names to import
+    // need only the modules, so without a pipe they are loaded by a program
+    // holding nothing but their uses, which keeps a keystroke cheap.
+    parsed = parsed with
+    {
+      Program = probed is null
+        ? new ProgramNode([.. extra], [], [], [])
+        : parsed.Program with { Uses = [.. parsed.Program.Uses, .. extra] },
+    };
 
     var (loaded, reusable) = LoadReusing(parsed, path, readFile, cache, excluded);
     if (cache is not null)

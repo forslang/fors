@@ -20,6 +20,13 @@ internal partial class LanguageServer
   // changes, since it decides itself what still holds.
   private readonly ModuleCache _modules = new();
 
+  // Completion's catalog loads every module a file could import, and the
+  // standard library's write impls into each other (std.sqlite's into
+  // std.json); in the cache above that kept std.json, and every module
+  // built on it, from being used again for the file's own diagnostics,
+  // which then took several times as long after each completion.
+  private readonly ModuleCache _catalogModules = new();
+
   // A document opened, changed or closed: what was worked out may be out
   // of date.
   private void ForgetResults()
