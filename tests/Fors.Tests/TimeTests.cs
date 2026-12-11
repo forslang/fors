@@ -137,6 +137,51 @@ public class TimeTests
     Assert.EndsWith($"{expected}\n", Run("std.time.timestamps.now() >> std.time.timestamps.format_local >> print"));
   }
 
+  // The usual form is read from its bytes and anything else the slow way;
+  // both give .NET's moment, for every kind of fraction and offset.
+  [Fact]
+  public void Timestamps_ParseAsDotNetReadsThem()
+  {
+    var random = new Random(7);
+    var texts = new List<string>();
+    for (var i = 0; i < 400; i++)
+    {
+      var moment = new DateTime(1700, 1, 1).AddSeconds(random.NextDouble() * 17_000_000_000);
+      var fraction = random.Next(4) switch
+      {
+        0 => "",
+        1 => "." + random.Next(10),
+        2 => "." + random.Next(1_000_000).ToString("D6"),
+        _ => "." + random.Next(1_000_000_000).ToString("D9"),
+      };
+      var zone = random.Next(3) switch
+      {
+        0 => "Z",
+        1 => $"+{random.Next(14):D2}:{random.Next(4) * 15:D2}",
+        _ => $"-{random.Next(12):D2}:{random.Next(2) * 30:D2}",
+      };
+      var separator = random.Next(5) == 0 ? " " : "T";
+      // without seconds, the slow way
+      var time = random.Next(8) == 0 ? moment.ToString("HH:mm") : moment.ToString("HH:mm:ss") + fraction;
+      texts.Add($"{moment:yyyy-MM-dd}{separator}{time}{zone}");
+    }
+
+    var source = Uses + "[" + string.Join(", ", texts.Select(t => $"\"{t}\"")) + "]"
+                 + " >> for t { t >> timestamps.parse ?>> then i { i.nanoseconds } } >> for r { r >> print }";
+    var expected = texts.Select(t =>
+    {
+      // .NET rounds a fraction to 7 digits, so it reads the whole seconds
+      // and the fraction is counted from the text
+      var digits = t.Contains('.') ? new string(t[(t.IndexOf('.') + 1)..].TakeWhile(char.IsAsciiDigit).ToArray()) : "";
+      var whole = digits == "" ? t : t.Replace("." + digits, "");
+      var parsed = DateTimeOffset.Parse(whole.Replace(' ', 'T'), CultureInfo.InvariantCulture);
+      var nanos = digits == "" ? 0 : long.Parse(digits.PadRight(9, '0'));
+      return $"Ok({(parsed.UtcTicks - DateTime.UnixEpoch.Ticks) * 100 + nanos})";
+    });
+
+    Assert.Equal(expected, Lines(source));
+  }
+
   [Fact]
   public void FormattedTimestamps_ParseBackToTheSameMoment()
   {

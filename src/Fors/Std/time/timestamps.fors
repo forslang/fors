@@ -1,12 +1,12 @@
 # Moments, independent of any calendar or time zone. For example
 # `timestamps.now()` or `"2026-11-12T14:30:00Z" >> timestamps.parse`.
 
-use std.time.date_times
-use std.time.date_times.DateTime
-use std.time.dates
-use std.time.durations.Duration
 use std.json
 use std.json.Jsonable
+use std.time.dates
+use std.time.date_times
+use std.time.date_times.DateTime
+use std.time.durations.Duration
 
 # A moment: nanoseconds since 1970-01-01 00:00 UTC (negative before it),
 # which reaches from about 1677 to 2262; a `Date` has no such limit.
@@ -77,6 +77,10 @@ pub fn format_local(timestamp: Timestamp): string {
 # A moment in ISO 8601 with its time zone, `2026-11-12T14:30:00Z` (UTC) or
 # `2026-11-12T15:30:00+01:00`, or an error saying what is wrong.
 pub fn parse(text: string): Result[Timestamp, string] {
+  # the usual form, read from its bytes; anything else (and every error)
+  # is read below
+  if text >> quick -> (local, offset) { return local >> moment(offset, text) }
+
   if text >> std.strings.ends_with("Z") {
     text >> slice(0..(text >> length) - 1) >> date_times.parse? -> utc
     return utc >> moment(0, text)
@@ -92,7 +96,7 @@ pub fn parse(text: string): Result[Timestamp, string] {
   text >> slice(at + 1..at + 3) -> hours_text
   text >> slice(at + 4..at + 6) -> minutes_text
   if ((sign != "+" && sign != "-") || (text >> slice(at + 3..at + 4)) != ":"
-      || !(hours_text >> std.strings.is_digit) || !(minutes_text >> std.strings.is_digit)) {
+    || !(hours_text >> std.strings.is_digit) || !(minutes_text >> std.strings.is_digit)) {
     return Err(no_zone)
   }
 
@@ -107,6 +111,78 @@ pub fn parse(text: string): Result[Timestamp, string] {
   local >> moment(if sign == "+" { offset } else { -offset }, text)
 }
 
+# `2026-12-10T14:30:00` (or a space for the T), a fraction of up to nine
+# digits, and `Z` or `+01:00`: the date and time, and the offset in
+# seconds; none for anything else, which parse reads the slow way.
+fn quick(text: string): (DateTime, int)? {
+  text >> bytes -> b
+  b >> length -> n
+  if n < 20 || b >> at(4) != 45 || b >> at(7) != 45 || (b >> at(10) != 84 && b >> at(10) != 32) ||
+    b >> at(13) != 58 || b >> at(16) != 58 {
+    return none
+  }
+
+  b >> number(0, 4) ?? return none -> year
+  b >> number(5, 7) ?? return none -> month
+  b >> number(8, 10) ?? return none -> day
+  b >> number(11, 13) ?? return none -> hour
+  b >> number(14, 16) ?? return none -> minute
+  b >> number(17, 19) ?? return none -> second
+  if month < 1 || month > 12 || day < 1 || day > dates.days_in_month(year, month) || hour > 23 || minute > 59 ||
+    second > 59 {
+    return none
+  }
+
+  19 -> mut i
+  0 -> mut nanosecond
+  if b >> at(19) == 46 {
+    20 => i
+    while i < n && b >> at(i) >= 48 && b >> at(i) <= 57 {
+      i + 1 => i
+    }
+
+    if i == 20 || i > 29 { return none }
+    b >> number(20, i) ?? return none -> value
+    value -> mut scaled
+    i - 20 -> mut places
+    while places < 9 {
+      scaled * 10 => scaled
+      places + 1 => places
+    }
+
+    scaled => nanosecond
+  }
+
+  if b >> at(i) == 90 && i + 1 == n {
+    0
+  } else (b >> at(i) == 43 || b >> at(i) == 45) && i + 6 == n && b >> at(i + 3) == 58 {
+    b >> number(i + 1, i + 3) ?? return none -> hours
+    b >> number(i + 4, i + 6) ?? return none -> minutes
+    if hours > 23 || minutes > 59 { return none }
+    hours * 3600 + minutes * 60 -> size
+    if b >> at(i) == 43 { size } else { -size }
+  } else {
+    return none
+  } -> offset
+  date_times.DateTime(date: dates.Date(year: year, month: month, day: day),
+    time: std.time.times.Time(hour: hour, minute: minute, second: second, nanosecond: nanosecond)) -> local
+  (local, offset)
+}
+
+fn at(b: bytes, i: int): int { b >> get(i) ?? -1 }
+
+# The digits from `from` to `to` as a number; none when one isn't a digit.
+fn number(b: bytes, from: int, to: int): int? {
+  0 -> mut value
+  from..to >> for i {
+    b >> at(i) -> c
+    if c < 48 || c > 57 { return none }
+    value * 10 + c - 48 => value
+  }
+
+  value
+}
+
 # The moment a date and time is at, `offset` seconds ahead of UTC, or an
 # error when a Timestamp can't hold it.
 fn moment(local: DateTime, offset: int, text: string): Result[Timestamp, string] {
@@ -119,8 +195,8 @@ fn moment(local: DateTime, offset: int, text: string): Result[Timestamp, string]
   dates.to_unix_days(local.date) * 86400 + t.hour * 3600 + t.minute * 60 + t.second - offset -> seconds
   # The int's ends: -9223372036854775808 and 9223372036854775807 nanoseconds.
   if (seconds > 9223372036 || seconds < -9223372037
-      || (seconds == 9223372036 && t.nanosecond > 854775807)
-      || (seconds == -9223372037 && t.nanosecond < 145224192)) {
+    || (seconds == 9223372036 && t.nanosecond > 854775807)
+    || (seconds == -9223372037 && t.nanosecond < 145224192)) {
     return Err(outside)
   }
 
