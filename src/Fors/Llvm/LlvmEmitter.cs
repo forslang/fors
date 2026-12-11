@@ -195,6 +195,9 @@ internal sealed partial class LlvmEmitter(string file, NativeInputs inputs, Diag
 
     // before the string constants are written: it makes the files' names
     var files = FileTable();
+    // before the type definitions are written: sharing the globals' types
+    // can declare types nothing else used, such as an enum case's block
+    var freeze = UsesTasks ? FreezeGlobals() : "";
     var output = new StringBuilder();
     // inside a recover a runtime error returns, so the call can't be noreturn
     var header = Header.Replace("{locals}", Locals());
@@ -208,11 +211,7 @@ internal sealed partial class LlvmEmitter(string file, NativeInputs inputs, Diag
     output.Append(_globalDefinitions);
     output.Append(files);
     output.Append('\n');
-    if (UsesTasks)
-    {
-      output.Append(FreezeGlobals());
-    }
-
+    output.Append(freeze);
     output.Append(_helpers);
     output.Append(_lambdas);
     output.Append(functions);

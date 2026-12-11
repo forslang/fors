@@ -3131,6 +3131,35 @@ public sealed class LlvmTests : IDisposable
   // do on the VM, so even output whose order depends on the turns is the
   // VM's.
   [Fact]
+  // A test build of a program running tasks freezes a module's globals
+  // (std.log's default logger) when a task starts, and sharing a global's
+  // type can declare a type nothing else used, here the block of Sink's
+  // File case, which must still be among the type definitions.
+  public void NativeTests_FreezeAModulesGlobalOfATypeNothingElseUses()
+  {
+    if (!ToolsAreThere("fors_test_index", "fors_task_spawn"))
+    {
+      return;
+    }
+
+    const string source = """
+      use std.log
+      use std.tasks
+      test "a task runs" {
+        tasks.scope(fn(scope) { scope >> tasks.spawn(fn() { none }) -> _ }) -> _
+        assert(true)
+      }
+      """;
+    var path = InFolder("frozen.fors");
+    File.WriteAllText(path, source);
+
+    var native = NativeTests.Run(source, path, _ => true, ErrorFormat.Short, out var fallback);
+    Assert.Null(fallback);
+    Assert.NotNull(native);
+    Assert.True(Assert.Single(native.Tests).Passed);
+  }
+
+  [Fact]
   public void NativeTestsWithTasks_GiveWhatTheVmsGive()
   {
     if (!ToolsAreThere("fors_test_index", "fors_task_spawn"))
