@@ -1338,7 +1338,7 @@ public class LanguageServerTests
   private const int ModuleKind = 9;
   private const int KeywordKind = 14;
 
-  private static readonly string[] StdModules = ["binary", "bits", "crypto", "env", "floats", "http", "io", "js", "json", "lists", "maps", "math", "net", "panics", "paths", "project", "reflect", "regex", "results", "seqs", "sets", "sqlite", "strings", "tasks", "time"];
+  private static readonly string[] StdModules = ["binary", "bits", "crypto", "env", "floats", "http", "io", "js", "json", "lists", "log", "maps", "math", "net", "panics", "paths", "project", "reflect", "regex", "results", "seqs", "sets", "sqlite", "strings", "tasks", "time"];
 
   [Fact]
   public void Initialize_AdvertisesCompletionAfterADotAndASpace()
@@ -2436,6 +2436,7 @@ public class LanguageServerTests
       + "- `std.js`: Talking to the page a program runs in, when it is built for WebAssembly (`fors build --target wasm`); on the VM or natively there is no page, and these are runtime errors.\n"
       + "- `std.json`: Reading and writing JSON.\n"
       + "- `std.lists`: Sorting, summing and transforming lists.\n"
+      + "- `std.log`: Logging: lines with a time, a level, a message and fields, for people reading a terminal or for log collectors reading JSON.\n"
       + "- `std.maps`: Views of a map's keys, values and entries.\n"
       + "- `std.math`: Arithmetic on numbers: ints, and floats where it says so.\n"
       + "- `std.net`: Talking over TCP: listening for connections, connecting to a host, and reading and writing what goes between.\n"

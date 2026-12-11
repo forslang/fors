@@ -1858,6 +1858,21 @@ public sealed class LlvmTests : IDisposable
     [] >> get(0) -> nothing: [int]?
     nothing >> match { none { "none" } [] { "empty" } _ { "more" } } >> print
     """,
+    // std.log: named loggers with levels from rules, fields of several
+    // types, text and JSON lines, written to the output
+    """
+    use std.log
+    use std.log.{Logger}
+    "warn,api=debug" >> log.rules_of -> (level, rules)
+    Logger(level: level, rules: rules, sink: log.Stdout, time: false) -> root
+    root >> log.named("api") >> log.with_fields([log.field("request", 7)]) -> api
+    root >> log.log(log.Info, "hidden", [])
+    root >> log.log(log.Warn, "careful", [log.field("left", 3)])
+    api >> log.log(log.Debug, "cache miss", [log.field("url", "https://x.se/a b"), log.field("ok", true),
+      log.field("ms", 1.5), log.field("tags", ["a", "b"])])
+    api with(format: log.Json) >> log.log(log.Error, "down", [log.field("status", 503)])
+    [log.Debug, log.Error] >> for l { api >> log.enabled(l) } >> print
+    """,
     // a generic struct takes the type arguments its values leave open from
     // the type wanted where it is made: a channel made in a generic
     // function and returned in a Store[T] carries T's values, and a

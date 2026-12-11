@@ -31,6 +31,7 @@
 use std.io.console
 use std.io.files
 use std.lists
+use std.log
 use std.maps
 use std.panics
 use std.strings
@@ -355,15 +356,25 @@ pub fn without_cookie(response: Response, name: string, path: string): Response 
 # from one to another, `app >> http.handler >> http.logged`.
 pub type Handler = fn(Request): Response
 
-# The handler, writing a line to stderr for each request it answers:
-# `GET /users/7 200 1.4ms`.
+# The handler, logging each request it answers through std.log's default
+# logger, named `http`: `INFO  http: GET /users/7 status=200 ms=1.4`, an
+# answer of 500 or more as an error.
 pub fn logged(handler: Handler): Handler {
+  handler >> logged_to(log.default >> log.named("http"))
+}
+
+# The handler, logging each request it answers through the logger, as
+# `logged` does through the default one.
+pub fn logged_to(handler: Handler, logger: log.Logger): Handler {
   fn(request) {
     std.system.monotonic_nanoseconds() -> start
     request >> handler -> response
     std.system.monotonic_nanoseconds() - start -> elapsed
-    "{request.method >> method_name} {request.path} {response.status} {elapsed / 1000000}.{elapsed / 100000 % 10}ms"
-      >> console.eprint
+    if response.status >= 500 { log.Error } else { log.Info } -> level
+    logger >> log.log(level, "{request.method >> method_name} {request.path}", [
+      log.field("status", response.status),
+      log.field("ms", float(elapsed / 100000) / 10.0),
+    ])
     response
   }
 }

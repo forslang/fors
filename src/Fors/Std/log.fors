@@ -1,0 +1,307 @@
+# Logging: lines with a time, a level, a message and fields, for people
+# reading a terminal or for log collectors reading JSON.
+#
+#     use std.log
+#
+#     "server started" >> log.info_with([log.field("port", 8080)])
+#     "cache miss" >> log.debug_with([log.field("url", url)])
+#     "smhi answered 503" >> log.warn
+#
+# writes, to the error output (stderr):
+#
+#     2026-12-11T10:15:02.123Z INFO  server started port=8080
+#     2026-12-11T10:15:02.130Z WARN  smhi answered 503
+#
+# The functions above log through the default logger, set from the
+# environment when the program starts:
+#
+# - `LOG_LEVEL` is the least important level written: `trace`, `debug`,
+#   `info` (without it), `warn`, `error` or `off`; followed by levels for
+#   named loggers, the most specific name winning: `info,smhi=debug` writes
+#   debug lines from `smhi` and `smhi.client`, and info for the rest.
+# - `LOG_FORMAT` is `text` (without it) or `json`, one JSON object a line:
+#   `{"time":"…","level":"info","msg":"server started","port":8080}`.
+#
+# A `Logger` of your own logs where and how you say: `log.from_env()` is
+# the default one to start from, `named` and `with_fields` give a logger for a
+# part of the program or for one request, and `log` logs through it:
+#
+#     log.from_env() >> log.named("smhi") -> smhi_log
+#     smhi_log >> log.with_fields([log.field("request", id)]) -> request_log
+#     request_log >> log.log(log.Debug, "cache miss", [log.field("url", url)])
+
+use std.env
+use std.io.files
+use std.json
+use std.strings
+use std.time.dates
+use std.time.timestamps
+use std.time.timestamps.Timestamp
+
+# How important a line is, least first. `Off` is only a threshold: a
+# logger at `Off` writes nothing.
+pub enum Level: Ordered {
+  Trace
+  Debug
+  Info
+  Warn
+  Error
+  Off
+}
+
+# How a line is written: `Text` for people, `Json` for log collectors.
+pub enum Format {
+  Text
+  Json
+}
+
+# Where lines go. `To` gives each entry to a function, such as one sending
+# it to a channel a task writes from, or collecting them in a test.
+pub enum Sink {
+  Stderr
+  Stdout
+  File(string)
+  To(fn(Entry): none)
+}
+
+# One field of a line: a name and a value of any JSON-able type.
+pub struct Field {
+  key: string
+  value: json.Json
+}
+
+# A line before it is written: what a `To` sink gets.
+pub struct Entry {
+  time: Timestamp
+  level: Level
+  logger: string
+  message: string
+  fields: [Field]
+}
+
+# A logger: the least important level it writes, its name (`smhi.client`,
+# empty for the root), the levels for names under it, its fields, written
+# on every line, its format and where it writes. `time: false` leaves the
+# time out, for platforms that add their own (systemd, most containers).
+pub struct Logger {
+  level: Level = Info
+  name: string = ""
+  rules: [(string, Level)] = []
+  fields: [Field] = []
+  format: Format = Text
+  sink: Sink = Stderr
+  time: bool = true
+}
+
+# A field: `log.field("status", 200)`, `log.field("user", user)` for any
+# JSON-able value, a struct deriving json.Jsonable too.
+pub fn field[T: json.Jsonable](key: string, value: T): Field {
+  Field(key: key, value: value >> json.to_json)
+}
+
+# The logger the environment asks for, as the default one is made: its
+# level and the levels for names from `LOG_LEVEL`, its format from
+# `LOG_FORMAT`, writing to the error output.
+pub fn from_env(): Logger {
+  env.get("LOG_LEVEL") ?? "" >> rules_of -> (level, rules)
+  env.get("LOG_FORMAT") ?? "" >> strings.trim >> strings.lower -> format
+  Logger(level: level, rules: rules, format: if format == "json" { Json } else { Text })
+}
+
+# The levels a `LOG_LEVEL` sets: the level for every logger (info when it
+# names none) and those for names, in the order written; anything it
+# can't read is left out.
+pub fn rules_of(text: string): (Level, [(string, Level)]) {
+  Info -> mut level
+  [] -> mut rules: [(string, Level)]
+  text >> strings.split(",") >> for part {
+    part >> strings.trim -> written
+    if written >> strings.split_once("=") -> (name, named) {
+      if named >> strings.trim >> level_of -> found {
+        rules >> push((name >> strings.trim, found)) => rules
+      }
+    } else written >> level_of -> found {
+      found => level
+    }
+  }
+
+  (level, rules)
+}
+
+# A level by its name in any case (`warning` for warn too), none for
+# anything else.
+pub fn level_of(name: string): Level? {
+  name >> strings.lower >> match {
+    "trace" { Trace }
+    "debug" { Debug }
+    "info" { Info }
+    "warn" | "warning" { Warn }
+    "error" { Error }
+    "off" | "none" { Off }
+    _ { none }
+  }
+}
+
+# The logger for a part of the program, its name under this one's
+# (`smhi`, then `smhi.client`), at the level the most specific rule for
+# its name gives, or this one's.
+pub fn named(logger: Logger, name: string): Logger {
+  if logger.name == "" { name } else { "{logger.name}.{name}" } -> full
+  logger.level -> mut level
+  -1 -> mut best
+  logger.rules >> for (prefix, at) {
+    if (full == prefix || full >> strings.starts_with(prefix ++ ".")) && prefix >> length > best {
+      at => level
+      prefix >> length => best
+    }
+  }
+
+  logger with(name: full, level: level)
+}
+
+# The logger with fields added to every line it writes, such as a
+# request's id.
+pub fn with_fields(logger: Logger, fields: [Field]): Logger {
+  logger with(fields: logger.fields ++ fields)
+}
+
+# The logger writing lines of this level and more important ones.
+pub fn at_level(logger: Logger, level: Level): Logger { logger with(level: level) }
+
+# Whether the logger writes lines of this level: for skipping work that
+# only a line would use.
+pub fn enabled(logger: Logger, level: Level): bool { level >= logger.level && level != Off }
+
+# Writes a line through the logger, when it writes lines of this level.
+pub fn log(logger: Logger, level: Level, message: string, fields: [Field]) {
+  if !(logger >> enabled(level)) { return }
+  Entry(time: timestamps.now(), level: level, logger: logger.name, message: message, fields: logger.fields ++ fields)
+    -> entry
+  logger.sink >> match {
+    Stderr { std.system.write_error((entry >> formatted(logger.format, logger.time)) ++ "\n") }
+    Stdout { (entry >> formatted(logger.format, logger.time)) ++ "\n" >> write }
+    File(path) { (entry >> formatted(logger.format, logger.time)) ++ "\n" >> files.append(path) -> _ }
+    To(send) { entry >> send }
+  }
+}
+
+# An entry as a line, without its line break, in the format, with its
+# time or without.
+pub fn formatted(entry: Entry, format: Format, time: bool): string {
+  format >> match {
+    Text { entry >> text(time) }
+    Json { entry >> json_line(time) }
+  }
+}
+
+# An entry as text: `2026-12-11T10:15:02.123Z INFO  smhi: cache miss
+# url=https://…`; a field's value is quoted when it has spaces, quotes or
+# `=` in it.
+pub fn text(entry: Entry, time: bool): string {
+  # appended to one text, which grows in place
+  if time { (entry.time >> time_text) ++ " " } else { "" } -> mut out
+  out ++ (entry.level >> level_text) => out
+  if entry.logger != "" { out ++ entry.logger ++ ": " => out }
+  out ++ entry.message => out
+  entry.fields >> for f { out ++ " " ++ f.key ++ "=" ++ (f.value >> field_text) => out }
+  out
+}
+
+# An entry as one JSON object: time, level, logger (when named) and msg,
+# then its fields in order.
+pub fn json_line(entry: Entry, time: bool): string {
+  if time { [("time", json.Text(entry.time >> time_text))] } else { [] } -> head
+  head ++ [("level", json.Text(entry.level >> level_name))] -> mut parts
+  if entry.logger != "" { parts >> push(("logger", json.Text(entry.logger))) => parts }
+  parts >> push(("msg", json.Text(entry.message))) => parts
+  parts ++ (entry.fields >> for f { (f.key, f.value) }) >> for (key, value) {
+    "{json.Text(key) >> json.stringify}:{value >> json.stringify}"
+  } >> strings.join(",") -> inside
+  "\{{inside}}"
+}
+
+# A level as JSON names it: `info`.
+pub fn level_name(level: Level): string {
+  level >> match {
+    Trace { "trace" }
+    Debug { "debug" }
+    Info { "info" }
+    Warn { "warn" }
+    Error { "error" }
+    Off { "off" }
+  }
+}
+
+# A level as text shows it, five wide with a space after.
+fn level_text(level: Level): string {
+  level >> match {
+    Trace { "TRACE " }
+    Debug { "DEBUG " }
+    Info { "INFO  " }
+    Warn { "WARN  " }
+    Error { "ERROR " }
+    Off { "OFF   " }
+  }
+}
+
+# `2026-12-11T10:15:02.123Z`: UTC to the millisecond, always as wide.
+fn time_text(time: Timestamp): string {
+  1000000000 -> second
+  # floored, so a moment before 1970 counts back from the second before
+  if time.nanoseconds >= 0 { time.nanoseconds / second } else { (time.nanoseconds + 1) / second - 1 } -> seconds
+  (time.nanoseconds - seconds * second) / 1000000 -> millis
+  if seconds >= 0 { seconds / 86400 } else { (seconds + 1) / 86400 - 1 } -> days
+  seconds - days * 86400 -> of_day
+  dates.from_unix_days(days) -> date
+  "{date.year}-{date.month >> two}-{date.day >> two}T{of_day / 3600 >> two}:{of_day / 60 % 60 >> two}:{of_day % 60 >> two}.{if millis < 10 { "00" } else millis < 100 { "0" } else { "" }}{millis}Z"
+}
+
+fn two(n: int): string { if n < 10 { "0{n}" } else { "{n}" } }
+
+fn field_text(value: json.Json): string {
+  value >> match {
+    json.Text(t) {
+      if t == "" || t >> strings.contains(" ") || t >> strings.contains("\"") || t >> strings.contains("=") ||
+        t >> strings.contains("\n") || t >> strings.contains("\t") {
+        value >> json.stringify
+      } else {
+        t
+      }
+    }
+    _ { value >> json.stringify }
+  }
+}
+
+# The logger the functions below write through, made from the
+# environment once, when the program starts.
+from_env() -> pub default
+
+# Logs a line at that level through the default logger.
+pub fn trace(message: string) { default >> log(Trace, message, []) }
+
+# Logs a line at that level through the default logger.
+pub fn debug(message: string) { default >> log(Debug, message, []) }
+
+# Logs a line at that level through the default logger.
+pub fn info(message: string) { default >> log(Info, message, []) }
+
+# Logs a line at that level through the default logger.
+pub fn warn(message: string) { default >> log(Warn, message, []) }
+
+# Logs a line at that level through the default logger.
+pub fn error(message: string) { default >> log(Error, message, []) }
+
+# Logs a line with fields at that level through the default logger.
+pub fn trace_with(message: string, fields: [Field]) { default >> log(Trace, message, fields) }
+
+# Logs a line with fields at that level through the default logger.
+pub fn debug_with(message: string, fields: [Field]) { default >> log(Debug, message, fields) }
+
+# Logs a line with fields at that level through the default logger.
+pub fn info_with(message: string, fields: [Field]) { default >> log(Info, message, fields) }
+
+# Logs a line with fields at that level through the default logger.
+pub fn warn_with(message: string, fields: [Field]) { default >> log(Warn, message, fields) }
+
+# Logs a line with fields at that level through the default logger.
+pub fn error_with(message: string, fields: [Field]) { default >> log(Error, message, fields) }

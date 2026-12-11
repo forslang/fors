@@ -408,8 +408,18 @@ set with).
 fn logged(handler: Handler): Handler
 ```
 
-The handler, writing a line to stderr for each request it answers:
-`GET /users/7 200 1.4ms`.
+The handler, logging each request it answers through std.log's default
+logger, named `http`: `INFO  http: GET /users/7 status=200 ms=1.4`, an
+answer of 500 or more as an error.
+
+### logged_to
+
+```fors
+fn logged_to(handler: Handler, logger: log.Logger): Handler
+```
+
+The handler, logging each request it answers through the logger, as
+`logged` does through the default one.
 
 ### cors
 

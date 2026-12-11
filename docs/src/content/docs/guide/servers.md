@@ -157,7 +157,10 @@ app >> http.handler >> http.logged >> http.cors(["https://example.com"]) -> serv
 http.Server(port: 8080) >> http.serve(served) -> _
 ```
 
-`http.logged` writes `GET /users/7 200 1.4ms` to stderr for each request.
+`http.logged` logs each request through [std.log](../logging/)'s default
+logger, named `http`: `INFO  http: GET /users/7 status=200 ms=1.4`, an answer
+of 500 or more as an error. `http.logged_to(logger)` logs through a logger of
+your own.
 `http.cors` lets the origins given (`["*"]` for any) read the answers from a
 browser, answering the browser's preflight requests itself.
 

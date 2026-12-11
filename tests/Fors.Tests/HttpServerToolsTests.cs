@@ -178,6 +178,22 @@ public class HttpServerToolsTests
       """, output, error);
     Assert.Empty(errors);
     Assert.Equal("201\n", output.ToString());
-    Assert.Matches(@"^GET /users/7 201 \d+\.\dms\n$", error.ToString().Replace("\r\n", "\n"));
+    Assert.Matches(@"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z INFO  http: GET /users/7 status=201 ms=\d+\.\d\n$",
+      error.ToString().Replace("\r\n", "\n"));
+  }
+
+  // logged_to logs through the logger given, an answer of 500 or more as
+  // an error.
+  [Fact]
+  public void LoggedTo_WritesThroughTheLoggerGiven()
+  {
+    var output = Run("""
+      use std.log
+      fn failing(_request: Request): Response { "no" >> http.text >> http.with_status(503) }
+      log.Logger(sink: log.Stdout, time: false, format: log.Json) -> logger
+      failing >> http.logged_to(logger) -> app
+      http.request(http.Post, "/jobs") >> app -> _
+      """);
+    Assert.Matches("""^\{"level":"error","msg":"POST /jobs","status":503,"ms":\d+\.\d\}\n$""", output);
   }
 }

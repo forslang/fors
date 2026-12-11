@@ -29,6 +29,7 @@ use std.strings
 | [`std.js`](js/) | Talking to the page a program runs in, when it is built for WebAssembly (`fors build --target wasm`); on the VM or natively there is no page, and these are runtime errors. |
 | [`std.json`](json/) | Reading and writing JSON. |
 | [`std.lists`](lists/) | Sorting, summing and transforming lists. |
+| [`std.log`](log/) | Logging: lines with a time, a level, a message and fields, for people reading a terminal or for log collectors reading JSON. |
 | [`std.maps`](maps/) | Views of a map's keys, values and entries. |
 | [`std.math`](math/) | Arithmetic on numbers: ints, and floats where it says so. |
 | [`std.net`](net/) | Talking over TCP: listening for connections, connecting to a host, and reading and writing what goes between. |
