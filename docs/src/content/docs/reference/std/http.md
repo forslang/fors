@@ -157,11 +157,31 @@ from one to another, `app >> http.handler >> http.logged`.
 ### Router
 
 ```fors
-struct Router { routes: [Route] = [] }
+struct Router {
+  routes: [Route] = []
+  tree: RouteNode = RouteNode()
+}
 ```
 
 Routes from a request's method and path to the handler answering it;
-made with `router` and `route`, used with `dispatch` or `handler`.
+made with `router` and `route`, used with `dispatch` or `handler`. The
+routes are kept in the order added, and in a tree of path segments
+that finds a request's route without trying every one.
+
+### RouteNode
+
+```fors
+struct RouteNode {
+  ends: [int] = []
+  literals: [string: RouteNode] = [:]
+  wildcard: RouteNode? = none
+  rests: [int] = []
+}
+```
+
+A node of a router's tree, for the segments so far: the routes (by
+their place in `routes`) whose path ends here and those whose `*rest`
+starts here, and where the next segment leads, written out or `:id`.
 
 ### Route
 

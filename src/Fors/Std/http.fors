@@ -420,8 +420,23 @@ pub fn either(result: Result[Response, Response]): Response {
 }
 
 # Routes from a request's method and path to the handler answering it;
-# made with `router` and `route`, used with `dispatch` or `handler`.
-pub struct Router { routes: [Route] = [] }
+# made with `router` and `route`, used with `dispatch` or `handler`. The
+# routes are kept in the order added, and in a tree of path segments
+# that finds a request's route without trying every one.
+pub struct Router {
+  routes: [Route] = []
+  tree: RouteNode = RouteNode()
+}
+
+# A node of a router's tree, for the segments so far: the routes (by
+# their place in `routes`) whose path ends here and those whose `*rest`
+# starts here, and where the next segment leads, written out or `:id`.
+pub struct RouteNode {
+  ends: [int] = []
+  literals: [string: RouteNode] = [:]
+  wildcard: RouteNode? = none
+  rests: [int] = []
+}
 
 # One route: the method it takes (none for any), the pattern as written,
 # its parts and its handler.
@@ -458,31 +473,96 @@ pub fn route(router: Router, pattern: string, handler: fn(Request): Response): R
     std.system.fail("'{pattern}' is routed already, by '{other.pattern}'")
   }
 
-  router with(routes: router.routes >> push(Route(method: method, pattern: pattern, parts: parts, handler: handler)))
+  router.routes >> length -> index
+  router with(
+    routes: router.routes >> push(Route(method: method, pattern: pattern, parts: parts, handler: handler)),
+    tree: router.tree >> inserted(parts, index),
+  )
+}
+
+fn inserted(node: RouteNode, parts: [RoutePart], index: int): RouteNode {
+  parts >> match {
+    [] { node with(ends: node.ends >> push(index)) }
+    [first, ..rest] {
+      first >> match {
+        Literal(text) {
+          node.literals >> get_or(text, RouteNode()) -> next
+          node with(literals: node.literals >> set(text, next >> inserted(rest, index)))
+        }
+        Wildcard { node with(wildcard: node.wildcard ?? RouteNode() >> inserted(rest, index)) }
+        Rest { node with(rests: node.rests >> push(index)) }
+      }
+    }
+  }
 }
 
 # The response of the route the request matches, its `params` filled in:
 # 404 when no route's path matches, 405 (with an `allow` header) when one
 # does but not for the request's method.
 pub fn dispatch(request: Request, router: Router): Response {
-  router.routes >> for candidate {
-    candidate.parts >> route_params(request.segments) ?? continue -> params
-    (candidate, params)
-  } -> on_path
-  if on_path >> length == 0 { return not_found() }
-
-  on_path >> lists.filter(fn((candidate, _)) { candidate.method == none || candidate.method == request.method }) -> fitting
-  fitting >> lists.max_by(fn((candidate, _)) { candidate >> specificity }) -> best
-  if best -> found {
-    found -> (chosen, params)
-    request with(params: params) >> chosen.handler
-  } else {
-    on_path >> for (candidate, _) { candidate.method ?>> method_name } -> allowed
-    "method not allowed"
-      >> text
-      >> with_status(405)
-      >> with_header("allow", allowed >> std.sets.from_list >> std.sets.to_list >> strings.join(", "))
+  router.tree >> found_route(router.routes, request.method, request.segments, 0, []) -> found
+  if found -> (index, values) {
+    router.routes >> std.system.item(index) -> chosen
+    chosen.parts >> for part { part >> match { Literal { continue } Wildcard(name) { name } Rest(name) { name } } }
+      >> lists.zip(values) >> maps.from_entries -> params
+    return request with(params: params) >> chosen.handler
   }
+
+  router.tree >> on_path(request.segments, 0) -> matching
+  if matching >> length == 0 { return not_found() }
+
+  matching >> for index { (router.routes >> std.system.item(index)).method ?>> method_name } -> allowed
+  "method not allowed"
+    >> text
+    >> with_status(405)
+    >> with_header("allow", allowed >> std.sets.from_list >> std.sets.to_list >> strings.join(", "))
+}
+
+# The most specific route whose path and method fit, with the values of
+# its wildcards in order. Trying a segment written out before `:id` before
+# `*rest`, and a route ending here before a `*rest` taking nothing, finds
+# the routes in the order of how specific they are, so the first that
+# fits is the one; among routes of one shape, the one naming the method
+# comes before the one taking any.
+fn found_route(node: RouteNode, routes: [Route], method: Method, segments: [string], at: int,
+  values: [string]): (int, [string])? {
+  if at == segments >> length {
+    if routes >> fitting(node.ends, method) -> index { return (index, values) }
+  } else {
+    segments >> std.system.item(at) -> segment
+    if node.literals >> has(segment) {
+      node.literals >> get_or(segment, RouteNode()) -> next
+      if next >> found_route(routes, method, segments, at + 1, values) -> found { return found }
+    }
+
+    if node.wildcard -> next {
+      if next >> found_route(routes, method, segments, at + 1, values >> push(segment)) -> found { return found }
+    }
+  }
+
+  if routes >> fitting(node.rests, method) -> index {
+    return (index, values >> push(segments >> slice(at..) >> strings.join("/")))
+  }
+
+  none
+}
+
+# Of routes of one shape, the one naming the method, else one taking any.
+fn fitting(routes: [Route], indices: [int], method: Method): int? {
+  indices >> lists.find(fn(index) { (routes >> std.system.item(index)).method == method }) ??
+    (indices >> lists.find(fn(index) { (routes >> std.system.item(index)).method == none }))
+}
+
+# Every route whose path matches, whatever its method: for a 405's allow.
+fn on_path(node: RouteNode, segments: [string], at: int): [int] {
+  if at == segments >> length {
+    node.ends
+  } else {
+    segments >> std.system.item(at) -> segment
+    (if node.literals >> has(segment) { node.literals >> get_or(segment, RouteNode()) >> on_path(segments, at + 1) } else { [] }) ++
+      (node.wildcard ?>> on_path(segments, at + 1) ?? [])
+  } -> deeper
+  deeper ++ node.rests
 }
 
 # The router as a handler, for `serve`: `server >> http.serve(app >> http.handler)`.
@@ -542,41 +622,6 @@ fn wildcard_name(name: string, pattern: string): string {
 # What a pattern matches, whatever its wildcards are called.
 fn shape(parts: [RoutePart]): [string] {
   parts >> lists.map(fn(part) { part >> match { Literal(text) { text } Wildcard { ":" } Rest { "*" } } })
-}
-
-# The wildcards' values when the segments fit the parts, none otherwise.
-fn route_params(parts: [RoutePart], segments: [string]): [string: string]? {
-  [:] -> mut params: [string: string]
-  0 -> mut at
-  parts >> for part {
-    part >> match {
-      Literal(text) {
-        if at >= segments >> length || segments >> get_or(at, "") != text { return none }
-        at + 1 => at
-      }
-      Wildcard(name) {
-        if at >= segments >> length { return none }
-        params >> set(name, segments >> get_or(at, "")) => params
-        at + 1 => at
-      }
-      Rest(name) {
-        params >> set(name, segments >> slice(at..) >> strings.join("/")) => params
-        segments >> length => at
-      }
-    }
-  }
-
-  if at == segments >> length { params } else { none }
-}
-
-# How specific a route is, larger first: segment by segment, written out
-# (3) before `:id` (2) before `*path` (1), a pattern ending without a rest
-# (4) before one taking it, then a method before none.
-fn specificity(route: Route): ([int], int) {
-  route.parts >> lists.map(fn(part) { part >> match { Literal { 3 } Wildcard { 2 } Rest { 1 } } }) -> ranks
-  if route.parts >> lists.any(fn(part) { part >> match { Rest { true } _ { false } } }) { ranks } else { ranks >> push(4) }
-    -> key
-  (key, if route.method == none { 0 } else { 1 })
 }
 
 # The method a request line names.
@@ -652,7 +697,7 @@ pub fn url_encode(text: string): string {
 
 fn unreserved(byte: int): bool {
   (byte >= 65 && byte <= 90) || (byte >= 97 && byte <= 122) || (byte >= 48 && byte <= 57) ||
-  byte == 45 || byte == 95 || byte == 46 || byte == 126
+    byte == 45 || byte == 95 || byte == 46 || byte == 126
 }
 
 fn hex_byte(byte: int): string {
