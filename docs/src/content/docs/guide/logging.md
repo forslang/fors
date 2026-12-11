@@ -61,8 +61,8 @@ Logger(level: log.Debug, sink: log.Stdout, time: false) -> root
 root >> log.named("smhi") -> smhi
 smhi >> log.with_fields([log.field("request", 7)]) -> request_log
 
-request_log >> log.log(log.Debug, "cache miss", [log.field("url", "https://example.com/a")])
-request_log >> log.log(log.Error, "smhi is down", [log.field("status", 503)])
+request_log >> log.debug_to("cache miss", [log.field("url", "https://example.com/a")])
+request_log >> log.error_to("smhi is down", [log.field("status", 503)])
 ```
 
 ```text title="Output"
@@ -74,8 +74,10 @@ ERROR smhi: smhi is down request=7 status=503
   name goes on every line, and the levels for names apply to it.
 - `log.with_fields(logger, fields)` gives a logger writing those fields on every
   line, such as a request's id.
-- `log.log(logger, level, message, fields)` logs a line through it, and
-  `log.enabled(logger, level)` says whether a level would be written, for
+- `log.debug_to(logger, message, fields)`, and `trace_to`, `info_to`,
+  `warn_to` and `error_to`, log a line through it (`[]` for no fields);
+  `log.log(logger, level, message, fields)` takes the level as a value.
+- `log.enabled(logger, level)` says whether a level would be written, for
   skipping work only a line would use.
 
 A `Logger` holds:
@@ -106,7 +108,7 @@ use std.tasks
 
 tasks.channel() -> (out, inbox)
 Logger(sink: log.To(fn(e: Entry) { out >> tasks.send(e.message) })) -> logger
-logger >> log.log(log.Warn, "disk almost full", [])
+logger >> log.warn_to("disk almost full", [])
 out >> tasks.close
 inbox >> for m { m } >> print
 ```

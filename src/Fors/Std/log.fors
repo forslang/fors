@@ -24,11 +24,12 @@
 #
 # A `Logger` of your own logs where and how you say: `log.from_env()` is
 # the default one to start from, `named` and `with_fields` give a logger for a
-# part of the program or for one request, and `log` logs through it:
+# part of the program or for one request, and `debug_to`, `info_to` and
+# the others log through it (`log` with the level as a value):
 #
 #     log.from_env() >> log.named("smhi") -> smhi_log
 #     smhi_log >> log.with_fields([log.field("request", id)]) -> request_log
-#     request_log >> log.log(log.Debug, "cache miss", [log.field("url", url)])
+#     request_log >> log.debug_to("cache miss", [log.field("url", url)])
 
 use std.env
 use std.io.files
@@ -184,6 +185,22 @@ pub fn log(logger: Logger, level: Level, message: string, fields: [Field]) {
     To(send) { entry >> send }
   }
 }
+
+# Logs a line with fields at that level through the logger:
+# `logger >> log.info_to("started", [])`.
+pub fn trace_to(logger: Logger, message: string, fields: [Field]) { logger >> log(Trace, message, fields) }
+
+# Logs a line with fields at that level through the logger.
+pub fn debug_to(logger: Logger, message: string, fields: [Field]) { logger >> log(Debug, message, fields) }
+
+# Logs a line with fields at that level through the logger.
+pub fn info_to(logger: Logger, message: string, fields: [Field]) { logger >> log(Info, message, fields) }
+
+# Logs a line with fields at that level through the logger.
+pub fn warn_to(logger: Logger, message: string, fields: [Field]) { logger >> log(Warn, message, fields) }
+
+# Logs a line with fields at that level through the logger.
+pub fn error_to(logger: Logger, message: string, fields: [Field]) { logger >> log(Error, message, fields) }
 
 # An entry as a line, without its line break, in the format, with its
 # time or without.

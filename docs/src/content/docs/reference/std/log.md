@@ -38,11 +38,12 @@ environment when the program starts:
 
 A `Logger` of your own logs where and how you say: `log.from_env()` is
 the default one to start from, `named` and `with_fields` give a logger for a
-part of the program or for one request, and `log` logs through it:
+part of the program or for one request, and `debug_to`, `info_to` and
+the others log through it (`log` with the level as a value):
 
     log.from_env() >> log.named("smhi") -> smhi_log
     smhi_log >> log.with_fields([log.field("request", id)]) -> request_log
-    request_log >> log.log(log.Debug, "cache miss", [log.field("url", url)])
+    request_log >> log.debug_to("cache miss", [log.field("url", url)])
 
 ## Types
 
@@ -225,6 +226,47 @@ fn log(logger: Logger, level: Level, message: string, fields: [Field])
 ```
 
 Writes a line through the logger, when it writes lines of this level.
+
+### trace_to
+
+```fors
+fn trace_to(logger: Logger, message: string, fields: [Field])
+```
+
+Logs a line with fields at that level through the logger:
+`logger >> log.info_to("started", [])`.
+
+### debug_to
+
+```fors
+fn debug_to(logger: Logger, message: string, fields: [Field])
+```
+
+Logs a line with fields at that level through the logger.
+
+### info_to
+
+```fors
+fn info_to(logger: Logger, message: string, fields: [Field])
+```
+
+Logs a line with fields at that level through the logger.
+
+### warn_to
+
+```fors
+fn warn_to(logger: Logger, message: string, fields: [Field])
+```
+
+Logs a line with fields at that level through the logger.
+
+### error_to
+
+```fors
+fn error_to(logger: Logger, message: string, fields: [Field])
+```
+
+Logs a line with fields at that level through the logger.
 
 ### formatted
 

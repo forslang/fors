@@ -78,8 +78,8 @@ public class LogTests
       Logger(level: log.Warn, sink: log.Stdout, time: false) >> log.named("a")
         >> log.with_fields([log.field("request", 7)]) -> logger
       logger >> log.log(log.Info, "one", [])
-      logger >> log.log(log.Warn, "two", [log.field("extra", 1)])
-      logger >> log.log(log.Error, "three", [])
+      logger >> log.warn_to("two", [log.field("extra", 1)])
+      logger >> log.error_to("three", [])
       logger >> log.log(log.Off, "never", [])
       """));
   }
@@ -101,8 +101,8 @@ public class LogTests
       use std.tasks
       tasks.channel() -> (out, inbox)
       Logger(sink: log.To(fn(e: Entry) { out >> tasks.send(e.message) })) -> logger
-      logger >> log.log(log.Info, "one", [])
-      logger >> log.log(log.Debug, "hidden", [])
+      logger >> log.info_to("one", [])
+      logger >> log.debug_to("hidden", [])
       logger >> log.log(log.Error, "two", [])
       out >> tasks.close
       inbox >> for m { m } >> print
