@@ -216,8 +216,9 @@ fn serve(server: Server, handler: fn(Request): Response): Result[none, HttpError
 
 Serves requests with the handler, each connection in a task of its own,
 for ever; an Err only when it can't start (the port is taken), which it
-also writes to stderr, as it writes where it listens. A runtime error in
-the handler answers 500 and is written to stderr, and the server goes on.
+also logs, as it logs where it listens (through std.log's default
+logger, named `http`). A runtime error in the handler answers 500 and is
+logged as an error, and the server goes on.
 
 ### serve_state
 

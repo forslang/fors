@@ -336,7 +336,7 @@ public class HttpTests : IDisposable
     await process.WaitForExitAsync();
 
     Assert.Equal($"Err(HttpError(message: \"port {port} is already in use\"))\n", (await output).Replace("\r\n", "\n"));
-    Assert.Contains($"can't serve: port {port} is already in use", errors);
+    Assert.Contains($"ERROR http: can't serve reason=\"port {port} is already in use\"", errors);
   }
 
   // The port from the line the server writes once it listens.
@@ -345,10 +345,10 @@ public class HttpTests : IDisposable
     using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(120));
     while (await process.StandardError.ReadLineAsync(timeout.Token) is { } line)
     {
-      const string listening = "listening on http://127.0.0.1:";
-      if (line.StartsWith(listening, StringComparison.Ordinal))
+      const string listening = "INFO  http: listening url=http://127.0.0.1:";
+      if (line.IndexOf(listening, StringComparison.Ordinal) is var at and >= 0)
       {
-        return int.Parse(line[listening.Length..]);
+        return int.Parse(line[(at + listening.Length)..]);
       }
     }
 

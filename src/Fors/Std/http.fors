@@ -28,7 +28,6 @@
 #
 #     http.Server(port: 8080) >> http.serve(app >> http.handler) -> _
 
-use std.io.console
 use std.io.files
 use std.lists
 use std.log
@@ -80,8 +79,9 @@ pub struct Call {
 
 # Serves requests with the handler, each connection in a task of its own,
 # for ever; an Err only when it can't start (the port is taken), which it
-# also writes to stderr, as it writes where it listens. A runtime error in
-# the handler answers 500 and is written to stderr, and the server goes on.
+# also logs, as it logs where it listens (through std.log's default
+# logger, named `http`). A runtime error in the handler answers 500 and is
+# logged as an error, and the server goes on.
 pub fn serve(server: Server, handler: fn(Request): Response): Result[none, HttpError] {
   server >> listen? -> listener
   tasks.scope(fn(s: tasks.Scope) {
@@ -929,6 +929,9 @@ fn malformed(host: string): HttpError { HttpError(message: "{host} answered with
 
 fn ended(host: string): HttpError { HttpError(message: "{host} closed the connection before the body ended") }
 
+# What a server logs through: std.log's default logger, named `http`.
+fn server_log(): log.Logger { log.default >> log.named("http") }
+
 # Listens on the server's host and port, saying where (or why it can't,
 # in words of its own: the system's own text is in its language, and the
 # two backends word it differently).
@@ -941,11 +944,11 @@ fn listen(server: Server): Result[int, HttpError] {
         "not_allowed" { "not allowed to listen on {server.host}:{server.port}" }
         _ { "can't listen on {server.host}:{server.port}" }
       } -> message
-      "can't serve: {message}" >> console.eprint
+      server_log() >> log.error_to("can't serve", [log.field("reason", message)])
       return Err(HttpError(message: message))
     }
   } -> listener
-  "listening on http://{server.host}:{listener >> std.system.tcp_port}" >> console.eprint
+  server_log() >> log.info_to("listening", [log.field("url", "http://{server.host}:{listener >> std.system.tcp_port}")])
   Ok(listener)
 }
 
@@ -1013,9 +1016,12 @@ fn keep_state[State](inbox: tasks.Receiver[(Request, tasks.Sender[Response])], i
   }
 }
 
-# A handler's runtime error: written to stderr, and a 500 to answer with.
+# A handler's runtime error: logged, and a 500 to answer with.
 fn internal_error(panic: panics.Panic): Response {
-  "{panic.file}:{panic.line}:{panic.column}: error: {panic.message}" >> console.eprint
+  server_log() >> log.error_to("handler failed", [
+    log.field("error", panic.message),
+    log.field("at", "{panic.file}:{panic.line}:{panic.column}"),
+  ])
   "internal server error" >> text >> with_status(500)
 }
 

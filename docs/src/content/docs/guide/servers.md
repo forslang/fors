@@ -173,8 +173,9 @@ each connection in a task of its own; `http.handler` makes one of a router:
 http.Server(port: 8080) >> http.serve(app >> http.handler) -> _
 ```
 
-A runtime error in a handler is answered with a 500 and written to stderr,
-and the server goes on. Files go out with `http.file`:
+A runtime error in a handler is answered with a 500 and logged as an error,
+and the server goes on. The server logs where it listens, and why it can't
+start, through [std.log](../logging/)'s default logger, named `http`. Files go out with `http.file`:
 `request >> http.file("public") ?? http.not_found()`.
 
 A server that keeps state between requests uses `http.serve_state`, which
