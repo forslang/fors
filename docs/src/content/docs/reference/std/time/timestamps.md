@@ -28,6 +28,24 @@ struct Timestamp: Ordered {
 A moment: nanoseconds since 1970-01-01 00:00 UTC (negative before it),
 which reaches from about 1677 to 2262; a `Date` has no such limit.
 
+### Resolved
+
+```fors
+enum Resolved {
+  Exactly(moment: Timestamp),
+  # The clocks skip the time when they go forward. `earlier` reads it with
+  # the offset after the jump (02:30 is 01:30 as the clocks went on to
+  # show), `later` with the offset before it (03:30).
+  Gap(earlier: Timestamp, later: Timestamp),
+  # The clocks show the time twice when they go back: `earlier` is the first
+  # time, with the offset before the change, `later` the second.
+  Twice(earlier: Timestamp, later: Timestamp),
+}
+```
+
+How a date and time in a zone's clocks is a moment: exactly one, none
+because the clocks skip it, or two because they show it twice.
+
 ## Functions
 
 ### now
@@ -78,9 +96,17 @@ The date and time of a moment in UTC.
 fn to_local(timestamp: Timestamp): DateTime
 ```
 
-The date and time of a moment in the machine's local time zone. It uses
-the offset the machine has now, so a moment on the other side of a
-daylight saving change is an hour off; named time zones will fix that.
+The date and time of a moment in the machine's own time zone
+(`zones.local()`), with the offset it has at that moment.
+
+### to_zone
+
+```fors
+fn to_zone(timestamp: Timestamp, zone: Zone): DateTime
+```
+
+The date and time a zone's clocks show at a moment:
+`timestamps.now() >> timestamps.to_zone(stockholm)`.
 
 ### from_utc
 
@@ -96,8 +122,61 @@ The moment a date and time is, taking it as UTC: the reverse of `to_utc`.
 fn from_local(date_time: DateTime): Timestamp
 ```
 
-The moment a date and time is, taking it as the machine's local time: the
-reverse of `to_local`, with the same offset (the machine's now).
+The moment a date and time is, taking it as the machine's own time zone's
+(`zones.local()`): the reverse of `to_local`, with the same rule as
+`from_zone` for times its clocks skip or show twice.
+
+### from_zone
+
+```fors
+fn from_zone(date_time: DateTime, zone: Zone): Timestamp
+```
+
+The moment a date and time is in a zone: the reverse of `to_zone`. A time
+the clocks skip when they go forward (2:30 on a spring night when they
+jump from 2:00 to 3:00) is moved forward by the jump, to 3:30; a time
+they show twice when they go back is the earlier of the two. These are
+the rules of Java's java.time and JavaScript's Temporal;
+`timestamps.resolve_in` gives both choices instead.
+
+### resolve_in
+
+```fors
+fn resolve_in(date_time: DateTime, zone: Zone): Resolved
+```
+
+Which moments a date and time in a zone is: with
+`use std.time.timestamps.Resolved`, `date_time >>
+timestamps.resolve_in(zone) >> match { Exactly(moment) { … }
+Gap(earlier, later) { … } Twice(earlier, later) { … } }`.
+
+### start_of_day
+
+```fors
+fn start_of_day(date: dates.Date, zone: Zone): Timestamp
+```
+
+The first moment of a date in a zone: midnight, or when the clocks jump
+past it in a zone that changes them at midnight (such as
+America/Santiago). The day is as long as the time to the next day's
+start, 23 or 25 hours when the clocks change.
+
+### offset_in
+
+```fors
+fn offset_in(timestamp: Timestamp, zone: Zone): Duration
+```
+
+How far a zone's clocks are ahead of UTC at a moment (behind it when
+negative): an hour in Stockholm in winter, two in summer.
+
+### abbreviation_in
+
+```fors
+fn abbreviation_in(timestamp: Timestamp, zone: Zone): string
+```
+
+A zone's abbreviation at a moment, such as `"CET"` or `"CEST"`.
 
 ### format
 
@@ -114,8 +193,19 @@ back.
 fn format_local(timestamp: Timestamp): string
 ```
 
-A moment in ISO 8601 in the machine's local time, with its offset from
-UTC: `2026-11-12T15:30:00+01:00`. `parse` reads it back.
+A moment in ISO 8601 in the machine's own time zone, with its offset from
+UTC then: `2026-11-12T15:30:00+01:00`. `parse` reads it back.
+
+### format_in
+
+```fors
+fn format_in(timestamp: Timestamp, zone: Zone): string
+```
+
+A moment in ISO 8601 as a zone's clocks show it, with its offset from UTC
+then: `2026-03-29T03:00:00+02:00`. `parse` reads it back (a zone's
+offset from before 1900, with seconds in it, is written `+01:12:12`,
+which `parse` doesn't read).
 
 ### parse
 

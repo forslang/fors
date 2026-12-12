@@ -31,6 +31,7 @@ export default defineConfig({
 						{ label: 'Control flow', slug: 'guide/control-flow' },
 						{ label: 'Lists, maps, sets and tuples', slug: 'guide/collections' },
 						{ label: 'Text', slug: 'guide/text' },
+						{ label: 'Dates and times', slug: 'guide/time' },
 						{ label: 'Structs', slug: 'guide/structs' },
 						{ label: 'Enums and match', slug: 'guide/enums-and-match' },
 						{ label: 'Optionals', slug: 'guide/optionals' },

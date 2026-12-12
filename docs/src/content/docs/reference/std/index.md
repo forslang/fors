@@ -50,3 +50,4 @@ use std.strings
 | [`std.time.durations`](time/durations/) | Amounts of time. |
 | [`std.time.times`](time/times/) | Times of day without a date or a time zone. |
 | [`std.time.timestamps`](time/timestamps/) | Moments, independent of any calendar or time zone. |
+| [`std.time.zones`](time/zones/) | Time zones by their IANA names, such as `Europe/Stockholm`, with every offset and daylight saving change each has had and will have. |

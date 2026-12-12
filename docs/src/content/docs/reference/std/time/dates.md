@@ -66,7 +66,15 @@ is `Err("2026-02-30 is not a date")`.
 fn today(): Date
 ```
 
-Today's date in the machine's local time.
+Today's date in the machine's own time zone (`zones.local()`).
+
+### today_in
+
+```fors
+fn today_in(zone: zones.Zone): Date
+```
+
+Today's date in a zone: `stockholm >> dates.today_in`.
 
 ### is_leap_year
 
