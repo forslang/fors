@@ -31,6 +31,47 @@ internal static class SystemCalls
       return Value.Int((long)TimeZoneInfo.Local.GetUtcOffset(DateTime.UtcNow).TotalSeconds);
     }),
 
+    // The value `make` gives, made the first time the program asks for the
+    // key and kept for every time after (only one task runs at a time).
+    Native("once", 2, (context, arguments) =>
+    {
+      var key = arguments[0].AsString;
+      if (!context.Once.TryGetValue(key, out var value))
+      {
+        value = context.Run(arguments[1]);
+        context.Once[key] = value;
+      }
+
+      return value;
+    }),
+
+    Native("tz_embedded", 1, (_, arguments) =>
+      TimeZoneData.Zone(arguments[0].AsString) is { } data ? Value.Bytes(data) : Value.None),
+
+    Native("tz_embedded_names", 0, (_, _) => Value.List([.. TimeZoneData.Names.Select(Value.String)])),
+
+    Native("tz_embedded_version", 0, (_, _) => Value.String(TimeZoneData.Version)),
+
+    Native("tz_host_zone", 0, (_, _) =>
+    {
+      ComptimeInputs.ReadsTheClock();
+      return TimeZoneData.HostZone() is { } name ? Value.String(name) : Value.None;
+    }),
+
+    Native("link_target", 1, (_, arguments) =>
+    {
+      var path = arguments[0].AsString;
+      ComptimeInputs.Record("link", path);
+      try
+      {
+        return new FileInfo(path).LinkTarget is { } target ? Value.String(target) : Value.None;
+      }
+      catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or ArgumentException)
+      {
+        return Value.None;
+      }
+    }),
+
     // A waiting point: other tasks run meanwhile, and a cancelled task
     // stops here. A wait longer than a timer takes (about 24.8 days) is
     // several, and one under a millisecond is rounded up to one.

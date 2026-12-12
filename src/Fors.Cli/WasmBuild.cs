@@ -313,6 +313,7 @@ public static class WasmBuild
           now: () => Date.now() * 1e6,
           monotonic: () => performance.now() * 1e6,
           utc_offset: () => -new Date().getTimezoneOffset() * 60,
+          time_zone: () => put(Intl.DateTimeFormat().resolvedOptions().timeZone ?? ""),
           js_call: (nameAt, nameLength, textAt, textLength) => {
             const name = read(nameAt, nameLength);
             if (typeof functions[name] !== "function") {

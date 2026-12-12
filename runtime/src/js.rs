@@ -16,6 +16,21 @@ unsafe extern "C" {
     /// second, and gives the length of its answer, which it wrote into
     /// the buffer.
     fn js_call(name: *const u8, name_length: u32, text: *const u8, text_length: u32) -> u32;
+    /// Writes the page's time zone's IANA name (Intl's) into the buffer
+    /// and gives its length, 0 when the page can't tell.
+    #[link_name = "time_zone"]
+    fn page_time_zone() -> u32;
+}
+
+/// The page's time zone's IANA name, for std.time.zones.local.
+pub(crate) fn time_zone() -> Option<String> {
+    // SAFETY: the loader writes the name into the buffer during the call
+    let length = unsafe { page_time_zone() } as usize;
+    if length == 0 {
+        return None;
+    }
+
+    BUFFER.with(|buffer| String::from_utf8(buffer.borrow()[..length].to_vec()).ok())
 }
 
 thread_local! {

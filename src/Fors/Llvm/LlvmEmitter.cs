@@ -155,6 +155,7 @@ internal sealed partial class LlvmEmitter(string file, NativeInputs inputs, Diag
   private int _blockDepth;
   private TypeSymbol _returns = TypeSymbol.None;
   private int _next;
+  private readonly Dictionary<string, string> _onceGlobals = [];
 
   // The program as LLVM IR whose main runs its top-level code; with tests,
   // one whose main runs the test it is given the number of instead.

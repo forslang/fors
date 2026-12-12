@@ -30,6 +30,11 @@ internal sealed partial class LlvmEmitter
     declare void @fors_sys_write_error(ptr)
     declare i64 @fors_sys_clock(i64)
     declare i64 @fors_sys_utc_offset()
+    declare ptr @fors_sys_tz_embedded(ptr)
+    declare ptr @fors_sys_tz_embedded_names(ptr)
+    declare ptr @fors_sys_tz_embedded_version()
+    declare ptr @fors_sys_tz_host_zone()
+    declare ptr @fors_sys_link_target(ptr)
     declare void @fors_sys_sleep(i64)
     declare ptr @fors_project_path(ptr, ptr)
     declare i64 @fors_sys_tcp_listen(ptr, i64, ptr, ptr)
@@ -75,6 +80,59 @@ internal sealed partial class LlvmEmitter
 
     """;
 
+  // std.system.once: a global per key holding the value, made constant
+  // (frozen) so every task may read it, and its state (0 not made, 1 being
+  // made, 2 made). Two tasks making it at once each get their own; the first
+  // to finish keeps it for everyone after.
+  private V EmitOnce(V make, TypeSymbol? resultType, CallExpression e)
+  {
+    if (e.Arguments.FirstOrDefault() is not StringLiteralExpression key || resultType is null
+        || make.Type is not FunctionTypeSymbol type)
+    {
+      return Unsupported("a once without a literal key", e.Span);
+    }
+
+    if (!_onceGlobals.TryGetValue(key.Value, out var global))
+    {
+      global = $"@once.{_next++}";
+      _onceGlobals[key.Value] = global;
+      _globalDefinitions.Append($"{global} = internal global {Ir(resultType)} {Zero(resultType)}\n");
+      _globalDefinitions.Append($"{global}.state = internal global i32 0\n");
+    }
+
+    var state = Temp();
+    Emit($"{state} = load atomic i32, ptr {global}.state acquire, align 4");
+    var made = Temp();
+    Emit($"{made} = icmp eq i32 {state}, 2");
+    return Branch(made, resultType, () =>
+    {
+      var kept = Temp();
+      Emit($"{kept} = load {Ir(resultType)}, ptr {global}");
+      var value = new V(kept, resultType);
+      Retain(value);
+      return value;
+    }, () =>
+    {
+      var value = CallCode(code: null, make, type, [], e, releaseBlock: true);
+      if (IsDead(value))
+      {
+        return value;
+      }
+
+      var exchanged = Temp();
+      Emit($"{exchanged} = cmpxchg ptr {global}.state, i32 0, i32 1 acq_rel acquire");
+      var won = Temp();
+      Emit($"{won} = extractvalue {{ i32, i1 }} {exchanged}, 1");
+      return Branch(won, resultType, () =>
+      {
+        var frozen = Share(value, "true");
+        Emit($"store {Ir(resultType)} {frozen.Ir}, ptr {global}");
+        Emit($"store atomic i32 2, ptr {global}.state release, align 4");
+        return frozen;
+      }, () => value, e.Span);
+    }, e.Span);
+  }
+
   // After a primitive that waits on a socket, where a cancelled task
   // stops: its Result is released when the flag is set.
   private V Waited(V result)
@@ -91,6 +149,8 @@ internal sealed partial class LlvmEmitter
     {
       case ("std.system.recover", [var work]):
         return EmitRecover(work, resultType, e);
+      case ("std.system.once", [_, var make]):
+        return EmitOnce(make, resultType, e);
       // TCP, for std.http (runtime/src/net.rs)
       case ("std.system.tcp_listen", [var host, var port]):
         return Fallible(resultType, span, [host], (kind, detail) =>
@@ -383,6 +443,38 @@ internal sealed partial class LlvmEmitter
         Emit($"{value} = call ptr @fors_sys_environment(ptr {variable.Ir})");
         Release(variable);
         return new V(value, TypeSymbol.Optional(TypeSymbol.String));
+      }
+      case ("std.system.tz_embedded", [var zone]):
+      {
+        var data = Temp();
+        Emit($"{data} = call ptr @fors_sys_tz_embedded(ptr {zone.Ir})");
+        Release(zone);
+        return new V(data, TypeSymbol.Optional(TypeSymbol.Bytes));
+      }
+      case ("std.system.tz_embedded_names", []):
+      {
+        var list = Temp();
+        Emit($"{list} = call ptr @fors_sys_tz_embedded_names(ptr {Desc(TypeSymbol.String)})");
+        return new V(list, texts);
+      }
+      case ("std.system.tz_embedded_version", []):
+      {
+        var version = Temp();
+        Emit($"{version} = call ptr @fors_sys_tz_embedded_version()");
+        return new V(version, TypeSymbol.String);
+      }
+      case ("std.system.tz_host_zone", []):
+      {
+        var zone = Temp();
+        Emit($"{zone} = call ptr @fors_sys_tz_host_zone()");
+        return new V(zone, TypeSymbol.Optional(TypeSymbol.String));
+      }
+      case ("std.system.link_target", [var path]):
+      {
+        var target = Temp();
+        Emit($"{target} = call ptr @fors_sys_link_target(ptr {path.Ir})");
+        Release(path);
+        return new V(target, TypeSymbol.Optional(TypeSymbol.String));
       }
       case ("std.system.arguments", []):
       {

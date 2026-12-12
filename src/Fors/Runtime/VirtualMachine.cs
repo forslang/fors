@@ -115,6 +115,7 @@ internal class VirtualMachine
       SourcePath = _program.SourcePath,
       Configuration = _program.Configuration,
       Environment = _environment,
+      Once = parent._nativeContext.Once,
     };
   }
 

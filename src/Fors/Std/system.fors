@@ -14,6 +14,31 @@ native fn monotonic_nanoseconds(): int
 # (negative when behind).
 native fn utc_offset_seconds(): int
 
+# The value `make` gives, made the first time the program asks for `key`
+# and the same value every time after, in every task: for what is costly to
+# work out and doesn't change while the program runs, such as the machine's
+# time zone. The key must be written as text where it is called.
+native fn once[T](key: string, make: fn(): T): T
+
+# The TZif bytes of the zone of this IANA name in the time zone database
+# Fors carries with it, or none when it has no such zone.
+native fn tz_embedded(name: string): bytes?
+
+# Every zone name the carried database knows, in text order.
+native fn tz_embedded_names(): [string]
+
+# The carried database's release, such as `"2026f"`.
+native fn tz_embedded_version(): string
+
+# The IANA name of the machine's zone where the system names its zones in
+# its own way: Windows' zone id mapped to IANA's, or a web page's zone (on
+# WebAssembly). None elsewhere, where /etc/localtime says it.
+native fn tz_host_zone(): string?
+
+# What a symbolic link points to, as written in it; none when the path
+# isn't a link.
+native fn link_target(path: string): string?
+
 # Waits for the given time, in nanoseconds. It's an error when it's negative.
 native fn sleep_nanoseconds(nanoseconds: int): none
 

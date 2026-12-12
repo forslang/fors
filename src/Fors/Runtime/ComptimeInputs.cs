@@ -55,6 +55,7 @@ internal sealed class ComptimeInputs
           ? string.Join('\0', Directory.EnumerateFileSystemEntries(key).Select(Path.GetFileName).Order(StringComparer.Ordinal))
           : "none",
         "env" => Environment.GetEnvironmentVariable(key) ?? "\0",
+        "link" => new FileInfo(key).LinkTarget ?? "\0",
         _ => "",
       };
     }

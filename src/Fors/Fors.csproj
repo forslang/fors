@@ -17,6 +17,11 @@
   <ItemGroup>
     <None Include="Std\**\*.fors" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
+  <!-- The time zone database Fors carries (tools/tzdata/build.py), which
+       native programs embed through the runtime. -->
+  <ItemGroup>
+    <EmbeddedResource Include="..\..\runtime\tzdata.bin" LogicalName="tzdata.bin" />
+  </ItemGroup>
   <ItemGroup>
     <PackageReference Include="SQLitePCLRaw.bundle_e_sqlite3" Version="3.0.5" />
   </ItemGroup>

@@ -123,6 +123,7 @@ const KEPT: usize = 256 * 1024;
 static SHARED: AtomicBool = AtomicBool::new(false);
 
 /// Called when the first task starts.
+#[cfg_attr(target_family = "wasm", allow(dead_code))]
 pub(crate) fn tasks_started() {
     SHARED.store(true, Ordering::Relaxed);
 }

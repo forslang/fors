@@ -50,6 +50,9 @@ internal sealed class NativeContext(
   // and fors.project), read when the real environment lacks a name.
   public IReadOnlyDictionary<string, string>? Environment { get; init; }
 
+  // std.system.once's values, by key, shared by the program's tasks.
+  public Dictionary<string, Value> Once { get; init; } = [];
+
   public Value Run(Value function, params ReadOnlySpan<Value> arguments) =>
     caller is not null
       ? caller(function, arguments)
