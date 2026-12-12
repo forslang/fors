@@ -1402,7 +1402,7 @@ public class LanguageServerTests
   {
     var items = Complete(text, 0, text.Length);
 
-    Assert.Equal(["date_times", "dates", "durations", "times", "timestamps"],
+    Assert.Equal(["date_times", "dates", "durations", "times", "timestamps", "zones"],
       items.Select(i => i.GetProperty("label").GetString()).Order(StringComparer.Ordinal));
     Assert.All(items, i => Assert.Equal(ModuleKind, i.GetProperty("kind").GetInt32()));
   }
@@ -1429,7 +1429,7 @@ public class LanguageServerTests
   [Fact]
   public void CompletionInAListAfterANamespace_OffersItsModules()
   {
-    Assert.Equal(["date_times", "dates", "durations", "times", "timestamps"], LabelsAfter("use std.time.{"));
+    Assert.Equal(["date_times", "dates", "durations", "times", "timestamps", "zones"], LabelsAfter("use std.time.{"));
     Assert.Contains("dates", LabelsAfter("use std.time.{times, "));
   }
 
