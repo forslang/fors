@@ -690,10 +690,19 @@ pub unsafe extern "C" fn fors_sys_tcp_write(
     }
 }
 
-/// `tcp_close`: closes the connection; again, or one there isn't, does
-/// nothing.
+/// `tcp_close`: closes the connection, or a listener; again, or one there
+/// isn't, does nothing.
 #[unsafe(no_mangle)]
 pub extern "C" fn fors_sys_tcp_close(connection: i64) {
+    if LISTENERS
+        .lock()
+        .expect("not poisoned")
+        .remove(&connection)
+        .is_some()
+    {
+        return;
+    }
+
     WRITERS.lock().expect("not poisoned").remove(&connection);
     let found = CONNECTIONS
         .lock()

@@ -106,7 +106,7 @@ native fn tcp_read_exact(connection: int, count: int): Result[bytes?, (string, s
 # Sends the bytes.
 native fn tcp_write(connection: int, data: bytes): Result[none, (string, string)]
 
-# Closes the connection; closing it again does nothing.
+# Closes the connection, or a listener; closing one again does nothing.
 native fn tcp_close(connection: int): none
 
 # Whether reading the connection would return without waiting: bytes are

@@ -47,6 +47,12 @@ internal static class Sockets
 
   private static void Close(long id)
   {
+    if (Listeners.TryRemove(id, out var listener))
+    {
+      listener.Stop();
+      return;
+    }
+
     if (Connections.TryRemove(id, out var connection))
     {
       try
@@ -210,7 +216,8 @@ internal static class Sockets
       });
     })),
 
-    // Closing a connection twice, or one that failed, does nothing.
+    // Closes a connection, or a listener; closing one twice, or one that
+    // failed, does nothing.
     Native("tcp_close", 1, (_, arguments) =>
     {
       Close(arguments[0].AsInt);

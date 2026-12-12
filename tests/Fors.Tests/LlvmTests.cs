@@ -1526,6 +1526,20 @@ public sealed class LlvmTests : IDisposable
     "2026-07-01T12:00:00Z" >> timestamps.parse >> expect("") >> timestamps.format_in(india) >> print
     zones.from_tzif("x", bytes("TZif, but no more")) >> print
     """,
+    // std.http.serving: a client's calls against a server for the length of
+    // a call, and the requests that arrived
+    """
+    use std.http
+    use std.http.Request
+    fn answer(r: Request): http.Response {
+      if r.path == "/missing" { http.not_found() } else { "{r.path} {r.query}" >> http.text }
+    }
+    http.serving(answer, fn(base) {
+      ["{base}/a?x=1", "{base}/missing"] >> for url { url >> http.get ?>> then r { (r.status, r.body >> std.binary.to_text ?? "") } }
+    }) -> (got, requests)
+    got >> print
+    requests >> for r { "{r.path} {r >> http.header("user-agent") ?? "-"}" } >> print
+    """,
     // a list of floats in a program running tasks, whose equality helper
     // (returning a zeroext i1) checks the failing flag after comparing
     """
@@ -3207,6 +3221,26 @@ public sealed class LlvmTests : IDisposable
     Assert.Null(fallback);
     Assert.NotNull(native);
     Assert.True(Assert.Single(native.Tests).Passed);
+  }
+
+  [Fact]
+  public void NativeTestsOfAClientAgainstServing_GiveWhatTheVmsGive()
+  {
+    if (!ToolsAreThere("fors_test_index", "fors_task_spawn"))
+    {
+      return;
+    }
+
+    var path = InFolder("client.fors");
+    File.WriteAllText(path, HttpServingTests.ClientTests);
+
+    var vm = Pipeline.Test(HttpServingTests.ClientTests, path);
+    var native = NativeTests.Run(HttpServingTests.ClientTests, path, _ => true, ErrorFormat.Short, out var fallback);
+    Assert.Null(fallback);
+
+    Assert.NotNull(native);
+    Assert.All(vm.Tests, test => Assert.True(test.Passed, test.Name));
+    Assert.Equal(vm.Tests.Select(t => (t.Name, t.Passed)), native.Tests.Select(t => (t.Name, t.Passed)));
   }
 
   [Fact]

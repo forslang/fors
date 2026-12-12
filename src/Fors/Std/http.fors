@@ -113,6 +113,87 @@ pub fn serve_state[State](server: Server, initial: State, handler: fn(State, Req
   Ok(none)
 }
 
+# Runs `work` with the base URL of a server that answers with `handler`
+# while it runs, then stops the server, and gives what `work` gave and the
+# requests that arrived, in order: for testing code that calls an HTTP
+# server, with the answers the test chooses and a look at what was sent.
+# The URL is `http://127.0.0.1:` and a port the system picks, so tests
+# running side by side never meet. Each connection is answered once and
+# closed. A runtime error in `work` stops the server first and then goes
+# on as it was, so check what came back after `serving` has returned.
+#
+#     fn answer(request: Request): Response {
+#       request.path >> match {
+#         "/forecast" { "out of bounds" >> http.text >> http.with_status(404) }
+#         _ { http.not_found() }
+#       }
+#     }
+#
+#     http.serving(answer, fn(base) { "{base}/forecast" >> http.get }) -> (got, requests)
+#     assert_eq(got ?>> then r { r.status }, Ok(404))
+#     assert_eq(requests >> length, 1)
+pub fn serving[T](handler: fn(Request): Response, work: fn(string): T): (T, [Request]) {
+  std.system.tcp_listen("127.0.0.1", 0) >> match {
+    Ok(found) { found }
+    Err((_, detail)) { "can't start a server to test with: {detail}" >> std.system.fail }
+  } -> listener
+  listener >> std.system.tcp_port -> port
+  tasks.channel() -> (record, arrived)
+  tasks.channel() -> (stop, stopping)
+  tasks.scope(fn(s: tasks.Scope) {
+    s >> tasks.spawn(fn() {
+      while true {
+        listener >> std.system.tcp_accept >> match { Ok(connection) { connection } Err(_) { break } } -> connection
+        if std.system.channel_try_receive(stopping.handle) != none {
+          connection >> std.system.tcp_close
+          break
+        }
+
+        s >> tasks.spawn(fn() { connection >> answer_once(handler, record) }) -> _
+      }
+    }) -> _
+    fn() { "http://127.0.0.1:{port}" >> work } >> panics.recover -> outcome
+    # the accept loop waits for a connection: one more, after the stop, ends it
+    stop >> tasks.send(none)
+    std.system.tcp_connect("127.0.0.1", port) >> match {
+      Ok(connection) { connection >> std.system.tcp_close }
+      Err(_) {}
+    }
+    outcome
+  }) -> outcome
+  listener >> std.system.tcp_close
+  record >> tasks.close
+  arrived >> for request { request } -> requests
+  outcome >> match {
+    Ok(value) { (value, requests) }
+    Err(panic) { panic >> panics.resume }
+  }
+}
+
+# One connection for `serving`: its request recorded and answered, and the
+# connection closed.
+fn answer_once(connection: int, handler: fn(Request): Response, record: tasks.Sender[Request]) {
+  connection >> read_request >> match {
+    Err(message) { (message >> bad_request, false) }
+    Ok(none) {
+      connection >> std.system.tcp_close
+      return
+    }
+    Ok(found) {
+      found ?? return -> (request, _)
+      record >> tasks.send(request)
+      if request.method == Head { request with(method: Get) } else { request } -> asked
+      fn() { asked >> handler } >> panics.recover >> match {
+        Ok(answered) { answered }
+        Err(panic) { panic >> internal_error }
+      } -> response
+      (response, request.method == Head)
+    }
+  } -> (response, head)
+  connection >> std.system.tcp_write(response >> written_as(false, head)) -> _sent
+  connection >> std.system.tcp_close
+}
+
 # A request for a test, with the method and a target such as
 # `/users/42?page=2`, and no headers or body; `with` adds them.
 pub fn request(method: Method, target: string): Request {
@@ -679,7 +760,9 @@ pub fn post(body: bytes, url: string, content_type: string): Result[Response, Ht
   Call(method: Post, url: url, headers: ["content-type": content_type], body: body) >> send
 }
 
-# Sends the call and gives the response, following redirects (at most 10):
+# Sends the call and gives the response, following redirects (at most 10),
+# with the call's headers and `host`, and `user-agent: fors` unless the
+# call gives its own:
 # a 303, or a 301 or 302 after anything but a GET, goes on as a GET without
 # the body; a 307 or 308 keeps the method and body. A 404 or 500 is a
 # response, not an error: the Err is for getting no response (a host that
@@ -824,8 +907,9 @@ fn finished(connection: int, reusable: bool, key: string) {
 fn exchange_on(connection: int, call: Call, secure: bool, host: string, port: int, target: string): Result[(Response, bool), HttpError] {
   if (secure && port == 443) || (!secure && port == 80) { host } else { "{host}:{port}" } -> host_header
   call.headers >> maps.entries >> for (name, value) { (name >> strings.lower, value) } >> maps.from_entries
-    >> set("host", host_header)
-    >> set("user-agent", "fors") -> base
+    >> set("host", host_header) -> given
+  # the call's own user agent, or Fors's
+  if given >> has("user-agent") { given } else { given >> set("user-agent", "fors") } -> base
   if call.body >> length > 0 || [Post, Put, Patch] >> has(call.method) {
     base >> set("content-length", call.body >> length >> string)
   } else {
