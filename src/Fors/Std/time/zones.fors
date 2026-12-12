@@ -1,0 +1,752 @@
+# Time zones by their IANA names, such as `Europe/Stockholm`, with every
+# offset and daylight saving change each has had and will have. For example
+# `zones.named("Europe/Stockholm")?`, then
+# `timestamps.now() >> timestamps.to_zone(zone)`.
+#
+# A zone is read from the system's tz database (`/usr/share/zoneinfo`) when
+# it has one, so it follows the system's updates, and otherwise from the
+# copy Fors carries (on Windows, on WebAssembly, in containers without
+# tzdata). Set the environment variable `FORS_TZDATA` to `embedded` to use
+# only Fors's copy, to `system` to use only the system's, or to a folder
+# of TZif files to use that.
+
+use std.time.durations
+use std.time.durations.Duration
+
+# A time zone: its name, and how far its clocks are from UTC at any moment.
+# Get one with `named`, `local`, `fixed` or `utc`; the fields are the zone's
+# data as its TZif file holds it, which `timestamps.to_zone` and the other
+# functions read.
+pub struct Zone {
+  # The IANA name, such as `"Europe/Stockholm"`; `"Local"` for the
+  # machine's zone when the system doesn't name it.
+  name: string
+  # The moments the zone's clocks change, in seconds since 1970-01-01 UTC,
+  # in order.
+  changes: [int]
+  # The period each change starts, as its place in `periods`.
+  starts: [int]
+  # The zone's periods; the first is in effect before the first change.
+  periods: [Period]
+  # How the clocks change after the last of `changes`, every year; none when
+  # they stay as the last change left them.
+  rule: Rule?
+}
+
+# How a zone's clocks are set for a while.
+pub struct Period {
+  # How far the clocks are ahead of UTC, in seconds (negative behind it).
+  offset_seconds: int
+  # Whether this is daylight saving (summer) time.
+  dst: bool
+  # Its abbreviation, such as `"CET"` or `"CEST"`.
+  abbreviation: string
+}
+
+# How a zone's clocks change every year, as a POSIX TZ rule such as
+# `CET-1CEST,M3.5.0,M10.5.0/3` says it.
+pub struct Rule {
+  standard: Period
+  # none when the zone has no daylight saving time.
+  daylight: Daylight?
+}
+
+# A rule's daylight saving time, and when it starts and ends each year.
+pub struct Daylight {
+  period: Period
+  # When it starts, in the local standard time.
+  starts: Change
+  # When it ends, in the local daylight saving time.
+  ends: Change
+}
+
+# A day of the year, and a time on it (in seconds after midnight, which may
+# be negative or more than a day).
+pub struct Change {
+  day: Day
+  seconds: int
+}
+
+# A day of the year, in POSIX's three ways.
+pub enum Day {
+  # Day 1 to 365, never counting 29 February (`J60` is always 1 March).
+  Julian(number: int),
+  # Day 0 to 365, counting 29 February in a leap year.
+  Ordinal(number: int),
+  # The `week`th (1 to 4, or 5 for the last) `weekday` (0 is Sunday) of
+  # `month` (1 to 12).
+  InMonth(month: int, week: int, weekday: int),
+}
+
+# UTC.
+Zone(name: "UTC", changes: [], starts: [], periods: [Period(offset_seconds: 0, dst: false, abbreviation: "UTC")],
+  rule: none) -> pub utc
+
+# The zone of this IANA name, such as `"Europe/Stockholm"` or `"UTC"`, or an
+# error when there is none: `zones.named("Europe/Stockolm")` is an `Err`.
+pub fn named(name: string): Result[Zone, string] {
+  if !(name >> is_name) {
+    return Err("'{name}' isn't a time zone's name (such as Europe/Stockholm)")
+  }
+
+  if name >> read_zone -> data {
+    return name >> from_tzif(data)
+  }
+
+  Err("there is no time zone named '{name}'{name >> suggestion}")
+}
+
+# The machine's own zone: the one the `TZ` environment variable names when
+# it is set (an IANA name, a POSIX rule such as `CET-1CEST,M3.5.0,M10.5.0/3`,
+# or a TZif file's path, perhaps after a `:`; set but empty, or anything
+# else, is UTC, as the C library takes it), otherwise the system's
+# (`/etc/localtime`, or Windows' own setting). When nothing says, a zone
+# with the offset the machine has now, named `"Local"`.
+#
+# It is worked out once, the first time a program asks, and kept: a change
+# to `TZ` or the system's zone while the program runs isn't seen.
+pub fn local(): Zone {
+  std.system.once("std.time.zones.local", find_local)
+}
+
+fn find_local(): Zone {
+  if std.system.environment("TZ") -> setting {
+    return setting >> from_setting
+  }
+
+  if std.system.tz_host_zone() -> name {
+    if name >> named ?? none -> found_named {
+      return found_named
+    }
+  }
+
+  if std.system.link_target("/etc/localtime") -> target {
+    if target >> std.strings.index_of("zoneinfo/") -> at {
+      if target >> slice(at + 9..) >> named ?? none -> linked {
+        return linked
+      }
+    }
+  }
+
+  if std.system.read_text("/etc/timezone") ?? none -> written {
+    if written >> std.strings.trim >> named ?? none -> found {
+      return found
+    }
+  }
+
+  if std.system.read_bytes("/etc/localtime") ?? none -> data {
+    if "Local" >> from_tzif(data) ?? none -> zone {
+      return zone
+    }
+  }
+
+  std.system.utc_offset_seconds() >> durations.seconds >> fixed -> now
+  now with(name: "Local")
+}
+
+# A zone whose clocks are always `offset` ahead of UTC (behind it when
+# negative), named as ISO 8601 writes the offset: `"+02:00"`.
+pub fn fixed(offset: Duration): Zone {
+  offset.nanoseconds / 1000000000 -> seconds
+  seconds >> offset_text -> text
+  Zone(name: text, changes: [], starts: [], periods: [Period(offset_seconds: seconds, dst: false, abbreviation: text)],
+    rule: none)
+}
+
+# A zone from TZif data (RFC 8536, the files in `/usr/share/zoneinfo`),
+# named `name`, or an error saying why the data can't be read.
+pub fn from_tzif(name: string, data: bytes): Result[Zone, string] {
+  "'{name}' isn't TZif time zone data" -> bad
+  data >> std.binary.to_list -> b
+  b >> length -> size
+  if size < 44 || !(data >> std.binary.starts_with(bytes("TZif"))) {
+    return Err(bad)
+  }
+
+  b >> byte(4) -> version
+  b >> counts(20) -> first
+  first.0 + first.1 + first.2 * 8 + first.3 * 5 + first.4 * 6 + first.5 -> first_size
+  if version == 0 {
+    return b >> read_block(name, 44, first, 4, size, "")
+  }
+
+  44 + first_size -> second
+  if second + 44 > size || b >> byte(second) != 84 || b >> byte(second + 1) != 90 {
+    return Err(bad)
+  }
+
+  b >> counts(second + 20) -> sizes
+  second + 44 + sizes.0 + sizes.1 + sizes.2 * 12 + sizes.3 * 9 + sizes.4 * 6 + sizes.5 -> footer
+  if footer > size || b >> byte(footer) != 10 {
+    return Err(bad)
+  }
+
+  footer + 1 -> mut end
+  while end < size && b >> byte(end) != 10 {
+    end + 1 => end
+  }
+
+  if end >= size {
+    return Err(bad)
+  }
+
+  data >> slice(footer + 1..end) >> std.binary.to_text ?? return Err(bad) -> rule
+  b >> read_block(name, second + 44, sizes, 8, size, rule)
+}
+
+# Every zone name the copy of the tz database Fors carries knows, in text
+# order (the system's may know more, or fewer).
+pub fn names(): [string] {
+  std.system.tz_embedded_names()
+}
+
+# The release of the tz database Fors carries, such as `"2026f"`.
+pub fn version(): string {
+  std.system.tz_embedded_version()
+}
+
+# The period a zone is in at a moment, given in seconds since 1970-01-01
+# UTC: what `timestamps.offset_in` and `timestamps.abbreviation_in` read.
+pub fn period_at(zone: Zone, seconds: int): Period {
+  zone.changes >> length -> count
+  if count > 0 && seconds < std.system.item(zone.changes, 0) {
+    return std.system.item(zone.periods, 0)
+  }
+
+  if count == 0 || seconds >= std.system.item(zone.changes, count - 1) {
+    if zone.rule -> rule {
+      return rule >> rule_period(seconds)
+    }
+
+    if count == 0 {
+      return std.system.item(zone.periods, 0)
+    }
+  }
+
+  zone >> change_index(seconds) -> at
+  std.system.item(zone.periods, std.system.item(zone.starts, at))
+}
+
+# The last moment at or before `seconds` (since 1970-01-01 UTC) when the
+# zone's clocks changed, or none when they never have.
+pub fn change_before(zone: Zone, seconds: int): int? {
+  zone.changes >> length -> count
+  if zone.rule -> rule {
+    if rule.daylight -> daylight {
+      if count == 0 || seconds >= std.system.item(zone.changes, count - 1) {
+        rule.standard.offset_seconds -> standard
+        year_of(seconds + standard) -> year
+        none -> mut best: int?
+        [year - 1, year] >> for y {
+          [daylight.starts >> change_at(y, standard), daylight.ends >> change_at(y, daylight.period.offset_seconds)] >>
+            for moment {
+              if moment <= seconds && (best == none || moment > (best ?? 0)) {
+                moment => best
+              }
+            }
+        }
+
+        if best -> found {
+          if count == 0 || found > std.system.item(zone.changes, count - 1) {
+            return found
+          }
+        }
+      }
+    }
+  }
+
+  if count == 0 || seconds < std.system.item(zone.changes, 0) {
+    return none
+  }
+
+  std.system.item(zone.changes, zone >> change_index(seconds))
+}
+
+# The last change at or before `seconds`, which the caller has checked
+# there is.
+fn change_index(zone: Zone, seconds: int): int {
+  0 -> mut low
+  (zone.changes >> length) - 1 -> mut high
+  while low < high {
+    (low + high + 1) / 2 -> middle
+    if std.system.item(zone.changes, middle) <= seconds {
+      middle => low
+    } else {
+      middle - 1 => high
+    }
+  }
+
+  low
+}
+
+# The period a rule gives at a moment.
+fn rule_period(rule: Rule, seconds: int): Period {
+  if rule.daylight -> daylight {
+    rule.standard.offset_seconds -> standard
+    year_of(seconds + standard) -> year
+    daylight.starts >> change_at(year, standard) -> starts
+    daylight.ends >> change_at(year, daylight.period.offset_seconds) -> ends
+    if starts < ends {
+      seconds >= starts && seconds < ends
+    } else {
+      seconds < ends || seconds >= starts
+    } -> in_daylight
+    if in_daylight { daylight.period } else { rule.standard }
+  } else {
+    rule.standard
+  }
+}
+
+# The moment, in seconds since 1970 UTC, a change happens in `year`, its
+# time read with the clocks `offset` ahead of UTC.
+fn change_at(change: Change, year: int, offset: int): int {
+  days_from_civil(year, 1, 1) -> first
+  change.day >> match {
+    Julian(number) { first + number - 1 + (if number >= 60 && is_leap(year) { 1 } else { 0 }) }
+    Ordinal(number) { first + number }
+    InMonth(month, week, weekday) {
+      days_from_civil(year, month, 1) -> start
+      # 1970-01-01 was a Thursday (4, counting from Sunday).
+      start + (weekday - floor_mod(start + 4, 7) + 7) % 7 + (week - 1) * 7 -> mut day
+      while day >= start + month_days(year, month) {
+        day - 7 => day
+      }
+
+      day
+    }
+  } -> day
+  day * 86400 + change.seconds - offset
+}
+
+# The zone `TZ` names.
+fn from_setting(setting: string): Zone {
+  if setting >> std.strings.starts_with(":") { setting >> slice(1..) } else { setting } -> text
+  if text == "" {
+    return utc
+  }
+
+  if text >> std.strings.starts_with("/") {
+    if std.system.read_bytes(text) ?? none -> data {
+      if text >> std.strings.index_of("zoneinfo/") -> at {
+        text >> slice(at + 9..) -> name
+        if name >> from_tzif(data) ?? none -> found {
+          return found
+        }
+      }
+
+      if "Local" >> from_tzif(data) ?? none -> zone {
+        return zone
+      }
+    }
+
+    return utc
+  }
+
+  if text >> named ?? none -> found_named {
+    return found_named
+  }
+
+  if text >> posix_rule -> rule {
+    return Zone(name: text, changes: [], starts: [], periods: [rule.standard], rule: rule)
+  }
+
+  utc
+}
+
+# A zone's TZif bytes, from where FORS_TZDATA says, or the system's folders
+# and then Fors's copy.
+fn read_zone(name: string): bytes? {
+  std.system.environment("FORS_TZDATA") ?? "" -> setting
+  if setting == "embedded" {
+    return std.system.tz_embedded(name)
+  }
+
+  if setting != "" && setting != "system" {
+    return "{setting}/{name}" >> tzif_file
+  }
+
+  ["/usr/share/zoneinfo", "/usr/share/lib/zoneinfo", "/usr/lib/locale/TZ", "/etc/zoneinfo"] >> for folder {
+    if "{folder}/{name}" >> tzif_file -> data {
+      return data
+    }
+  }
+
+  if setting == "system" { none } else { std.system.tz_embedded(name) }
+}
+
+# A file's bytes when it is TZif data.
+fn tzif_file(path: string): bytes? {
+  if std.system.read_bytes(path) ?? none -> data {
+    if data >> std.binary.starts_with(bytes("TZif")) {
+      return data
+    }
+  }
+
+  none
+}
+
+# Whether a text can be a zone's name: letters, digits, `_`, `-`, `+` and
+# `/` between parts, so it can't reach outside the database's folder.
+fn is_name(name: string): bool {
+  if name == "" || name >> std.strings.starts_with("/") || name >> std.strings.ends_with("/") {
+    return false
+  }
+
+  name >> std.strings.chars >> for c {
+    if !(c >> std.strings.is_letter || c >> std.strings.is_digit || c == "_" || c == "-" || c == "+" ||
+      c == "/") {
+      break c
+    }
+  } -> wrong
+  (wrong >> length) == 0 && !(name >> std.strings.contains("//"))
+}
+
+# A hint for a name that isn't there: the one it is with other capitals,
+# the one ending in it (`Stockholm` for `Europe/Stockholm`), or the closest
+# one a letter or two away (`Europe/Stockolm`).
+fn suggestion(name: string): string {
+  name >> std.strings.lower -> lower
+  names() -> known
+  known >> std.lists.find(fn(candidate) {
+    candidate >> std.strings.lower -> candidate_lower
+    candidate_lower == lower || candidate_lower >> std.strings.ends_with("/{lower}")
+  }) -> found
+  if found -> exact {
+    return " (did you mean '{exact}'?)"
+  }
+
+  lower >> std.strings.chars -> letters
+  (letters >> length) / 4 + 1 -> limit
+  none -> mut best: (int, string)?
+  known >> for candidate {
+    candidate >> std.strings.lower -> candidate_lower
+    candidate_lower >> length -> size
+    if size - (letters >> length) <= limit && (letters >> length) - size <= limit {
+      letters >> distance(candidate_lower >> std.strings.chars) -> d
+      if d <= limit && d < (best ?>> then (b, _) { b } ?? limit + 1) {
+        (d, candidate) => best
+      }
+    }
+  }
+
+  if best -> (_, closest) { " (did you mean '{closest}'?)" } else { "" }
+}
+
+# How many letters must be added, removed or changed to turn one text into
+# the other (Levenshtein's distance).
+fn distance(a: [string], b: [string]): int {
+  b >> length -> m
+  0..=m >> for j { j } -> mut previous
+  a >> std.lists.enumerate >> for (i, x) {
+    [i + 1] -> mut row
+    b >> std.lists.enumerate >> for (j, y) {
+      std.system.item(previous, j) + (if x == y { 0 } else { 1 }) -> change
+      std.math.min(std.math.min(std.system.item(previous, j + 1) + 1, std.system.item(row, j) + 1), change) -> cost
+      row >> push(cost) => row
+    }
+
+    row => previous
+  }
+
+  std.system.item(previous, m)
+}
+
+# The six counts of a TZif header, from `at`: the UT/local indicators, the
+# standard/wall indicators, the leap seconds, the changes, the periods and
+# the abbreviations' bytes.
+fn counts(b: [int], at: int): (int, int, int, int, int, int) {
+  (b >> number(at, 4), b >> number(at + 4, 4), b >> number(at + 8, 4), b >> number(at + 12, 4), b >> number(at + 16, 4),
+    b >> number(at + 20, 4))
+}
+
+# A TZif data block, from `at`, its moments `width` bytes each, and the
+# footer's rule.
+fn read_block(b: [int], name: string, at: int, sizes: (int, int, int, int, int, int), width: int, size: int,
+  footer: string): Result[Zone, string] {
+  "'{name}' isn't TZif time zone data" -> bad
+  sizes -> (ut_count, std_count, leap_count, change_count, period_count, char_count)
+  if leap_count > 0 {
+    return Err("'{name}' counts leap seconds, which Fors doesn't (use the zone outside 'right/')")
+  }
+
+  at + change_count * width -> starts_at
+  starts_at + change_count -> periods_at
+  periods_at + period_count * 6 -> chars_at
+  if period_count == 0 || chars_at + char_count + ut_count + std_count > size {
+    return Err(bad)
+  }
+
+  0..change_count >> for i {
+    if width == 8 { b >> signed(at + i * 8, 8) } else { b >> signed(at + i * 4, 4) }
+  } -> changes
+  0..change_count >> for i { b >> byte(starts_at + i) } -> starts
+  if starts >> std.lists.any(fn(start) { start >= period_count }) {
+    return Err(bad)
+  }
+
+  [] -> mut periods: [Period]
+  0..period_count >> for i {
+    periods_at + i * 6 -> place
+    b >> byte(place + 5) -> index
+    if index >= char_count {
+      return Err(bad)
+    }
+
+    index -> mut end
+    while end < char_count && b >> byte(chars_at + end) != 0 {
+      end + 1 => end
+    }
+
+    chars_at + index..chars_at + end >> for j { b >> byte(j) >> std.strings.from_code } -> letters
+    periods >> push(Period(offset_seconds: b >> signed(place, 4), dst: b >> byte(place + 4) != 0,
+      abbreviation: letters >> std.strings.join(""))) => periods
+  }
+
+  if footer == "" {
+    none
+  } else {
+    footer >> posix_rule ?? return Err("'{name}' has a rule Fors can't read: {footer}")
+  } -> rule
+  Ok(Zone(name: name, changes: changes, starts: starts, periods: periods, rule: rule))
+}
+
+fn byte(b: [int], at: int): int { std.system.item(b, at) }
+
+# A big-endian unsigned number of `width` bytes.
+fn number(b: [int], at: int, width: int): int {
+  0 -> mut value
+  at..at + width >> for i { value * 256 + std.system.item(b, i) => value }
+  value
+}
+
+# A big-endian two's complement number of `width` bytes; never overflows,
+# since each step stays between the number's own bounds.
+fn signed(b: [int], at: int, width: int): int {
+  std.system.item(b, at) -> first
+  if first >= 128 { first - 256 } else { first } -> mut value
+  at + 1..at + width >> for i { value * 256 + std.system.item(b, i) => value }
+  value
+}
+
+# A POSIX TZ rule, such as `CET-1CEST,M3.5.0,M10.5.0/3` or `JST-9`, or none
+# when the text isn't one.
+fn posix_rule(text: string): Rule? {
+  text >> std.strings.chars -> cs
+  cs >> length -> n
+  cs >> rule_name(0) ?? return none -> (standard_name, a)
+  cs >> clock(a, 24) ?? return none -> (standard_west, b)
+  Period(offset_seconds: -standard_west, dst: false, abbreviation: standard_name) -> standard
+  if b == n {
+    return Rule(standard: standard, daylight: none)
+  }
+
+  cs >> rule_name(b) ?? return none -> (daylight_name, c)
+  if c < n && (cs >> std.system.item(c)) != "," {
+    cs >> clock(c, 24) ?? return none -> (west, after)
+    (-west, after)
+  } else {
+    (standard.offset_seconds + 3600, c)
+  } -> (daylight_offset, d)
+  Period(offset_seconds: daylight_offset, dst: true, abbreviation: daylight_name) -> period
+  if d == n {
+    # no rule given: the US's, as the C library takes it
+    return Rule(standard: standard, daylight: Daylight(period: period,
+      starts: Change(day: InMonth(month: 3, week: 2, weekday: 0), seconds: 7200),
+      ends: Change(day: InMonth(month: 11, week: 1, weekday: 0), seconds: 7200)))
+  }
+
+  if (cs >> std.system.item(d)) != "," {
+    return none
+  }
+
+  cs >> change(d + 1) ?? return none -> (starts, e)
+  if e >= n || (cs >> std.system.item(e)) != "," {
+    return none
+  }
+
+  cs >> change(e + 1) ?? return none -> (ends, f)
+  if f != n {
+    return none
+  }
+
+  Rule(standard: standard, daylight: Daylight(period: period, starts: starts, ends: ends))
+}
+
+# A zone abbreviation, three letters or more, or anything between `<` and
+# `>` (`<+03>`), and where it ends.
+fn rule_name(cs: [string], at: int): (string, int)? {
+  cs >> length -> n
+  if at >= n {
+    return none
+  }
+
+  if (cs >> std.system.item(at)) == "<" {
+    at + 1 -> mut end
+    while end < n && (cs >> std.system.item(end)) != ">" {
+      end + 1 => end
+    }
+
+    if end >= n || end - at - 1 < 3 {
+      return none
+    }
+
+    return (cs >> slice(at + 1..end) >> std.strings.join(""), end + 1)
+  }
+
+  at -> mut end
+  while end < n && cs >> std.system.item(end) >> is_ascii_letter {
+    end + 1 => end
+  }
+
+  if end - at < 3 { none } else { (cs >> slice(at..end) >> std.strings.join(""), end) }
+}
+
+fn is_ascii_letter(c: string): bool {
+  (c >= "a" && c <= "z") || (c >= "A" && c <= "Z")
+}
+
+fn is_ascii_digit(c: string): bool {
+  c >= "0" && c <= "9"
+}
+
+# `[+-]hh[:mm[:ss]]` as seconds, the hours at most `max_hours`, and where
+# it ends.
+fn clock(cs: [string], at: int, max_hours: int): (int, int)? {
+  cs >> length -> n
+  if at >= n {
+    return none
+  }
+
+  cs >> std.system.item(at) -> first
+  if first == "-" { -1 } else { 1 } -> sign
+  if first == "-" || first == "+" { at + 1 } else { at } -> start
+  cs >> digits(start) ?? return none -> (hours, after_hours)
+  if hours > max_hours {
+    return none
+  }
+
+  hours * 3600 -> mut seconds
+  after_hours -> mut end
+  [60, 1] >> for unit {
+    if end < n && (cs >> std.system.item(end)) == ":" {
+      cs >> digits(end + 1) ?? return none -> (amount, after)
+      if amount > 59 {
+        return none
+      }
+
+      seconds + amount * unit => seconds
+      after => end
+    } else {
+      break
+    }
+  }
+
+  (sign * seconds, end)
+}
+
+# A run of digits as a number, and where it ends.
+fn digits(cs: [string], at: int): (int, int)? {
+  cs >> length -> n
+  at -> mut end
+  0 -> mut value
+  while end < n && cs >> std.system.item(end) >> is_ascii_digit && end - at < 9 {
+    value * 10 + (cs >> std.system.item(end) >> std.strings.code) - 48 => value
+    end + 1 => end
+  }
+
+  if end == at { none } else { (value, end) }
+}
+
+# A rule's `Jn`, `n` or `Mm.w.d`, with its `/time` (2:00 when left out),
+# and where it ends.
+fn change(cs: [string], at: int): (Change, int)? {
+  cs >> length -> n
+  if at >= n {
+    return none
+  }
+
+  cs >> std.system.item(at) -> first
+  if first == "J" {
+    cs >> digits(at + 1) ?? return none -> (number, after)
+    if number < 1 || number > 365 { return none }
+    (Julian(number: number), after)
+  } else first == "M" {
+    cs >> digits(at + 1) ?? return none -> (month, after_month)
+    if after_month >= n || (cs >> std.system.item(after_month)) != "." { return none }
+    cs >> digits(after_month + 1) ?? return none -> (week, after_week)
+    if after_week >= n || (cs >> std.system.item(after_week)) != "." { return none }
+    cs >> digits(after_week + 1) ?? return none -> (weekday, after)
+    if month < 1 || month > 12 || week < 1 || week > 5 || weekday > 6 { return none }
+    (InMonth(month: month, week: week, weekday: weekday), after)
+  } else {
+    cs >> digits(at) ?? return none -> (number, after)
+    if number > 365 { return none }
+    (Ordinal(number: number), after)
+  } -> (day, end)
+  if end < n && (cs >> std.system.item(end)) == "/" {
+    cs >> clock(end + 1, 167) ?? return none -> (seconds, after)
+    return (Change(day: day, seconds: seconds), after)
+  }
+
+  (Change(day: day, seconds: 7200), end)
+}
+
+# An offset as ISO 8601 writes it: `+02:00`, `-03:30`, and `+00:19:32` when
+# it has seconds.
+fn offset_text(seconds: int): string {
+  if seconds < 0 { "-" } else { "+" } -> sign
+  if seconds < 0 { -seconds } else { seconds } -> size
+  "{sign}{two_digits(size / 3600)}:{two_digits(size / 60 % 60)}" -> text
+  if size % 60 == 0 { text } else { "{text}:{two_digits(size % 60)}" }
+}
+
+fn two_digits(n: int): string {
+  if n < 10 { "0{n}" } else { "{n}" }
+}
+
+# The calendar arithmetic of std.time.dates, which uses this module (for
+# `dates.today`) and so can't be used here.
+
+fn days_from_civil(year: int, month: int, day: int): int {
+  if month <= 2 { year - 1 } else { year } -> y
+  if y >= 0 { y / 400 } else { (y - 399) / 400 } -> era
+  y - era * 400 -> year_of_era
+  if month > 2 { month - 3 } else { month + 9 } -> m
+  (153 * m + 2) / 5 + day - 1 -> day_of_year
+  year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year -> day_of_era
+  era * 146097 + day_of_era - 719468
+}
+
+# The year of a moment, in seconds since 1970-01-01.
+fn year_of(seconds: int): int {
+  floor_div(seconds, 86400) + 719468 -> z
+  if z >= 0 { z / 146097 } else { (z - 146096) / 146097 } -> era
+  z - era * 146097 -> day_of_era
+  (day_of_era - day_of_era / 1460 + day_of_era / 36524 - day_of_era / 146096) / 365 -> year_of_era
+  day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100) -> day_of_year
+  (5 * day_of_year + 2) / 153 -> m
+  year_of_era + era * 400 + (if m >= 10 { 1 } else { 0 })
+}
+
+fn is_leap(year: int): bool {
+  year % 4 == 0 && (year % 100 != 0 || year % 400 == 0)
+}
+
+fn month_days(year: int, month: int): int {
+  if month == 2 {
+    if year >> is_leap { 29 } else { 28 }
+  } else month == 4 || month == 6 || month == 9 || month == 11 {
+    30
+  } else {
+    31
+  }
+}
+
+fn floor_div(a: int, b: int): int {
+  a / b -> q
+  if (a % b != 0) && ((a < 0) != (b < 0)) { q - 1 } else { q }
+}
+
+fn floor_mod(a: int, b: int): int {
+  a - floor_div(a, b) * b
+}

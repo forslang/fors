@@ -2416,7 +2416,8 @@ public class LanguageServerTests
       + "- `std.time.dates`: Calendar dates without a time or a time zone, in the Gregorian calendar.\n"
       + "- `std.time.durations`: Amounts of time.\n"
       + "- `std.time.times`: Times of day without a date or a time zone.\n"
-      + "- `std.time.timestamps`: Moments, independent of any calendar or time zone.\n",
+      + "- `std.time.timestamps`: Moments, independent of any calendar or time zone.\n"
+      + "- `std.time.zones`: Time zones by their IANA names, such as `Europe/Stockholm`, with every offset and daylight saving change each has had and will have.\n",
       HoverMarkdown(HoverAt("use std.time.dates\nstd.ti^me.dates.today()")));
   }
 

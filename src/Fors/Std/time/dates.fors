@@ -3,6 +3,7 @@
 
 use std.json
 use std.json.Jsonable
+use std.time.zones
 
 # A calendar date without a time or a time zone: `2026-11-12`.
 pub struct Date: Ordered {
@@ -31,10 +32,18 @@ pub fn new(year: int, month: int, day: int): Result[Date, string] {
   }
 }
 
-# Today's date in the machine's local time.
+# Today's date in the machine's own time zone (`zones.local()`).
 pub fn today(): Date {
-  std.system.clock_nanoseconds() + std.system.utc_offset_seconds() * 1000000000 -> local
-  floor_div(local, 86400 * 1000000000) >> from_unix_days
+  floor_div(std.system.clock_nanoseconds(), 1000000000) -> now
+  zones.local() >> zones.period_at(now) -> period
+  floor_div(now + period.offset_seconds, 86400) >> from_unix_days
+}
+
+# Today's date in a zone: `stockholm >> dates.today_in`.
+pub fn today_in(zone: zones.Zone): Date {
+  floor_div(std.system.clock_nanoseconds(), 1000000000) -> now
+  zone >> zones.period_at(now) -> period
+  floor_div(now + period.offset_seconds, 86400) >> from_unix_days
 }
 
 # Whether `year` has a 29 February.

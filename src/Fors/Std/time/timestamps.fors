@@ -6,7 +6,10 @@ use std.json.Jsonable
 use std.time.dates
 use std.time.date_times
 use std.time.date_times.DateTime
+use std.time.durations
 use std.time.durations.Duration
+use std.time.zones
+use std.time.zones.Zone
 
 # A moment: nanoseconds since 1970-01-01 00:00 UTC (negative before it),
 # which reaches from about 1677 to 2262; a `Date` has no such limit.
@@ -41,11 +44,17 @@ pub fn to_utc(timestamp: Timestamp): DateTime {
   timestamp.nanoseconds >> date_times.from_unix_nanoseconds
 }
 
-# The date and time of a moment in the machine's local time zone. It uses
-# the offset the machine has now, so a moment on the other side of a
-# daylight saving change is an hour off; named time zones will fix that.
+# The date and time of a moment in the machine's own time zone
+# (`zones.local()`), with the offset it has at that moment.
 pub fn to_local(timestamp: Timestamp): DateTime {
-  timestamp.nanoseconds + offset_nanoseconds() >> date_times.from_unix_nanoseconds
+  timestamp >> to_zone(zones.local())
+}
+
+# The date and time a zone's clocks show at a moment:
+# `timestamps.now() >> timestamps.to_zone(stockholm)`.
+pub fn to_zone(timestamp: Timestamp, zone: Zone): DateTime {
+  zone >> zones.period_at(timestamp >> seconds_of) -> period
+  timestamp >> to_utc >> date_times.shift(durations.seconds(period.offset_seconds))
 }
 
 # The moment a date and time is, taking it as UTC: the reverse of `to_utc`.
@@ -53,10 +62,107 @@ pub fn from_utc(date_time: DateTime): Timestamp {
   Timestamp(nanoseconds: date_time >> date_times.to_unix_nanoseconds)
 }
 
-# The moment a date and time is, taking it as the machine's local time: the
-# reverse of `to_local`, with the same offset (the machine's now).
+# The moment a date and time is, taking it as the machine's own time zone's
+# (`zones.local()`): the reverse of `to_local`, with the same rule as
+# `from_zone` for times its clocks skip or show twice.
 pub fn from_local(date_time: DateTime): Timestamp {
-  Timestamp(nanoseconds: (date_time >> date_times.to_unix_nanoseconds) - offset_nanoseconds())
+  date_time >> from_zone(zones.local())
+}
+
+# The moment a date and time is in a zone: the reverse of `to_zone`. A time
+# the clocks skip when they go forward (2:30 on a spring night when they
+# jump from 2:00 to 3:00) is moved forward by the jump, to 3:30; a time
+# they show twice when they go back is the earlier of the two. These are
+# the rules of Java's java.time and JavaScript's Temporal;
+# `timestamps.resolve_in` gives both choices instead.
+pub fn from_zone(date_time: DateTime, zone: Zone): Timestamp {
+  date_time >> resolve_in(zone) >> match {
+    Exactly(moment) { moment }
+    Gap(later) { later }
+    Twice(earlier) { earlier }
+  }
+}
+
+# How a date and time in a zone's clocks is a moment: exactly one, none
+# because the clocks skip it, or two because they show it twice.
+pub enum Resolved {
+  Exactly(moment: Timestamp),
+  # The clocks skip the time when they go forward. `earlier` reads it with
+  # the offset after the jump (02:30 is 01:30 as the clocks went on to
+  # show), `later` with the offset before it (03:30).
+  Gap(earlier: Timestamp, later: Timestamp),
+  # The clocks show the time twice when they go back: `earlier` is the first
+  # time, with the offset before the change, `later` the second.
+  Twice(earlier: Timestamp, later: Timestamp),
+}
+
+# Which moments a date and time in a zone is: with
+# `use std.time.timestamps.Resolved`, `date_time >>
+# timestamps.resolve_in(zone) >> match { Exactly(moment) { … }
+# Gap(earlier, later) { … } Twice(earlier, later) { … } }`.
+pub fn resolve_in(date_time: DateTime, zone: Zone): Resolved {
+  date_time >> local_seconds -> local
+  date_time.time.nanosecond -> fraction
+  zone >> zones.period_at(local - 86400) -> before
+  zone >> zones.period_at(local + 86400) -> after
+  zone >> fits(local, before.offset_seconds) -> before_fits
+  zone >> fits(local, after.offset_seconds) -> after_fits
+  if before.offset_seconds == after.offset_seconds || (before_fits && !after_fits) {
+    if before_fits {
+      Exactly(moment: at_second(local - before.offset_seconds, fraction))
+    } else {
+      # two changes within two days that end where they began: the offset
+      # the moment read with the first finds
+      zone >> zones.period_at(local - before.offset_seconds) -> found
+      Exactly(moment: at_second(local - found.offset_seconds, fraction))
+    }
+  } else after_fits && !before_fits {
+    Exactly(moment: at_second(local - after.offset_seconds, fraction))
+  } else before_fits {
+    at_second(local - before.offset_seconds, fraction) -> first
+    at_second(local - after.offset_seconds, fraction) -> second
+    if first < second {
+      Twice(earlier: first, later: second)
+    } else {
+      Twice(earlier: second, later: first)
+    }
+  } else {
+    at_second(local - after.offset_seconds, fraction) -> first
+    at_second(local - before.offset_seconds, fraction) -> second
+    if first < second {
+      Gap(earlier: first, later: second)
+    } else {
+      Gap(earlier: second, later: first)
+    }
+  }
+}
+
+# The first moment of a date in a zone: midnight, or when the clocks jump
+# past it in a zone that changes them at midnight (such as
+# America/Santiago). The day is as long as the time to the next day's
+# start, 23 or 25 hours when the clocks change.
+pub fn start_of_day(date: dates.Date, zone: Zone): Timestamp {
+  date >> date_times.start_of_day >> resolve_in(zone) >> match {
+    Exactly(moment) { moment }
+    Twice(earlier) { earlier }
+    Gap(later) {
+      zone >> zones.change_before(later >> seconds_of) ?? (later >> seconds_of) -> change
+      Timestamp(nanoseconds: change * 1000000000)
+    }
+  }
+}
+
+# How far a zone's clocks are ahead of UTC at a moment (behind it when
+# negative): an hour in Stockholm in winter, two in summer.
+pub fn offset_in(timestamp: Timestamp, zone: Zone): Duration {
+  zone >> zones.period_at(timestamp >> seconds_of) -> period
+  durations.seconds(period.offset_seconds)
+}
+
+# A zone's abbreviation at a moment, such as `"CET"` or `"CEST"`.
+pub fn abbreviation_in(timestamp: Timestamp, zone: Zone): string {
+  zone >> zones.period_at(timestamp >> seconds_of) -> period
+  period.abbreviation
 }
 
 # A moment in ISO 8601 in UTC: `2026-11-12T14:30:00Z`. `parse` reads it
@@ -65,13 +171,24 @@ pub fn format(timestamp: Timestamp): string {
   "{timestamp >> to_utc >> date_times.format}Z"
 }
 
-# A moment in ISO 8601 in the machine's local time, with its offset from
-# UTC: `2026-11-12T15:30:00+01:00`. `parse` reads it back.
+# A moment in ISO 8601 in the machine's own time zone, with its offset from
+# UTC then: `2026-11-12T15:30:00+01:00`. `parse` reads it back.
 pub fn format_local(timestamp: Timestamp): string {
-  std.system.utc_offset_seconds() -> offset
+  timestamp >> format_in(zones.local())
+}
+
+# A moment in ISO 8601 as a zone's clocks show it, with its offset from UTC
+# then: `2026-03-29T03:00:00+02:00`. `parse` reads it back (a zone's
+# offset from before 1900, with seconds in it, is written `+01:12:12`,
+# which `parse` doesn't read).
+pub fn format_in(timestamp: Timestamp, zone: Zone): string {
+  zone >> zones.period_at(timestamp >> seconds_of) -> period
+  period.offset_seconds -> offset
   if offset < 0 { "-" } else { "+" } -> sign
-  if offset < 0 { -offset } else { offset } / 60 -> minutes
-  "{timestamp >> to_local >> date_times.format}{sign}{two_digits(minutes / 60)}:{two_digits(minutes % 60)}"
+  if offset < 0 { -offset } else { offset } -> size
+  if size % 60 == 0 { "" } else { ":{two_digits(size % 60)}" } -> seconds
+  timestamp >> to_utc >> date_times.shift(durations.seconds(offset)) -> local
+  "{local >> date_times.format}{sign}{two_digits(size / 3600)}:{two_digits(size / 60 % 60)}{seconds}"
 }
 
 # A moment in ISO 8601 with its time zone, `2026-11-12T14:30:00Z` (UTC) or
@@ -209,8 +326,26 @@ fn moment(local: DateTime, offset: int, text: string): Result[Timestamp, string]
   }))
 }
 
-fn offset_nanoseconds(): int {
-  std.system.utc_offset_seconds() * 1000000000
+# The whole seconds since 1970 of a moment, rounding down.
+fn seconds_of(timestamp: Timestamp): int {
+  timestamp.nanoseconds / 1000000000 -> q
+  if timestamp.nanoseconds % 1000000000 < 0 { q - 1 } else { q }
+}
+
+# The seconds since 1970 a date and time is, read as UTC.
+fn local_seconds(date_time: DateTime): int {
+  date_time.time -> t
+  dates.to_unix_days(date_time.date) * 86400 + t.hour * 3600 + t.minute * 60 + t.second
+}
+
+# Whether a zone's clocks show `local` at the moment it is with `offset`.
+fn fits(zone: Zone, local: int, offset: int): bool {
+  zone >> zones.period_at(local - offset) -> period
+  period.offset_seconds == offset
+}
+
+fn at_second(seconds: int, nanosecond: int): Timestamp {
+  Timestamp(nanoseconds: seconds * 1000000000 + nanosecond)
 }
 
 fn two_digits(n: int): string {

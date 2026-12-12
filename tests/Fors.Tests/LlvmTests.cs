@@ -1493,6 +1493,48 @@ public sealed class LlvmTests : IDisposable
       Err(e) { e >> print }
     }
     """,
+    // std.time.zones: Stockholm's changes, the rule decades ahead, the
+    // southern hemisphere, times the clocks skip or show twice, a day that
+    // starts when the clocks jump past midnight, and names that aren't there
+    """
+    use std.time.{zones, timestamps, dates, date_times, durations}
+    use std.time.timestamps.Resolved
+    zones.named("Europe/Stockholm") >> expect("there") -> sweden
+    zones.named("Australia/Sydney") >> expect("there") -> sydney
+    zones.named("America/Santiago") >> expect("there") -> santiago
+    ["2026-03-29T00:59:59Z", "2026-03-29T01:00:00Z", "2026-10-25T01:00:00Z", "2087-03-30T01:00:00Z"] >> for text {
+      text >> timestamps.parse >> expect("") -> t
+      "{t >> timestamps.format_in(sweden)} {t >> timestamps.abbreviation_in(sweden)} {t >> timestamps.format_in(sydney)}" >> print
+    }
+    ["2026-03-29T02:30:00", "2026-10-25T02:30:00", "2026-07-01T12:00:00"] >> for text {
+      text >> date_times.parse >> expect("") -> local
+      local >> timestamps.resolve_in(sweden) >> match {
+        Exactly(moment) { "exactly {moment >> timestamps.format}" }
+        Gap(earlier, later) { "gap {earlier >> timestamps.format} {later >> timestamps.format}" }
+        Twice(earlier, later) { "twice {earlier >> timestamps.format} {later >> timestamps.format}" }
+      } >> print
+      local >> timestamps.from_zone(sweden) >> timestamps.to_zone(sweden) >> date_times.format >> print
+    }
+    [dates.new(2026, 3, 29), dates.new(2026, 10, 25)] >> for made {
+      made >> expect("") -> day
+      day >> timestamps.start_of_day(sweden) -> start
+      timestamps.between(start, day >> dates.add_days(1) >> timestamps.start_of_day(sweden)) >> durations.to_seconds >> print
+    }
+    dates.new(2026, 9, 6) >> expect("") >> timestamps.start_of_day(santiago) >> timestamps.format_in(santiago) >> print
+    ["Europe/Stockolm", "../etc/passwd", "Mars/Olympus"] >> for name { zones.named(name) } >> print
+    durations.minutes(330) >> zones.fixed -> india
+    "2026-07-01T12:00:00Z" >> timestamps.parse >> expect("") >> timestamps.format_in(india) >> print
+    zones.from_tzif("x", bytes("TZif, but no more")) >> print
+    """,
+    // the machine's zone, worked out once and read from tasks
+    """
+    use std.time.{zones, timestamps}
+    use std.tasks
+    zones.local().name -> here
+    [1, 2, 3, 4] >> tasks.map(fn(n) { zones.local().name == here }) >> print
+    "2026-01-15T12:00:00Z" >> timestamps.parse >> expect("") -> winter
+    ((winter >> timestamps.to_local >> timestamps.from_local) == winter) >> print
+    """,
     // write, dbg and exit
     """
     "a" >> write
