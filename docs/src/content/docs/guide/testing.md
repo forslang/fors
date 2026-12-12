@@ -82,6 +82,49 @@ test "adds the sample" {
 }
 ```
 
+## Code that calls an HTTP server
+
+`http.serving(handler, work)` starts a server on this machine for as long as
+`work` runs, answering with `handler`, and gives back what `work` gave and the
+requests that arrived. `work` gets the server's base URL
+(`http://127.0.0.1:` and a free port), so code that takes its server's URL
+can be pointed at it, and tests running side by side never meet:
+
+```fors
+use std.http
+use std.http.{Get, Request, Response}
+
+fn forecast(base: string): Result[string, string] {
+  http.Call(method: Get, url: "{base}/api/forecast", headers: ["user-agent": "my-app"]) >> http.send >> match {
+    Ok(response) {
+      if response.status == 404 { Err("out of bounds") } else { response.body >> std.binary.to_text }
+    }
+    Err(error) { Err(error.message) }
+  }
+}
+
+fn answer(request: Request): Response {
+  request.path >> match {
+    "/api/forecast" { "out of bounds" >> http.text >> http.with_status(404) }
+    _ { http.not_found() }
+  }
+}
+
+test "a 404 is out of bounds" {
+  http.serving(answer, fn(base) { base >> forecast }) -> (got, requests)
+  assert_eq(got, Err("out of bounds"))
+  assert_eq(requests >> length, 1)
+  requests >> get(0) >> expect("a request") -> request
+  assert_eq(request >> http.header("user-agent"), "my-app")
+}
+```
+
+The handler is an ordinary `fn(Request): Response`, so it can answer
+each path differently, with any status, headers and body. Each connection is
+answered once and closed. When `work` stops with a runtime error, the server
+is stopped first and the error goes on, so check what came back after
+`serving` returns, not inside `work`.
+
 ## In the editor
 
 With the VS Code extension, each test has a "▶ Run test" link above it, and failures show up in

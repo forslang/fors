@@ -234,6 +234,32 @@ state, so no update is lost; a slow handler holds up the others. A
 request whose handler fails changes nothing: the next one gets the state
 from before it.
 
+### serving
+
+```fors
+fn serving[T](handler: fn(Request): Response, work: fn(string): T): (T, [Request])
+```
+
+Runs `work` with the base URL of a server that answers with `handler`
+while it runs, then stops the server, and gives what `work` gave and the
+requests that arrived, in order: for testing code that calls an HTTP
+server, with the answers the test chooses and a look at what was sent.
+The URL is `http://127.0.0.1:` and a port the system picks, so tests
+running side by side never meet. Each connection is answered once and
+closed. A runtime error in `work` stops the server first and then goes
+on as it was, so check what came back after `serving` has returned.
+
+    fn answer(request: Request): Response {
+      request.path >> match {
+        "/forecast" { "out of bounds" >> http.text >> http.with_status(404) }
+        _ { http.not_found() }
+      }
+    }
+
+    http.serving(answer, fn(base) { "{base}/forecast" >> http.get }) -> (got, requests)
+    assert_eq(got ?>> then r { r.status }, Ok(404))
+    assert_eq(requests >> length, 1)
+
 ### request
 
 ```fors
@@ -569,7 +595,9 @@ Posts the bytes to the URL with their content type:
 fn send(call: Call): Result[Response, HttpError]
 ```
 
-Sends the call and gives the response, following redirects (at most 10):
+Sends the call and gives the response, following redirects (at most 10),
+with the call's headers and `host`, and `user-agent: fors` unless the
+call gives its own:
 a 303, or a 301 or 302 after anything but a GET, goes on as a GET without
 the body; a 307 or 308 keeps the method and body. A 404 or 500 is a
 response, not an error: the Err is for getting no response (a host that
