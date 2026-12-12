@@ -103,7 +103,18 @@ internal sealed partial class LlvmEmitter
         ReleaseVariable(variable);
       }
 
-      Terminate(_f.ReturnIr == "void" ? "ret void" : $"ret {_f.ReturnIr} zeroinitializer");
+      // the type without its attributes: a helper returning `zeroext i1`
+      // returns an `i1`
+      var returned = _f.ReturnIr;
+      foreach (var attribute in (string[])["zeroext ", "signext "])
+      {
+        if (returned.StartsWith(attribute, StringComparison.Ordinal))
+        {
+          returned = returned[attribute.Length..];
+        }
+      }
+
+      Terminate(returned == "void" ? "ret void" : $"ret {returned} zeroinitializer");
       _f.Unwinds = false;
     }
 

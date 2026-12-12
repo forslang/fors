@@ -1526,6 +1526,14 @@ public sealed class LlvmTests : IDisposable
     "2026-07-01T12:00:00Z" >> timestamps.parse >> expect("") >> timestamps.format_in(india) >> print
     zones.from_tzif("x", bytes("TZif, but no more")) >> print
     """,
+    // a list of floats in a program running tasks, whose equality helper
+    // (returning a zeroext i1) checks the failing flag after comparing
+    """
+    use std.tasks
+    "{[1.0, 2.0] >> length}" >> print
+    ([1.5, 2.5] == [1.5, 2.5]) >> print
+    [2.0, 1.0] >> std.lists.sort >> print
+    """,
     // the machine's zone, worked out once and read from tasks
     """
     use std.time.{zones, timestamps}
