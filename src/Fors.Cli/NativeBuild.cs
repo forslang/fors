@@ -106,7 +106,7 @@ public static class NativeBuild
   public static int Build(string path, string source, string? output, bool createFolder, ErrorFormat format,
     NativeConfiguration configuration, Stopwatch timer)
   {
-    var built = TryBuild(path, source, output, createFolder, format, configuration);
+    var built = TryBuild(path, source, output, createFolder, format, configuration, progress: true);
     if (built.Fallback is { } reason)
     {
       return ConsoleWriter.Fail($"can't build natively: {reason}");
@@ -126,13 +126,22 @@ public static class NativeBuild
   // builds only what changed: a stamp next to the executable holds a hash of
   // the program's IR and the runtime library, and when they are the same,
   // clang isn't run again. When the program can't be built natively here,
-  // nothing is printed: the caller says why.
+  // nothing is printed: the caller says why. With progress, a line says
+  // when compiling starts and another when clang starts (`fors build`, whose
+  // log is often a container's or CI's, where a silent clang looks hung).
   public static NativeBuildResult TryBuild(string path, string source, string? output, bool createFolder,
-    ErrorFormat format, NativeConfiguration configuration, bool warningsFirst = false)
+    ErrorFormat format, NativeConfiguration configuration, bool warningsFirst = false, bool progress = false)
   {
     if (Unavailable() is { } unavailable)
     {
       return new NativeBuildResult(null, unavailable);
+    }
+
+    var started = Stopwatch.StartNew();
+    if (progress)
+    {
+      ConsoleWriter.WriteStatus(Console.Out, "compiling",
+        $"{ConsoleWriter.FormatPath(path)} ({Commands.ConfigurationOption.Name(configuration)})");
     }
 
     var emitted = Pipeline.EmitLlvm(source, path);
@@ -170,8 +179,20 @@ public static class NativeBuild
       return NativeBuildResult.Failed;
     }
 
-    var linked = TryLinkProgram(emitted.Text, output ?? Path.ChangeExtension(path, null), createFolder, configuration);
+    var compiled = started.Elapsed;
+    var linked = TryLinkProgram(emitted.Text, output ?? Path.ChangeExtension(path, null), createFolder, configuration,
+      progress ? () => ConsoleWriter.WriteStatus(Console.Out, "linking", LinkingLine(emitted.Text, compiled, configuration))
+        : null);
     return new NativeBuildResult(linked, null);
+  }
+
+  // `linking with clang (compiled in 1.20s, 9.1 MB of IR, optimizing)`.
+  private static string LinkingLine(string ir, TimeSpan compiled, NativeConfiguration configuration)
+  {
+    var megabytes = ir.Length / (1024.0 * 1024.0);
+    var size = megabytes >= 1 ? $"{megabytes:F1} MB" : $"{ir.Length / 1024} KB";
+    var optimizing = configuration == NativeConfiguration.Release ? ", optimizing" : "";
+    return $"with clang (compiled in {compiled.TotalSeconds:F2}s, {size} of IR{optimizing})";
   }
 
   // What the native backend refused first, with its place.
@@ -183,7 +204,7 @@ public static class NativeBuild
   // Windows), unless the one there is up to date, and gives its path; null
   // when it can't (the reason printed).
   public static string? TryLinkProgram(string programIr, string output, bool createFolder,
-    NativeConfiguration configuration)
+    NativeConfiguration configuration, Action? linking = null)
   {
     output = ExecutableName(output);
     if (output.EndsWith(FileExtensions.Source, StringComparison.OrdinalIgnoreCase))
@@ -231,6 +252,7 @@ public static class NativeBuild
       return null;
     }
 
+    linking?.Invoke();
     if (!TryRun("clang", LinkArguments(ir, library, output, configuration), out error))
     {
       ConsoleWriter.Fail(error);

@@ -103,6 +103,17 @@ their path inside the project. Outside a project, the executable goes next to th
 [programs](../../guide/modules/#several-programs) are built with its main file, each into
 `build/debug/<name>/`.
 
+It says what it's doing as it goes, which matters most in a CI or container log, where the seconds a release
+build spends in clang would otherwise look like a hang:
+
+```text
+compiling main.fors (release)
+linking with clang (compiled in 2.93s, 8.6 MB of IR, optimizing)
+build succeeded in 11.43s: main.fors → build/release/weatherapi-fors
+```
+
+The `linking` line is left out when the executable is already up to date.
+
 The runtime is compiled in, so the executable runs on its own, with nothing to install where it
 runs. Run through `fors run`, its runtime errors are shown in the same frames as the VM's; run on
 its own, it prints them one to a line, `file:line:column: error: …`.
