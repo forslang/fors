@@ -45,14 +45,19 @@ jobs:
         run: |
           docker run --rm "ghcr.io/forslang/fors:${GITHUB_REF_NAME#v}" sh -c \
             'fors new hello && cd hello && fors build -c release && ./build/release/hello'
-      - name: Publish the release
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          gh release create "$GITHUB_REF_NAME" dist/fors-*-linux-x64.tar.gz \
-            --title "Fors ${GITHUB_REF_NAME#v}" --generate-notes
       - name: Push the image
         run: |
           echo "${{ github.token }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
           docker push "ghcr.io/forslang/fors:${GITHUB_REF_NAME#v}"
           docker push ghcr.io/forslang/fors:latest
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # a re-run finds the release made the first time
+          if gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" dist/fors-*-linux-x64.tar.gz --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" dist/fors-*-linux-x64.tar.gz \
+              --title "Fors ${GITHUB_REF_NAME#v}" --generate-notes
+          fi
