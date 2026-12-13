@@ -14,6 +14,47 @@ unsafe extern "C" {
     fn fors_locals_set_stack_limit(value: i64);
 }
 
+#[cfg(unix)]
+unsafe extern "C" {
+    fn getpid() -> i32;
+    fn signal(signal: i32, handler: usize) -> usize;
+    fn _exit(code: i32) -> !;
+}
+
+/// The signals a program stops on: SIGINT (Ctrl+C) and SIGTERM (what
+/// `docker stop` and service managers send). Their numbers are the same on
+/// Linux and macOS.
+#[cfg(unix)]
+const STOP_SIGNALS: [i32; 2] = [2, 15];
+
+/// Ends the program as a stop signal would: exit code 128 plus the signal's
+/// number, as a shell reports a program a signal ended. `_exit` is safe to
+/// call in a signal handler; output not yet written is lost, as it is when
+/// the signal ends a program.
+#[cfg(unix)]
+extern "C" fn stop(signal: i32) {
+    // SAFETY: _exit only ends the process
+    unsafe { _exit(128 + signal) }
+}
+
+/// Makes a program that is the first process of its container stop on
+/// SIGINT and SIGTERM. The kernel gives the first process no default action
+/// for a signal it has no handler for, so without one `docker stop` waits
+/// its ten seconds and kills it. Any other process is ended by these
+/// signals already, and is left as it is.
+#[cfg(unix)]
+fn stop_on_signals_as_first_process() {
+    // SAFETY: getpid has no preconditions; stop is an async-signal-safe
+    // handler of the right shape
+    unsafe {
+        if getpid() == 1 {
+            for number in STOP_SIGNALS {
+                signal(number, stop as *const () as usize);
+            }
+        }
+    }
+}
+
 /// The size of the program's stack.
 pub const STACK_SIZE: usize = 256 * 1024 * 1024;
 
@@ -44,6 +85,8 @@ pub unsafe extern "C" fn fors_run_main(
     argv: *const *const std::ffi::c_char,
 ) -> i32 {
     crate::memory::start();
+    #[cfg(unix)]
+    stop_on_signals_as_first_process();
     // raw pointers aren't Send; the strings outlive the thread, which is
     // joined before this returns
     let arguments = argv as usize;

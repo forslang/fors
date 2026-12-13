@@ -2974,6 +2974,54 @@ public sealed class LlvmTests : IDisposable
     Assert.False(File.Exists(NativeBuild.ExecutableName(InFolder("main"))));
   }
 
+  // The first process of a container (PID 1) gets no default action for a
+  // signal it has no handler for, so without one `docker stop` would wait and
+  // kill it. A program in a PID namespace of its own is that first process.
+  [Fact]
+  public void AsTheFirstProcess_AProgram_StopsOnSigterm()
+  {
+    if (!OperatingSystem.IsLinux() || !ToolsAreThere())
+    {
+      return;
+    }
+
+    File.WriteAllText(InFolder("main.fors"), """
+      use std.time.durations
+      "ready" >> print
+      durations.seconds(60) >> durations.sleep
+      """);
+    Assert.Equal(ExitCode.Success, Invoke("build", InFolder("main.fors"), "-o", InFolder("main")));
+
+    Process process;
+    try
+    {
+      process = Process.Start(new ProcessStartInfo("unshare", ["-rp", "--fork", InFolder("main")])
+      {
+        RedirectStandardOutput = true,
+        RedirectStandardError = true,
+      })!;
+    }
+    catch (System.ComponentModel.Win32Exception)
+    {
+      return;
+    }
+
+    using (process)
+    {
+      if (process.StandardOutput.ReadLine() != "ready")
+      {
+        // no user namespaces here, so unshare couldn't start it
+        process.WaitForExit();
+        return;
+      }
+
+      var children = File.ReadAllText($"/proc/{process.Id}/task/{process.Id}/children").Trim();
+      Assert.Equal(0, Execute("kill", "-TERM", children).ExitCode);
+      Assert.True(process.WaitForExit(TimeSpan.FromSeconds(10)), "the program didn't stop on SIGTERM");
+      Assert.Equal(128 + 15, process.ExitCode);
+    }
+  }
+
   [Fact]
   public void InAProject_AnotherFile_IsBuiltAtItsPathInsideTheBuildFolder()
   {
