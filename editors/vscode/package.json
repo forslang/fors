@@ -3,6 +3,7 @@
   "displayName": "Fors",
   "description": "Fors language support: highlighting, the language server, tasks to run and build, and a debugger",
   "version": "0.0.4",
+  "license": "(MIT OR Apache-2.0)",
   "main": "./out/extension.js",
   "scripts": {
     "build": "tsc -p .",

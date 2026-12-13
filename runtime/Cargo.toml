@@ -3,6 +3,7 @@ name = "fors-runtime"
 version = "0.1.0"
 edition = "2024"
 description = "The runtime library linked into Fors programs compiled through LLVM."
+license = "MIT OR Apache-2.0"
 
 [lib]
 # A static library (libfors_runtime.a) that clang links with the compiled
