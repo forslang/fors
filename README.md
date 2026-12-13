@@ -48,6 +48,12 @@ It's still young, and things change when I find something that doesn't work well
 
 The guide and the standard library reference are at <https://fors.sebastianvallin.se/docs/>.
 
+## Installing
+
+Releases for Linux x64 are on the [releases page](https://github.com/forslang/fors/releases), and
+`ghcr.io/forslang/fors` is an image to build Fors programs in. The docs explain
+[installing and deploying](https://fors.sebastianvallin.se/docs/tools/deploying/).
+
 ## Building it
 
 You need the [.NET 10 SDK](https://dotnet.microsoft.com/download). Native builds also need

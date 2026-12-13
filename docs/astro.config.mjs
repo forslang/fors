@@ -59,6 +59,7 @@ export default defineConfig({
 					items: [
 						{ label: 'The fors command', slug: 'tools/command' },
 						{ label: 'Editor support', slug: 'tools/editor' },
+						{ label: 'Installing and deploying', slug: 'tools/deploying' },
 					],
 				},
 				{

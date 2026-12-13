@@ -1,0 +1,58 @@
+# Builds a release when a version tag is pushed (git tag v0.1.0 && git push origin v0.1.0):
+# the Linux x64 archive, attached to a GitHub release, and the toolchain image
+# ghcr.io/forslang/fors:<version> (and :latest) to build Fors programs in.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+  packages: write
+
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    # Debian 12, so the binaries need no newer glibc than 2.36
+    container: debian:bookworm
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        run: tools/packaging/build-linux.sh "${GITHUB_REF_NAME#v}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-x64
+          path: dist/fors-*-linux-x64.tar.gz
+
+  publish:
+    needs: linux
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: linux-x64
+          path: dist
+      - name: Unpack
+        run: tar -C dist -xzf dist/fors-*-linux-x64.tar.gz
+      - name: Build the image
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          docker build -f tools/packaging/Dockerfile --build-arg VERSION="$version" \
+            -t "ghcr.io/forslang/fors:$version" -t ghcr.io/forslang/fors:latest dist
+      - name: Check that it builds and runs a program
+        run: |
+          docker run --rm "ghcr.io/forslang/fors:${GITHUB_REF_NAME#v}" sh -c \
+            'fors new hello && cd hello && fors build -c release && ./build/release/hello'
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist/fors-*-linux-x64.tar.gz \
+            --title "Fors ${GITHUB_REF_NAME#v}" --generate-notes
+      - name: Push the image
+        run: |
+          echo "${{ github.token }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          docker push "ghcr.io/forslang/fors:${GITHUB_REF_NAME#v}"
+          docker push ghcr.io/forslang/fors:latest
