@@ -111,6 +111,11 @@ internal sealed partial class LlvmEmitter(string file, NativeInputs inputs, Diag
     public string? SubprogramFile;
     public string? Location;
     public Span? Statement;
+
+    // The lexical block of each scope open in the function, made when a
+    // variable is first declared in it (the outermost is the subprogram's),
+    // and the file it is in.
+    public readonly List<(string Node, string File)?> DebugScopes = [];
   }
 
   // A loop's targets, how many scopes were open around it (so a jump knows
@@ -1547,6 +1552,7 @@ internal sealed partial class LlvmEmitter(string file, NativeInputs inputs, Diag
   {
     _scopes.Add([]);
     _owned.Add([]);
+    _f.DebugScopes.Add(null);
   }
 
   // Ends the innermost scope, releasing its variables' values (unless the
@@ -1560,6 +1566,10 @@ internal sealed partial class LlvmEmitter(string file, NativeInputs inputs, Diag
 
     _scopes.RemoveAt(_scopes.Count - 1);
     _owned.RemoveAt(_owned.Count - 1);
+    if (_f.DebugScopes.Count > 0)
+    {
+      _f.DebugScopes.RemoveAt(_f.DebugScopes.Count - 1);
+    }
   }
 
   // Before a jump out of scopes: releases the values of every scope from

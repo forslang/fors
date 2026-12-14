@@ -107,27 +107,60 @@ internal sealed partial class LlvmEmitter
   // What a function's `define` ends with: its subprogram, if it has one.
   private string DebugAttachment => _f.Subprogram is { } subprogram ? $" !dbg {subprogram}" : "";
 
-  // The place of a statement, or of a function's start: in the function's
-  // subprogram, or in another file's code written into it (a module's
-  // top-level code, which main runs); the standard library's code has
-  // none (line 0), so a debugger steps over it.
+  // The place of a statement, or of a function's start: in the innermost
+  // block with variables (or the function's subprogram), or in another
+  // file's code written into it (a module's top-level code, which main
+  // runs); the standard library's code has none (line 0), so a debugger
+  // steps over it.
   private string DebugLocation(Position position)
   {
-    var subprogram = _f.Subprogram!;
+    var (scope, scopeFile) = InnermostDebugScope();
     if (position.File is { } library && Pipeline.IsStandardLibraryFile(library))
     {
-      return SharedDebugNode($"!DILocation(line: 0, scope: {subprogram})");
+      return SharedDebugNode($"!DILocation(line: 0, scope: {scope})");
     }
 
-    var scope = subprogram;
     var fileNode = DebugFile(position);
-    if (fileNode != _f.SubprogramFile)
+    if (fileNode != scopeFile)
     {
-      scope = SharedDebugNode($"!DILexicalBlockFile(scope: {subprogram}, file: {fileNode}, discriminator: 0)");
+      scope = SharedDebugNode($"!DILexicalBlockFile(scope: {scope}, file: {fileNode}, discriminator: 0)");
     }
 
     return SharedDebugNode($"!DILocation(line: {position.Line.ToString(CultureInfo.InvariantCulture)}, "
                            + $"column: {position.Column.ToString(CultureInfo.InvariantCulture)}, scope: {scope})");
+  }
+
+  private (string Node, string File) InnermostDebugScope()
+  {
+    for (var i = _f.DebugScopes.Count - 1; i > 0; i--)
+    {
+      if (_f.DebugScopes[i] is { } block)
+      {
+        return block;
+      }
+    }
+
+    return (_f.Subprogram!, _f.SubprogramFile!);
+  }
+
+  // The lexical block of the innermost open scope, made where the
+  // statement being written starts, in the innermost block around it that
+  // has one (scopes without variables have none).
+  private string StartDebugScope()
+  {
+    var (parent, file) = InnermostDebugScope();
+    var (line, column) = (0, 0);
+    if (_f.Statement is { } statement && !IsLibrary(statement))
+    {
+      file = DebugFile(statement.Start);
+      (line, column) = (statement.Start.Line, statement.Start.Column);
+    }
+
+    var node = DebugNode($"!DILexicalBlock(scope: {parent}, file: {file}, "
+                         + $"line: {line.ToString(CultureInfo.InvariantCulture)}, "
+                         + $"column: {column.ToString(CultureInfo.InvariantCulture)})", distinct: true);
+    _f.DebugScopes[^1] = (node, file);
+    return node;
   }
 
   // Gives the instructions written from here the statement's place, giving
@@ -148,7 +181,9 @@ internal sealed partial class LlvmEmitter
     (_f.Location, _f.Statement) = before;
 
   // A local variable at its alloca: its name, where it is declared (the
-  // statement being written), and for a parameter its position (from 1).
+  // statement being written) and in which block (the scope it is declared
+  // in, so a loop's variables are seen only in the loop), and for a
+  // parameter its position (from 1).
   private void DescribeLocal(string name, string pointer, TypeSymbol type, int argument = 0)
   {
     if (_f.Subprogram is null || _f.Location is null || !IsShownName(name) || DebugType(type) is not { } typeNode)
@@ -156,11 +191,26 @@ internal sealed partial class LlvmEmitter
       return;
     }
 
+    var scope = _f.Subprogram;
+    if (argument == 0 && _f.DebugScopes.Count > 1 && _f.DebugScopes[^1] is null)
+    {
+      // the block starts here: what is written from here is in it
+      scope = StartDebugScope();
+      if (_f.Statement is { } at)
+      {
+        _f.Location = DebugLocation(at.Start);
+      }
+    }
+    else if (argument == 0)
+    {
+      scope = InnermostDebugScope().Node;
+    }
+
     var span = _f.Statement;
-    var line = span is { } at && !IsLibrary(at) ? at.Start.Line : 0;
+    var line = span is { } s1 && !IsLibrary(s1) ? s1.Start.Line : 0;
     var fileNode = span is { } s ? DebugFile(s.Start) : DebugFile(new Position(0, 1, 1));
     var arg = argument > 0 ? $"arg: {argument.ToString(CultureInfo.InvariantCulture)}, " : "";
-    var variable = DebugNode($"!DILocalVariable(name: {DebugString(name)}, {arg}scope: {_f.Subprogram}, "
+    var variable = DebugNode($"!DILocalVariable(name: {DebugString(name)}, {arg}scope: {scope}, "
                              + $"file: {fileNode}, line: {line.ToString(CultureInfo.InvariantCulture)}, type: {typeNode})");
     Emit($"call void @llvm.dbg.declare(metadata ptr {pointer}, metadata {variable}, metadata !DIExpression())");
   }
