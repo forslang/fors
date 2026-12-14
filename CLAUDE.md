@@ -8,7 +8,10 @@ Fors is a statically typed language built around the pipe: `a >> f(b)` is `f(a, 
 `-> name` binds what came before it. The compiler is written in C# (.NET 10); programs compile
 to native code through LLVM with a runtime in Rust (`runtime/`), or to WebAssembly. A bytecode VM
 in `src/Fors/Runtime` is the reference implementation: every program must print the same on the
-VM and natively, and the tests check that.
+VM and natively, and the tests check that. Users don't run programs on the VM: `fors run` and
+`fors test` build natively and fail without clang (`fors setup` says how to install it), and
+`--vm` is hidden. The VM runs compile-time code and the tools built on it (the debugger,
+`--trace`, `--hot`).
 
 ## Layout
 

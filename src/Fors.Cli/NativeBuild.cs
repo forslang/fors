@@ -10,8 +10,8 @@ namespace Fors.Cli;
 // toolchain).
 
 // What a native build gave: the executable; or why the program can't be
-// built natively here, so `run` and `test` run it on the VM instead (clang
-// missing, or something the native backend doesn't support yet); or
+// built natively here (clang missing, or something the native backend
+// doesn't support yet), for the caller to fail with (see Unbuildable); or
 // neither, when it failed with its reasons printed.
 public sealed record NativeBuildResult(string? Executable, string? Fallback)
 {
@@ -60,7 +60,8 @@ public static class NativeBuild
   public static string PrebuiltRuntime => Path.Combine(Pipeline.InstallationFolder, "runtime", LibraryName);
 
   // Why programs can't be built natively here, or null when they can: a
-  // look at what is installed, without running anything.
+  // look at what is installed, without running anything. What it names is
+  // for a person to install; `fors setup` says how.
   public static string? Unavailable()
   {
     if (!IsSupported)
@@ -68,9 +69,15 @@ public static class NativeBuild
       return "native builds only work on Linux, macOS and Windows so far";
     }
 
+    UseInstalledLlvm();
     if (!OnPath("clang"))
     {
       return "clang isn't installed";
+    }
+
+    if (OperatingSystem.IsWindows() && !HasMsvcTools())
+    {
+      return "Visual Studio's C++ build tools aren't installed";
     }
 
     if ((FindRuntime() is not null && OnPath("cargo")) || File.Exists(PrebuiltRuntime))
@@ -79,6 +86,63 @@ public static class NativeBuild
     }
 
     return FindRuntime() is not null ? "cargo isn't installed (it builds the runtime)" : "the runtime isn't there";
+  }
+
+  // Fails a command for a program that can't be built natively, saying why,
+  // and, when something is missing here, where to learn how to install it.
+  public static int Unbuildable(string what, string reason)
+  {
+    ConsoleWriter.Fail($"{what}: {reason}");
+    if (Unavailable() is not null)
+    {
+      ConsoleWriter.WriteNote("`fors setup` says how to install what native builds need");
+    }
+
+    return ExitCode.Failure;
+  }
+
+  // On Windows, LLVM's installer leaves clang off the PATH unless asked to
+  // put it there (winget's always does), so clang in its usual folder is
+  // used too, put on this process's PATH for the programs it starts.
+  private static void UseInstalledLlvm()
+  {
+    if (!OperatingSystem.IsWindows() || OnPath("clang"))
+    {
+      return;
+    }
+
+    var folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "LLVM", "bin");
+    if (File.Exists(Path.Combine(folder, "clang.exe")))
+    {
+      Environment.SetEnvironmentVariable("PATH", folder + Path.PathSeparator + Environment.GetEnvironmentVariable("PATH"));
+    }
+  }
+
+  // Whether Visual Studio's C++ tools are installed (in any edition, the
+  // Build Tools included), whose libraries clang links with on Windows: a
+  // `Microsoft Visual Studio\<version>\<edition>\VC\Tools\MSVC\<version>`
+  // folder under Program Files, where the installer puts them.
+  public static bool HasMsvcTools()
+  {
+    string[] roots =
+    [
+      Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
+      Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86),
+    ];
+    try
+    {
+      return roots.Where(root => root != "")
+        .Select(root => Path.Combine(root, "Microsoft Visual Studio"))
+        .Where(Directory.Exists)
+        .SelectMany(Directory.EnumerateDirectories)
+        .SelectMany(Directory.EnumerateDirectories)
+        .Select(edition => Path.Combine(edition, "VC", "Tools", "MSVC"))
+        .Any(tools => Directory.Exists(tools) && Directory.EnumerateDirectories(tools).Any());
+    }
+    catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+    {
+      return false;
+    }
   }
 
   // Whether a program of this name is on the PATH.
@@ -109,7 +173,7 @@ public static class NativeBuild
     var built = TryBuild(path, source, output, createFolder, format, configuration, progress: true);
     if (built.Fallback is { } reason)
     {
-      return ConsoleWriter.Fail($"can't build natively: {reason}");
+      return Unbuildable("can't build natively", reason);
     }
 
     if (built.Executable is not { } executable)

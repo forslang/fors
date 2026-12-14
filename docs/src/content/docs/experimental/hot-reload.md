@@ -26,7 +26,7 @@ saves counts as one change.
   too.
 - Ctrl+C stops both the watch and the program.
 
-It builds natively, like a plain `fors run`. `fors run --watch --vm` runs on the VM instead.
+It builds natively, like a plain `fors run`.
 
 ## `--hot`: new code in a running program
 

@@ -44,9 +44,10 @@ public partial class RunCommand : Command
   private readonly Option<string> _errorFormat = ErrorFormatOption.Create();
 
   // A program is built into a native executable first (only when it
-  // changed), which is then run, as `dotnet run` and `cargo run` do; with
-  // --vm (or --trace, or when it can't be built natively here) it runs on
-  // the VM.
+  // changed), which is then run, as `dotnet run` and `cargo run` do. With
+  // --trace or --hot it runs on the VM, which those are made with; --vm,
+  // hidden, runs it there too, for Fors's own development and for checking
+  // a package on both.
   private readonly Option<bool> _vm = ConfigurationOption.CreateVm("run on the VM instead of building an executable");
 
   private readonly Option<string> _configuration = ConfigurationOption.Create(NativeConfiguration.Debug);
@@ -318,15 +319,13 @@ public partial class RunCommand : Command
   // to the source) and runs it with the program's arguments and the
   // console, giving back its exit code. A runtime error comes back through
   // a report file (see the runtime's test module), shown as the VM's are.
-  // When the program can't be built natively here, it runs on the VM, with
-  // a note saying why.
+  // A program that can't be built natively here fails, saying why.
   private int RunNative(string source, string path, NativeConfiguration configuration)
   {
     var built = BuildNative(source, path, configuration);
     if (built.Fallback is { } reason)
     {
-      ConsoleWriter.WriteNote($"{reason}, so it runs on the VM");
-      return RunSource(source, path);
+      return NativeBuild.Unbuildable("can't build natively", reason);
     }
 
     if (built.Executable is not { } executable)

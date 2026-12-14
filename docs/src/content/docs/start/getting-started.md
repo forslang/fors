@@ -25,14 +25,16 @@ There is also an image to build programs in, with everything installed:
 
 ## What else you need
 
-Nothing, to run and test programs: without a C compiler, Fors runs them on its own virtual
-machine and tells you so. For native executables (`fors build`), `clang`:
+Fors builds your programs into native executables with `clang`. Run `fors setup`: it checks what
+is there and says how to install what isn't, and on macOS and Windows offers to start the
+installers.
 
 - Linux: the `clang` package (`sudo apt install clang`, `sudo dnf install clang`).
 - macOS: Xcode's command line tools (`xcode-select --install`).
 - Windows: [LLVM](https://github.com/llvm/llvm-project/releases) for `clang`, and Visual
   Studio's C++ build tools (the *Desktop development with C++* workload of the Build Tools),
-  whose libraries it links with.
+  whose libraries it links with: `winget install --id LLVM.LLVM` and the Build Tools'
+  installer, which `fors setup` starts for you.
 
 ## Build from source
 

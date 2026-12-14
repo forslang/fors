@@ -186,10 +186,8 @@ public static class WasmBuild
       return NativeBuild.TryRun("wasm-ld", arguments, out error);
     }
 
-    var lld = NativeBuild.FindOnPath("clang") is { } clang
-      ? Path.Combine(Path.GetDirectoryName(clang)!, OperatingSystem.IsWindows() ? "lld.exe" : "lld")
-      : null;
-    if (lld is null || !File.Exists(lld))
+    var lld = LldNextToClang();
+    if (lld is null)
     {
       error = "can't build for WebAssembly: there is no wasm-ld, or lld next to clang, to link with";
       return false;
@@ -197,6 +195,18 @@ public static class WasmBuild
 
     return NativeBuild.TryRun(lld, ["-flavor", "wasm", .. arguments], out error);
   }
+
+  // lld next to clang, which links WebAssembly as wasm-ld does, or null.
+  private static string? LldNextToClang() =>
+    NativeBuild.FindOnPath("clang") is { } clang
+    && Path.Combine(Path.GetDirectoryName(clang)!, OperatingSystem.IsWindows() ? "lld.exe" : "lld") is var lld
+    && File.Exists(lld)
+      ? lld
+      : null;
+
+  // Whether there is something to link WebAssembly with: wasm-ld, or lld
+  // next to clang.
+  public static bool HasLinker() => NativeBuild.OnPath("wasm-ld") || LldNextToClang() is not null;
 
   // The runtime for wasm32: from its crate, built with cargo, when Fors runs
   // from its repository; else the one shipped next to fors.

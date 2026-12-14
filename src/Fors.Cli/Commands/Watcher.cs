@@ -169,7 +169,9 @@ public partial class RunCommand
         }
         else if (built.Fallback is { } reason)
         {
-          ConsoleWriter.WriteNote($"{reason}, so it runs on the VM");
+          NativeBuild.Unbuildable("can't build natively", reason);
+          WaitForChange();
+          return false;
         }
         else
         {

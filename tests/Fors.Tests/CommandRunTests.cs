@@ -197,7 +197,46 @@ public sealed class CommandRunTests : IDisposable
   {
     var source = WriteSource("prog.fors", "1 -> x");
 
-    Assert.Equal(ExitCode.Success, Invoke("run", source));
+    // natively, or without what that needs, failing (the VM only when asked)
+    Assert.Equal(NativeBuild.Unavailable() is null ? ExitCode.Success : ExitCode.Failure, Invoke("run", source));
+    Assert.Equal(ExitCode.Success, Invoke("run", "--vm", source));
+  }
+
+  // `fors setup` succeeds where native builds work.
+  [Fact]
+  public void Setup_SucceedsWhereNativeBuildsWork()
+  {
+    if (NativeBuild.Unavailable() is not null)
+    {
+      return;
+    }
+
+    Assert.Equal(ExitCode.Success, Invoke("setup"));
+  }
+
+  // The package manager's command for clang, by the distribution, or what
+  // it is like.
+  [Theory]
+  [InlineData("ID=ubuntu\nID_LIKE=debian\n", false, "sudo apt install clang libc6-dev")]
+  [InlineData("ID=debian\n", true, "sudo apt install clang libc6-dev lld")]
+  [InlineData("NAME=\"Fedora Linux\"\nID=fedora\n", true, "sudo dnf install clang lld")]
+  [InlineData("ID=\"rocky\"\nID_LIKE=\"rhel centos fedora\"\n", false, "sudo dnf install clang")]
+  [InlineData("ID=endeavouros\nID_LIKE=arch\n", false, "sudo pacman -S clang")]
+  [InlineData("ID=\"opensuse-tumbleweed\"\nID_LIKE=\"opensuse suse\"\n", false, "sudo zypper install clang")]
+  [InlineData("ID=alpine\n", false, "sudo apk add clang musl-dev")]
+  [InlineData("ID=nixos\n", true, "install clang and lld with your system's package manager")]
+  [InlineData("", false, "install clang with your system's package manager")]
+  public void Setup_NamesThePackageManagersCommand(string osRelease, bool wasm, string expected)
+  {
+    Assert.Equal(expected, SetupCommand.LinuxCommand(osRelease, wasm));
+  }
+
+  // The option for the VM isn't offered, but is there.
+  [Fact]
+  public void TheVmOption_IsHidden()
+  {
+    Assert.All(new ForsCommand().Subcommands.SelectMany(c => c.Options).Where(o => o.Name == "--vm"),
+      option => Assert.True(option.Hidden));
   }
 
   [Fact]

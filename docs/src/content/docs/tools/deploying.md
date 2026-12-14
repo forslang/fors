@@ -20,7 +20,8 @@ ln -s "$PWD/fors-0.1.0-linux-x64/fors" ~/.local/bin/fors
 
 To build native executables, `fors` also needs `clang` (version 15 or later) on the `PATH`,
 with the C library's development files (`libc6-dev` on Debian and Ubuntu); without clang,
-`fors run` runs programs on its virtual machine instead. `git` is needed for packages. The
+`fors run` and `fors test` fail and say so, and `fors setup` says how to install it. `git` is
+needed for packages. The
 release needs glibc 2.34 or later (Debian 12, Ubuntu 22.04, Fedora 35, RHEL 9).
 
 ## Building in a container

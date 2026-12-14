@@ -6,7 +6,9 @@ namespace Fors.Cli.Commands;
 // Debug and Release and cargo's profiles: debug unless release is asked
 // for, on every command (as `dotnet build` and `cargo build`). Each has a
 // folder of its own (build/debug, build/release in a project), so switching
-// keeps both. And `--vm`, which runs or builds for the VM instead.
+// keeps both. And `--vm`, which runs on the VM instead: hidden, since
+// programs are for running natively, but there for Fors's own development
+// and for checking a package on both.
 public static class ConfigurationOption
 {
   public static Option<string> Create(NativeConfiguration byDefault)
@@ -20,7 +22,7 @@ public static class ConfigurationOption
     return option;
   }
 
-  public static Option<bool> CreateVm(string description) => new("--vm") { Description = description };
+  public static Option<bool> CreateVm(string description) => new("--vm") { Description = description, Hidden = true };
 
   // `--target native|wasm`: what a build is for, an executable for this
   // computer (the default) or a WebAssembly module with its loader.

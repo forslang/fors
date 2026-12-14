@@ -15,8 +15,7 @@ public static class NativeTests
 {
   // The file's tests' results, or null when the executable couldn't be
   // linked (the reason printed) or the file can't be built natively here
-  // (the reason in fallback, printed by the caller, which runs the tests on
-  // the VM instead).
+  // (the reason in fallback, for the caller to fail with).
   public static TestRunResult? Run(string source, string path, Func<string, bool> only, ErrorFormat format,
     out string? fallback, NativeConfiguration configuration = NativeConfiguration.Debug)
   {

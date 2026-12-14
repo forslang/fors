@@ -4,8 +4,8 @@ description: "Structured concurrency with std.tasks."
 ---
 
 :::caution[Experimental]
-Tasks work on both backends. Natively they run in parallel on every core; on the VM they take
-turns. The API may still change.
+Tasks run in parallel on every core. Under the debugger, `--trace` and `--hot`, which run the
+program on Fors's virtual machine, they take turns instead. The API may still change.
 :::
 
 `std.tasks` runs work side by side. There is no `async` or `await`: waiting is an ordinary call,

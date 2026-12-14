@@ -134,8 +134,11 @@ public class TestCommand : Command
           : NativeTests.Run(source, file, only, format, out fallback, configuration);
         if (fallback is not null)
         {
-          ConsoleWriter.WriteNote($"{fallback}, so its tests run on the VM");
-          tested = Pipeline.Test(source, file, only);
+          Console.Out.Flush();
+          NativeBuild.Unbuildable("can't build its tests natively", fallback);
+          broken++;
+          failed = true;
+          continue;
         }
         if (tested is null)
         {

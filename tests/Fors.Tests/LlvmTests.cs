@@ -3398,10 +3398,11 @@ public sealed class LlvmTests : IDisposable
   }
 
   // A program the native backend refuses (values whose types it is told
-  // are unknown, on purpose) runs on the VM, with a note saying why; so does
-  // a trace, which only the VM gives.
+  // are unknown, on purpose) fails, saying what it refuses and where, with
+  // no note about installing anything; a trace, which the VM gives, still
+  // runs it.
   [Fact]
-  public void WhatTheNativeBackendRefuses_RunsOnTheVm()
+  public void WhatTheNativeBackendRefuses_Fails_ButTraces()
   {
     if (!ToolsAreThere())
     {
@@ -3414,9 +3415,9 @@ public sealed class LlvmTests : IDisposable
     var (exitCode, output, errors) = Execute("dotnet", cli, "run", InFolder("mixed.fors"));
     var traced = Execute("dotnet", cli, "run", "--trace", InFolder("mixed.fors"));
 
-    Assert.Equal(0, exitCode);
-    Assert.Equal("[1, \"a\"]\n", output);
-    Assert.Matches(@"^note: the native backend doesn't support .+ yet \(.*mixed\.fors:1:\d+\), so it runs on the VM\r?\n$",
+    Assert.Equal(1, exitCode);
+    Assert.Equal("", output);
+    Assert.Matches(@"^error: can't build natively: the native backend doesn't support .+ yet \(.*mixed\.fors:1:\d+\)\r?\n$",
       errors);
     Assert.Equal((0, "[1, \"a\"]\n"), (traced.ExitCode, traced.Output));
     Assert.DoesNotContain("note:", traced.Errors);
@@ -3451,10 +3452,10 @@ public sealed class LlvmTests : IDisposable
     }
   }
 
-  // Without clang, run and test fall back to the VM, saying why, while
-  // build, whose output would be something else, fails.
+  // Without clang, run, test and build fail, saying why and where to learn
+  // how to install it; the VM runs a program only when asked.
   [Fact]
-  public void WithoutClang_RunAndTestFallBackToTheVm_AndBuildFails()
+  public void WithoutClang_RunTestAndBuildFail_SayingHowToInstallIt()
   {
     var dotnet = Environment.ProcessPath is { } process && Path.GetFileNameWithoutExtension(process) == "dotnet"
       ? process
@@ -3472,13 +3473,18 @@ public sealed class LlvmTests : IDisposable
     var run = ExecuteWithPath(folder, dotnet, cli, "run", InFolder("plain.fors"));
     var test = ExecuteWithPath(folder, dotnet, cli, "test", InFolder("plain.fors"));
     var build = ExecuteWithPath(folder, dotnet, cli, "build", InFolder("plain.fors"));
+    var vm = ExecuteWithPath(folder, dotnet, cli, "run", "--vm", InFolder("plain.fors"));
 
-    Assert.Equal((0, "42\n", "note: clang isn't installed, so it runs on the VM\n"),
+    const string howTo = "note: `fors setup` says how to install what native builds need";
+    Assert.Equal((ExitCode.Failure, "", $"error: can't build natively: clang isn't installed\n{howTo}\n"),
       (run.ExitCode, run.Output, run.Errors.Replace("\r\n", "\n")));
-    Assert.Equal(0, test.ExitCode);
-    Assert.Contains("note: clang isn't installed, so its tests run on the VM", test.Errors);
+    Assert.Equal(ExitCode.Failure, test.ExitCode);
+    Assert.Contains("can't build its tests natively: clang isn't installed", test.Errors);
+    Assert.Contains(howTo, test.Errors);
     Assert.Equal(ExitCode.Failure, build.ExitCode);
     Assert.Contains("can't build natively: clang isn't installed", build.Errors);
+    Assert.Contains(howTo, build.Errors);
+    Assert.Equal((0, "42\n"), (vm.ExitCode, vm.Output));
   }
 
   // The folder of the .NET installation running the tests.

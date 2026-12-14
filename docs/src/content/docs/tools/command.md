@@ -1,6 +1,6 @@
 ---
 title: "The fors command"
-description: "new, run, build, test, fmt, doc and the package commands."
+description: "new, run, build, test, fmt, doc, setup and the package commands."
 ---
 
 `fors` is the whole toolchain: one command for making projects, running, building, testing and
@@ -54,18 +54,16 @@ The program starts with environment variables from the project's `.env` file and
 [environment variables for development](../../guide/modules/#environment-variables-for-development).
 With `--watch`, editing the `.env` file runs it again.
 
-If `clang` isn't installed, or the native backend doesn't support something the program uses,
-`fors run` runs it on Fors's virtual machine instead, with a note saying why. `--vm` asks for the
-VM directly.
+Building needs `clang`; without it, `fors run` fails and says so, and
+[`fors setup`](#fors-setup) says how to install it.
 
 | Option | What it does |
 | --- | --- |
-| `--vm` | run on the virtual machine instead of building |
 | `-c debug` / `-c release` | how to build: debug (the default, quick to build) or release (optimized) |
 | `-w`, `--watch` | run again whenever a source file changes; see [watch and hot reload](../../experimental/hot-reload/) |
 | `--hot` | take changed functions while the program runs |
 | `--env-file <path>` | read environment variables from this file instead of the project's `.env` files |
-| `--trace` | print every pipe stage's value as it runs, to stderr |
+| `--trace` | print every pipe stage's value as it runs, to stderr (on Fors's virtual machine, which `--hot` uses too) |
 | `--error-format short` | one line per error instead of a frame |
 | `--tokens`, `--ast`, `--bytecode` | print the compiler's view instead of running |
 
@@ -159,8 +157,34 @@ fors test -f "part 1" --exact
 
 Runs the `test` blocks of the files given, or of every `.fors` file in the folders given. Files
 without tests aren't compiled. Each test runs on its own, so one failing doesn't stop the others.
-A failed `assert_eq` shows both values with a `^` under the first difference. See
-[testing](../../guide/testing/).
+A failed `assert_eq` shows both values with a `^` under the first difference. The tests are
+built natively, as `fors run` builds a program. See [testing](../../guide/testing/).
+
+## fors setup
+
+```sh
+fors setup
+```
+
+Checks what building programs needs on this computer and says how to install what is missing:
+
+```text
+✗ clang isn't installed
+✓ the runtime
+- wasm-ld isn't installed (only --target wasm needs it)
+
+To build programs, install what is missing:
+  sudo dnf install clang lld
+```
+
+| System | What it needs | How `fors setup` installs it |
+| --- | --- | --- |
+| Linux | `clang` (and `lld` for WebAssembly) | prints the command for your distribution's package manager |
+| macOS | Xcode's command line tools | offers to run `xcode-select --install` |
+| Windows | LLVM, and Visual Studio's C++ build tools (the libraries clang links with) | offers to install both with `winget` |
+
+On Windows, `fors` also finds clang in LLVM's usual folder (`C:\Program Files\LLVM\bin`) when it
+isn't on the `PATH`. `--yes` starts the installers without asking.
 
 ## fors fmt
 
