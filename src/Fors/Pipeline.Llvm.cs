@@ -19,8 +19,10 @@ public static partial class Pipeline
   // given rather than its top-level code (see the runtime's test module).
   // With trace, one that traces every pipe stage of the program and its
   // modules to stderr as it runs, as `fors run --trace` does on the VM.
+  // With debugInfo, debug information for a native debugger (see
+  // LlvmEmitter.Debug).
   public static LlvmResult EmitLlvm(string source, string sourceName, bool tests = false, bool wasm = false,
-    bool trace = false)
+    bool trace = false, bool debugInfo = false)
   {
     // the text of each file traced, by its path ("" for the main file),
     // which the labels are cut from
@@ -51,6 +53,7 @@ public static partial class Pipeline
     var text = new LlvmEmitter(sourceName, NativeInputsFor(checker, modules, Path.GetFullPath(ModuleRoot(sourceName))), bag)
     {
       Wasm = wasm,
+      DebugInfo = debugInfo && !wasm,
       TraceSources = trace ? sources : null,
       TraceWidths = widths,
     }.Emit(program, tests);

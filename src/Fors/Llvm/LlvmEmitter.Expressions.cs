@@ -178,7 +178,9 @@ internal sealed partial class LlvmEmitter
       if (i == block.Statements.Count - 1 && statement is ExpressionStatement last
                                           && (used || Unparenthesized(last.Expression) is not ForExpression))
       {
+        var before = EnterStatement(statement);
         result = EmitExpression(last.Expression);
+        LeaveStatement(before);
       }
       else
       {

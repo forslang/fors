@@ -59,7 +59,7 @@ Building needs `clang`; without it, `fors run` fails and says so, and
 
 | Option | What it does |
 | --- | --- |
-| `-c debug` / `-c release` | how to build: debug (the default, quick to build) or release (optimized) |
+| `-c debug` / `-c release` | how to build: debug (the default, quick to build, with debug information) or release (optimized) |
 | `-w`, `--watch` | run again whenever a source file changes; see [watch and hot reload](../../experimental/hot-reload/) |
 | `--hot` | take changed functions while the program runs |
 | `--env-file <path>` | read environment variables from this file instead of the project's `.env` files |
@@ -118,6 +118,20 @@ The `linking` line is left out when the executable is already up to date.
 The runtime is compiled in, so the executable runs on its own, with nothing to install where it
 runs. Run through `fors run`, its runtime errors are shown in the same frames as the VM's; run on
 its own, it prints them one to a line, `file:line:column: error: …`.
+
+A debug build has debug information (DWARF; CodeView on Windows), so a native debugger such as
+lldb or gdb can stop at a line of your code, step through it, and show the call stack and each
+function's local and top-level variables:
+
+```sh
+fors build
+gdb build/debug/app
+(gdb) break main.fors:12
+(gdb) run
+```
+
+An `int`, a `float` or a `bool` shows as itself. Anything else (text, lists, structs) shows as a
+pointer for now. The standard library's functions have no lines, so stepping goes over them.
 
 ### WebAssembly
 

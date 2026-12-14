@@ -466,6 +466,7 @@ internal sealed partial class LlvmEmitter
     {
       var saved = SaveState();
       StartFunction(inMain: false, type.ReturnType);
+      StartSubprogram(function.Name, function.Span);
       _group = group;
       FindMoves([function.Body]);
       var incoming = new List<string> { "ptr %env" };
@@ -473,7 +474,7 @@ internal sealed partial class LlvmEmitter
       {
         var name = $"%p.{i}";
         incoming.Add($"{Ir(type.Parameters[i])} {name}");
-        Store(Local(function.Parameters[i].Name, type.Parameters[i]), new V(name, type.Parameters[i]));
+        Store(Local(function.Parameters[i].Name, type.Parameters[i], argument: i + 1), new V(name, type.Parameters[i]));
       }
 
       Store(Local(function.Name, type, owned: false), new V("%env", type));
@@ -497,7 +498,7 @@ internal sealed partial class LlvmEmitter
       var body = EmitBlock(function.Body, used: !IsVoid(type.ReturnType));
       FinishBody(body, type.ReturnType, function.Body.Span);
       _lambdas.Append($"define internal {ReturnIr(type.ReturnType)} {codes[function.Name].Code}"
-                      + $"({string.Join(", ", incoming)}) {{\nentry:\n{BodyText()}}}\n\n");
+                      + $"({string.Join(", ", incoming)}){DebugAttachment} {{\nentry:\n{BodyText()}}}\n\n");
       RestoreState(saved);
     }
 
@@ -578,6 +579,7 @@ internal sealed partial class LlvmEmitter
 
     var saved = SaveState();
     StartFunction(inMain: false, type.ReturnType);
+    StartSubprogram(self ?? "fn", e.Body.Span);
     FindMoves([e.Body]);
     var incoming = new List<string> { "ptr %env" };
     for (var i = 0; i < e.Parameters.Count; i++)
@@ -585,7 +587,7 @@ internal sealed partial class LlvmEmitter
       var parameterType = type.Parameters[i];
       var name = $"%p.{i}";
       incoming.Add($"{Ir(parameterType)} {name}");
-      Store(Local(e.Parameters[i].Name, parameterType), new V(name, parameterType));
+      Store(Local(e.Parameters[i].Name, parameterType, argument: i + 1), new V(name, parameterType));
     }
 
     if (self is not null)
@@ -606,7 +608,7 @@ internal sealed partial class LlvmEmitter
     StartBody(["ptr", .. type.Parameters.Select(Ir)], e.Body);
     var body = EmitBlock(e.Body, used: !IsVoid(type.ReturnType));
     FinishBody(body, type.ReturnType, e.Body.Span);
-    _lambdas.Append($"define internal {ReturnIr(type.ReturnType)} {code}({string.Join(", ", incoming)}) {{\n"
+    _lambdas.Append($"define internal {ReturnIr(type.ReturnType)} {code}({string.Join(", ", incoming)}){DebugAttachment} {{\n"
                     + $"entry:\n{BodyText()}}}\n\n");
 
     // releasing the block: what it captured, then the block

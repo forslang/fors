@@ -19,7 +19,7 @@ public sealed record NativeBuildResult(string? Executable, string? Fallback)
 }
 
 // How a native executable is built: debug links faster (-O0), release
-// runs faster (-O2). Debug is where debug information will go.
+// runs faster (-O2). Debug has debug information for a native debugger.
 public enum NativeConfiguration
 {
   Debug,
@@ -214,7 +214,8 @@ public static class NativeBuild
         $"{ConsoleWriter.FormatPath(path)} ({Commands.ConfigurationOption.Name(configuration)})");
     }
 
-    var emitted = Pipeline.EmitLlvm(source, path, trace: trace);
+    var emitted = Pipeline.EmitLlvm(source, path, trace: trace,
+      debugInfo: configuration == NativeConfiguration.Debug);
     if (emitted.Refused)
     {
       return new NativeBuildResult(null, Refusal(path, emitted.Diagnostics[0]));
@@ -402,7 +403,7 @@ public static class NativeBuild
   }
 
   private static string[] LinkOptions(NativeConfiguration configuration) =>
-    [configuration == NativeConfiguration.Release ? "-O2" : "-O0", "-Wno-override-module"];
+    configuration == NativeConfiguration.Release ? ["-O2", "-Wno-override-module"] : ["-O0", "-g", "-Wno-override-module"];
 
   private static List<string> LinkArguments(string ir, string library, string output,
     NativeConfiguration configuration) =>
@@ -439,10 +440,12 @@ public static class NativeBuild
     return false;
   }
 
-  // Builds the runtime and links the IR with it into the executable.
-  public static bool TryLink(string ir, string output, out string error) =>
+  // Builds the runtime and links the IR with it into the executable,
+  // optimized unless configuration says debug.
+  public static bool TryLink(string ir, string output, out string error,
+    NativeConfiguration configuration = NativeConfiguration.Release) =>
     TryRuntimeLibrary(out var library, out error)
-    && TryRun("clang", LinkArguments(ir, library, output, NativeConfiguration.Release), out error);
+    && TryRun("clang", LinkArguments(ir, library, output, configuration), out error);
 
   // The runtime crate's folder: FORS_RUNTIME, or a runtime/ next to a folder
   // above the CLI's own (the repository it was built in), found through a

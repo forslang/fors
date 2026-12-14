@@ -2753,11 +2753,21 @@ public sealed class LlvmTests : IDisposable
 
   [Theory]
   [MemberData(nameof(Programs))]
-  public void AProgram_PrintsWhatTheVmPrints(string source)
+  public void AProgram_PrintsWhatTheVmPrints(string source) => AssertPrintsWhatTheVmPrints(source, debug: false);
+
+  // Built as `fors build` builds by default, with debug information (which
+  // clang checks, as it is written for every function and variable) and
+  // unoptimized: the same.
+  [Theory]
+  [MemberData(nameof(Programs))]
+  public void AProgram_WithDebugInformation_PrintsWhatTheVmPrints(string source) =>
+    AssertPrintsWhatTheVmPrints(source, debug: true);
+
+  private void AssertPrintsWhatTheVmPrints(string source, bool debug)
   {
     var path = Path.Combine(_folder, "program.fors");
     File.WriteAllText(path, source);
-    var emitted = Pipeline.EmitLlvm(source, path);
+    var emitted = Pipeline.EmitLlvm(source, path, debugInfo: debug);
     Assert.Empty(emitted.Diagnostics);
     if (!ToolsAreThere(RuntimeFunctionsCalled(emitted.Text)))
     {
@@ -2767,7 +2777,8 @@ public sealed class LlvmTests : IDisposable
     var ir = Path.Combine(_folder, "program.ll");
     var executable = NativeBuild.ExecutableName(Path.Combine(_folder, "program"));
     File.WriteAllText(ir, emitted.Text);
-    Assert.True(NativeBuild.TryLink(ir, executable, out var error), error);
+    Assert.True(NativeBuild.TryLink(ir, executable, out var error,
+      debug ? NativeConfiguration.Debug : NativeConfiguration.Release), error);
 
     var vmOutput = new StringWriter { NewLine = "\n" };
     var vmDebug = new StringWriter { NewLine = "\n" };

@@ -1,0 +1,249 @@
+using System.Globalization;
+using System.Text;
+using Fors.Checking;
+using Fors.Syntax;
+
+namespace Fors.Llvm;
+
+// Debug information (DWARF, or CodeView on Windows) for a debug build, so a
+// native debugger (lldb, gdb, Visual Studio's) can stop at a line of the
+// program, step through it, show the calls that led there and the local
+// variables. Each function of the program and its modules (not the
+// standard library's, whose source isn't on disk) is a subprogram, and each
+// instruction in it has the place of the statement it was written for; the
+// program's top-level code is the subprogram "main". Locals and top-level
+// variables are described with their types: an int, a float and a bool as
+// they are, anything held by a pointer as a pointer named by its Fors type.
+internal sealed partial class LlvmEmitter
+{
+  // Whether to write debug information.
+  public bool DebugInfo { get; init; }
+
+  // The metadata written so far, by number, and the numbers of the nodes
+  // that are the same wherever they are used.
+  private readonly List<string> _debugNodes = [];
+  private readonly Dictionary<string, string> _debugShared = [];
+  private readonly Dictionary<string, string> _debugFiles = [];
+  private readonly Dictionary<TypeSymbol, string?> _debugTypes = [];
+  private readonly List<string> _debugGlobals = [];
+  private string? _debugUnit;
+
+  // A node of its own (a subprogram, a variable), by its number.
+  private string DebugNode(string text, bool distinct = false)
+  {
+    var id = $"!{_debugNodes.Count}";
+    _debugNodes.Add(distinct ? "distinct " + text : text);
+    return id;
+  }
+
+  // A node that is the same wherever it is used (a place, a type).
+  private string SharedDebugNode(string text)
+  {
+    if (!_debugShared.TryGetValue(text, out var id))
+    {
+      id = DebugNode(text);
+      _debugShared[text] = id;
+    }
+
+    return id;
+  }
+
+  private static string DebugString(string text)
+  {
+    var escaped = new StringBuilder();
+    foreach (var b in Encoding.UTF8.GetBytes(text))
+    {
+      if (b is < 0x20 or >= 0x7F or (byte)'"' or (byte)'\\')
+      {
+        escaped.Append('\\').Append(b.ToString("X2", CultureInfo.InvariantCulture));
+      }
+      else
+      {
+        escaped.Append((char)b);
+      }
+    }
+
+    return $"\"{escaped}\"";
+  }
+
+  // The compile unit, numbered when first needed and written last, when
+  // the top-level variables it lists are known.
+  private string DebugUnit => _debugUnit ??= DebugNode("");
+
+  private string DebugFile(Position position)
+  {
+    var path = Path.GetFullPath(position.File ?? file);
+    if (!_debugFiles.TryGetValue(path, out var id))
+    {
+      id = SharedDebugNode($"!DIFile(filename: {DebugString(Path.GetFileName(path))}, "
+                           + $"directory: {DebugString(Path.GetDirectoryName(path) ?? "")})");
+      _debugFiles[path] = id;
+    }
+
+    return id;
+  }
+
+  // Starts the function's subprogram, unless it is the standard library's:
+  // its name as the debugger shows it (as its frame's name, rather than
+  // its symbol), and where it is declared. Its instructions have that
+  // place until a statement's.
+  private void StartSubprogram(string name, Span span)
+  {
+    if (!DebugInfo || IsLibrary(span))
+    {
+      return;
+    }
+
+    var fileNode = DebugFile(span.Start);
+    _f.SubprogramFile = fileNode;
+    var type = SharedDebugNode("!DISubroutineType(types: !{null})");
+    var line = span.Start.Line.ToString(CultureInfo.InvariantCulture);
+    _f.Subprogram = DebugNode($"!DISubprogram(name: {DebugString(name)}, "
+                              + $"scope: {fileNode}, file: {fileNode}, line: {line}, type: {type}, scopeLine: {line}, "
+                              + $"spFlags: DISPFlagDefinition, unit: {DebugUnit})", distinct: true);
+    _f.Location = DebugLocation(span.Start);
+  }
+
+  // What a function's `define` ends with: its subprogram, if it has one.
+  private string DebugAttachment => _f.Subprogram is { } subprogram ? $" !dbg {subprogram}" : "";
+
+  // The place of a statement, or of a function's start: in the function's
+  // subprogram, or in another file's code written into it (a module's
+  // top-level code, which main runs); the standard library's code has
+  // none (line 0), so a debugger steps over it.
+  private string DebugLocation(Position position)
+  {
+    var subprogram = _f.Subprogram!;
+    if (position.File is { } library && Pipeline.IsStandardLibraryFile(library))
+    {
+      return SharedDebugNode($"!DILocation(line: 0, scope: {subprogram})");
+    }
+
+    var scope = subprogram;
+    var fileNode = DebugFile(position);
+    if (fileNode != _f.SubprogramFile)
+    {
+      scope = SharedDebugNode($"!DILexicalBlockFile(scope: {subprogram}, file: {fileNode}, discriminator: 0)");
+    }
+
+    return SharedDebugNode($"!DILocation(line: {position.Line.ToString(CultureInfo.InvariantCulture)}, "
+                           + $"column: {position.Column.ToString(CultureInfo.InvariantCulture)}, scope: {scope})");
+  }
+
+  // Gives the instructions written from here the statement's place, giving
+  // back the place they had.
+  private (string? Location, Span? Span) EnterStatement(Statement statement)
+  {
+    var before = (_f.Location, _f.Statement);
+    _f.Statement = statement.Span;
+    if (_f.Subprogram is not null)
+    {
+      _f.Location = DebugLocation(statement.Span.Start);
+    }
+
+    return before;
+  }
+
+  private void LeaveStatement((string? Location, Span? Span) before) =>
+    (_f.Location, _f.Statement) = before;
+
+  // A local variable at its alloca: its name, where it is declared (the
+  // statement being written), and for a parameter its position (from 1).
+  private void DescribeLocal(string name, string pointer, TypeSymbol type, int argument = 0)
+  {
+    if (_f.Subprogram is null || _f.Location is null || !IsShownName(name) || DebugType(type) is not { } typeNode)
+    {
+      return;
+    }
+
+    var span = _f.Statement;
+    var line = span is { } at && !IsLibrary(at) ? at.Start.Line : 0;
+    var fileNode = span is { } s ? DebugFile(s.Start) : DebugFile(new Position(0, 1, 1));
+    var arg = argument > 0 ? $"arg: {argument.ToString(CultureInfo.InvariantCulture)}, " : "";
+    var variable = DebugNode($"!DILocalVariable(name: {DebugString(name)}, {arg}scope: {_f.Subprogram}, "
+                             + $"file: {fileNode}, line: {line.ToString(CultureInfo.InvariantCulture)}, type: {typeNode})");
+    Emit($"call void @llvm.dbg.declare(metadata ptr {pointer}, metadata {variable}, metadata !DIExpression())");
+  }
+
+  // A top-level variable: its global's attachment, or "" without one.
+  private string DescribeGlobal(string name, TypeSymbol type)
+  {
+    if (!DebugInfo || !IsShownName(name) || DebugType(type) is not { } typeNode || _f.Statement is not { } span
+        || IsLibrary(span))
+    {
+      return "";
+    }
+
+    var fileNode = DebugFile(span.Start);
+    var variable = DebugNode($"!DIGlobalVariable(name: {DebugString(name)}, scope: {DebugUnit}, file: {fileNode}, "
+                             + $"line: {span.Start.Line.ToString(CultureInfo.InvariantCulture)}, type: {typeNode}, "
+                             + "isLocal: true, isDefinition: true)", distinct: true);
+    var expression = DebugNode($"!DIGlobalVariableExpression(var: {variable}, expr: !DIExpression())");
+    _debugGlobals.Add(expression);
+    return $", !dbg {expression}";
+  }
+
+  // A name the program wrote, not one the compiler made up.
+  private static bool IsShownName(string name) =>
+    name.Length > 0 && name != "_" && (char.IsLetter(name[0]) || name[0] == '_')
+    && name.All(c => char.IsLetterOrDigit(c) || c == '_');
+
+  // How a debugger sees a value of the type: null for one it can't be
+  // shown as yet (a tuple, an optional held beside a flag).
+  private string? DebugType(TypeSymbol type)
+  {
+    if (_debugTypes.TryGetValue(type, out var known))
+    {
+      return known;
+    }
+
+    var name = DebugString(type.ToString());
+    string? node = null;
+    if (type == TypeSymbol.Int)
+    {
+      node = SharedDebugNode("!DIBasicType(name: \"int\", size: 64, encoding: DW_ATE_signed)");
+    }
+    else if (type == TypeSymbol.Float)
+    {
+      node = SharedDebugNode("!DIBasicType(name: \"float\", size: 64, encoding: DW_ATE_float)");
+    }
+    else if (type == TypeSymbol.Bool)
+    {
+      node = SharedDebugNode("!DIBasicType(name: \"bool\", size: 8, encoding: DW_ATE_boolean)");
+    }
+    else if (Ir(type) == "ptr")
+    {
+      node = SharedDebugNode($"!DIDerivedType(tag: DW_TAG_pointer_type, name: {name}, baseType: null, size: {PointerSize * 8})");
+    }
+
+    _debugTypes[type] = node;
+    return node;
+  }
+
+  // The metadata, after the functions: the compile unit and the module's
+  // flags saying which debug information to write.
+  private string DebugMetadata()
+  {
+    if (_debugUnit is null)
+    {
+      return "";
+    }
+
+    var globals = _debugGlobals.Count > 0 ? $", globals: {SharedDebugNode($"!{{{string.Join(", ", _debugGlobals)}}}")}" : "";
+    _debugNodes[int.Parse(_debugUnit[1..], CultureInfo.InvariantCulture)] =
+      $"distinct !DICompileUnit(language: DW_LANG_C, file: {DebugFile(new Position(0, 1, 1))}, producer: \"fors\", "
+      + $"isOptimized: false, runtimeVersion: 0, emissionKind: FullDebug{globals})";
+    var format = DebugNode(OperatingSystem.IsWindows() ? "!{i32 2, !\"CodeView\", i32 1}" : "!{i32 7, !\"Dwarf Version\", i32 5}");
+    var version = DebugNode("!{i32 2, !\"Debug Info Version\", i32 3}");
+    var text = new StringBuilder();
+    text.Append('\n');
+    text.Append($"!llvm.dbg.cu = !{{{_debugUnit}}}\n");
+    text.Append($"!llvm.module.flags = !{{{format}, {version}}}\n");
+    for (var i = 0; i < _debugNodes.Count; i++)
+    {
+      text.Append($"!{i.ToString(CultureInfo.InvariantCulture)} = {_debugNodes[i]}\n");
+    }
+
+    return text.ToString();
+  }
+}

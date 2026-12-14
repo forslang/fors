@@ -18,10 +18,10 @@ namespace Fors.Llvm;
 internal sealed partial class LlvmEmitter
 {
   private static readonly Regex RetainCall =
-    new(@"^\s*call void @(fors_text_retain|fors_list_retain|fors_object_retain)\(ptr (%[\w.]+)\)\s*$");
+    new(@"^\s*call void @(fors_text_retain|fors_list_retain|fors_object_retain)\(ptr (%[\w.]+)\)(, !dbg ![0-9]+)?\s*$");
 
   private static readonly Regex ReleaseCall =
-    new(@"^\s*call void @(fors_text_release|fors_list_release|release\.\d+)\(ptr (%[\w.]+)\)\s*$");
+    new(@"^\s*call void @(fors_text_release|fors_list_release|release\.\d+)\(ptr (%[\w.]+)\)(, !dbg ![0-9]+)?\s*$");
 
   private static readonly Regex CalledFunction = new(@"\bcall\b[^@%]*([@%][\w.]+)\(");
 

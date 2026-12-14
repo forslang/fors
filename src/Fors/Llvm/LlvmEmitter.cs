@@ -103,6 +103,14 @@ internal sealed partial class LlvmEmitter(string file, NativeInputs inputs, Diag
     public bool Unwinds;
     public readonly List<Variable> Owned = [];
     public string ReturnIr = "void";
+
+    // With debug information (see LlvmEmitter.Debug): the function's
+    // subprogram and its file, the place its instructions are written for,
+    // and the statement being written.
+    public string? Subprogram;
+    public string? SubprogramFile;
+    public string? Location;
+    public Span? Statement;
   }
 
   // A loop's targets, how many scopes were open around it (so a jump knows
@@ -217,6 +225,12 @@ internal sealed partial class LlvmEmitter(string file, NativeInputs inputs, Diag
     output.Append(_lambdas);
     output.Append(functions);
     output.Append(main);
+    if (DebugInfo)
+    {
+      output.Append("\ndeclare void @llvm.dbg.declare(metadata, metadata, metadata)\n");
+      output.Append(DebugMetadata());
+    }
+
     return DropUselessPairs(output.ToString());
   }
 
@@ -490,6 +504,7 @@ internal sealed partial class LlvmEmitter(string file, NativeInputs inputs, Diag
   private string EmitMain(IReadOnlyList<Statement> statements)
   {
     StartFunction(inMain: true, TypeSymbol.None);
+    StartSubprogram("main", statements is [var first, ..] ? first.Span : new Span(new Position(0, 1, 1), new Position(0, 1, 1)));
     FindMoves([.. inputs.ModulePrograms.SelectMany(m => m.Statements), .. statements]);
     var (name, length) = String(file);
     Emit($"call void @fors_set_file(ptr {name}, i64 {length})");
@@ -514,7 +529,7 @@ internal sealed partial class LlvmEmitter(string file, NativeInputs inputs, Diag
       Emit("call void @fors_check_leaks()");
     }
     Terminate("ret i32 0");
-    return MainOf($"define internal i32 @fors.main(i32 %argc, ptr %argv) {{\nentry:\n{BodyText()}}}\n");
+    return MainOf($"define internal i32 @fors.main(i32 %argc, ptr %argv){DebugAttachment} {{\nentry:\n{BodyText()}}}\n");
   }
 
   // The program's body, and the real main, which runs it on a stack of its
@@ -602,10 +617,11 @@ internal sealed partial class LlvmEmitter(string file, NativeInputs inputs, Diag
   private string EmitTest(TestDeclaration test, int index)
   {
     StartFunction(inMain: false, TypeSymbol.None);
+    StartSubprogram($"test {test.Name}", test.Span);
     FindMoves([test.Body]);
     var value = EmitBlock(test.Body, used: false);
     FinishBody(value, TypeSymbol.None, test.Body.Span);
-    return $"define internal void @fors.test.{index}() {{\nentry:\n{BodyText()}}}\n\n";
+    return $"define internal void @fors.test.{index}(){DebugAttachment} {{\nentry:\n{BodyText()}}}\n\n";
   }
 
   // Each module's values, in the order the modules load, into globals its
@@ -635,6 +651,7 @@ internal sealed partial class LlvmEmitter(string file, NativeInputs inputs, Diag
   {
     var returns = function.Type.ReturnType;
     StartFunction(inMain: false, returns);
+    StartSubprogram(declaration.Name, declaration.Span);
     FindMoves([declaration.Body]);
     var parameters = new List<string>();
     for (var i = 0; i < declaration.Parameters.Count; i++)
@@ -643,14 +660,14 @@ internal sealed partial class LlvmEmitter(string file, NativeInputs inputs, Diag
       var type = function.Type.Parameters[i];
       var incoming = $"%p.{Mangle(parameter.Name)}";
       parameters.Add($"{Ir(type)} {incoming}");
-      var slot = Local(parameter.Name, type);
+      var slot = Local(parameter.Name, type, argument: i + 1);
       Emit($"store {Ir(type)} {incoming}, ptr {slot.Pointer}");
     }
 
     StartBody(function.Type.Parameters.Select(Ir), declaration.Body);
     var value = EmitBlock(declaration.Body, used: !IsVoid(returns));
     FinishBody(value, returns, declaration.Body.Span);
-    return $"define internal {ReturnIr(returns)} {function.Symbol}({string.Join(", ", parameters)}) {{\n"
+    return $"define internal {ReturnIr(returns)} {function.Symbol}({string.Join(", ", parameters)}){DebugAttachment} {{\n"
            + $"entry:\n{BodyText()}}}\n\n";
   }
 
@@ -662,6 +679,12 @@ internal sealed partial class LlvmEmitter(string file, NativeInputs inputs, Diag
     if (_f.Terminated)
     {
       return;
+    }
+
+    // a debugger stops at the body's end before the function returns
+    if (_f.Subprogram is not null)
+    {
+      _f.Location = DebugLocation(span.End);
     }
 
     if (IsVoid(returns))
@@ -902,6 +925,13 @@ internal sealed partial class LlvmEmitter(string file, NativeInputs inputs, Diag
   // Statements
 
   private void EmitStatement(Statement statement)
+  {
+    var before = EnterStatement(statement);
+    EmitStatementAt(statement);
+    LeaveStatement(before);
+  }
+
+  private void EmitStatementAt(Statement statement)
   {
     switch (statement)
     {
@@ -1571,7 +1601,7 @@ internal sealed partial class LlvmEmitter(string file, NativeInputs inputs, Diag
   private Variable Global(string name, TypeSymbol type, bool mutable = false)
   {
     var pointer = $"@g.{Mangle(name)}.{_next++}";
-    _globalDefinitions.Append($"{pointer} = internal global {Ir(type)} {Zero(type)}\n");
+    _globalDefinitions.Append($"{pointer} = internal global {Ir(type)} {Zero(type)}{DescribeGlobal(name, type)}\n");
     var variable = new Variable(pointer, type);
     _globals[name] = variable;
     if (IsCounted(type))
@@ -1586,10 +1616,12 @@ internal sealed partial class LlvmEmitter(string file, NativeInputs inputs, Diag
     return variable;
   }
 
-  private Variable Local(string name, TypeSymbol type, bool owned = true)
+  // A parameter's says which (from 1), for a debugger.
+  private Variable Local(string name, TypeSymbol type, bool owned = true, int argument = 0)
   {
     var variable = new Variable(Alloca(Ir(type), name), type, owned);
     _scopes[^1][name] = variable;
+    DescribeLocal(name, variable.Pointer, type, argument);
     if (IsCounted(type) && owned)
     {
       _owned[^1].Add(variable);
@@ -1719,7 +1751,13 @@ internal sealed partial class LlvmEmitter(string file, NativeInputs inputs, Diag
       _f.Terminated = false;
     }
 
-    _f.Code.Append("  ").Append(instruction).Append('\n');
+    _f.Code.Append("  ").Append(instruction);
+    if (_f.Subprogram is not null)
+    {
+      _f.Code.Append(", !dbg ").Append(_f.Location);
+    }
+
+    _f.Code.Append('\n');
   }
 
   private void Terminate(string instruction)
