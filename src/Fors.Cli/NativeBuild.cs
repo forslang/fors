@@ -31,7 +31,11 @@ public static class NativeBuild
   // What clang links besides the runtime's static library: what
   // `cargo rustc --release -- --print native-static-libs` lists. On Windows
   // it also names msvcrt, the C runtime as a DLL, which
-  // -fms-runtime-lib=dll links instead of clang's default, the static one.
+  // -fms-runtime-lib=dll links instead of clang's default, the static one;
+  // and newer Rust's std waits with WaitOnAddress, from synchronization.
+  // lld-link, which comes with LLVM, links there: clang may otherwise pick
+  // Microsoft's link.exe, which takes the static C runtime anyway and
+  // fails on the runtime's imports of the DLL's.
   // --gc-sections drops the runtime's code a program never calls (TLS for a
   // program that makes no HTTPS call): a stripped hello world is about
   // 350 KB rather than 3 MB. lld-link does the same on Windows by default,
@@ -40,7 +44,8 @@ public static class NativeBuild
     ["-lgcc_s", "-lutil", "-lrt", "-lpthread", "-lm", "-ldl", "-lc", "-Wl,--gc-sections"];
 
   private static readonly string[] WindowsLibraries =
-    ["-fms-runtime-lib=dll", "-lkernel32", "-lntdll", "-luserenv", "-lws2_32", "-ldbghelp", "-lbcrypt", "-ladvapi32"];
+    ["-fuse-ld=lld", "-fms-runtime-lib=dll", "-lkernel32", "-lntdll", "-luserenv", "-lws2_32", "-ldbghelp",
+      "-lbcrypt", "-ladvapi32", "-lsynchronization"];
 
   private static readonly string[] MacLibraries = ["-liconv", "-lSystem", "-lc", "-lm", "-Wl,-dead_strip"];
 
