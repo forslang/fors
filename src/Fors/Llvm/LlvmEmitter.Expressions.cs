@@ -64,7 +64,7 @@ internal sealed partial class LlvmEmitter
         return Load(value);
       case NameExpression e when TypeOf(e) is EnumTypeSymbol enumType && FindCase(enumType, e.Name) is { } info:
         return EmitCase(enumType, info, [], e.Span);
-      case NameExpression e when _functions.TryGetValue(e.Name, out var function):
+      case NameExpression e when ProgramFunctionAt(e) is { } function:
         return FunctionValue(e.Name, function);
       case NameExpression e when inputs.GenericFunctionValues.TryGetValue(e, out var generic)
                                  && TypeOf(e) is FunctionTypeSymbol genericType && signatures.ContainsKey(generic):
@@ -959,6 +959,26 @@ internal sealed partial class LlvmEmitter
   // or `common.limit`): the global its bind made.
   private Variable? ValueDeclaredElsewhere(Expression expression) =>
     DefinitionOf(expression) is { } definition && _valueAt.TryGetValue(definition, out var value) ? value : null;
+
+  // One of the main file's functions used as a value: by its name, unless
+  // the checker found the name declared elsewhere (a module's own private
+  // function of the same name, used in the module's code).
+  private Function? ProgramFunctionAt(NameExpression e)
+  {
+    if (!_functions.TryGetValue(e.Name, out var function))
+    {
+      return null;
+    }
+
+    if (DefinitionOf(e) is not { } definition)
+    {
+      return function;
+    }
+
+    return _byDeclaration.Any(p => ReferenceEquals(p.Value, function) && p.Key.NameSpan == definition)
+      ? function
+      : null;
+  }
 
   // A module's function used as a value (`common.half`, or `half` brought
   // in by `use`): its declaration.

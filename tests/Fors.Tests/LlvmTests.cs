@@ -2851,6 +2851,59 @@ public sealed class LlvmTests : IDisposable
     Assert.Equal(0, exitCode);
   }
 
+  // A module's private function used as a value in the module's own code
+  // stays the module's when the main file has a function of the same name:
+  // natively the name was looked up among the main file's functions first,
+  // so `lists.map(grow)` in the module ran the main file's grow.
+  [Fact]
+  public void AModulesFunctionAsAValue_IsntTheMainFilesOfTheSameName()
+  {
+    File.WriteAllText(Path.Combine(_folder, "shapes.fors"), """
+      use std.lists
+      pub struct Box { size: int }
+      pub fn doubled(boxes: [Box]): [Box] { boxes >> lists.map(grow) }
+      pub fn grown(box: Box): Box { box >> grow }
+      pub fn growing(): fn(Box): Box { grow }
+      fn grow(b: Box): Box { Box(size: b.size * 2) }
+      """);
+    const string source = """
+      use shapes
+      use shapes.Box
+      fn grow(b: Box): Box { Box(size: b.size + 100) }
+      [Box(size: 1), Box(size: 3)] >> shapes.doubled >> print
+      Box(size: 7) >> shapes.grown >> print
+      shapes.growing() -> g
+      Box(size: 5) >> g >> print
+      Box(size: 5) >> grow >> print
+      [Box(size: 1)] >> std.lists.map(grow) >> print
+      """;
+    var path = Path.Combine(_folder, "main.fors");
+    File.WriteAllText(path, source);
+    var emitted = Pipeline.EmitLlvm(source, path);
+    Assert.Empty(emitted.Diagnostics);
+    if (!ToolsAreThere(RuntimeFunctionsCalled(emitted.Text)))
+    {
+      return;
+    }
+
+    var ir = Path.Combine(_folder, "main.ll");
+    var executable = NativeBuild.ExecutableName(Path.Combine(_folder, "main"));
+    File.WriteAllText(ir, emitted.Text);
+    Assert.True(NativeBuild.TryLink(ir, executable, out var error), error);
+    var vmOutput = new StringWriter { NewLine = "\n" };
+    Assert.Empty(Pipeline.Run(source, vmOutput, path: path));
+    Assert.Equal("""
+      [Box(size: 2), Box(size: 6)]
+      Box(size: 14)
+      Box(size: 10)
+      Box(size: 105)
+      [Box(size: 101)]
+
+      """, vmOutput.ToString());
+    var (exitCode, output, errors) = Execute(executable);
+    AssertSameOutput(vmOutput.ToString(), output, exitCode, errors);
+  }
+
   // A program using a module of its own: its functions, generic ones too,
   // its structs and enums, through the module's name or by name.
   [Fact]
