@@ -63,6 +63,7 @@ struct Request {
   headers: [string: string] = [:]
   body: bytes = bytes("")
   params: [string: string] = [:]
+  remote: string = ""
 }
 ```
 
@@ -70,8 +71,10 @@ A request as data: its method, its path (`/users/42`, decoded) and the
 path's segments (`["users", "42"]`, for a `match`), its query
 (`?page=2&q=a+b` as `["page": "2", "q": "a b"]`), its headers (names in
 lower case, a repeated one's values joined with ", "), its body, as
-bytes (`http.body_text` reads it as text), and what a router's pattern
-matched (`/users/:id` gives `["id": "42"]`).
+bytes (`http.body_text` reads it as text), what a router's pattern
+matched (`/users/:id` gives `["id": "42"]`), and the address it came
+from (`203.0.113.7`; behind a proxy, the proxy's: see `client_address`),
+"" for a request not read from a connection.
 
 ### Response
 
@@ -375,6 +378,23 @@ fn body_form(request: Request): Result[[string: string], Response]
 A form's fields from a request's body (`application/x-www-form-urlencoded`,
 what an HTML form posts), decoded as a query is, or a 400 when it isn't
 one.
+
+### client_address
+
+```fors
+fn client_address(request: Request, proxies: int): string
+```
+
+The address of the client that sent the request. A server reached
+straight is told it by the connection (`request.remote`), so `proxies` is
+0. Behind proxies of its own (a load balancer, Traefik, a CDN), the
+connection is the nearest proxy's, and each proxy adds the address it got
+the request from to `X-Forwarded-For`: the client is the address that
+many from the header's end. What a client wrote in the header itself is
+before those, so it is never taken; but a server not behind that many
+proxies takes what the client wrote, so give the number there are.
+
+    request >> http.client_address(1)    # behind Traefik
 
 ### header
 

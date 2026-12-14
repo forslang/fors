@@ -146,6 +146,13 @@ http.request(http.Post, "/users") with(body: "\{\"name\": \"Ada\"}" >> bytes) >>
   `response >> http.with_cookie(http.Cookie(name: "session", value: id))` sets
   one (`HttpOnly` and `SameSite=Lax` by default; `max_age`, `secure`, `path`
   and `domain` too). `http.without_cookie(name, path)` removes one.
+- `request.remote` is the address the request came from (`203.0.113.7`).
+  Behind proxies (a load balancer, Traefik, a CDN) that is the nearest
+  proxy's, and `request >> http.client_address(1)` gives the client's: each
+  proxy adds the address it got the request from to `X-Forwarded-For`, and
+  the client is the address that many from the header's end. Give the number
+  of proxies there are, since one more would take an address a client wrote
+  into the header itself; `0` is `request.remote`.
 
 ## Middleware
 

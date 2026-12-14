@@ -43,8 +43,10 @@ pub enum Method { Get, Post, Put, Patch, Delete, Head, Options, Other(string) }
 # path's segments (`["users", "42"]`, for a `match`), its query
 # (`?page=2&q=a+b` as `["page": "2", "q": "a b"]`), its headers (names in
 # lower case, a repeated one's values joined with ", "), its body, as
-# bytes (`http.body_text` reads it as text), and what a router's pattern
-# matched (`/users/:id` gives `["id": "42"]`).
+# bytes (`http.body_text` reads it as text), what a router's pattern
+# matched (`/users/:id` gives `["id": "42"]`), and the address it came
+# from (`203.0.113.7`; behind a proxy, the proxy's: see `client_address`),
+# "" for a request not read from a connection.
 pub struct Request {
   method: Method
   path: string
@@ -53,6 +55,7 @@ pub struct Request {
   headers: [string: string] = [:]
   body: bytes = bytes("")
   params: [string: string] = [:]
+  remote: string = ""
 }
 
 # A response as data: its status, its headers (names in lower case) and its
@@ -369,6 +372,26 @@ pub fn body_form(request: Request): Result[[string: string], Response] {
       } >> maps.from_entries >> Ok
     }
   }
+}
+
+# The address of the client that sent the request. A server reached
+# straight is told it by the connection (`request.remote`), so `proxies` is
+# 0. Behind proxies of its own (a load balancer, Traefik, a CDN), the
+# connection is the nearest proxy's, and each proxy adds the address it got
+# the request from to `X-Forwarded-For`: the client is the address that
+# many from the header's end. What a client wrote in the header itself is
+# before those, so it is never taken; but a server not behind that many
+# proxies takes what the client wrote, so give the number there are.
+#
+#     request >> http.client_address(1)    # behind Traefik
+pub fn client_address(request: Request, proxies: int): string {
+  if proxies <= 0 { return request.remote }
+  request >> header("x-forwarded-for") ?? return request.remote -> forwarded
+  forwarded >> strings.split(",") >> for part { part >> strings.trim } >> for address { if address != "" { address } }
+    -> addresses
+  # fewer than said: the first, which the farthest proxy wrote
+  (addresses >> length) - proxies -> at
+  addresses >> slice((if at < 0 { 0 } else { at })..) >> lists.first ?? request.remote
 }
 
 # A request's header, its name in any case: `request >> http.header("Content-Type")`.
@@ -1146,7 +1169,8 @@ fn internal_error(panic: panics.Panic): Response {
 fn read_request(connection: int): Result[(Request, bool)?, string] {
   connection >> std.system.tcp_read_until("\r\n\r\n", 65536) >> reason? -> head
   if head == none { return Ok(none) }
-  head >> parse_head? -> request
+  head >> parse_head? -> parsed
+  parsed with(remote: connection >> std.system.tcp_peer) -> request
   request.headers >> get_or("connection", "") >> strings.lower -> asked
   head >> strings.lines >> lists.first ?? "" -> request_line
   request_line >> strings.ends_with("HTTP/1.1") && !(asked >> strings.contains("close")) -> by_default

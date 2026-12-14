@@ -889,7 +889,7 @@ internal class VirtualMachine
   [
     "exit", "std.system.write_text", "std.system.create_directory", "std.system.remove_path",
     "std.system.move_path", "std.system.copy_file", "std.system.sleep_nanoseconds", "std.system.read_line",
-    "std.system.read_all", "std.system.tcp_listen", "std.system.tcp_port", "std.system.tcp_accept",
+    "std.system.read_all", "std.system.tcp_listen", "std.system.tcp_port", "std.system.tcp_peer", "std.system.tcp_accept",
     "std.system.tcp_connect", "std.system.tls_connect", "std.system.tcp_read_until", "std.system.tcp_read_exact",
     "std.system.tcp_read_all", "std.system.tcp_write", "std.system.tcp_close", "std.system.task_scope",
     "std.system.task_spawn", "std.system.task_wait", "std.system.task_wait_for", "std.system.task_cancel",

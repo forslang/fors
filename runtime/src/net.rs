@@ -397,6 +397,27 @@ pub extern "C" fn fors_sys_tcp_port(listener: i64) -> i64 {
         .map_or(0, |address| i64::from(address.port()))
 }
 
+/// `tcp_peer`: the address of the connection's other end (`203.0.113.7`,
+/// `2001:db8::1`; an IPv4 address mapped into IPv6 written as IPv4), empty
+/// when it isn't known.
+#[unsafe(no_mangle)]
+pub extern "C" fn fors_sys_tcp_peer(connection: i64) -> *mut Text {
+    let served = SERVED.lock().expect("not poisoned").get(&connection).cloned();
+    let socket = served.or_else(|| {
+        CONNECTIONS
+            .lock()
+            .expect("not poisoned")
+            .get(&connection)
+            .cloned()
+            .map(|found| found.lock().expect("not poisoned").socket.clone())
+    });
+    let address = socket
+        .and_then(|socket| socket.stream.peer_addr().ok())
+        .map(|address| address.ip().to_canonical().to_string())
+        .unwrap_or_default();
+    text::make(address.as_bytes())
+}
+
 /// `tcp_accept`: the next connection to the listener, its number (0 when
 /// it failed).
 ///

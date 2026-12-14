@@ -53,6 +53,20 @@ public class HttpServingTests
       http.serving(fn(_r) { "boom" >> todo }, fn(base) { base >> forecast }) -> (got, _)
       assert_eq(got, Err("status 500"))
     }
+
+    test "a request knows the address it came from, and the client's behind proxies" {
+      fn(r: Request) { "{r.remote} {r >> http.client_address(1)} {r >> http.client_address(2)} {r >> http.client_address(5)}" >> http.text }
+        -> answer
+      http.Call(method: Get, url: "", headers: ["x-forwarded-for": "6.6.6.6, 198.51.100.2 ,203.0.113.7"]) -> call
+      http.serving(answer, fn(base) {
+        [call with(url: base), call with(url: base, headers: [:])] >> std.lists.map(fn(c) {
+          c >> http.send ?>> then r { r.body >> std.binary.to_text ?? "" } ?? "failed"
+        })
+      }) -> (got, requests)
+      assert_eq(got, ["127.0.0.1 203.0.113.7 198.51.100.2 6.6.6.6", "127.0.0.1 127.0.0.1 127.0.0.1 127.0.0.1"])
+      assert_eq(requests >> std.lists.map(fn(r) { r.remote }), ["127.0.0.1", "127.0.0.1"])
+      assert_eq(http.request(Get, "/") >> http.client_address(1), "")
+    }
     """;
 
   [Fact]
@@ -60,7 +74,7 @@ public class HttpServingTests
   {
     var result = Pipeline.Test(ClientTests, null);
     Assert.Empty(result.Diagnostics);
-    Assert.Equal(4, result.Tests.Count);
+    Assert.Equal(5, result.Tests.Count);
     Assert.All(result.Tests, test => Assert.True(test.Passed, $"{test.Name}: {test.Failure?.Message}"));
   }
 

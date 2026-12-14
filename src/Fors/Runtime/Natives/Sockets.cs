@@ -192,6 +192,20 @@ internal static class Sockets
     Native("tcp_port", 1, (_, arguments) =>
       Value.Int(((IPEndPoint)ListenerOf(arguments[0]).LocalEndpoint).Port)),
 
+    // The address of the connection's other end, "" when it isn't known.
+    Native("tcp_peer", 1, (_, arguments) =>
+    {
+      var socket = Served.TryGetValue(arguments[0].AsInt, out var served) ? served
+        : Connections.TryGetValue(arguments[0].AsInt, out var connection) ? connection.Socket : null;
+      var address = (socket?.RemoteEndPoint as IPEndPoint)?.Address;
+      if (address is { IsIPv4MappedToIPv6: true })
+      {
+        address = address.MapToIPv4();
+      }
+
+      return Value.String(address?.ToString() ?? "");
+    }),
+
     Native("tcp_accept", 1, SystemCalls.Outside((_, arguments) =>
     {
       var listener = ListenerOf(arguments[0]);

@@ -39,6 +39,7 @@ internal sealed partial class LlvmEmitter
     declare ptr @fors_project_path(ptr, ptr)
     declare i64 @fors_sys_tcp_listen(ptr, i64, ptr, ptr)
     declare i64 @fors_sys_tcp_port(i64)
+    declare ptr @fors_sys_tcp_peer(i64)
     declare i64 @fors_sys_tcp_accept(i64, ptr, ptr)
     declare i64 @fors_sys_connect(ptr, i64, i1 zeroext, ptr, ptr)
     declare ptr @fors_sys_tcp_read_all(i64, ptr, ptr)
@@ -168,6 +169,12 @@ internal sealed partial class LlvmEmitter
         var port = Temp();
         Emit($"{port} = call i64 @fors_sys_tcp_port(i64 {listener.Ir})");
         return new V(port, TypeSymbol.Int);
+      }
+      case ("std.system.tcp_peer", [var connection]):
+      {
+        var peer = Temp();
+        Emit($"{peer} = call ptr @fors_sys_tcp_peer(i64 {connection.Ir})");
+        return new V(peer, TypeSymbol.String);
       }
       case ("std.system.tcp_accept", [var listener]):
         return Waited(Fallible(resultType, span, [], (kind, detail) =>

@@ -82,6 +82,10 @@ native fn tcp_port(listener: int): int
 # number. A connection waits at most ten seconds for the other side.
 native fn tcp_accept(listener: int): Result[int, (string, string)]
 
+# The address of the connection's other end (`203.0.113.7`, `2001:db8::1`),
+# "" when it isn't known.
+native fn tcp_peer(connection: int): string
+
 # A connection to the host and port, for a client; it waits at most thirty
 # seconds for the other side. Its errors' kinds add `not_found` (no such
 # host) and `refused`.
