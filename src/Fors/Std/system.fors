@@ -113,6 +113,12 @@ native fn tcp_close(connection: int): none
 # buffered or have arrived, or the other side has closed it.
 native fn tcp_pending(connection: int): bool
 
+# Whether a stop signal (SIGTERM or SIGINT) arrived while the program was
+# serving: it should finish the requests it is answering and take no new
+# ones. Accepting then fails with the kind `stopping`, and connections a
+# listener accepted can't be read any more.
+native fn stopping(): bool
+
 # How long the connection's reads and writes wait from now on, in
 # milliseconds; 0 for no limit. A closed connection is left alone.
 native fn tcp_set_timeout(connection: int, milliseconds: int): none

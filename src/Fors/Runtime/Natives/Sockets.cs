@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Security;
 using System.Net.Sockets;
+using System.Runtime.InteropServices;
 using System.Security.Authentication;
 using System.Text;
 
@@ -43,6 +44,82 @@ internal static class Sockets
 
   private const int MaxParked = 8;
 
+  // Stopping on SIGTERM and SIGINT while serving, as the native runtime does
+  // (see runtime/src/stop.rs): accepts fail with the kind `stopping`, the
+  // connections the listeners accepted can't be read any more (one waiting
+  // for its next request ends, one in the middle of a request finishes), and
+  // http.serve returns. A second signal, or Drain passing, ends the process.
+  private static volatile bool _stopping;
+
+  private static readonly System.Collections.Concurrent.ConcurrentDictionary<long, Socket> Served = [];
+
+  private static readonly TimeSpan Drain = TimeSpan.FromSeconds(10);
+
+  private static readonly Lock SignalsLock = new();
+
+  private static List<PosixSignalRegistration>? _signals;
+
+  private static bool _signaled;
+
+  // Listens for the stop signals, once, when the program first listens.
+  private static void WatchSignals()
+  {
+    lock (SignalsLock)
+    {
+      if (_signals is not null || OperatingSystem.IsBrowser() || OperatingSystem.IsWasi())
+      {
+        return;
+      }
+
+      _signals = [PosixSignalRegistration.Create(PosixSignal.SIGTERM, OnSignal),
+        PosixSignalRegistration.Create(PosixSignal.SIGINT, OnSignal)];
+    }
+  }
+
+  private static void OnSignal(PosixSignalContext context)
+  {
+    var code = 128 + (context.Signal == PosixSignal.SIGINT ? 2 : 15);
+    lock (SignalsLock)
+    {
+      if (_signaled || Listeners.IsEmpty)
+      {
+        Environment.Exit(code);
+      }
+
+      _signaled = true;
+    }
+
+    context.Cancel = true;
+    _stopping = true;
+    foreach (var listener in Listeners.Values)
+    {
+      listener.Stop();
+    }
+
+    foreach (var socket in Served.Values)
+    {
+      ShutReading(socket);
+    }
+
+    new Thread(() =>
+    {
+      Thread.Sleep(Drain);
+      Environment.Exit(code);
+    }) { IsBackground = true }.Start();
+  }
+
+  private static void ShutReading(Socket socket)
+  {
+    try
+    {
+      socket.Shutdown(SocketShutdown.Receive);
+    }
+    catch (Exception exception) when (exception is SocketException or ObjectDisposedException)
+    {
+      // closed already
+    }
+  }
+
   private const long ParkedFor = 30_000;
 
   private static void Close(long id)
@@ -53,6 +130,7 @@ internal static class Sockets
       return;
     }
 
+    Served.TryRemove(id, out _);
     if (Connections.TryRemove(id, out var connection))
     {
       try
@@ -105,6 +183,7 @@ internal static class Sockets
         listener.Start();
         var id = Interlocked.Increment(ref _next) - 1;
         Listeners[id] = listener;
+        WatchSignals();
         return Results.Ok(Value.Int(id));
       });
     }),
@@ -118,12 +197,34 @@ internal static class Sockets
       var listener = ListenerOf(arguments[0]);
       return Attempt(() =>
       {
-        var socket = listener.AcceptSocket();
+        if (_stopping)
+        {
+          return Files.Failure("stopping", "the program is stopping");
+        }
+
+        Socket socket;
+        try
+        {
+          socket = listener.AcceptSocket();
+        }
+        catch (Exception exception) when (_stopping && exception is SocketException or ObjectDisposedException
+                                            or InvalidOperationException)
+        {
+          return Files.Failure("stopping", "the program is stopping");
+        }
+
         socket.ReceiveTimeout = Timeout;
         socket.SendTimeout = Timeout;
         socket.NoDelay = true;
         var id = Interlocked.Increment(ref _next) - 1;
         Connections[id] = new Connection(socket, new NetworkStream(socket, ownsSocket: false));
+        Served[id] = socket;
+        // a stop that came while this one was being accepted
+        if (_stopping)
+        {
+          ShutReading(socket);
+        }
+
         return Results.Ok(Value.Int(id));
       });
     })),
@@ -223,6 +324,9 @@ internal static class Sockets
       Close(arguments[0].AsInt);
       return Value.None;
     }),
+
+    // Whether a stop signal arrived while the program was serving.
+    Native("stopping", 0, (_, _) => Value.Bool(_stopping)),
 
     // Whether reading the connection would return without waiting: bytes
     // are buffered or have arrived, or the other side has closed it (a

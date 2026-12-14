@@ -48,6 +48,7 @@ internal sealed partial class LlvmEmitter
     declare void @fors_sys_tcp_close(i64)
     declare void @fors_sys_tcp_set_timeout(i64, i64)
     declare i1 @fors_sys_tcp_pending(i64)
+    declare i1 @fors_sys_stopping()
     declare void @fors_sys_tcp_park(i64, ptr)
     declare i64 @fors_sys_tcp_unpark(ptr)
     declare ptr @fors_sys_percent_decode(ptr)
@@ -217,6 +218,18 @@ internal sealed partial class LlvmEmitter
         var pending = Temp();
         Emit($"{pending} = call i1 @fors_sys_tcp_pending(i64 {connection.Ir})");
         return new V(pending, TypeSymbol.Bool);
+      }
+      case ("std.system.stopping", []):
+      {
+        // WebAssembly has no signals, so it never stops this way
+        if (Wasm)
+        {
+          return new V("false", TypeSymbol.Bool);
+        }
+
+        var stopping = Temp();
+        Emit($"{stopping} = call i1 @fors_sys_stopping()");
+        return new V(stopping, TypeSymbol.Bool);
       }
       case ("std.system.tcp_set_timeout", [var connection, var milliseconds]):
         Emit($"call void @fors_sys_tcp_set_timeout(i64 {connection.Ir}, i64 {milliseconds.Ir})");

@@ -181,3 +181,29 @@ start, through [std.log](../logging/)'s default logger, named `http`. Files go o
 A server that keeps state between requests uses `http.serve_state`, which
 carries the state from one request to the next instead of a mutable global;
 see [Tasks and channels](../../experimental/tasks/).
+
+## Stopping
+
+On SIGTERM, which `docker stop` and service managers send, or SIGINT
+(Ctrl+C), a server stops gracefully:
+
+- it takes no new connections;
+- it closes connections that are waiting for their next request;
+- requests it is answering finish, with `connection: close`;
+- `http.serve` (and `serve_state`) returns `Ok(none)`, so the code after it
+  runs and the program ends as it would.
+
+A second signal ends the program at once, and so does a request still
+running ten seconds after the first. A program that isn't serving ends at
+once on either signal, with exit code 143 or 130.
+
+Stop what else the program runs after `serve` returns: a task waiting for
+messages for ever would keep its scope open.
+
+```fors fragment
+tasks.scope(fn(scope) {
+  scope >> cache.start("pages", 1000) -> pages
+  http.Server(port: 8080) >> http.serve(app(pages) >> http.handler) -> _
+  pages >> cache.stop
+})
+```

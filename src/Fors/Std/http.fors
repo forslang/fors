@@ -78,19 +78,47 @@ pub struct Call {
 }
 
 # Serves requests with the handler, each connection in a task of its own,
-# for ever; an Err only when it can't start (the port is taken), which it
-# also logs, as it logs where it listens (through std.log's default
-# logger, named `http`). A runtime error in the handler answers 500 and is
-# logged as an error, and the server goes on.
+# until the program is asked to stop; an Err only when it can't start (the
+# port is taken), which it also logs, as it logs where it listens (through
+# std.log's default logger, named `http`). A runtime error in the handler
+# answers 500 and is logged as an error, and the server goes on.
+#
+# On SIGTERM (what `docker stop` sends) or SIGINT (Ctrl+C) it stops
+# gracefully: it takes no new connections, closes those waiting for their
+# next request, lets the requests it is answering finish (answered with
+# `connection: close`), and returns Ok, so the program goes on after it
+# and ends as it would. A second signal, or ten seconds passing, ends the
+# program at once.
 pub fn serve(server: Server, handler: fn(Request): Response): Result[none, HttpError] {
   server >> listen? -> listener
   tasks.scope(fn(s: tasks.Scope) {
-    while true {
-      listener >> std.system.tcp_accept >> match { Ok(connection) { connection } Err(_) { continue } } -> connection
-      s >> tasks.spawn(fn() { connection >> respond(handler) }) -> _
-    }
+    listener >> accept_each(fn(connection) { s >> tasks.spawn(fn() { connection >> respond(handler) }) -> _ })
   })
+  listener >> stopped
   Ok(none)
+}
+
+# Hands each connection the listener accepts to `take`, until the program
+# is asked to stop.
+fn accept_each(listener: int, take: fn(int)) {
+  while true {
+    listener >> std.system.tcp_accept >> match {
+      Ok(connection) { connection }
+      Err(("stopping", _)) {
+        server_log() >> log.info_to("stopping", [log.field("reason", "a stop signal")])
+        break
+      }
+      Err(_) { continue }
+    } -> connection
+    connection >> take
+  }
+}
+
+# Once the requests a stopping server was answering have finished: the
+# listener closed, and said so.
+fn stopped(listener: int) {
+  listener >> std.system.tcp_close
+  server_log() >> log.info_to("stopped", [])
 }
 
 # Serves requests as `serve` does, carrying a state from one request to
@@ -99,17 +127,19 @@ pub fn serve(server: Server, handler: fn(Request): Response): Result[none, HttpE
 # while the handler runs one request at a time, in a task that owns the
 # state, so no update is lost; a slow handler holds up the others. A
 # request whose handler fails changes nothing: the next one gets the state
-# from before it.
+# from before it. It stops as `serve` does.
 pub fn serve_state[State](server: Server, initial: State, handler: fn(State, Request): (State, Response)): Result[none, HttpError] {
   server >> listen? -> listener
   tasks.channel() -> (to_state, inbox)
-  tasks.scope(fn(s: tasks.Scope) {
-    s >> tasks.spawn(fn() { inbox >> keep_state(initial, handler) }) -> _
-    while true {
-      listener >> std.system.tcp_accept >> match { Ok(connection) { connection } Err(_) { continue } } -> connection
-      s >> tasks.spawn(fn() { connection >> respond_through(to_state) }) -> _
-    }
+  tasks.scope(fn(outer: tasks.Scope) {
+    outer >> tasks.spawn(fn() { inbox >> keep_state(initial, handler) }) -> _
+    tasks.scope(fn(s: tasks.Scope) {
+      listener >> accept_each(fn(connection) { s >> tasks.spawn(fn() { connection >> respond_through(to_state) }) -> _ })
+    })
+    # every connection is done, so the state's task can end
+    to_state >> tasks.close
   })
+  listener >> stopped
   Ok(none)
 }
 
@@ -1057,9 +1087,9 @@ fn respond_through(connection: int, to_state: tasks.Sender[(Request, tasks.Sende
 
 # A connection's requests, each answered in turn, until the client says to
 # close it (an HTTP/1.0 one unless it asks to keep it), it closes it, it
-# waits longer than a read waits (ten seconds), or 100 requests have been
-# answered on it; then it is closed. A request that can't be read is
-# answered 400 and ends it.
+# waits longer than a read waits (ten seconds), 100 requests have been
+# answered on it, or the program is stopping; then it is closed. A request
+# that can't be read is answered 400 and ends it.
 fn converse(connection: int, answer: fn(Request): Response) {
   0 -> mut answered
   while true {
@@ -1071,7 +1101,8 @@ fn converse(connection: int, answer: fn(Request): Response) {
         found ?? break -> (request, keep)
         # HEAD is answered as the GET it asks about, without the body
         if request.method == Head { request with(method: Get) } else { request } >> answer -> response
-        (response, keep && answered < 99, request.method == Head)
+        # a stopping server closes the connection after this request
+        (response, keep && answered < 99 && !std.system.stopping(), request.method == Head)
       }
     } -> (response, keep, head)
     connection >> std.system.tcp_write(response >> written_as(keep, head)) -> _sent

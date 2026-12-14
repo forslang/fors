@@ -61,7 +61,9 @@ A server inside a container must listen on every address, not only the container
 
 ## Stopping
 
-`docker stop` sends SIGTERM, and Ctrl+C sends SIGINT. A Fors program stops on either at once,
-with exit code 143 or 130, also as a container's first process, where the system gives a
-program no default action for them. Requests being answered at that moment are cut off; a
-graceful shutdown that lets them finish isn't there yet.
+`docker stop` sends SIGTERM, and Ctrl+C sends SIGINT. A server stops on either gracefully: it
+takes no new connections, lets the requests it is answering finish, and ends with exit code 0
+(see [Web servers](../../guide/servers/#stopping)); a second signal, or ten seconds passing,
+ends it at once. A program that isn't serving ends at once, with exit code 143 or 130. This
+holds as a container's first process too, and through `fors run`, which passes SIGTERM on to
+the program it runs.

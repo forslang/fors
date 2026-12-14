@@ -339,6 +339,7 @@ public partial class RunCommand : Command
     {
       int exitCode;
       using (var process = Process.Start(NativeStart(executable, report))!)
+      using (PassOnSignals(process))
       {
         process.WaitForExit();
         exitCode = process.ExitCode;
@@ -355,6 +356,41 @@ public partial class RunCommand : Command
       File.Delete(report);
     }
   }
+
+  // While the program runs as fors's child, a stop signal is its: SIGTERM
+  // (`docker stop` on a container running `fors run`) is passed on, and
+  // SIGINT, which Ctrl+C sends to both, is left to the program, so fors
+  // waits for it to stop as it chooses (a server finishing its requests)
+  // rather than ending first. Unix only: Windows has no such signals.
+  private static IDisposable? PassOnSignals(Process process)
+  {
+    if (OperatingSystem.IsWindows())
+    {
+      return null;
+    }
+
+    var terminated = System.Runtime.InteropServices.PosixSignalRegistration.Create(
+      System.Runtime.InteropServices.PosixSignal.SIGTERM, context =>
+      {
+        context.Cancel = true;
+        _ = Kill(process.Id, 15);
+      });
+    var interrupted = System.Runtime.InteropServices.PosixSignalRegistration.Create(
+      System.Runtime.InteropServices.PosixSignal.SIGINT, context => context.Cancel = true);
+    return new Both(terminated, interrupted);
+  }
+
+  private sealed class Both(IDisposable first, IDisposable second) : IDisposable
+  {
+    public void Dispose()
+    {
+      first.Dispose();
+      second.Dispose();
+    }
+  }
+
+  [System.Runtime.InteropServices.DllImport("libc", EntryPoint = "kill")]
+  private static extern int Kill(int process, int signal);
 
   // The executable, built (inside a project where `build` puts it, so the
   // two share it; otherwise in a cache folder of its own), or why it runs

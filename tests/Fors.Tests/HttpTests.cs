@@ -448,6 +448,93 @@ public class HttpTests : IDisposable
     }
   }
 
+  // On SIGTERM a server stops gracefully: a connection waiting for its next
+  // request is closed at once, a request being answered finishes (with
+  // `connection: close`), new connections are refused, and serve returns,
+  // so the program goes on after it and ends with 0. Through `fors run`,
+  // which passes the signal on to a native program it runs.
+  [Theory]
+  [InlineData(true)]
+  [InlineData(false)]
+  public async Task OnSigterm_AServer_FinishesItsRequestsAndStops(bool vm)
+  {
+    if (OperatingSystem.IsWindows())
+    {
+      return;
+    }
+
+    var path = Path.Combine(_folder, "stop.fors");
+    await File.WriteAllTextAsync(path, """
+      use std.http
+      use std.http.{Request, Response}
+      use std.time.durations
+      fn route(request: Request): Response {
+        if request.path == "/slow" { durations.milliseconds(1500) >> durations.sleep }
+        "at {request.path}" >> http.text
+      }
+      http.Server(port: 0) >> http.serve(route) >> print
+      "after serve" >> print
+      """);
+    var cli = typeof(Fors.Cli.Commands.ForsCommand).Assembly.Location;
+    var start = new ProcessStartInfo("dotnet")
+    {
+      RedirectStandardOutput = true,
+      RedirectStandardError = true,
+      StandardErrorEncoding = Encoding.UTF8,
+    };
+    foreach (var argument in (string[])[cli, "run", .. vm ? ["--vm"] : Array.Empty<string>(), path])
+    {
+      start.ArgumentList.Add(argument);
+    }
+
+    using var process = Process.Start(start)!;
+    try
+    {
+      var port = await ListeningPort(process);
+      var output = process.StandardOutput.ReadToEndAsync();
+
+      using var idle = new TcpClient();
+      await idle.ConnectAsync("127.0.0.1", port);
+      var idleStream = idle.GetStream();
+      await idleStream.WriteAsync("GET /a HTTP/1.1\r\nHost: x\r\n\r\n"u8.ToArray());
+      var (_, idleHeaders, _) = await ReadResponse(idleStream);
+      Assert.Equal("keep-alive", idleHeaders["connection"]);
+
+      using var slow = new TcpClient();
+      await slow.ConnectAsync("127.0.0.1", port);
+      var slowStream = slow.GetStream();
+      await slowStream.WriteAsync("GET /slow HTTP/1.1\r\nHost: x\r\n\r\n"u8.ToArray());
+      await Task.Delay(300);
+
+      using (var kill = Process.Start("kill", ["-TERM", process.Id.ToString()]))
+      {
+        await kill.WaitForExitAsync();
+      }
+
+      using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+      // the idle connection is closed at once
+      Assert.Equal(0, await idleStream.ReadAsync(new byte[1], timeout.Token));
+      // the request in flight finishes, and its connection is then closed
+      var (status, headers, body) = await ReadResponse(slowStream);
+      Assert.Equal(("HTTP/1.1 200 OK", "at /slow", "close"), (status, body, headers["connection"]));
+      Assert.Equal(0, await slowStream.ReadAsync(new byte[1], timeout.Token));
+      // nothing new is taken
+      await Assert.ThrowsAnyAsync<SocketException>(async () =>
+      {
+        using var late = new TcpClient();
+        await late.ConnectAsync("127.0.0.1", port, timeout.Token);
+      });
+
+      await process.WaitForExitAsync(timeout.Token);
+      Assert.Equal(0, process.ExitCode);
+      Assert.Equal("Ok(none)\nafter serve\n", (await output).ReplaceLineEndings("\n"));
+    }
+    finally
+    {
+      process.Kill(entireProcessTree: true);
+    }
+  }
+
   // An HTTP/1.1 connection stays open for the next request, until the
   // client asks to close it; an HTTP/1.0 one is closed after its response.
   [Theory]

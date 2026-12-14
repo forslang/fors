@@ -261,6 +261,52 @@ static CONNECTIONS: LazyLock<Mutex<HashMap<i64, Arc<Mutex<Connection>>>>> =
 /// one task can send on a connection while another waits for what comes in.
 static WRITERS: LazyLock<Mutex<HashMap<i64, Arc<Mutex<Waiting>>>>> = LazyLock::new(Mutex::default);
 
+/// The connections a listener accepted, by number, with their sockets: what
+/// a stop shuts the reading side of (see crate::stop).
+static SERVED: LazyLock<Mutex<HashMap<i64, Arc<Socket>>>> = LazyLock::new(Mutex::default);
+
+/// Whether the program is serving: it has a listener open.
+pub(crate) fn serving() -> bool {
+    !LISTENERS.lock().expect("not poisoned").is_empty()
+}
+
+/// Stops serving (after crate::stop says the program is stopping): accepts
+/// waiting on the listeners go on and find it is, and the connections they
+/// accepted can't be read any more, so one waiting for its next request
+/// ends; one in the middle of a request has read it and still writes its
+/// answer.
+pub(crate) fn stop() {
+    let listeners: Vec<Arc<Listener>> = LISTENERS
+        .lock()
+        .expect("not poisoned")
+        .values()
+        .cloned()
+        .collect();
+    for listener in listeners {
+        listener.source.ready(true, false);
+    }
+    let served: Vec<Arc<Socket>> = SERVED
+        .lock()
+        .expect("not poisoned")
+        .values()
+        .cloned()
+        .collect();
+    for socket in served {
+        shut_reading(&socket);
+    }
+}
+
+/// Shuts the socket's reading side, and wakes a read waiting on it.
+fn shut_reading(socket: &Socket) {
+    let _ = socket.stream.shutdown(std::net::Shutdown::Read);
+    socket.source.ready(true, false);
+}
+
+/// The error an accept gives once the program is stopping.
+fn stopping_error() -> std::io::Error {
+    std::io::Error::other("the program is stopping")
+}
+
 static NEXT: AtomicI64 = AtomicI64::new(1);
 
 /// An I/O error as the kinds above.
@@ -368,9 +414,16 @@ pub unsafe extern "C" fn fors_sys_tcp_accept(
         .expect("not poisoned")
         .get(&listener)
         .cloned();
+    let stopping = crate::stop::fors_sys_stopping;
     let accepted = match found {
-        Some(listener) => retry(&listener.source, false, None, || listener.socket.accept())
-            .map(|(stream, _)| stream),
+        Some(_) if stopping() => Err(stopping_error()),
+        Some(listener) => retry(&listener.source, false, None, || {
+            if stopping() {
+                return Err(stopping_error());
+            }
+            listener.socket.accept()
+        })
+        .map(|(stream, _)| stream),
         None => Err(std::io::Error::other("no such listener")),
     };
     let accepted = accepted.and_then(|stream| {
@@ -378,7 +431,24 @@ pub unsafe extern "C" fn fors_sys_tcp_accept(
         Ok(Connection::new(Box::new(Waiting(socket.clone())), socket))
     });
     match accepted {
-        Ok(connection) => keep(connection, true),
+        Ok(connection) => {
+            let socket = connection.socket.clone();
+            let id = keep(connection, true);
+            SERVED
+                .lock()
+                .expect("not poisoned")
+                .insert(id, socket.clone());
+            // a stop that came while this one was being accepted
+            if stopping() {
+                shut_reading(&socket);
+            }
+            id
+        }
+        Err(_) if stopping() => {
+            // SAFETY: the caller guarantees both
+            unsafe { fail(kind, detail, "stopping", "the program is stopping") };
+            0
+        }
         Err(error) => {
             // SAFETY: the caller guarantees both
             unsafe { io_failure(kind, detail, &error) };
@@ -704,6 +774,7 @@ pub extern "C" fn fors_sys_tcp_close(connection: i64) {
     }
 
     WRITERS.lock().expect("not poisoned").remove(&connection);
+    SERVED.lock().expect("not poisoned").remove(&connection);
     let found = CONNECTIONS
         .lock()
         .expect("not poisoned")

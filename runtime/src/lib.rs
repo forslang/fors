@@ -69,6 +69,8 @@ pub mod recover;
 #[cfg(not(target_family = "wasm"))]
 pub mod sqlite;
 pub mod stack;
+#[cfg(not(target_family = "wasm"))]
+pub mod stop;
 pub mod strings;
 pub mod system;
 #[cfg_attr(target_family = "wasm", path = "single.rs")]

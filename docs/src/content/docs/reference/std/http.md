@@ -215,10 +215,17 @@ fn serve(server: Server, handler: fn(Request): Response): Result[none, HttpError
 ```
 
 Serves requests with the handler, each connection in a task of its own,
-for ever; an Err only when it can't start (the port is taken), which it
-also logs, as it logs where it listens (through std.log's default
-logger, named `http`). A runtime error in the handler answers 500 and is
-logged as an error, and the server goes on.
+until the program is asked to stop; an Err only when it can't start (the
+port is taken), which it also logs, as it logs where it listens (through
+std.log's default logger, named `http`). A runtime error in the handler
+answers 500 and is logged as an error, and the server goes on.
+
+On SIGTERM (what `docker stop` sends) or SIGINT (Ctrl+C) it stops
+gracefully: it takes no new connections, closes those waiting for their
+next request, lets the requests it is answering finish (answered with
+`connection: close`), and returns Ok, so the program goes on after it
+and ends as it would. A second signal, or ten seconds passing, ends the
+program at once.
 
 ### serve_state
 
@@ -232,7 +239,7 @@ state with the response. Connections are read and written side by side,
 while the handler runs one request at a time, in a task that owns the
 state, so no update is lost; a slow handler holds up the others. A
 request whose handler fails changes nothing: the next one gets the state
-from before it.
+from before it. It stops as `serve` does.
 
 ### serving
 
