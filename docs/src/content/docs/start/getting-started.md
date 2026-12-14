@@ -1,26 +1,52 @@
 ---
 title: "Getting started"
-description: "Build Fors, make a project, run it and test it."
+description: "Install Fors, make a project, run it and test it."
 ---
 
-Fors is young and has no release yet, so for now you build it from source.
+## Install
 
-## What you need
+Download the archive for your system from the
+[releases](https://github.com/forslang/fors/releases): `linux-x64`, `windows-x64` or
+`macos-arm64` (Apple silicon). Unpack it anywhere and put its folder on your `PATH`. Keep the
+folder together: `fors` reads the standard library (`Std`) and the runtime from next to itself.
 
-- The [.NET 10 SDK](https://dotnet.microsoft.com/download), which builds the compiler.
-- For native executables: `clang` and a Rust toolchain (`cargo`). Without them, Fors runs your
-  programs on its own virtual machine instead and tells you so, so you can start without them.
+```sh
+tar -xzf fors-0.1.4-linux-x64.tar.gz -C ~/.local/share
+ln -s ~/.local/share/fors-0.1.4-linux-x64/fors ~/.local/bin/fors
+```
 
-## Build the compiler
+The executables aren't signed yet. On macOS, an archive downloaded with a browser is
+quarantined, and macOS refuses to run what is in it, so clear that first:
+`xattr -dr com.apple.quarantine fors-0.1.4-macos-arm64`. On Windows, SmartScreen may ask
+before the first run.
 
-From a clone of the repository, publish the command-line tool:
+There is also an image to build programs in, with everything installed:
+`ghcr.io/forslang/fors:0.1.4`.
+
+## What else you need
+
+Nothing, to run and test programs: without a C compiler, Fors runs them on its own virtual
+machine and tells you so. For native executables (`fors build`), `clang`:
+
+- Linux: the `clang` package (`sudo apt install clang`, `sudo dnf install clang`).
+- macOS: Xcode's command line tools (`xcode-select --install`).
+- Windows: [LLVM](https://github.com/llvm/llvm-project/releases) for `clang`, and Visual
+  Studio's C++ build tools (the *Desktop development with C++* workload of the Build Tools),
+  whose libraries it links with.
+
+## Build from source
+
+You need the [.NET 10 SDK](https://dotnet.microsoft.com/download), and for native executables
+`clang` and a Rust toolchain (`cargo`), which builds the runtime. From a clone of the
+repository, publish the command-line tool:
 
 ```sh
 dotnet publish src/Fors.Cli -c Release
 ```
 
 This makes a native executable at `src/Fors.Cli/bin/Release/net10.0/linux-x64/publish/Fors.Cli`
-(`win-x64` and `Fors.Cli.exe` on Windows). Link or copy it as `fors` somewhere on your `PATH`:
+(`win-x64` and `Fors.Cli.exe` on Windows, `osx-arm64` on a Mac). Link or copy it as `fors`
+somewhere on your `PATH`:
 
 ```sh
 ln -s "$PWD/src/Fors.Cli/bin/Release/net10.0/linux-x64/publish/Fors.Cli" ~/.local/bin/fors

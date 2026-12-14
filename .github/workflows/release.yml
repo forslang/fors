@@ -1,11 +1,21 @@
 # Builds a release when a version tag is pushed (git tag v0.1.0 && git push origin v0.1.0):
-# the Linux x64 archive, attached to a GitHub release, and the toolchain image
-# ghcr.io/forslang/fors:<version> (and :latest) to build Fors programs in.
+# archives for Linux x64, Windows x64 and macOS arm64, attached to a GitHub release, and the
+# toolchain image ghcr.io/forslang/fors:<version> (and :latest) to build Fors programs in.
+# Each archive is checked on its system by building and running a program natively.
 name: Release
 
 on:
   push:
     tags: ["v*"]
+  # builds and checks the archives without publishing anything, to try a change to this workflow
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "The version to build as"
+        default: "0.0.0"
+
+env:
+  VERSION: ${{ inputs.version || github.ref_name }}
 
 permissions:
   contents: write
@@ -19,21 +29,69 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Build
-        run: tools/packaging/build-linux.sh "${GITHUB_REF_NAME#v}"
+        run: tools/packaging/build-linux.sh "${VERSION#v}"
       - uses: actions/upload-artifact@v4
         with:
           name: linux-x64
           path: dist/fors-*-linux-x64.tar.gz
 
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+      - name: Build
+        shell: pwsh
+        run: tools/packaging/build-windows.ps1 -Version ($env:VERSION.TrimStart('v'))
+      - name: Check that it builds and runs a program
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          Expand-Archive (Get-Item dist/fors-*-windows-x64.zip) -DestinationPath "$env:RUNNER_TEMP/fors"
+          $folder = (Get-ChildItem "$env:RUNNER_TEMP/fors" -Directory)[0].FullName
+          $env:PATH = "$folder;C:\Program Files\LLVM\bin;$env:PATH"
+          Set-Location $env:RUNNER_TEMP
+          fors new hello
+          Set-Location hello
+          fors build -c release
+          ./build/release/hello.exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-x64
+          path: dist/fors-*-windows-x64.zip
+
+  macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+      - name: Build
+        run: tools/packaging/build-macos.sh "${VERSION#v}"
+      - name: Check that it builds and runs a program
+        run: |
+          mkdir -p "$RUNNER_TEMP/fors" && tar -C "$RUNNER_TEMP/fors" -xzf dist/fors-*-macos-arm64.tar.gz
+          export PATH="$(echo "$RUNNER_TEMP"/fors/fors-*):$PATH"
+          cd "$RUNNER_TEMP" && fors new hello && cd hello && fors build -c release && ./build/release/hello
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-arm64
+          path: dist/fors-*-macos-arm64.tar.gz
+
   publish:
-    needs: linux
+    needs: [linux, windows, macos]
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
-          name: linux-x64
           path: dist
+          merge-multiple: true
       - name: Unpack
         run: tar -C dist -xzf dist/fors-*-linux-x64.tar.gz
       - name: Build the image
@@ -56,8 +114,8 @@ jobs:
         run: |
           # a re-run finds the release made the first time
           if gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then
-            gh release upload "$GITHUB_REF_NAME" dist/fors-*-linux-x64.tar.gz --clobber
+            gh release upload "$GITHUB_REF_NAME" dist/fors-*.tar.gz dist/fors-*.zip --clobber
           else
-            gh release create "$GITHUB_REF_NAME" dist/fors-*-linux-x64.tar.gz \
+            gh release create "$GITHUB_REF_NAME" dist/fors-*.tar.gz dist/fors-*.zip \
               --title "Fors ${GITHUB_REF_NAME#v}" --generate-notes
           fi
