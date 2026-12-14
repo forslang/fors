@@ -12,6 +12,8 @@
 # much of a forged one was right.
 
 use std.binary
+use std.json
+use std.json.{Json}
 use std.lists
 use std.maps
 use std.strings
@@ -64,6 +66,177 @@ pub fn random_bytes(count: int): bytes {
 # of a guess was right. Bytes of different lengths are never the same.
 pub fn equal(left: bytes, right: bytes): bool {
   left >> std.system.crypto_equal(right)
+}
+
+# A signature algorithm, as JWS (and JWT) names it: ES256 is ECDSA over the
+# P-256 curve with SHA-256, EdDSA is Ed25519, RS256 is RSA PKCS #1 v1.5 with
+# SHA-256. RS256 signatures can be checked but not made here; make ES256 or
+# EdDSA keys for signing.
+pub enum Algorithm { ES256, EdDSA, RS256 }
+
+# A public key, which checks signatures and can be shared: for ES256 its
+# uncompressed point (65 bytes: 0x04, then x and y), for EdDSA its 32
+# bytes, for RS256 its modulus with its `exponent`, big-endian. It usually
+# comes from a JWK, with `public_from_jwk`.
+pub struct PublicKey { algorithm: Algorithm, key: bytes, exponent: bytes = bytes("") }
+
+# A key pair, which signs: its `secret` (ES256's scalar, EdDSA's seed, 32
+# bytes each), to keep secret, and its public key, to share.
+pub struct KeyPair { secret: bytes, public: PublicKey }
+
+# Makes a new key pair for ES256 or EdDSA from the operating system's secure
+# random source. Keep it with `private_jwk`, and publish `public_jwk`.
+#
+# ```fors
+# crypto.generate_key(crypto.ES256) -> keys
+# "hello" >> bytes >> crypto.sign(keys) -> signature
+# "hello" >> bytes >> crypto.verify(signature, keys.public) >> print
+# ```
+pub fn generate_key(algorithm: Algorithm): KeyPair {
+  if algorithm == RS256 {
+    "RS256 keys can't be made here; make ES256 or EdDSA keys to sign with" >> std.system.fail
+  }
+  algorithm >> algorithm_name >> std.system.crypto_generate -> pair
+  KeyPair(secret: pair >> slice(0..32), public: PublicKey(algorithm: algorithm, key: pair >> slice(32..)))
+}
+
+# Signs the data with the key pair: 64 bytes for ES256 (r and s side by side,
+# as JWS writes them) and for EdDSA. An ES256 signature differs each time;
+# any of them checks.
+pub fn sign(data: bytes, key: KeyPair): bytes {
+  key.public.algorithm >> algorithm_name -> name
+  if key.public.algorithm == RS256 {
+    "RS256 signatures can't be made here; sign with ES256 or EdDSA" >> std.system.fail
+  }
+  std.system.crypto_sign(name, key.secret, key.public.key, data) -> signature
+  if signature >> length == 0 {
+    "this isn't a valid {name} key pair" >> std.system.fail
+  }
+  signature
+}
+
+# Gives whether the signature is the data's, made with the private half of
+# the public key; false for a forged or changed one, and for a key or
+# signature that isn't one of the key's algorithm. An RS256 key's modulus
+# must be 2048 to 8192 bits.
+pub fn verify(data: bytes, signature: bytes, key: PublicKey): bool {
+  std.system.crypto_verify(key.algorithm >> algorithm_name, key.key, key.exponent, data, signature)
+}
+
+# Gives the algorithm's name as JWS writes it in `alg`: "ES256", "EdDSA" or
+# "RS256".
+pub fn algorithm_name(algorithm: Algorithm): string {
+  algorithm >> match {
+    ES256 { "ES256" }
+    EdDSA { "EdDSA" }
+    RS256 { "RS256" }
+  }
+}
+
+# Gives the algorithm a JWS `alg` names, or none for one not supported here.
+pub fn algorithm_named(name: string): Algorithm? {
+  name >> match {
+    "ES256" { ES256 }
+    "EdDSA" { EdDSA }
+    "RS256" { RS256 }
+    _ { none }
+  }
+}
+
+# Gives the public key as a JWK (RFC 7517), with its `alg`: what a JWKS
+# lists for others to check signatures with.
+pub fn public_jwk(key: PublicKey): Json {
+  key >> jwk_fields >> push(("alg", Text(key.algorithm >> algorithm_name))) >> maps.from_entries >> Object
+}
+
+# Gives the key pair as a private JWK, its secret as `d`: for keeping the
+# key, somewhere only the program reads. Never publish it.
+pub fn private_jwk(key: KeyPair): Json {
+  key.public >> jwk_fields >> push(("d", Text(key.secret >> binary.to_base64url)))
+    >> push(("alg", Text(key.public.algorithm >> algorithm_name))) >> maps.from_entries >> Object
+}
+
+# Reads a public key from a JWK: an EC key on P-256 (ES256), an OKP key on
+# Ed25519 (EdDSA) or an RSA key (RS256). An `alg` in it must agree with the
+# key; a private JWK reads as its public half.
+pub fn public_from_jwk(jwk: Json): Result[PublicKey, string] {
+  jwk >> text_of("kty") ?? return Err("the JWK has no kty") -> kty
+  kty >> match {
+    "EC" {
+      if (jwk >> text_of("crv")) != "P-256" { return Err("only EC keys on the P-256 curve are supported (ES256)") }
+      jwk >> part("x", 32)? -> x
+      jwk >> part("y", 32)? -> y
+      PublicKey(algorithm: ES256, key: bytes([4]) ++ x ++ y)
+    }
+    "OKP" {
+      if (jwk >> text_of("crv")) != "Ed25519" { return Err("only OKP keys on Ed25519 are supported (EdDSA)") }
+      jwk >> part("x", 32)? -> x
+      PublicKey(algorithm: EdDSA, key: x)
+    }
+    "RSA" {
+      jwk >> part("n", 0)? -> n
+      jwk >> part("e", 0)? -> e
+      PublicKey(algorithm: RS256, key: n, exponent: e)
+    }
+    _ { return Err("JWKs of kty \"{kty}\" aren't supported (EC, OKP and RSA are)") }
+  } -> key
+  if jwk >> text_of("alg") -> alg {
+    if alg != key.algorithm >> algorithm_name {
+      return Err("the JWK's alg is {alg}, but its key is for {key.algorithm >> algorithm_name}")
+    }
+  }
+  Ok(key)
+}
+
+# Reads a key pair from a private JWK, as `private_jwk` writes one: an EC key
+# on P-256 or an OKP key on Ed25519, with its secret `d`. Its public half
+# must be the secret's.
+pub fn pair_from_jwk(jwk: Json): Result[KeyPair, string] {
+  jwk >> public_from_jwk? -> public
+  if public.algorithm == RS256 { return Err("RSA private keys aren't supported; use ES256 or EdDSA keys to sign") }
+  jwk >> part("d", 32)? -> secret
+  public.algorithm >> algorithm_name -> name
+  if std.system.crypto_sign(name, secret, public.key, bytes("check")) >> length == 0 {
+    return Err("the JWK's d isn't the secret of its public key")
+  }
+  Ok(KeyPair(secret: secret, public: public))
+}
+
+# Gives the public key's JWK thumbprint (RFC 7638): the base64url SHA-256 of
+# its required members, a stable name for it, as a JWK's `kid` often is.
+pub fn thumbprint(key: PublicKey): string {
+  key >> jwk_fields >> maps.from_entries >> Object >> json.stringify >> bytes >> sha256 >> binary.to_base64url
+}
+
+# A public key's JWK members, without `alg`: those RFC 7638 hashes.
+fn jwk_fields(key: PublicKey): [(string, Json)] {
+  key.algorithm >> match {
+    ES256 {
+      [("kty", Text("EC")), ("crv", Text("P-256")), ("x", Text(key.key >> slice(1..33) >> binary.to_base64url)),
+        ("y", Text(key.key >> slice(33..65) >> binary.to_base64url))]
+    }
+    EdDSA { [("kty", Text("OKP")), ("crv", Text("Ed25519")), ("x", Text(key.key >> binary.to_base64url))] }
+    RS256 {
+      [("kty", Text("RSA")), ("n", Text(key.key >> binary.to_base64url)), ("e", Text(key.exponent >> binary.to_base64url))]
+    }
+  }
+}
+
+# A JWK's member as text, none when missing or not text.
+fn text_of(jwk: Json, name: string): string? {
+  jwk >> json.field(name) ?>> json.as_text
+}
+
+# A JWK's base64url member as bytes, of `size` bytes (any for 0).
+fn part(jwk: Json, name: string, size: int): Result[bytes, string] {
+  jwk >> text_of(name) ?? return Err("the JWK has no {name}") -> text
+  text >> binary.from_base64url >> match {
+    Ok(data) { data }
+    Err(_) { return Err("the JWK's {name} isn't base64url") }
+  } -> data
+  if size > 0 && data >> length != size { return Err("the JWK's {name} is {data >> length} bytes, not {size}") }
+  if data >> length == 0 { return Err("the JWK's {name} is empty") }
+  Ok(data)
 }
 
 # Derives `length` bytes from the password and salt by PBKDF2 with

@@ -36,6 +36,17 @@ internal static class Crypto
     Native("crypto_argon2id", 6, (_, arguments) => Value.Bytes(Argon2.Argon2id(arguments[0].AsBytes,
       arguments[1].AsBytes, (int)arguments[2].AsInt, (int)arguments[3].AsInt, (int)arguments[4].AsInt,
       (int)arguments[5].AsInt))),
+
+    Native("crypto_generate", 1, (_, arguments) => Value.Bytes(Signatures.Generate(arguments[0].AsString))),
+
+    // algorithm, secret, public key, data
+    Native("crypto_sign", 4, (_, arguments) => Value.Bytes(Signatures.Sign(arguments[0].AsString,
+      arguments[1].AsBytes.ToArray(), arguments[2].AsBytes.ToArray(), arguments[3].AsBytes.ToArray()))),
+
+    // algorithm, key, exponent, data, signature
+    Native("crypto_verify", 5, (_, arguments) => Value.Bool(Signatures.Verify(arguments[0].AsString,
+      arguments[1].AsBytes.ToArray(), arguments[2].AsBytes.ToArray(), arguments[3].AsBytes.ToArray(),
+      arguments[4].AsBytes.ToArray()))),
   ];
 
   private static NativeFunctionObject Native(string name, int arity, NativeBody implementation) =>

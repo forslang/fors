@@ -59,6 +59,9 @@ internal sealed partial class LlvmEmitter
     declare zeroext i1 @fors_sys_crypto_equal(ptr, ptr)
     declare ptr @fors_sys_crypto_pbkdf2_sha256(ptr, ptr, i64, i64)
     declare ptr @fors_sys_crypto_argon2id(ptr, ptr, i64, i64, i64, i64)
+    declare ptr @fors_sys_crypto_generate(ptr)
+    declare ptr @fors_sys_crypto_sign(ptr, ptr, ptr, ptr)
+    declare zeroext i1 @fors_sys_crypto_verify(ptr, ptr, ptr, ptr, ptr)
     declare i64 @fors_sys_sqlite_open(ptr, ptr, ptr)
     declare void @fors_sys_sqlite_close(i64)
     declare void @fors_sys_sqlite_exec(i64, ptr, ptr, ptr)
@@ -285,6 +288,36 @@ internal sealed partial class LlvmEmitter
         Release(left);
         Release(right);
         return new V(same, TypeSymbol.Bool);
+      }
+      case ("std.system.crypto_generate", [var algorithm]):
+      {
+        var pair = Temp();
+        Emit($"{pair} = call ptr @fors_sys_crypto_generate(ptr {algorithm.Ir})");
+        Release(algorithm);
+        return new V(pair, TypeSymbol.Bytes);
+      }
+      case ("std.system.crypto_sign", [var algorithm, var secret, var publicKey, var data]):
+      {
+        var signature = Temp();
+        Emit($"{signature} = call ptr @fors_sys_crypto_sign(ptr {algorithm.Ir}, ptr {secret.Ir}, " +
+             $"ptr {publicKey.Ir}, ptr {data.Ir})");
+        Release(algorithm);
+        Release(secret);
+        Release(publicKey);
+        Release(data);
+        return new V(signature, TypeSymbol.Bytes);
+      }
+      case ("std.system.crypto_verify", [var algorithm, var key, var exponent, var data, var signature]):
+      {
+        var valid = Temp();
+        Emit($"{valid} = call zeroext i1 @fors_sys_crypto_verify(ptr {algorithm.Ir}, ptr {key.Ir}, " +
+             $"ptr {exponent.Ir}, ptr {data.Ir}, ptr {signature.Ir})");
+        Release(algorithm);
+        Release(key);
+        Release(exponent);
+        Release(data);
+        Release(signature);
+        return new V(valid, TypeSymbol.Bool);
       }
       case ("std.system.crypto_pbkdf2_sha256", [var password, var salt, var iterations, var length]):
       {

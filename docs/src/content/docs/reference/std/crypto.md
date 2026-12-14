@@ -42,6 +42,37 @@ Argon2id's settings: `memory` in KiB, `iterations` passes over it,
 `parallelism` lanes and the `length` of what it gives in bytes. The
 defaults are OWASP's recommendation, 19 MiB and 2 passes.
 
+### Algorithm
+
+```fors
+enum Algorithm { ES256, EdDSA, RS256 }
+```
+
+A signature algorithm, as JWS (and JWT) names it: ES256 is ECDSA over the
+P-256 curve with SHA-256, EdDSA is Ed25519, RS256 is RSA PKCS #1 v1.5 with
+SHA-256. RS256 signatures can be checked but not made here; make ES256 or
+EdDSA keys for signing.
+
+### PublicKey
+
+```fors
+struct PublicKey { algorithm: Algorithm, key: bytes, exponent: bytes = bytes("") }
+```
+
+A public key, which checks signatures and can be shared: for ES256 its
+uncompressed point (65 bytes: 0x04, then x and y), for EdDSA its 32
+bytes, for RS256 its modulus with its `exponent`, big-endian. It usually
+comes from a JWK, with `public_from_jwk`.
+
+### KeyPair
+
+```fors
+struct KeyPair { secret: bytes, public: PublicKey }
+```
+
+A key pair, which signs: its `secret` (ES256's scalar, EdDSA's seed, 32
+bytes each), to keep secret, and its public key, to share.
+
 ## Functions
 
 ### sha256
@@ -95,6 +126,106 @@ fn equal(left: bytes, right: bytes): bool
 Gives whether the bytes are the same, taking as long wherever they differ,
 so comparing a secret (a signature, a token) tells nothing about how much
 of a guess was right. Bytes of different lengths are never the same.
+
+### generate_key
+
+```fors
+fn generate_key(algorithm: Algorithm): KeyPair
+```
+
+Makes a new key pair for ES256 or EdDSA from the operating system's secure
+random source. Keep it with `private_jwk`, and publish `public_jwk`.
+
+```fors
+crypto.generate_key(crypto.ES256) -> keys
+"hello" >> bytes >> crypto.sign(keys) -> signature
+"hello" >> bytes >> crypto.verify(signature, keys.public) >> print
+```
+
+### sign
+
+```fors
+fn sign(data: bytes, key: KeyPair): bytes
+```
+
+Signs the data with the key pair: 64 bytes for ES256 (r and s side by side,
+as JWS writes them) and for EdDSA. An ES256 signature differs each time;
+any of them checks.
+
+### verify
+
+```fors
+fn verify(data: bytes, signature: bytes, key: PublicKey): bool
+```
+
+Gives whether the signature is the data's, made with the private half of
+the public key; false for a forged or changed one, and for a key or
+signature that isn't one of the key's algorithm. An RS256 key's modulus
+must be 2048 to 8192 bits.
+
+### algorithm_name
+
+```fors
+fn algorithm_name(algorithm: Algorithm): string
+```
+
+Gives the algorithm's name as JWS writes it in `alg`: "ES256", "EdDSA" or
+"RS256".
+
+### algorithm_named
+
+```fors
+fn algorithm_named(name: string): Algorithm?
+```
+
+Gives the algorithm a JWS `alg` names, or none for one not supported here.
+
+### public_jwk
+
+```fors
+fn public_jwk(key: PublicKey): Json
+```
+
+Gives the public key as a JWK (RFC 7517), with its `alg`: what a JWKS
+lists for others to check signatures with.
+
+### private_jwk
+
+```fors
+fn private_jwk(key: KeyPair): Json
+```
+
+Gives the key pair as a private JWK, its secret as `d`: for keeping the
+key, somewhere only the program reads. Never publish it.
+
+### public_from_jwk
+
+```fors
+fn public_from_jwk(jwk: Json): Result[PublicKey, string]
+```
+
+Reads a public key from a JWK: an EC key on P-256 (ES256), an OKP key on
+Ed25519 (EdDSA) or an RSA key (RS256). An `alg` in it must agree with the
+key; a private JWK reads as its public half.
+
+### pair_from_jwk
+
+```fors
+fn pair_from_jwk(jwk: Json): Result[KeyPair, string]
+```
+
+Reads a key pair from a private JWK, as `private_jwk` writes one: an EC key
+on P-256 or an OKP key on Ed25519, with its secret `d`. Its public half
+must be the secret's.
+
+### thumbprint
+
+```fors
+fn thumbprint(key: PublicKey): string
+```
+
+Gives the public key's JWK thumbprint (RFC 7638): the base64url SHA-256 of
+its required members, a stable name for it, as a JWK's `kid` often is.
 
 ### pbkdf2
 

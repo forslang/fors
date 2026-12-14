@@ -1,6 +1,6 @@
 ---
 title: "Hashing and passwords"
-description: "std.crypto: digests, signatures, secure random bytes and password hashes; std.binary's hex and base64."
+description: "std.crypto: digests, signatures with keys and key pairs, secure random bytes and password hashes; std.binary's hex and base64."
 ---
 
 `std.crypto` holds what programs need to keep data safe: digests, signatures
@@ -55,6 +55,60 @@ genuine("user=8" >> bytes, signature, key) >> print
 ```text title="Output"
 true
 false
+```
+
+## Signing with a key pair
+
+An HMAC key signs and checks, so whoever checks a signature could also make
+one. A key pair splits the two: the private half signs, and the public half,
+which can be given to anyone, only checks. That's how a login service signs
+tokens that other services check with its published keys.
+
+`crypto.generate_key` makes a key pair for ES256 (ECDSA over P-256) or EdDSA
+(Ed25519); `crypto.sign(data, keys)` signs with it and `crypto.verify(data,
+signature, public)` checks:
+
+```fors
+use std.crypto
+
+crypto.generate_key(crypto.ES256) -> keys
+"user=7" >> bytes -> message
+message >> crypto.sign(keys) -> signature
+
+message >> crypto.verify(signature, keys.public) >> print
+"user=8" >> bytes >> crypto.verify(signature, keys.public) >> print
+```
+
+```text title="Output"
+true
+false
+```
+
+RS256 (RSA) signatures can be checked, for keys other services publish, but not
+made.
+
+Keys travel as JWKs (RFC 7517), the JSON a JWKS endpoint lists.
+`crypto.public_jwk(public)` writes one to publish, `crypto.private_jwk(keys)`
+one to keep the key pair (somewhere only the program reads, never published),
+and `crypto.public_from_jwk` and `crypto.pair_from_jwk` read them back,
+refusing what they can't use with a reason. `crypto.thumbprint(public)` gives
+a key's RFC 7638 thumbprint, a stable name that often serves as its `kid`:
+
+```fors
+use std.crypto
+use std.json
+
+crypto.generate_key(crypto.EdDSA) -> keys
+keys.public >> crypto.public_jwk -> published
+(published >> crypto.public_from_jwk == Ok(keys.public)) >> print
+(keys >> crypto.private_jwk >> crypto.pair_from_jwk == Ok(keys)) >> print
+published >> json.field("kty") >> print
+```
+
+```text title="Output"
+true
+true
+Text("OKP")
 ```
 
 ## Random bytes
