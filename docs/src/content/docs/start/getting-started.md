@@ -11,17 +11,17 @@ Download the archive for your system from the
 folder together: `fors` reads the standard library (`Std`) and the runtime from next to itself.
 
 ```sh
-tar -xzf fors-0.1.4-linux-x64.tar.gz -C ~/.local/share
-ln -s ~/.local/share/fors-0.1.4-linux-x64/fors ~/.local/bin/fors
+tar -xzf fors-0.1.5-linux-x64.tar.gz -C ~/.local/share
+ln -s ~/.local/share/fors-0.1.5-linux-x64/fors ~/.local/bin/fors
 ```
 
 The executables aren't signed yet. On macOS, an archive downloaded with a browser is
 quarantined, and macOS refuses to run what is in it, so clear that first:
-`xattr -dr com.apple.quarantine fors-0.1.4-macos-arm64`. On Windows, SmartScreen may ask
+`xattr -dr com.apple.quarantine fors-0.1.5-macos-arm64`. On Windows, SmartScreen may ask
 before the first run.
 
 There is also an image to build programs in, with everything installed:
-`ghcr.io/forslang/fors:0.1.4`.
+`ghcr.io/forslang/fors:0.1.5`.
 
 ## What else you need
 
