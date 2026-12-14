@@ -632,6 +632,10 @@ pub unsafe extern "C" fn fors_list_write(builder: *mut Builder, list: *const Lis
         let desc = desc(list);
         builder::fors_write_bytes(builder, b"[".as_ptr(), 1);
         for index in 0..length(list) {
+            if builder::fors_builder_full(builder) {
+                return;
+            }
+
             if index > 0 {
                 builder::fors_write_bytes(builder, b", ".as_ptr(), 2);
             }

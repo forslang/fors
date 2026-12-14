@@ -8,6 +8,11 @@ namespace Fors.Runtime;
 // so the stages of a chain line up.
 internal sealed class TraceLayout(int positionWidth, int labelWidth)
 {
+  // The widths of the columns, which the native backend's lines use too.
+  public int PositionWidth => positionWidth;
+
+  public int LabelWidth => labelWidth;
+
   // The longest value shown; a longer one is cut with '…'.
   private const int MaxValueLength = 80;
 
@@ -40,7 +45,7 @@ internal sealed class TraceLayout(int positionWidth, int labelWidth)
   // is shown once.
   public string Line(Position position, string label, Value value)
   {
-    var text = Cut(Value.QuotedIfString(value), MaxValueLength);
+    var text = Cut(Value.QuotedIfString(value, MaxValueLength), MaxValueLength);
     var line = new StringBuilder();
     line.Append(PositionText(position).PadRight(positionWidth)).Append("  ");
     if (text == label)
@@ -57,7 +62,7 @@ internal sealed class TraceLayout(int positionWidth, int labelWidth)
 
   // As dbg writes positions, with a module's file in front, from the
   // current folder as error frames show paths.
-  private static string PositionText(Position position)
+  internal static string PositionText(Position position)
   {
     var place = $"{position.Line}:{position.Column}";
     return position.File is { } file ? $"{Shown(file)}:{place}" : place;

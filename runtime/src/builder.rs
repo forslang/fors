@@ -11,9 +11,12 @@
 use crate::text::{self, Text};
 use std::cell::RefCell;
 
-/// The bytes written so far.
+/// The bytes written so far, and how many are wanted: past that, what
+/// writes a list, a set or a long text stops early, as a trace line shows
+/// only a value's start.
 pub struct Builder {
     bytes: Vec<u8>,
+    limit: usize,
 }
 
 /// Builders finished and kept for the next one, their buffers' room with
@@ -34,7 +37,34 @@ thread_local! {
 pub extern "C" fn fors_builder_new() -> *mut Builder {
     SPARE
         .with(|spare| spare.borrow_mut().pop())
-        .unwrap_or_else(|| Box::into_raw(Box::new(Builder { bytes: Vec::new() })))
+        .unwrap_or_else(|| {
+            Box::into_raw(Box::new(Builder {
+                bytes: Vec::new(),
+                limit: usize::MAX,
+            }))
+        })
+}
+
+/// A new builder for only the start of what is written: once it holds more
+/// than `limit` bytes, lists, sets, bytes and quoted texts stop writing.
+#[unsafe(no_mangle)]
+pub extern "C" fn fors_builder_limited(limit: i64) -> *mut Builder {
+    let builder = fors_builder_new();
+    // SAFETY: just made, and the caller's alone
+    unsafe { (*builder).limit = limit.max(0) as usize };
+    builder
+}
+
+/// Whether the builder holds more than it was made for, so that what
+/// writes a list or a map can stop.
+///
+/// # Safety
+///
+/// `builder` as in [`bytes`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn fors_builder_full(builder: *const Builder) -> bool {
+    // SAFETY: the caller guarantees a live builder
+    unsafe { (*builder).bytes.len() > (*builder).limit }
 }
 
 /// The text written, as a new text with the count 1; the builder is kept
@@ -48,7 +78,10 @@ pub unsafe extern "C" fn fors_builder_finish(builder: *mut Builder) -> *mut Text
     // SAFETY: the caller hands over a builder made by fors_builder_new
     let made = text::make(unsafe { &(*builder).bytes });
     // SAFETY: the builder is the caller's no more
-    unsafe { (*builder).bytes.clear() };
+    unsafe {
+        (*builder).bytes.clear();
+        (*builder).limit = usize::MAX;
+    }
     let kept = SPARE.with(|spare| {
         let mut spare = spare.borrow_mut();
         // SAFETY: as above
@@ -76,6 +109,16 @@ pub unsafe extern "C" fn fors_builder_finish(builder: *mut Builder) -> *mut Text
 pub(crate) unsafe fn bytes<'a>(builder: *mut Builder) -> &'a mut Vec<u8> {
     // SAFETY: the caller guarantees a live builder
     unsafe { &mut (*builder).bytes }
+}
+
+/// How many bytes the builder was made for (see [`fors_builder_limited`]).
+///
+/// # Safety
+///
+/// `builder` as in [`bytes`].
+pub(crate) unsafe fn limit(builder: *const Builder) -> usize {
+    // SAFETY: the caller guarantees a live builder
+    unsafe { (*builder).limit }
 }
 
 /// Writes `length` bytes of UTF-8 (a constant piece, such as `", "`).
@@ -114,12 +157,19 @@ pub unsafe extern "C" fn fors_write_text(builder: *mut Builder, text: *const Tex
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn fors_write_quoted(builder: *mut Builder, text: *const Text) {
     // SAFETY: the caller guarantees both
-    unsafe { quote(text::bytes(text), bytes(builder)) }
+    unsafe { quote(text::bytes(text), bytes(builder), limit(builder)) }
 }
 
-pub(crate) fn quote(text: &[u8], out: &mut Vec<u8>) {
+/// Stops before a character once `out` holds more than `limit` bytes
+/// (without the closing quote: the rest is cut anyway).
+fn quote(text: &[u8], out: &mut Vec<u8>, limit: usize) {
     out.push(b'"');
     for &byte in text {
+        // a character starts here (not a UTF-8 continuation byte)
+        if byte & 0xC0 != 0x80 && out.len() > limit {
+            return;
+        }
+
         match byte {
             b'\\' => out.extend_from_slice(b"\\\\"),
             b'"' => out.extend_from_slice(b"\\\""),

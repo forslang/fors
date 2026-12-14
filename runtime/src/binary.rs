@@ -170,9 +170,14 @@ pub unsafe extern "C" fn fors_write_byte_list(builder: *mut Builder, data: *cons
     use std::io::Write;
     // SAFETY: the caller guarantees both
     unsafe {
+        let limit = builder::limit(builder);
         let out = builder::bytes(builder);
         out.extend_from_slice(b"bytes([");
         for (index, byte) in text::bytes(data).iter().enumerate() {
+            if out.len() > limit {
+                return;
+            }
+
             if index > 0 {
                 out.extend_from_slice(b", ");
             }

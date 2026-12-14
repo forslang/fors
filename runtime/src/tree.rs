@@ -618,6 +618,10 @@ pub unsafe extern "C" fn fors_tree_write(builder: *mut Builder, tree: *const Tre
         let desc = &*(*tree).desc;
         builder::fors_write_bytes(builder, b"[".as_ptr(), 1);
         for (index, item) in items(tree).enumerate() {
+            if builder::fors_builder_full(builder) {
+                return;
+            }
+
             if index > 0 {
                 builder::fors_write_bytes(builder, b", ".as_ptr(), 2);
             }

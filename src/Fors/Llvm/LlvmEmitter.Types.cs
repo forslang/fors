@@ -1122,7 +1122,14 @@ internal sealed partial class LlvmEmitter
           Emit($"{index} = load i64, ptr {counter}");
           var more = Temp();
           Emit($"{more} = icmp slt i64 {index}, {length}");
-          Terminate($"br i1 {more}, label %{body}, label %{done}");
+          // a builder for a trace line's start stops early
+          var full = Temp();
+          Emit($"{full} = call zeroext i1 @fors_builder_full(ptr %builder)");
+          var open = Temp();
+          Emit($"{open} = xor i1 {full}, true");
+          var go = Temp();
+          Emit($"{go} = and i1 {more}, {open}");
+          Terminate($"br i1 {go}, label %{body}, label %{done}");
           StartBlock(body);
           var first = Temp();
           Emit($"{first} = icmp eq i64 {index}, 0");

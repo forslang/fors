@@ -63,13 +63,16 @@ Building needs `clang`; without it, `fors run` fails and says so, and
 | `-w`, `--watch` | run again whenever a source file changes; see [watch and hot reload](../../experimental/hot-reload/) |
 | `--hot` | take changed functions while the program runs |
 | `--env-file <path>` | read environment variables from this file instead of the project's `.env` files |
-| `--trace` | print every pipe stage's value as it runs, to stderr (on Fors's virtual machine, which `--hot` uses too) |
+| `--trace` | print every pipe stage's value as it runs, to stderr |
 | `--error-format short` | one line per error instead of a frame |
 | `--tokens`, `--ast`, `--bytecode` | print the compiler's view instead of running |
 
 ### `--trace`
 
-`--trace` shows the flow: each stage of every pipe, with its place and the value it gave.
+`--trace` shows the flow: each stage of every pipe, with its place and the value it gave. The
+program is built as `fors run` builds it, with every stage of your code traced (not the standard
+library's), into an executable of its own next to the usual one; a value longer than 80 characters
+is cut.
 
 ```fors fragment
 use std.strings

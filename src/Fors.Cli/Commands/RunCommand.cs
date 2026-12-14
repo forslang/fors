@@ -44,10 +44,10 @@ public partial class RunCommand : Command
   private readonly Option<string> _errorFormat = ErrorFormatOption.Create();
 
   // A program is built into a native executable first (only when it
-  // changed), which is then run, as `dotnet run` and `cargo run` do. With
-  // --trace or --hot it runs on the VM, which those are made with; --vm,
-  // hidden, runs it there too, for Fors's own development and for checking
-  // a package on both.
+  // changed), which is then run, as `dotnet run` and `cargo run` do; with
+  // --trace, one that traces too. With --hot it runs on the VM, which that
+  // is made with; --vm, hidden, runs it there too, for Fors's own
+  // development and for checking a package on both.
   private readonly Option<bool> _vm = ConfigurationOption.CreateVm("run on the VM instead of building an executable");
 
   private readonly Option<string> _configuration = ConfigurationOption.Create(NativeConfiguration.Debug);
@@ -184,9 +184,9 @@ public partial class RunCommand : Command
 
     return dumpKind switch
     {
-      DumpKind.None when !result.GetValue(_vm) && !_tracing && result.GetValue(_target) == "wasm" =>
+      DumpKind.None when !result.GetValue(_vm) && result.GetValue(_target) == "wasm" =>
         RunWasm(source, path, configuration),
-      DumpKind.None when !result.GetValue(_vm) && !_tracing =>
+      DumpKind.None when !result.GetValue(_vm) =>
         RunNative(source, path, configuration),
       DumpKind.None => RunSource(source, path),
       DumpKind.Bytecode => DumpBytecode(source, path),
@@ -412,7 +412,15 @@ public partial class RunCommand : Command
     }
 
     output ??= Path.Combine(NativeBuild.CacheFolder(path, configuration), Path.GetFileNameWithoutExtension(path));
-    return NativeBuild.TryBuild(path, source, output, true, _format, configuration, warningsFirst: true);
+    if (_tracing)
+    {
+      // never in place of the program's own executable
+      output = Path.Combine(NativeBuild.CacheFolder(path, configuration),
+        Path.GetFileNameWithoutExtension(path) + "-trace");
+    }
+
+    return NativeBuild.TryBuild(path, source, output, true, _format, configuration, warningsFirst: true,
+      trace: _tracing);
   }
 
   // Built as WebAssembly (where `build --target wasm` puts it in a project,
@@ -552,6 +560,12 @@ public partial class RunCommand : Command
     if (result.GetValue(_trace) && (result.GetValue(_tokens) || result.GetValue(_ast)))
     {
       result.AddError("--trace can't be used with --tokens or --ast");
+      return;
+    }
+
+    if (result.GetValue(_trace) && result.GetValue(_target) == "wasm")
+    {
+      result.AddError("--trace can't be used with --target wasm");
       return;
     }
 

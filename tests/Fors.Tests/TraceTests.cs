@@ -4,7 +4,8 @@ namespace Fors.Tests;
 // written and its value to the debug writer as it runs, after the value
 // the chain starts from. Positions and labels are padded to the widest in
 // the program, so a chain's stages line up; a value reading exactly like
-// its label (a literal starting a chain) is shown once.
+// its label (a literal starting a chain) is shown once. Each program is
+// also built natively with the trace, which must write what the VM writes.
 public class TraceTests
 {
   private static (string Output, string Trace, IReadOnlyList<Diagnostic> Diagnostics) RunWithDiagnostics(
@@ -13,7 +14,49 @@ public class TraceTests
     var output = new StringWriter { NewLine = "\n" };
     var trace = new StringWriter { NewLine = "\n" };
     var diagnostics = Pipeline.Run(source, output, trace, trace: true);
+    AssertTracedNativelyTheSame(source, output.ToString(), trace.ToString(), diagnostics);
     return (output.ToString(), trace.ToString(), diagnostics);
+  }
+
+  // The program built natively with the trace prints what the VM printed,
+  // and writes its trace (then the error that stopped it) to stderr.
+  private static void AssertTracedNativelyTheSame(string source, string output, string trace,
+    IReadOnlyList<Diagnostic> diagnostics)
+  {
+    var folder = Directory.CreateTempSubdirectory("fors-trace-").FullName;
+    try
+    {
+      var path = Path.Combine(folder, "program.fors");
+      File.WriteAllText(path, source);
+      var emitted = Pipeline.EmitLlvm(source, path, trace: true);
+      Assert.Empty(emitted.Diagnostics);
+      if (!LlvmTests.ToolsAreThere())
+      {
+        return;
+      }
+
+      var ir = Path.Combine(folder, "program.ll");
+      var executable = Fors.Cli.NativeBuild.ExecutableName(Path.Combine(folder, "program"));
+      File.WriteAllText(ir, emitted.Text);
+      Assert.True(Fors.Cli.NativeBuild.TryLink(ir, executable, out var error), error);
+
+      using var process = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(executable)
+      {
+        RedirectStandardOutput = true,
+        RedirectStandardError = true,
+      })!;
+      var errors = process.StandardError.ReadToEndAsync();
+      var printed = process.StandardOutput.ReadToEnd();
+      process.WaitForExit();
+
+      var stopped = diagnostics.Select(e => $"{path}:{e.Span.Start.Line}:{e.Span.Start.Column}: error: {e.Message}\n");
+      Assert.Equal((output, trace + string.Concat(stopped)),
+        (printed, errors.Result.Replace("\r\n", "\n")));
+    }
+    finally
+    {
+      Directory.Delete(folder, recursive: true);
+    }
   }
 
   private static (string Output, string Trace) Run(string source)

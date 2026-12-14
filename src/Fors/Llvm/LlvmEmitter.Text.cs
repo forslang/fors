@@ -31,6 +31,7 @@ internal sealed partial class LlvmEmitter
     declare zeroext i1 @fors_text_parse_float(ptr, ptr)
     declare void @fors_write_out(ptr)
     declare void @fors_print_error(ptr)
+    declare void @fors_trace(ptr, ptr, ptr, ptr)
     declare void @fors_exit(i64) noreturn
     declare double @llvm.sqrt.f64(double)
     declare i64 @llvm.ctpop.i64(i64)

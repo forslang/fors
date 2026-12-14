@@ -384,6 +384,8 @@ internal sealed partial class LlvmEmitter(string file, NativeInputs inputs, Diag
     declare void @fors_text_retain(ptr)
     declare void @fors_text_release(ptr)
     declare ptr @fors_builder_new()
+    declare ptr @fors_builder_limited(i64)
+    declare zeroext i1 @fors_builder_full(ptr)
     declare ptr @fors_builder_finish(ptr)
     declare void @fors_write_bytes(ptr, ptr, i64)
     declare void @fors_write_text(ptr, ptr)
@@ -855,9 +857,11 @@ internal sealed partial class LlvmEmitter(string file, NativeInputs inputs, Diag
 
   // Whether this call, giving `returns`, can be the function's last
   // instruction: it is in tail position and gives what the function does
-  // (none for none), so nothing is left to do with its value.
+  // (none for none), so nothing is left to do with its value; and, as on
+  // the VM, it isn't traced, which is done with its value.
   private bool IsTailCall(CallExpression e, TypeSymbol returns) =>
     _f.Signature is not null && _f.TailCalls.Contains(e) && returns != TypeSymbol.Never
+    && !IsTracedStage(e)
     && (IsVoid(_returns) ? IsVoid(returns) : returns == _returns);
 
   // The call as the function's last instruction: the function's values are
@@ -901,7 +905,9 @@ internal sealed partial class LlvmEmitter(string file, NativeInputs inputs, Diag
   {
     switch (statement)
     {
-      case ExpressionStatement { Expression: var expression } when Unparenthesized(expression) is ForExpression loop:
+      // its list isn't made, unless the trace shows it
+      case ExpressionStatement { Expression: var expression } when Unparenthesized(expression) is ForExpression loop
+                                                                   && !Tracing:
         EmitFor(loop, collect: false);
         break;
       case ExpressionStatement s:
@@ -1033,6 +1039,9 @@ internal sealed partial class LlvmEmitter(string file, NativeInputs inputs, Diag
     if (s.Fields is null && IsPushOnto(s, variable))
     {
       var call = (CallExpression)Unparenthesized(s.Value);
+      // the list before the push, as the trace shows a chain's start
+      var stage = EnterTrace(call);
+      TraceValue(call.Arguments[0], Load(variable, retain: false));
       var item = EmitExpression(call.Arguments[1]);
       if (IsDead(item))
       {
@@ -1049,6 +1058,7 @@ internal sealed partial class LlvmEmitter(string file, NativeInputs inputs, Diag
       var grown = Temp();
       Emit($"{grown} = call ptr @fors_list_push_owned(ptr {list.Ir}, ptr {slot}, ptr {Desc(listType.Element)})");
       Release(converted);
+      TraceValue(call, new V(grown, listType), stage);
       AssignVariable(variable, new V(grown, listType), s.Span);
       return;
     }
@@ -1202,6 +1212,16 @@ internal sealed partial class LlvmEmitter(string file, NativeInputs inputs, Diag
       if (!IsDead(start) && !IsDead(end))
       {
         var last = range.Inclusive ? Checked("sadd", end.Ir, "1", range.Span) : end.Ir;
+        if (Tracing)
+        {
+          // the range the loop counts through, never made otherwise
+          var first = Temp();
+          Emit($"{first} = insertvalue {{ i64, i64 }} zeroinitializer, i64 {start.Ir}, 0");
+          var made = Temp();
+          Emit($"{made} = insertvalue {{ i64, i64 }} {first}, i64 {last}, 1");
+          TraceValue(loop.Iterable, new V(made, TypeSymbol.Range));
+        }
+
         CountedLoop(loop, start.Ir, last, index => new V(index, TypeSymbol.Int), buffer);
       }
     }

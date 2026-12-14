@@ -2781,6 +2781,46 @@ public sealed class LlvmTests : IDisposable
     Assert.Equal(ExitStatus(vmExit ?? (vmErrors.Count == 0 ? 0 : 1)), exitCode);
   }
 
+  // Traced, natively and on the VM: the same output, and the same trace.
+  // Not for programs whose trace shows what differs from run to run (tasks
+  // running side by side natively, a server's port, a database's number,
+  // random bytes, the time), nor a lazy sequence, whose pull function the
+  // VM has built in and the native backend compiles from Fors, so they name
+  // it differently.
+  [Theory]
+  [MemberData(nameof(Programs))]
+  public void AProgram_TracesWhatTheVmTraces(string source)
+  {
+    string[] differing = ["std.tasks", "std.http", "std.sqlite", "random", "std.io.files", "std.seqs", "1.."];
+    if (differing.Any(source.Contains))
+    {
+      return;
+    }
+
+    var path = Path.Combine(_folder, "program.fors");
+    File.WriteAllText(path, source);
+    var emitted = Pipeline.EmitLlvm(source, path, trace: true);
+    Assert.Empty(emitted.Diagnostics);
+    if (!ToolsAreThere(RuntimeFunctionsCalled(emitted.Text)))
+    {
+      return;
+    }
+
+    var ir = Path.Combine(_folder, "program.ll");
+    var executable = NativeBuild.ExecutableName(Path.Combine(_folder, "program"));
+    File.WriteAllText(ir, emitted.Text);
+    Assert.True(NativeBuild.TryLink(ir, executable, out var error), error);
+
+    var vmOutput = new StringWriter { NewLine = "\n" };
+    var vmDebug = new StringWriter { NewLine = "\n" };
+    var vmErrors = Pipeline.Run(source, vmOutput, vmDebug, path: path, trace: true);
+    var (exitCode, output, errors) = Execute(executable);
+
+    AssertSameOutput(vmOutput.ToString(), output, exitCode, errors);
+    var vmError = vmErrors.Select(e => $"{path}:{e.Span.Start.Line}:{e.Span.Start.Column}: error: {e.Message}\n");
+    Assert.Equal(vmDebug + string.Concat(vmError), errors);
+  }
+
   // The program's output must be the VM's. When it isn't, the failure also
   // shows how the program ended and what it wrote to stderr, so a program
   // that died before writing anything can be told from output that was lost.
@@ -3399,10 +3439,10 @@ public sealed class LlvmTests : IDisposable
 
   // A program the native backend refuses (values whose types it is told
   // are unknown, on purpose) fails, saying what it refuses and where, with
-  // no note about installing anything; a trace, which the VM gives, still
-  // runs it.
+  // no note about installing anything, traced too; on the VM it runs, and
+  // traces.
   [Fact]
-  public void WhatTheNativeBackendRefuses_Fails_ButTraces()
+  public void WhatTheNativeBackendRefuses_Fails_ButRunsOnTheVm()
   {
     if (!ToolsAreThere())
     {
@@ -3413,12 +3453,14 @@ public sealed class LlvmTests : IDisposable
     var cli = typeof(Fors.Cli.Commands.ForsCommand).Assembly.Location;
 
     var (exitCode, output, errors) = Execute("dotnet", cli, "run", InFolder("mixed.fors"));
-    var traced = Execute("dotnet", cli, "run", "--trace", InFolder("mixed.fors"));
+    var tracedNatively = Execute("dotnet", cli, "run", "--trace", InFolder("mixed.fors"));
+    var traced = Execute("dotnet", cli, "run", "--vm", "--trace", InFolder("mixed.fors"));
 
     Assert.Equal(1, exitCode);
     Assert.Equal("", output);
     Assert.Matches(@"^error: can't build natively: the native backend doesn't support .+ yet \(.*mixed\.fors:1:\d+\)\r?\n$",
       errors);
+    Assert.Equal((exitCode, output, errors), tracedNatively);
     Assert.Equal((0, "[1, \"a\"]\n"), (traced.ExitCode, traced.Output));
     Assert.DoesNotContain("note:", traced.Errors);
     Assert.Contains(">> print", traced.Errors);

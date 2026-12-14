@@ -550,11 +550,13 @@ internal readonly struct Value : IEquatable<Value>
 
   // Into one builder, the pieces still to write on a list, so a value
   // nested n deep prints in time proportional to its length and on any stack.
-  private void Write(StringBuilder text)
+  // With a limit, it stops once the text is longer than that, for what
+  // shows only the start of a value (a trace line).
+  private void Write(StringBuilder text, int limit = int.MaxValue)
   {
     var pending = new Stack<Piece>();
     pending.Push(new Piece(this, false));
-    while (pending.TryPop(out var piece))
+    while (text.Length <= limit && pending.TryPop(out var piece))
     {
       if (piece.Text is { } literal)
       {
@@ -562,18 +564,21 @@ internal readonly struct Value : IEquatable<Value>
       }
       else if (piece.Quoted && piece.Value.IsString)
       {
-        text.Append(QuotedIfString(piece.Value));
+        text.Append(QuotedIfString(piece.Value, limit));
       }
       else
       {
-        WriteShallow(piece.Value, text, pending);
+        WriteShallow(piece.Value, text, pending, limit == int.MaxValue ? limit : limit + 1);
       }
     }
   }
 
   // The value's own text, and the pieces of what it holds put on pending, in
   // the reverse of their order (the list is taken from its end).
-  private static void WriteShallow(Value value, StringBuilder text, Stack<Piece> pending)
+  // most is how many items of a list, map, set or bytes are written at
+  // most: one character each at least, so a written start longer than the
+  // limit Write stops at needs no more.
+  private static void WriteShallow(Value value, StringBuilder text, Stack<Piece> pending, int most = int.MaxValue)
   {
     switch (value.Kind)
     {
@@ -591,7 +596,7 @@ internal readonly struct Value : IEquatable<Value>
         break;
       case ValueKind.List:
         text.Append('[');
-        PushItems(pending, value.AsList, "]");
+        PushItems(pending, value.AsList, "]", most);
         break;
       case ValueKind.Tuple:
         text.Append('(');
@@ -612,7 +617,7 @@ internal readonly struct Value : IEquatable<Value>
       case ValueKind.Map:
       {
         text.Append('[');
-        var entries = value.AsMap.ToArray();
+        var entries = most == int.MaxValue ? value.AsMap.ToArray() : value.AsMap.Take(most).ToArray();
         pending.Push(new Piece(None, false, "]"));
         for (var i = entries.Length - 1; i >= 0; i--)
         {
@@ -629,14 +634,14 @@ internal readonly struct Value : IEquatable<Value>
       }
       case ValueKind.Set:
         text.Append("Set([");
-        PushItems(pending, [.. value.AsSet], "])");
+        PushItems(pending, [.. value.AsSet.Take(most)], "])");
         break;
       // as code that makes them again
       case ValueKind.Bytes:
       {
         text.Append("bytes([");
         var bytes = value.AsBytes;
-        for (var i = 0; i < bytes.Length; i++)
+        for (var i = 0; i < Math.Min(bytes.Length, most); i++)
         {
           text.Append(i == 0 ? "" : ", ").Append(bytes[i]);
         }
@@ -706,8 +711,10 @@ internal readonly struct Value : IEquatable<Value>
   }
 
   // Items separated by ", ", then the closing text, as pieces to write.
-  private static void PushItems(Stack<Piece> pending, ReadOnlySpan<Value> items, string closing)
+  private static void PushItems(Stack<Piece> pending, ReadOnlySpan<Value> items, string closing,
+    int most = int.MaxValue)
   {
+    items = items[..Math.Min(items.Length, most)];
     pending.Push(new Piece(None, false, closing));
     for (var i = items.Length - 1; i >= 0; i--)
     {
@@ -719,21 +726,33 @@ internal readonly struct Value : IEquatable<Value>
     }
   }
 
-  internal static string QuotedIfString(Value value)
+  // With a limit, possibly only the start of the text, but always more than
+  // limit characters of it when the whole is longer.
+  internal static string QuotedIfString(Value value, int limit = int.MaxValue)
   {
     if (value.IsString)
     {
-      var escaped = value.AsString
+      var whole = value.AsString;
+      // escaping only lengthens it
+      var cut = whole.Length > limit;
+      var escaped = (cut ? whole[..(limit + 1)] : whole)
         .Replace("\\", @"\\")
         .Replace("\"", "\\\"")
         .Replace("\n", @"\n")
         .Replace("\r", @"\r")
         .Replace("\t", @"\t")
         .Replace("{", @"\{");
-      return $"\"{escaped}\"";
+      return cut ? $"\"{escaped}" : $"\"{escaped}\"";
     }
 
-    return value.ToString();
+    if (limit == int.MaxValue)
+    {
+      return value.ToString();
+    }
+
+    var text = new StringBuilder();
+    value.Write(text, limit);
+    return text.ToString();
   }
 }
 

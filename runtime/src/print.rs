@@ -76,7 +76,11 @@ pub unsafe extern "C" fn fors_write_out(text: *const Text) {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn fors_print_error(text: *const Text) {
     // SAFETY: the caller guarantees a valid text
-    let content = unsafe { bytes(text) };
+    error_line(unsafe { bytes(text) });
+}
+
+/// The content and a line break, to stderr.
+fn error_line(content: &[u8]) {
     if cfg!(target_family = "wasm") {
         let mut line = Vec::with_capacity(content.len() + 1);
         line.extend_from_slice(content);
@@ -87,6 +91,59 @@ pub unsafe extern "C" fn fors_print_error(text: *const Text) {
 
     let mut out = crate::test::error_output();
     let _ = out.write_all(content).and_then(|()| out.write_all(b"\n"));
+}
+
+/// The longest value a trace line shows; a longer one is cut with `…`.
+const TRACE_VALUE_LENGTH: usize = 80;
+
+/// `fors run --trace`'s line for a stage, to stderr: `labelled` (its
+/// position and label, padded into columns) and the value as it shows in a
+/// list, cut to its first 80 characters; or, when the value reads exactly
+/// like its label (a literal starting a chain), `position` and the value
+/// once.
+///
+/// # Safety
+///
+/// Each pointer must point to a valid text (see [`crate::text`]).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn fors_trace(
+    position: *const Text,
+    labelled: *const Text,
+    label: *const Text,
+    value: *const Text,
+) {
+    // SAFETY: the caller guarantees valid texts
+    let (position, labelled, label, value) =
+        unsafe { (bytes(position), bytes(labelled), bytes(label), bytes(value)) };
+    let shown = cut(value, TRACE_VALUE_LENGTH);
+    let start = if shown == label { position } else { labelled };
+    let mut line = Vec::with_capacity(start.len() + shown.len());
+    line.extend_from_slice(start);
+    line.extend_from_slice(&shown);
+    error_line(&line);
+}
+
+/// The text cut to at most `max` characters, the last one `…`, counted as
+/// the VM counts them (UTF-16 code units), and never inside a character.
+fn cut(text: &[u8], max: usize) -> Vec<u8> {
+    let text = String::from_utf8_lossy(text);
+    if text.encode_utf16().count() <= max {
+        return text.into_owned().into_bytes();
+    }
+
+    let mut kept = String::new();
+    let mut units = 0;
+    for c in text.chars() {
+        if units + c.len_utf16() > max - 1 {
+            break;
+        }
+
+        units += c.len_utf16();
+        kept.push(c);
+    }
+
+    kept.push('…');
+    kept.into_bytes()
 }
 
 /// `exit`: ends the program with the code, after writing out what was

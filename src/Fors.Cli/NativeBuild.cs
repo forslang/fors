@@ -199,7 +199,8 @@ public static class NativeBuild
   // when compiling starts and another when clang starts (`fors build`, whose
   // log is often a container's or CI's, where a silent clang looks hung).
   public static NativeBuildResult TryBuild(string path, string source, string? output, bool createFolder,
-    ErrorFormat format, NativeConfiguration configuration, bool warningsFirst = false, bool progress = false)
+    ErrorFormat format, NativeConfiguration configuration, bool warningsFirst = false, bool progress = false,
+    bool trace = false)
   {
     if (Unavailable() is { } unavailable)
     {
@@ -213,7 +214,7 @@ public static class NativeBuild
         $"{ConsoleWriter.FormatPath(path)} ({Commands.ConfigurationOption.Name(configuration)})");
     }
 
-    var emitted = Pipeline.EmitLlvm(source, path);
+    var emitted = Pipeline.EmitLlvm(source, path, trace: trace);
     if (emitted.Refused)
     {
       return new NativeBuildResult(null, Refusal(path, emitted.Diagnostics[0]));

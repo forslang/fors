@@ -17,9 +17,31 @@ public static partial class Pipeline
   // sourceName is the source's path, as given, which runtime errors name.
   // With tests, an executable that runs the file's test whose number it is
   // given rather than its top-level code (see the runtime's test module).
-  public static LlvmResult EmitLlvm(string source, string sourceName, bool tests = false, bool wasm = false)
+  // With trace, one that traces every pipe stage of the program and its
+  // modules to stderr as it runs, as `fors run --trace` does on the VM.
+  public static LlvmResult EmitLlvm(string source, string sourceName, bool tests = false, bool wasm = false,
+    bool trace = false)
   {
-    var (program, checker, modules, warnings, diagnostics) = CheckProgramWithChecker(source, sourceName);
+    // the text of each file traced, by its path ("" for the main file),
+    // which the labels are cut from
+    var sources = new Dictionary<string, string> { [""] = source };
+    // the trace's columns as wide as the VM's, measured in the program
+    // compiled for it with the trace
+    var widths = (0, 0);
+    var (program, checker, modules, warnings, diagnostics) = CheckProgramWithChecker(source, sourceName,
+      (loaded, _) =>
+      {
+        foreach (var module in loaded.Where(m => !IsStandardLibraryFile(m.File)))
+        {
+          sources[module.File] = module.Source;
+        }
+      }, trace ? MeasureTrace : null);
+    void MeasureTrace(Bytecode.Chunk chunk)
+    {
+      var layout = Runtime.TraceLayout.Measure(chunk);
+      widths = (layout.PositionWidth, layout.LabelWidth);
+    }
+
     if (program is null || checker is null)
     {
       return new LlvmResult("", diagnostics ?? [], warnings);
@@ -29,6 +51,8 @@ public static partial class Pipeline
     var text = new LlvmEmitter(sourceName, NativeInputsFor(checker, modules, Path.GetFullPath(ModuleRoot(sourceName))), bag)
     {
       Wasm = wasm,
+      TraceSources = trace ? sources : null,
+      TraceWidths = widths,
     }.Emit(program, tests);
     return text is null
       ? new LlvmResult("", [.. bag.OrderBy(d => d.Span.Start.Index)], warnings, Refused: true)
@@ -182,17 +206,21 @@ public static partial class Pipeline
   // found (each name's declared type, each function's signature).
   private static (ProgramNode? Program, TypeChecker? Checker, IReadOnlyList<TypeChecker> Modules,
     IReadOnlyList<Diagnostic> Warnings, IReadOnlyList<Diagnostic>? Diagnostics) CheckProgramWithChecker(string source,
-      string? path)
+      string? path, Action<IReadOnlyList<LoadedModule>, ProgramNode>? onLoaded = null,
+      Action<Bytecode.Chunk>? traced = null)
   {
     ProgramNode? program = null;
     TypeChecker? programChecker = null;
     var modules = new List<TypeChecker>();
-    if (!TryCompile(source, SourceKind.Program, path, null, out _, out var diagnostics, out var warnings,
+    if (!TryCompile(source, SourceKind.Program, path, null, out var chunk, out var diagnostics, out var warnings,
+          trace: traced is not null,
           onChecked: (checkedProgram, checker) => (program, programChecker) = (checkedProgram, checker),
-          onModuleChecked: modules.Add))
+          onModuleChecked: modules.Add, onLoaded: onLoaded))
     {
       return (null, null, [], warnings, diagnostics);
     }
+
+    traced?.Invoke(chunk);
 
     return (program, programChecker, modules, warnings, null);
   }

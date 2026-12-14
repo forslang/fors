@@ -33,9 +33,9 @@ internal sealed partial class LlvmEmitter
     || function.StartsWith("@equal.", StringComparison.Ordinal)
     || function.StartsWith("@same.", StringComparison.Ordinal)
     || function is "@fors_text_retain" or "@fors_list_retain" or "@fors_object_retain" or "@fors_alloc"
-      or "@fors_builder_new" or "@fors_builder_finish" or "@fors_list_new" or "@fors_list_equal"
+      or "@fors_builder_new" or "@fors_builder_limited" or "@fors_builder_full" or "@fors_builder_finish" or "@fors_list_new" or "@fors_list_equal"
       or "@fors_list_compare" or "@fors_list_write" or "@fors_list_slice" or "@fors_print_int"
-      or "@fors_print_bool" or "@fors_print_text" or "@fors_print_error"
+      or "@fors_print_bool" or "@fors_print_text" or "@fors_print_error" or "@fors_trace"
     || function.StartsWith("@fors_write_", StringComparison.Ordinal)
     || function.StartsWith("@fors_text_", StringComparison.Ordinal) && function is not "@fors_text_release"
       and not "@fors_text_append_owned";

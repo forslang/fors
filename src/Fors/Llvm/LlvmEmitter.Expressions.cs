@@ -10,6 +10,7 @@ internal sealed partial class LlvmEmitter
 {
   private V EmitExpression(Expression expression)
   {
+    var stage = EnterTrace(expression);
     var value = EmitRaw(expression);
     if (IsDead(value))
     {
@@ -18,9 +19,11 @@ internal sealed partial class LlvmEmitter
 
     // the checker's type, unless it knows less than the value says (in a
     // loop checked before what comes later told it more)
-    return TypeOf(expression) is { } type && !(HasUnknown(type) && !HasUnknown(value.Type))
+    var result = TypeOf(expression) is { } type && !(HasUnknown(type) && !HasUnknown(value.Type))
       ? Coerce(value, type, expression.Span)
       : value;
+    TraceValue(expression, result, stage);
+    return result;
   }
 
   private TypeSymbol? TypeOf(Expression expression) =>

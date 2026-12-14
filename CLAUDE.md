@@ -11,7 +11,7 @@ in `src/Fors/Runtime` is the reference implementation: every program must print 
 VM and natively, and the tests check that. Users don't run programs on the VM: `fors run` and
 `fors test` build natively and fail without clang (`fors setup` says how to install it), and
 `--vm` is hidden. The VM runs compile-time code and the tools built on it (the debugger,
-`--trace`, `--hot`).
+`--hot`); `--trace` builds natively, tracing as the VM does.
 
 ## Layout
 
