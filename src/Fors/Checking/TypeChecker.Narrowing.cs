@@ -481,16 +481,24 @@ internal partial class TypeChecker
       _ => [],
     };
 
-  // The node and everything inside it (internal for the tests of the types
-  // the checker records).
+  // The node and everything inside it, each before what is inside it and
+  // in the order written (internal for the tests of the types the checker
+  // records). One walk with a stack, rather than an iterator for each node
+  // that passes on everything below it: the checker walks whole bodies with
+  // it several times, on every change in an editor.
   internal static IEnumerable<object> Descendants(object node)
   {
-    yield return node;
-    foreach (var child in Children(node))
+    var pending = new Stack<object>();
+    var children = new List<object>();
+    pending.Push(node);
+    while (pending.TryPop(out var current))
     {
-      foreach (var descendant in Descendants(child))
+      yield return current;
+      children.Clear();
+      children.AddRange(Children(current));
+      for (var i = children.Count - 1; i >= 0; i--)
       {
-        yield return descendant;
+        pending.Push(children[i]);
       }
     }
   }

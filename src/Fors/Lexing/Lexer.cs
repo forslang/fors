@@ -38,7 +38,12 @@ internal class Lexer(string source, DiagnosticBag diagnostics, string? file = nu
 
   private readonly List<Token> _comments = [];
 
-  private Position _tokenStart = new(0, 1, 1) { File = file };
+  // Where the current token starts, kept as numbers: the lexer starts a
+  // token at every character, spaces included, and makes it a Position only
+  // for a token or a diagnostic.
+  private (int Index, int Line, int Column) _start = (0, 1, 1);
+
+  private Position TokenStart => new(_start.Index, _start.Line, _start.Column) { File = _file };
 
   internal static readonly FrozenDictionary<string, TokenKind> Keywords = new Dictionary<string, TokenKind>()
   {
@@ -67,11 +72,15 @@ internal class Lexer(string source, DiagnosticBag diagnostics, string? file = nu
     { "comptime", TokenKind.Comptime }
   }.ToFrozenDictionary();
 
+  // Looked up without making a string of each word first.
+  private static readonly FrozenDictionary<string, TokenKind>.AlternateLookup<ReadOnlySpan<char>> KeywordsBySpan =
+    Keywords.GetAlternateLookup<ReadOnlySpan<char>>();
+
   public LexerResult Tokenize()
   {
     while (!IsAtEnd)
     {
-      _tokenStart = CurrentPosition;
+      _start = (_current, _line, _column);
       var c = Advance();
       switch (c)
       {
@@ -266,7 +275,7 @@ internal class Lexer(string source, DiagnosticBag diagnostics, string? file = nu
       }
     }
 
-    _tokenStart = CurrentPosition;
+    _start = (_current, _line, _column);
     EndOpenInterpolations();
     AddToken(TokenKind.EOF);
     return new LexerResult([.. _tokens], [.. _comments]);
@@ -280,7 +289,7 @@ internal class Lexer(string source, DiagnosticBag diagnostics, string? file = nu
 
   private void AddToken(TokenKind kind, object? value = null)
   {
-    var token = new Token(kind, _source[_tokenStart.Index.._current], value, new(_tokenStart, CurrentPosition));
+    var token = new Token(kind, _source[_start.Index.._current], value, new(TokenStart, CurrentPosition));
     (kind == TokenKind.Comment ? _comments : _tokens).Add(token);
   }
 
@@ -326,9 +335,9 @@ internal class Lexer(string source, DiagnosticBag diagnostics, string? file = nu
 
     if (Peek() == '\n' || Peek() == '\r' || IsAtEnd)
     {
-      _unterminatedLine = _tokenStart.Line;
+      _unterminatedLine = _start.Line;
       ReportError("unterminated string", continuation ? TokenKind.StringEnd : TokenKind.String,
-        _source[(_tokenStart.Index + 1).._current]);
+        _source[(_start.Index + 1).._current]);
       return;
     }
 
@@ -592,7 +601,7 @@ internal class Lexer(string source, DiagnosticBag diagnostics, string? file = nu
       return;
     }
 
-    var at = _tokenStart;
+    var at = TokenStart;
     // A string opened inside the interpolation and left open was reported
     // on this line already.
     if (_unterminatedLine != at.Line)
@@ -644,7 +653,7 @@ internal class Lexer(string source, DiagnosticBag diagnostics, string? file = nu
     {
       // Floats are 64-bit IEEE doubles; the value is a double, 0 for one
       // too large to be finite.
-      var number = double.Parse(_source[_tokenStart.Index.._current], NumberStyles.Float, CultureInfo.InvariantCulture);
+      var number = double.Parse(_source[_start.Index.._current], NumberStyles.Float, CultureInfo.InvariantCulture);
       if (double.IsFinite(number))
       {
         AddToken(TokenKind.Float, number);
@@ -660,11 +669,11 @@ internal class Lexer(string source, DiagnosticBag diagnostics, string? file = nu
     // Ints are 64 bits; the value is a long, even for a number too large.
     // One past the largest is read as long.MinValue, unreported: after a
     // minus it is the smallest int, and the parser reports it anywhere else.
-    if (long.TryParse(_source[_tokenStart.Index.._current], out var val))
+    if (long.TryParse(_source[_start.Index.._current], out var val))
     {
       AddToken(TokenKind.Int, val);
     }
-    else if (_source[_tokenStart.Index.._current].TrimStart('0') == "9223372036854775808")
+    else if (_source[_start.Index.._current].TrimStart('0') == "9223372036854775808")
     {
       AddToken(TokenKind.Int, long.MinValue);
     }
@@ -692,8 +701,7 @@ internal class Lexer(string source, DiagnosticBag diagnostics, string? file = nu
       _ = Advance();
     }
 
-    var word = _source[_tokenStart.Index.._current];
-    if (Keywords.TryGetValue(word, out var kind))
+    if (KeywordsBySpan.TryGetValue(_source.AsSpan(_start.Index, _current - _start.Index), out var kind))
     {
       AddToken(kind);
     }
@@ -742,7 +750,7 @@ internal class Lexer(string source, DiagnosticBag diagnostics, string? file = nu
 
   private void ReportError(string message, TokenKind kind = TokenKind.Error, object? value = null)
   {
-    _diagnostics.Report(message, new(_tokenStart, CurrentPosition));
+    _diagnostics.Report(message, new(TokenStart, CurrentPosition));
     AddToken(kind, value);
   }
 }

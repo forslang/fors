@@ -8,6 +8,11 @@
         <PublishAot>true</PublishAot>
         <OptimizationPreference>Speed</OptimizationPreference>
         <InvariantGlobalization>true</InvariantGlobalization>
+        <!-- The server checks the file on every change, allocating tens of MB
+             each time; the blocking collector lets the young generation grow
+             with that, collecting far less often (a change to a large file in
+             about half the time), for some 150 MB more memory. -->
+        <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
         <EnforceCodeStyleInBuild>true</EnforceCodeStyleInBuild>
     </PropertyGroup>
 

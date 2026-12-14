@@ -851,8 +851,8 @@ public static partial class Pipeline
     try
     {
       return TryCompile(source, kind, path, readFile, out var chunk, out var diagnostics, out var warnings, trace)
-        ? new CompileResult(Disassembler.Disassemble(chunk), [], warnings)
-        : new CompileResult("", diagnostics, warnings);
+        ? new CompileResult(chunk, warnings)
+        : new CompileResult(diagnostics, warnings);
     }
     finally
     {

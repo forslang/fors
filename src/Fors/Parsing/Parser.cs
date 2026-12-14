@@ -2525,18 +2525,32 @@ internal class Parser(IReadOnlyList<Token> tokens, DiagnosticBag diagnostics)
     return t;
   }
 
-  private bool Check(params IEnumerable<TokenKind> kinds) => kinds.Contains(Peek().Kind);
+  // Spans, so that the parser's many checks allocate nothing.
+  private bool Check(params ReadOnlySpan<TokenKind> kinds) => IsOneOf(Peek().Kind, kinds);
 
-  private bool Match(params IEnumerable<TokenKind> kinds)
+  private bool Match(params ReadOnlySpan<TokenKind> kinds)
   {
     var t = Peek();
-    if (!kinds.Contains(t.Kind))
+    if (!IsOneOf(t.Kind, kinds))
     {
       return false;
     }
 
     _ = Advance();
     return true;
+  }
+
+  private static bool IsOneOf(TokenKind kind, ReadOnlySpan<TokenKind> kinds)
+  {
+    foreach (var k in kinds)
+    {
+      if (k == kind)
+      {
+        return true;
+      }
+    }
+
+    return false;
   }
 
   private Token Expect(TokenKind kind, string message)
