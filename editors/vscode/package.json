@@ -256,6 +256,14 @@
                 "type": "string",
                 "description": "The folder the program runs in, when debugged natively. Left out, the workspace folder.",
                 "default": "${workspaceFolder}"
+              },
+              "env": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "description": "Environment variables for the program, when debugged natively, besides those `fors run` gives it (fors.project's run_env and env_files, or .env).",
+                "default": {}
               }
             }
           }

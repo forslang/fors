@@ -19,7 +19,7 @@ import {
   workspace,
   WorkspaceFolder,
 } from "vscode";
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync } from "node:fs";
 import path from "node:path";
@@ -141,12 +141,18 @@ class ForsConfigurations implements DebugConfigurationProvider {
       return undefined;
     }
 
+    const environment = await runEnvironment(this.context, program, folder);
+    if (!environment) {
+      return undefined;
+    }
+
     const stopOnEntry = config.stopOnEntry === true;
     return {
       ...config,
       program: process.platform === "win32" ? executable + ".exe" : executable,
       args: config.args ?? [],
       cwd: config.cwd ?? folder?.uri.fsPath ?? path.dirname(program),
+      env: { ...environment, ...(config.env ?? {}) },
       // lldb-dap's would stop before the runtime starts: this stops at the
       // program's first statement, as the VM's debugger does
       stopOnEntry: false,
@@ -158,6 +164,40 @@ class ForsConfigurations implements DebugConfigurationProvider {
       forsAdapter: adapter,
     };
   }
+}
+
+// The variables `fors run` would give the program (fors.project's run_env
+// and env_files, or .env), but those the environment has already, which
+// lldb-dap passes on and which win, as they do with `fors run`; undefined
+// after showing why they can't be read (a malformed .env, say).
+function runEnvironment(
+  context: ExtensionContext,
+  program: string,
+  folder: WorkspaceFolder | undefined,
+): Promise<Record<string, string> | undefined> {
+  const cli = cliCommand(context, folder);
+  return new Promise((resolve) => {
+    execFile(
+      cli.command,
+      [...cli.args, "run", program, "--print-env", "--error-format", "short"],
+      { cwd: folder?.uri.fsPath ?? path.dirname(program), maxBuffer: 16 * 1024 * 1024 },
+      (error, stdout, stderr) => {
+        if (error) {
+          window.showErrorMessage(`the program's environment couldn't be read: ${(stderr || error.message).trim()}`);
+          resolve(undefined);
+          return;
+        }
+
+        try {
+          const all = JSON.parse(stdout) as Record<string, string>;
+          resolve(Object.fromEntries(Object.entries(all).filter(([name]) => process.env[name] === undefined)));
+        } catch {
+          window.showErrorMessage(`the program's environment couldn't be read: ${stdout.trim()}`);
+          resolve(undefined);
+        }
+      },
+    );
+  });
 }
 
 // lldb-dap: the setting, else on the PATH (as lldb-vscode before LLVM 18),

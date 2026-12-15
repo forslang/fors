@@ -71,6 +71,11 @@ public partial class RunCommand : Command
     Description = "read environment variables for the program from this file, instead of the project's env_files",
   };
 
+  // The variables the program would get, as a JSON object, instead of
+  // running it: for the editor's debugger, which starts the built program
+  // itself.
+  private readonly Option<bool> _printEnv = new("--print-env") { Hidden = true };
+
   // `--hot`'s program: runs on the VM, taking compatible changes itself and
   // exiting for the watcher to restart it otherwise.
   private readonly Option<bool> _hotReload = new("--hot-reload") { Hidden = true };
@@ -104,6 +109,7 @@ public partial class RunCommand : Command
     Add(_hot);
     Add(_hotReload);
     Add(_envFile);
+    Add(_printEnv);
     SetAction(Run);
 
     _dumps = [(_tokens, DumpKind.Tokens), (_ast, DumpKind.Ast), (_bytecode, DumpKind.Bytecode)];
@@ -165,6 +171,11 @@ public partial class RunCommand : Command
       return ExitCode.Failure;
     }
 
+    if (result.GetValue(_printEnv))
+    {
+      return PrintEnvironment();
+    }
+
     if (result.GetValue(_hotReload))
     {
       return Source.TryRead(path, out var hotSource, out var hotError) ? RunHot(hotSource, path) : ConsoleWriter.Fail(hotError);
@@ -194,6 +205,24 @@ public partial class RunCommand : Command
       DumpKind.Ast => DumpAst(Pipeline.Parse(source), path, source),
       _ => throw new UnreachableException($"unhandled dump kind: {dumpKind}")
     };
+  }
+
+  private int PrintEnvironment()
+  {
+    using var stdout = Console.OpenStandardOutput();
+    using (var json = new System.Text.Json.Utf8JsonWriter(stdout))
+    {
+      json.WriteStartObject();
+      foreach (var (name, value) in _environment)
+      {
+        json.WriteString(name, value);
+      }
+
+      json.WriteEndObject();
+    }
+
+    stdout.WriteByte((byte)'\n');
+    return ExitCode.Success;
   }
 
   // Warnings are shown before the program runs, and with its errors when it

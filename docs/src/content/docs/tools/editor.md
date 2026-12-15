@@ -94,7 +94,9 @@ Errors from tasks land in the Problems panel.
 ### The debugger
 
 Press **F5** on a Fors file to debug it, with no setup. A `launch.json` configuration without a
-`program` debugs the project's main file; `args`, `cwd` and `stopOnEntry` can be set too.
+`program` debugs the project's main file; `args`, `cwd`, `env` and `stopOnEntry` can be set too. The
+program gets the environment variables `fors run` gives it: `fors.project`'s `run_env` and
+`env_files` (or `.env`).
 
 F5 builds the program in debug, as `fors build` does, and debugs the executable with `lldb-dap`,
 the debug adapter that comes with LLVM's debugger lldb. Install lldb to use it: on Fedora `sudo dnf

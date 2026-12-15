@@ -110,6 +110,19 @@ public sealed class RunEnvironmentTests : IDisposable
     Assert.Equal("REAL=real\nFILE=project\nLATER=other\nPROJECT=project\n", output);
   }
 
+  // For the editor's debugger, which starts the built program itself: what
+  // the files and the project give, as JSON, the real environment left to
+  // the debugger (it passes it on, and it wins).
+  [Fact]
+  public void PrintEnv_PrintsTheVariables_AsJson_WithoutRunning()
+  {
+    WriteProject();
+    var (exitCode, output, errors) = Run(false, "--print-env");
+    Assert.True(exitCode == 0, errors);
+    Assert.Equal("{\"REAL\":\"file\",\"FILE\":\"file\",\"LATER\":\"file\",\"PROJECT\":\"project\"}\n", output);
+    Assert.False(Directory.Exists(InFolder(".cache")));
+  }
+
   [Fact]
   public void AMissingEnvFileGiven_IsAnError()
   {
