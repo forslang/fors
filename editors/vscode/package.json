@@ -46,6 +46,24 @@
           ],
           "default": "off",
           "description": "Traces the messages between VS Code and the Fors language server."
+        },
+        "fors.debugger.engine": {
+          "type": "string",
+          "enum": [
+            "native",
+            "vm"
+          ],
+          "default": "native",
+          "enumDescriptions": [
+            "Build the program natively in debug and debug it with lldb-dap.",
+            "Debug the program on the VM, through the language server."
+          ],
+          "description": "How F5 debugs a Fors program: natively with lldb-dap (LLVM's debugger), or on the VM."
+        },
+        "fors.debugger.lldbDap": {
+          "type": "string",
+          "default": "",
+          "description": "Path to lldb-dap, for debugging natively. Leave empty to find it on the PATH (or, on macOS, with xcrun)."
         }
       }
     },
@@ -233,6 +251,11 @@
                 },
                 "description": "Arguments for the program (std.env.arguments).",
                 "default": []
+              },
+              "cwd": {
+                "type": "string",
+                "description": "The folder the program runs in, when debugged natively. Left out, the workspace folder.",
+                "default": "${workspaceFolder}"
               }
             }
           }

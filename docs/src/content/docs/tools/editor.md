@@ -78,6 +78,8 @@ Then, in VS Code, run **Developer: Install Extension from Location…** and pick
 | `fors.server.path` | the language server to run: an executable, a command on the `PATH` (`fors-language-server`), or a `.dll` run through `dotnet` |
 | `fors.cli.path` | the `fors` command for running, building and testing (`fors` if it is on the `PATH`) |
 | `fors.trace.server` | log the messages between VS Code and the server: `off`, `messages` or `verbose` |
+| `fors.debugger.engine` | how F5 debugs: `native` (the default, with lldb-dap) or `vm` |
+| `fors.debugger.lldbDap` | the path to `lldb-dap`, when it isn't on the `PATH` |
 
 ### Running, building and testing
 
@@ -92,16 +94,25 @@ Errors from tasks land in the Problems panel.
 ### The debugger
 
 Press **F5** on a Fors file to debug it, with no setup. A `launch.json` configuration without a
-`program` debugs the project's main file. The debugger supports:
+`program` debugs the project's main file; `args`, `cwd` and `stopOnEntry` can be set too.
 
-- breakpoints, with conditions, hit counts and log messages (`{expressions}` in them are filled
-  in)
-- step over, into and out
-- the call stack, with each task as a thread of its own
-- locals and globals, with lists, maps and structs expandable
-- the debug console, watches and hovers, which evaluate any expression while paused
+F5 builds the program in debug, as `fors build` does, and debugs the executable with `lldb-dap`,
+the debug adapter that comes with LLVM's debugger lldb. Install lldb to use it: on Fedora `sudo dnf
+install lldb`, on Debian and Ubuntu `sudo apt install lldb`; on macOS it comes with Xcode's command
+line tools. Build errors land in the Problems panel and the program's output in the Debug Console.
+The debugger supports:
 
-The debugger runs the program on the VM.
+- breakpoints, and step over, into and out
+- the call stack
+- locals and globals, each seen only in the block it is declared in
+
+An `int`, a `float` or a `bool` shows as itself; anything else (text, lists, structs) shows as a
+pointer for now. The debug console takes lldb's commands.
+
+With `fors.debugger.engine` set to `vm`, the debugger runs the program on the VM instead. It shows
+every value as Fors prints it, with lists, maps and structs expandable, shows each task as a thread
+of its own, evaluates any Fors expression in the debug console, in watches and hovers, and takes
+breakpoints with conditions, hit counts and log messages (`{expressions}` in them are filled in).
 
 ## Other editors
 

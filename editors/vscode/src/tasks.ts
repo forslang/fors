@@ -52,8 +52,11 @@ export function registerTasks(context: ExtensionContext) {
 // The CLI, run through dotnet when it is a .dll (the repository's own Debug
 // build by default), or directly otherwise. Read for the task's folder, so a
 // folder's own settings count in a workspace of several folders.
-function cliCommand(context: ExtensionContext, folder: WorkspaceFolder): { command: string; args: string[] } {
-  const configured = workspace.getConfiguration("fors", folder.uri).get<string>("cli.path")?.trim();
+export function cliCommand(
+  context: ExtensionContext,
+  folder: WorkspaceFolder | undefined,
+): { command: string; args: string[] } {
+  const configured = workspace.getConfiguration("fors", folder?.uri).get<string>("cli.path")?.trim();
   const cliPath =
     configured ||
     context.asAbsolutePath(
