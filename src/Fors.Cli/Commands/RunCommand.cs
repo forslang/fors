@@ -439,7 +439,9 @@ public partial class RunCommand : Command
   // The executable, built (inside a project where `build` puts it, so the
   // two share it; otherwise in a cache folder of its own), or why it runs
   // on the VM instead, or neither when it doesn't build (said already).
-  private NativeBuildResult BuildNative(string source, string path, NativeConfiguration configuration)
+  // modules: the watcher's, kept between its builds (see Pipeline.EmitLlvm).
+  private NativeBuildResult BuildNative(string source, string path, NativeConfiguration configuration,
+    ModuleCache? modules = null)
   {
     if (!ProjectCheck.TryRead(path, _format, out var project))
     {
@@ -478,7 +480,7 @@ public partial class RunCommand : Command
     }
 
     return NativeBuild.TryBuild(path, source, output, true, _format, configuration, warningsFirst: true,
-      trace: _tracing);
+      trace: _tracing, modules: modules);
   }
 
   // Built as WebAssembly (where `build --target wasm` puts it in a project,

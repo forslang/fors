@@ -23,8 +23,12 @@ public static partial class Pipeline
   // modules to stderr as it runs, as `fors run --trace` does on the VM.
   // With debugInfo, debug information for a native debugger (see
   // LlvmEmitter.Debug).
+  // With a cache, the modules it holds as they were checked are used again
+  // where they can be (see ModuleCache), as the editor does, and those
+  // checked afresh are kept in it: `fors run --watch` keeps one between
+  // its builds.
   public static LlvmResult EmitLlvm(string source, string sourceName, bool tests = false, bool wasm = false,
-    bool trace = false, bool debugInfo = false)
+    bool trace = false, bool debugInfo = false, ModuleCache? cache = null)
   {
     // the text of each file traced, by its path ("" for the main file),
     // which the labels are cut from
@@ -39,6 +43,8 @@ public static partial class Pipeline
     List<BuildInput>? comptimeFacts;
     try
     {
+      ReuseFrom = cache;
+      KeepTraitWrites = cache is not null;
       checkedProgram = CheckProgramWithChecker(source, sourceName,
         (loaded, _) =>
         {
@@ -52,6 +58,7 @@ public static partial class Pipeline
     {
       comptimeFacts = _recordingBuild ? _comptimeFacts : null;
       (_comptimeFacts, _recordingBuild) = (null, false);
+      KeepTraitWrites = false;
     }
 
     var (program, checker, modules, warnings, diagnostics) = checkedProgram;
@@ -66,19 +73,29 @@ public static partial class Pipeline
       return new LlvmResult("", diagnostics ?? [], warnings);
     }
 
-    var bag = new DiagnosticBag();
-    var text = new LlvmEmitter(sourceName, NativeInputsFor(checker, modules, Path.GetFullPath(ModuleRoot(sourceName))), bag)
+    try
     {
-      Wasm = wasm,
-      DebugInfo = debugInfo && !wasm,
-      TraceSources = trace ? sources : null,
-      TraceWidths = widths,
-    }.Emit(program, tests);
-    return text is null
-      ? new LlvmResult("", [.. bag.OrderBy(d => d.Span.Start.Index)], warnings, Refused: true)
-      : new LlvmResult(text, [], warnings, Inputs: comptimeFacts is null
-        ? null
-        : BuildInputsOf(sourceName, sources.Where(s => s.Key.Length > 0).Select(s => (s.Key, s.Value)), comptimeFacts));
+      var bag = new DiagnosticBag();
+      var text = new LlvmEmitter(sourceName, NativeInputsFor(checker, modules, Path.GetFullPath(ModuleRoot(sourceName))), bag)
+      {
+        Wasm = wasm,
+        DebugInfo = debugInfo && !wasm,
+        TraceSources = trace ? sources : null,
+        TraceWidths = widths,
+      }.Emit(program, tests);
+      return text is null
+        ? new LlvmResult("", [.. bag.OrderBy(d => d.Span.Start.Index)], warnings, Refused: true)
+        : new LlvmResult(text, [], warnings, Inputs: comptimeFacts is null
+          ? null
+          : BuildInputsOf(sourceName, sources.Where(s => s.Key.Length > 0).Select(s => (s.Key, s.Value)), comptimeFacts));
+    }
+    finally
+    {
+      // the impls it registered on its modules' traits, left on for this
+      // (see KeepTraitWrites): taken off, so the traits are as the modules
+      // were checked, for the next build
+      checker.UndoTraitWrites();
+    }
   }
 
   // The program as the checker checked it, with the type it found for each
@@ -192,7 +209,7 @@ public static partial class Pipeline
     foreach (var file in StandardLibrary.FunctionFiles)
     {
       var checker = new TypeChecker(file.Program, NativeDeclarations, new DiagnosticBag(), library: true,
-        preludeEnums: PreludeEnums, prelude: PreludeProgram) { RecordTypes = true };
+        preludeEnums: PreludeEnums, prelude: PreludeProgram) { RecordTypes = true, FirstOrdinal = 600_000_000 };
       checker.Check();
       checkers.Add(checker);
     }
@@ -244,6 +261,9 @@ public static partial class Pipeline
 
     traced?.Invoke(chunk);
 
-    return (program, programChecker, modules, warnings, null);
+    // what the program asked a module for, with a cache, went into a fork
+    // of it (see TypeChecker.ForkWrites), which is what gets compiled
+    var forks = programChecker!.Forks.ToDictionary(f => f.Key, f => f.Value, ReferenceEqualityComparer.Instance);
+    return (program, programChecker, [.. modules.Select(m => forks.GetValueOrDefault(m, m))], warnings, null);
   }
 }

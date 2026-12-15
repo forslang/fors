@@ -891,6 +891,12 @@ public static partial class Pipeline
   // Set by CompileAndAnalyze for the compile it starts, as DescribeInto is.
   [ThreadStatic] private static ModuleCache? ReuseFrom;
 
+  // Set by a native build with a cache for the compile it starts, as
+  // ReuseFrom is: the impls the program registered on its modules' traits
+  // are left on when it compiles, since the backend compiles it after,
+  // which then takes them off (see TypeChecker.UndoTraitWrites).
+  [ThreadStatic] private static bool KeepTraitWrites;
+
   // Set by CompileAndAnalyze for the compile it starts (and taken by it, so
   // a compile started inside it describes nothing).
   [ThreadStatic] private static Action<AnalysisResult>? DescribeInto;
@@ -976,13 +982,15 @@ public static partial class Pipeline
     DescribeInto = null;
     var cache = ReuseFrom;
     ReuseFrom = null;
+    var keepTraitWrites = KeepTraitWrites;
+    KeepTraitWrites = false;
     var excluded = new HashSet<string>();
     while (true)
     {
       try
       {
         return TryCompileAttempt(source, kind, path, readFile, out chunk, out diagnostics, out warnings, trace,
-          onChecked, onModuleChecked, onCompiled, onLoaded, describe, cache, excluded);
+          onChecked, onModuleChecked, onCompiled, onLoaded, describe, cache, excluded, keepTraitWrites);
       }
       catch (ModuleReuseConflict conflict) when (excluded.Add(conflict.Module))
       {
@@ -1085,7 +1093,7 @@ public static partial class Pipeline
     out IReadOnlyList<Diagnostic> warnings, bool trace, Action<ProgramNode, TypeChecker>? onChecked,
     Action<TypeChecker>? onModuleChecked, Action<TypeChecker, Compiler>? onCompiled,
     Action<IReadOnlyList<LoadedModule>, ProgramNode>? onLoaded, Action<AnalysisResult>? describe,
-    ModuleCache? cache, IReadOnlySet<string> excluded)
+    ModuleCache? cache, IReadOnlySet<string> excluded, bool keepTraitWrites = false)
   {
     // A standard library file may use other standard modules
     // (std.time.date_times uses std.time.dates), never a file of its own.
@@ -1139,6 +1147,9 @@ public static partial class Pipeline
       }
     }
 
+    // whether it got as far as a chunk, its impls on modules' traits then
+    // kept for the caller to take off when keepTraitWrites asks it to
+    var compiledFully = false;
     var checker = new TypeChecker(parsed.Program, NativeDeclarations, bag, library: kind == SourceKind.StandardLibrary,
       imports: types, preludeEnums: PreludeEnums, prelude: PreludeProgram)
     {
@@ -1263,12 +1274,16 @@ public static partial class Pipeline
       chunk = compiled;
       onCompiled?.Invoke(checker, compiler);
       onLoaded?.Invoke(loaded.Modules, parsed.Program);
+      compiledFully = true;
       return true;
     }
     finally
     {
       // the modules' traits as they were checked, for the next check
-      checker.UndoTraitWrites();
+      if (!(compiledFully && keepTraitWrites))
+      {
+        checker.UndoTraitWrites();
+      }
     }
   }
 

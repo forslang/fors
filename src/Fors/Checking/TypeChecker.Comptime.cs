@@ -502,6 +502,20 @@ internal partial class TypeChecker : IComptimeHost
 
   private ComptimeExpander Expander(List<Diagnostic> problems) => new(this, problems);
 
+  // The last number given to code worked out while compiling (see
+  // IComptimeHost.NextOrdinal); a fork goes on from its checker's.
+  private int _ordinals = 3_000_000;
+
+  // Where this checker's numbers start: the native backend's own checkers
+  // of the standard library's files count apart from the program's
+  // checkers of the same files, whose code it compiles alongside.
+  internal int FirstOrdinal
+  {
+    init => _ordinals = value;
+  }
+
+  int IComptimeHost.NextOrdinal() => ++_ordinals;
+
   // `_` in a return type is worked out by each copy, which only a function
   // read while compiling gets.
   private void ReportWorkedOut(FunctionDeclaration function)

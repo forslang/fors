@@ -268,15 +268,29 @@ internal interface IComptimeHost
   // known to this checker from now on.
   string HiddenName(object target);
 
+  // A number for code worked out from the code at a place (a copy's, a
+  // loop round's), which its spans carry (Position.Derived) so they differ
+  // from the written ones and each other's. Counted by the checker, so the
+  // same program always gets the same numbers: they reach the names of the
+  // functions compiled from that code, which a build's cached parts are
+  // found by.
+  int NextOrdinal();
+
   // An attribute's struct made in code (`Key()`), field by field.
   ComptimeStruct? StructValue(StructTypeSymbol type, IReadOnlyList<Expression> arguments);
 }
 
 internal sealed class ComptimeExpander(IComptimeHost host, List<Diagnostic> diagnostics)
 {
-  private static int _nextOrdinal = 2_000_000;
+  // This expansion's number, taken when first needed (an expander that
+  // only evaluates takes none).
+  private int? _ordinal;
 
-  private int _ordinal = Interlocked.Increment(ref _nextOrdinal);
+  private int Ordinal
+  {
+    get => _ordinal ??= host.NextOrdinal();
+    set => _ordinal = value;
+  }
 
   private readonly List<Dictionary<string, ComptimeValue?>> _scopes = [];
 
@@ -335,7 +349,7 @@ internal sealed class ComptimeExpander(IComptimeHost host, List<Diagnostic> diag
   // get places of their own), so the editor still sees the code as written.
   public List<Statement> ExpandTopLevel(IReadOnlyList<Statement> statements)
   {
-    _ordinal = 0;
+    Ordinal = 0;
     return Scoped(() =>
     {
       var expanded = new List<Statement>();
@@ -349,7 +363,7 @@ internal sealed class ComptimeExpander(IComptimeHost host, List<Diagnostic> diag
   }
 
   private Span Map(Span span) =>
-    new(span.Start with { Derived = _ordinal }, span.End with { Derived = _ordinal });
+    new(span.Start with { Derived = Ordinal }, span.End with { Derived = Ordinal });
 
   private ParameterDeclaration Parameter(ParameterDeclaration parameter) =>
     parameter with { Span = Map(parameter.Span), Type = Type(parameter.Type) };
@@ -835,12 +849,12 @@ internal sealed class ComptimeExpander(IComptimeHost host, List<Diagnostic> diag
           var hidden = host.HiddenName(@case.Info);
           var types = enumType.ValueTypes(@case.Info);
           var names = @case.Info.Declaration.ValueNames;
-          var bindings = types.Select((_, i) => $"_case·{_ordinal}·{@case.Info.Index}·{i}").ToList();
+          var bindings = types.Select((_, i) => $"_case·{Ordinal}·{@case.Info.Index}·{i}").ToList();
           // each arm and name with spans of its own: what is kept per span
           // (a name's declared type) mustn't be shared between them
           Span Fresh()
           {
-            var ordinal = Interlocked.Increment(ref _nextOrdinal);
+            var ordinal = host.NextOrdinal();
             return new Span(e.Span.Start with { Derived = ordinal }, e.Span.End with { Derived = ordinal });
           }
 
@@ -875,7 +889,7 @@ internal sealed class ComptimeExpander(IComptimeHost host, List<Diagnostic> diag
     var arguments = new List<Expression>();
     foreach (var (name, type, item) in parts)
     {
-      var local = $"_made·{Interlocked.Increment(ref _nextOrdinal)}";
+      var local = $"_made·{host.NextOrdinal()}";
       var at = Fresh(span);
       statements.Add(new BindStatement(Inline(each, parameter, item), local, at, false, at, TypeNodeOf(type, at)));
       var read = new NameExpression(local, at);
@@ -886,9 +900,9 @@ internal sealed class ComptimeExpander(IComptimeHost host, List<Diagnostic> diag
     return new BlockExpression(statements, span);
   }
 
-  private static Span Fresh(Span span)
+  private Span Fresh(Span span)
   {
-    var ordinal = Interlocked.Increment(ref _nextOrdinal);
+    var ordinal = host.NextOrdinal();
     return new Span(span.Start with { Derived = ordinal }, span.End with { Derived = ordinal });
   }
 
@@ -947,8 +961,8 @@ internal sealed class ComptimeExpander(IComptimeHost host, List<Diagnostic> diag
   // a block with its parameter bound to it, with spans of its own.
   private BlockExpression Inline(LambdaExpression each, string parameter, ComptimeValue item)
   {
-    var outer = _ordinal;
-    _ordinal = Interlocked.Increment(ref _nextOrdinal);
+    var outer = Ordinal;
+    Ordinal = host.NextOrdinal();
     try
     {
       return Scoped(() =>
@@ -959,7 +973,7 @@ internal sealed class ComptimeExpander(IComptimeHost host, List<Diagnostic> diag
     }
     finally
     {
-      _ordinal = outer;
+      Ordinal = outer;
     }
   }
 
@@ -1300,11 +1314,11 @@ internal sealed class ComptimeExpander(IComptimeHost host, List<Diagnostic> diag
       var jumps = false;
       foreach (var item in list.Items)
       {
-        var outer = (_ordinal, _loopsInRound, _roundJumps);
+        var outer = (Ordinal, _loopsInRound, _roundJumps);
         // each round has places of its own; code worked out in its written
         // place (ordinal 0, top-level code) keeps them for its first round,
         // so the editor sees the loop's body as written
-        _ordinal = _ordinal == 0 && rounds.Count == 0 ? 0 : Interlocked.Increment(ref _nextOrdinal);
+        Ordinal = Ordinal == 0 && rounds.Count == 0 ? 0 : host.NextOrdinal();
         (_loopsInRound, _roundJumps) = (0, false);
         rounds.Add(Scoped(() =>
         {
@@ -1312,7 +1326,7 @@ internal sealed class ComptimeExpander(IComptimeHost host, List<Diagnostic> diag
           return Block(e.Body);
         }));
         jumps |= _roundJumps;
-        (_ordinal, _loopsInRound, _roundJumps) = outer;
+        (Ordinal, _loopsInRound, _roundJumps) = outer;
         // the rounds after one that always returns never run
         if (AlwaysReturns(rounds[^1]))
         {

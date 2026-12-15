@@ -63,6 +63,19 @@ public sealed class LlvmTests : IDisposable
     return result.Text;
   }
 
+  // The same program gives the same IR each time, even in one process
+  // (`fors run --watch`): the code comptime calls work out is numbered by
+  // the checker, not the process, and the numbers reach the names of the
+  // functions compiled from it, which a build's cached parts are found by.
+  [Fact]
+  public void TheSameProgram_GivesTheSameIr_EachTime()
+  {
+    const string source = "use std.json\nuse std.reflect\nstruct P: json.Jsonable { a: int, b: [string] }\n"
+                          + "fn names[T](value: T): [string] { std.reflect.fields(T) >> for f { std.reflect.name(f) } }\n"
+                          + "P(a: 1, b: []) >> names >> print\nP(a: 1, b: [\"x\"]) >> json.encode >> print\n";
+    Assert.Equal(Ir(source), Ir(source));
+  }
+
   // A call in tail position to a function of the same parameter types is a
   // musttail call, the function's values released before it; one to a
   // function of other parameter types is a plain tail call, and one whose

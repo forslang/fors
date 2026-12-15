@@ -26,7 +26,11 @@ saves counts as one change.
   too.
 - Ctrl+C stops both the watch and the program.
 
-It builds natively, like a plain `fors run`.
+It builds natively, like a plain `fors run`. Between builds it keeps the modules as it checked
+them, and checks again only the ones a change reaches: the file that changed, the files that use
+it, and modules it asked for code (a type deriving `json.Jsonable` has `std.json` make code for
+it, so everything using `std.json` is checked again too). An edit to the main file checks only
+the main file.
 
 ## `--hot`: new code in a running program
 

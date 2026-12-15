@@ -206,9 +206,11 @@ public static class NativeBuild
   // nothing is printed: the caller says why. With progress, a line says
   // when compiling starts and another when clang starts (`fors build`, whose
   // log is often a container's or CI's, where a silent clang looks hung).
+  // modules, when given, keeps the modules checked between builds (see
+  // Pipeline.EmitLlvm).
   public static NativeBuildResult TryBuild(string path, string source, string? output, bool createFolder,
     ErrorFormat format, NativeConfiguration configuration, bool warningsFirst = false, bool progress = false,
-    bool trace = false)
+    bool trace = false, ModuleCache? modules = null)
   {
     if (Unavailable() is { } unavailable)
     {
@@ -233,7 +235,7 @@ public static class NativeBuild
     }
 
     var emitted = Pipeline.EmitLlvm(source, path, trace: trace,
-      debugInfo: configuration == NativeConfiguration.Debug);
+      debugInfo: configuration == NativeConfiguration.Debug, cache: modules);
     if (emitted.Refused)
     {
       return new NativeBuildResult(null, Refusal(path, emitted.Diagnostics[0]));

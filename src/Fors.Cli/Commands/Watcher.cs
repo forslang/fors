@@ -16,6 +16,9 @@ public partial class RunCommand
   // code read while compiling count too, wherever they are. A run on the VM
   // is `fors run --vm` as the process.
   //
+  // A native build here keeps what it checked for the next one, so only
+  // what an edit reaches is checked again.
+  //
   // With `--hot` the process is `fors run --hot-reload`, which takes a
   // change to its functions itself while it runs (see RunHot), so the
   // watcher only starts it again when it ends for a change it can't take,
@@ -39,6 +42,12 @@ public partial class RunCommand
     private readonly List<FileSystemWatcher> _readWatchers = [];
 
     private volatile bool _readChanged;
+
+    // The modules as the last builds checked them: a build checks again
+    // only those that changed, or use or are written into by one that did
+    // (see ModuleCache). The standard library's tables, read once, stay
+    // read too, as the process does.
+    private readonly ModuleCache _modules = new();
 
     private static readonly HashSet<string> Skipped = ["build", "bin", "obj", "node_modules"];
 
@@ -161,7 +170,7 @@ public partial class RunCommand
       Pipeline.TakeComptimeReads();
       if (!vm)
       {
-        var built = command.BuildNative(source, path, configuration);
+        var built = command.BuildNative(source, path, configuration, _modules);
         if (built.Executable is { } executable)
         {
           report = ReportPath();

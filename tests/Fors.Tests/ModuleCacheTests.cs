@@ -270,6 +270,54 @@ public sealed class ModuleCacheTests : IDisposable
   private static string ExamplesFolder([System.Runtime.CompilerServices.CallerFilePath] string thisFile = "") =>
     Path.GetFullPath(Path.Combine(Path.GetDirectoryName(thisFile)!, "..", "..", "examples"));
 
+  // A native build with the cache (`fors run --watch` keeps one) emits
+  // exactly what one from scratch does: the modules it keeps hold the types
+  // the backend compiles with, and what the main file asks a module for
+  // goes into a fork of it, which is what gets compiled. Gives how many
+  // modules it used again.
+  private int NativeStep(string main)
+  {
+    File.WriteAllText(Main, main);
+    var cached = Pipeline.EmitLlvm(main, Main, debugInfo: true, cache: _cache);
+    var fresh = Pipeline.EmitLlvm(main, Main, debugInfo: true);
+    Assert.Empty(fresh.Diagnostics);
+    Assert.Empty(cached.Diagnostics);
+    Assert.Equal(Shown(fresh.Warnings), Shown(cached.Warnings));
+    Assert.Equal(fresh.Text, cached.Text);
+    return _cache.LastReused;
+  }
+
+  // A module written as it is on disk, which a native build reads.
+  private void Saved(string name, string text) => File.WriteAllText(Path.Combine(_folder, name), text);
+
+  [Fact]
+  public void ANativeBuild_UsingTheCache_EmitsWhatOneFromScratchDoes()
+  {
+    Saved("shapes.fors", "pub struct Point { x: int, y: int }\npub fn sum(p: Point): int { p.x + p.y }\n");
+    Saved("reflect.fors",
+      "use std.reflect\npub fn names[T](value: T): [string] { std.reflect.fields(T) >> for f { std.reflect.name(f) } }\n");
+    Saved("people.fors", "use std.json\npub struct Person: json.Jsonable { name: string }\n");
+    const string uses = "use shapes\nuse reflect\nuse people\nuse std.json\n";
+    const string body = "shapes.Point(x: 1, y: 2) >> shapes.sum >> print\npeople.Person(name: \"a\") >> json.encode >> print\n";
+    Assert.Equal(0, NativeStep(uses + body));
+    var all = NativeStep(uses + body + "\n");
+    Assert.True(all > 3);
+
+    // the main file's own types, which modules make copies for
+    const string own = "struct Q: json.Jsonable { a: int, b: [string] }\n";
+    Assert.Equal(all, NativeStep(uses + own + body + "Q(a: 1, b: []) >> reflect.names >> print\nQ(a: 2, b: [\"x\"]) >> json.encode >> print\n"));
+    Assert.Equal(all, NativeStep(uses + own.Replace("a: int", "a: int, c: bool = true") + body
+                                 + "Q(a: 1, b: []) >> reflect.names >> print\n"));
+    Assert.Equal(all, NativeStep(uses + body));
+
+    // a module changed, and what uses it checked again
+    Saved("shapes.fors", "pub struct Point { x: int, y: int, z: int = 3 }\npub fn sum(p: Point): int { p.x + p.y + p.z }\n");
+    Assert.True(NativeStep(uses + body) < all);
+    Saved("people.fors", "use std.json\npub struct Person: json.Jsonable { name: string, age: int = 4 }\n");
+    NativeStep(uses + body);
+    Assert.Equal(all, NativeStep(uses + body + "\n"));
+  }
+
   // The standard library's modules, several layers of them, and a file
   // that doesn't parse in between.
   [Fact]
