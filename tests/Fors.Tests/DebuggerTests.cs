@@ -7,8 +7,9 @@ namespace Fors.Tests;
 // A debug build in a native debugger: lldb, with the script for Fors values
 // the VS Code extension loads (editors/vscode/lldb/fors_lldb.py), shows
 // each variable with its Fors type and as Fors prints it, with its parts
-// to expand, and a loop's variables only in the loop. Skipped without clang, cargo or lldb, and on
-// Windows, whose debug information is CodeView.
+// to expand, a loop's variables only in the loop, and the calls as written.
+// Skipped without clang, cargo or lldb, and on Windows, whose debug
+// information is CodeView.
 public sealed class DebuggerTests : IDisposable
 {
   private readonly string _folder = Directory.CreateTempSubdirectory("fors-debugger-").FullName;
@@ -54,6 +55,12 @@ public sealed class DebuggerTests : IDisposable
     [pair.0, maybe ?? 0, sum] >> print
     [nothing ?? "-"] >> print
     ratio >> print
+    fn twice[T](x: T): (T, T) {
+      (x, x) -> both
+      both
+    }
+    [1, 2] >> std.lists.map(fn(n) { (n >> twice).0 }) >> print
+    "a" >> twice >> print
     """;
 
   // lldb run in batch: the commands, then the program killed.
@@ -168,5 +175,25 @@ public sealed class DebuggerTests : IDisposable
     // the loop only read the list, which a debug build leaves with xs
     Assert.Contains("([int]) xs = [1, 2]", stops[2]);
     Assert.DoesNotContain("doubled", stops[2].Split("frame variable")[1]);
+  }
+
+  [Fact]
+  public void TheCallStack_ShowsTheCalls_AsWritten()
+  {
+    var (output, ran) = Debug("breakpoint set -n twice", "run", "bt 4");
+    if (!ran)
+    {
+      return;
+    }
+
+    var stack = output.Split("(lldb) bt 4")[1];
+    // a generic function's copy by its name, the lambda that calls it (one
+    // whose last thing is the call has made way for it, as a tail call), and
+    // the standard library's function that calls the lambda, with its module
+    Assert.Contains("`twice(x=1) at program.fors:36", stack);
+    Assert.Contains("`fn(n=1) at program.fors:39", stack);
+    Assert.Contains("`std.lists.map(items=[1, 2], ", stack);
+    Assert.Contains("`main at program.fors:39", stack);
+    Assert.DoesNotContain("·", stack);
   }
 }

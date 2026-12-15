@@ -104,8 +104,11 @@ install lldb`, on Debian and Ubuntu `sudo apt install lldb`; on macOS it comes w
 line tools. Build errors land in the Problems panel and the program's output in the Debug Console.
 The debugger supports:
 
-- breakpoints, and step over, into and out
-- the call stack
+- breakpoints, and step over, into and out; a step stays in the program's code, going through the
+  standard library's functions (into a lambda one of them calls, say)
+- the call stack, of the program's functions and the standard library's (as `std.lists.map`), with
+  their lines; a function whose last thing is a call has made way for the function it calls, as
+  the call's a tail call
 - locals and globals, each seen only in the block it is declared in, with its Fors type and as Fors
   prints it (`Health(status: "ok")`, `[1, 2, 3]`), in the Variables panel and on hover
 - a struct's fields, a list's or a set's items, a map's values (named by their keys), a tuple's

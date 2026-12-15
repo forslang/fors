@@ -109,6 +109,7 @@ internal sealed partial class LlvmEmitter(string file, NativeInputs inputs, Diag
     // and the statement being written.
     public string? Subprogram;
     public string? SubprogramFile;
+    public bool LibrarySubprogram;
     public string? Location;
     public Span? Statement;
 
@@ -901,16 +902,16 @@ internal sealed partial class LlvmEmitter(string file, NativeInputs inputs, Diag
   private V TailCall(string callee, IReadOnlyList<string> parameterTypes, string arguments, TypeSymbol returns)
   {
     ReleaseScopesFrom(0);
-    var kind = string.Join(", ", parameterTypes) == _f.Signature ? "musttail" : "tail";
+    var kind = string.Join(", ", parameterTypes) == _f.Signature ? "musttail " : "tail ";
     if (IsVoid(returns))
     {
-      Emit($"{kind} call void {callee}({arguments})");
+      Emit($"{kind}call void {callee}({arguments})");
       Terminate("ret void");
     }
     else
     {
       var value = Temp();
-      Emit($"{value} = {kind} call {Ir(returns)} {callee}({arguments})");
+      Emit($"{value} = {kind}call {Ir(returns)} {callee}({arguments})");
       Terminate($"ret {Ir(returns)} {value}");
     }
 

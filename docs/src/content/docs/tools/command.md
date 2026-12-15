@@ -139,7 +139,9 @@ in `runtime/lldb/fors_lldb.py`, and the VS Code extension loads it by itself:
 (lldb) command script import /path/to/fors/runtime/lldb/fors_lldb.py
 ```
 
-The standard library's functions have no lines, so stepping goes over them.
+The standard library's functions show in the call stack as `std.<module>.<name>`, with their lines.
+The script makes lldb's step into go through them, to the program's code they call. A copy of a
+generic function has the function's name, so a breakpoint on it stops in each.
 
 ### WebAssembly
 

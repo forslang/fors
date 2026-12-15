@@ -51,6 +51,9 @@ def __lldb_init_module(debugger, _internal_dict):
         'type synthetic add --category fors --python-class fors_lldb.Children --regex "^desc\\.[0-9]+$"'
     )
     debugger.HandleCommand("type category enable fors")
+    # the standard library's functions (named std.<module>.<name>) have their
+    # lines, for the call stack, but stepping goes over them
+    debugger.HandleCommand("settings set target.process.thread.step-avoid-regexp ^std\\.")
 
 
 def _descriptor(sbtype):

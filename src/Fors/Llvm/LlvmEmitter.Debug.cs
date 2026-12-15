@@ -91,15 +91,26 @@ internal sealed partial class LlvmEmitter
     return id;
   }
 
-  // Starts the function's subprogram, unless it is the standard library's:
-  // its name as the debugger shows it (as its frame's name, rather than
-  // its symbol), and where it is declared. Its instructions have that
-  // place until a statement's.
+  // Starts the function's subprogram: its name as the debugger shows it
+  // (as its frame's name, rather than its symbol; a generic function's copy
+  // as the function, a standard library function as std.<module>.<name>,
+  // which the debugger's script steps over), and where it is declared.
   private void StartSubprogram(string name, Span span)
   {
-    if (!DebugInfo || IsLibrary(span))
+    if (!DebugInfo)
     {
       return;
+    }
+
+    if (name.IndexOf('·') is > 0 and var copy)
+    {
+      name = name[..copy];
+    }
+
+    _f.LibrarySubprogram = IsLibrary(span);
+    if (_f.LibrarySubprogram && span.Start.File is { } file && Pipeline.StandardModuleOf(file) is var module)
+    {
+      name = $"{module ?? "std"}.{name}";
     }
 
     var fileNode = DebugFile(span.Start);
@@ -109,8 +120,17 @@ internal sealed partial class LlvmEmitter
     _f.Subprogram = DebugNode($"!DISubprogram(name: {DebugString(name)}, "
                               + $"scope: {fileNode}, file: {fileNode}, line: {line}, type: {type}, scopeLine: {line}, "
                               + $"spFlags: DISPFlagDefinition, unit: {DebugUnit})", distinct: true);
-    _f.Location = DebugLocation(span.Start);
+    // what comes before the first statement (the parameters stored) has no
+    // line, so a debugger stepping in stops at the first statement, with
+    // the parameters there
+    _f.Location = SharedDebugNode($"!DILocation(line: 0, scope: {_f.Subprogram})");
   }
+
+  // Whether a place is shown as it is: any but the standard library's,
+  // which is only in its own functions (line 0 where the compiler wrote its
+  // code into the program's functions, so stepping through them stays in
+  // the program's code).
+  private bool IsShownPlace(Span span) => !IsLibrary(span) || _f.LibrarySubprogram;
 
   // What a function's `define` ends with: its subprogram, if it has one.
   private string DebugAttachment => _f.Subprogram is { } subprogram ? $" !dbg {subprogram}" : "";
@@ -118,12 +138,12 @@ internal sealed partial class LlvmEmitter
   // The place of a statement, or of a function's start: in the innermost
   // block with variables (or the function's subprogram), or in another
   // file's code written into it (a module's top-level code, which main
-  // runs); the standard library's code has none (line 0), so a debugger
-  // steps over it.
+  // runs); the standard library's code written into the program's
+  // functions has none (line 0), so a debugger steps over it.
   private string DebugLocation(Position position)
   {
     var (scope, scopeFile) = InnermostDebugScope();
-    if (position.File is { } library && Pipeline.IsStandardLibraryFile(library))
+    if (!_f.LibrarySubprogram && position.File is { } library && Pipeline.IsStandardLibraryFile(library))
     {
       return SharedDebugNode($"!DILocation(line: 0, scope: {scope})");
     }
@@ -158,7 +178,7 @@ internal sealed partial class LlvmEmitter
   {
     var (parent, file) = InnermostDebugScope();
     var (line, column) = (0, 0);
-    if (_f.Statement is { } statement && !IsLibrary(statement))
+    if (_f.Statement is { } statement && IsShownPlace(statement))
     {
       file = DebugFile(statement.Start);
       (line, column) = (statement.Start.Line, statement.Start.Column);
@@ -222,7 +242,7 @@ internal sealed partial class LlvmEmitter
     }
 
     var span = _f.Statement;
-    var line = span is { } s1 && !IsLibrary(s1) ? s1.Start.Line : 0;
+    var line = span is { } s1 && IsShownPlace(s1) ? s1.Start.Line : 0;
     var fileNode = span is { } s ? DebugFile(s.Start) : DebugFile(new Position(0, 1, 1));
     var arg = argument > 0 ? $"arg: {argument.ToString(CultureInfo.InvariantCulture)}, " : "";
     var variable = DebugNode($"!DILocalVariable(name: {DebugString(name)}, {arg}scope: {scope}, "
