@@ -106,7 +106,7 @@ public class SetupCommand : Command
     }
 
     var osRelease = File.Exists("/etc/os-release") ? File.ReadAllText("/etc/os-release") : "";
-    return clang && wasm ? [] : [new Step(LinuxCommand(osRelease, wasm: !wasm), null)];
+    return clang && wasm ? [] : [new Step(LinuxCommand(osRelease), null)];
   }
 
   // LLVM (clang and lld) through winget.
@@ -125,10 +125,11 @@ public class SetupCommand : Command
     new("winget " + string.Join(' ', arguments.Select(a => a.Contains(' ') ? $"\"{a}\"" : a)),
       winget ? ["winget", .. arguments] : null);
 
-  // The command installing clang (and lld, for WebAssembly) with the
-  // package manager of the distribution /etc/os-release names, by its ID or
-  // the ones it is like.
-  public static string LinuxCommand(string osRelease, bool wasm)
+  // The command installing clang and lld with the package manager of the
+  // distribution /etc/os-release names, by its ID or the ones it is like:
+  // lld links WebAssembly, and native programs faster than the system's
+  // linker (see NativeBuild.HasLld).
+  public static string LinuxCommand(string osRelease)
   {
     var fields = osRelease.Split('\n')
       .Select(line => line.Split('=', 2))
@@ -136,33 +137,32 @@ public class SetupCommand : Command
       .ToDictionary(parts => parts[0].Trim(), parts => parts[1].Trim().Trim('"'), StringComparer.Ordinal);
     var ids = $"{fields.GetValueOrDefault("ID")} {fields.GetValueOrDefault("ID_LIKE")}"
       .Split(' ', StringSplitOptions.RemoveEmptyEntries);
-    var lld = wasm ? " lld" : "";
     if (ids.Any(id => id is "debian" or "ubuntu"))
     {
-      return $"sudo apt install clang libc6-dev{lld}";
+      return "sudo apt install clang lld libc6-dev";
     }
 
     if (ids.Any(id => id is "fedora" or "rhel" or "centos"))
     {
-      return $"sudo dnf install clang{lld}";
+      return "sudo dnf install clang lld";
     }
 
     if (ids.Any(id => id is "arch"))
     {
-      return $"sudo pacman -S clang{lld}";
+      return "sudo pacman -S clang lld";
     }
 
     if (ids.Any(id => id.StartsWith("opensuse", StringComparison.Ordinal) || id == "suse"))
     {
-      return $"sudo zypper install clang{lld}";
+      return "sudo zypper install clang lld";
     }
 
     if (ids.Any(id => id is "alpine"))
     {
-      return $"sudo apk add clang musl-dev{lld}";
+      return "sudo apk add clang lld musl-dev";
     }
 
-    return $"install clang{(wasm ? " and lld" : "")} with your system's package manager";
+    return "install clang and lld with your system's package manager";
   }
 
   private static void Report(bool there, string what, bool needed = true)

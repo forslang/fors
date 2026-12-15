@@ -34,13 +34,16 @@ with `clang`, so that is installed too.
    `export PATH="$HOME/.local/bin:$PATH"` to `~/.bashrc` (or your shell's file) and open a new
    terminal.
 
-3. Install `clang` (version 15 or later) with your package manager:
+3. Install `clang` (version 15 or later) and `lld` with your package manager:
 
    ```sh
-   sudo apt install clang libc6-dev   # Debian, Ubuntu
-   sudo dnf install clang             # Fedora, RHEL
-   sudo pacman -S clang               # Arch
+   sudo apt install clang lld libc6-dev   # Debian, Ubuntu
+   sudo dnf install clang lld             # Fedora, RHEL
+   sudo pacman -S clang lld               # Arch
    ```
+
+   `lld` is LLVM's linker. Builds work without it, but link with the system's slower linker, and
+   `--target wasm` needs it.
 
    Packages are fetched with `git`, so install that too if you'll use them.
 

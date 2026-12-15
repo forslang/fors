@@ -224,7 +224,7 @@ To build programs, install what is missing:
 
 | System | What it needs | How `fors setup` installs it |
 | --- | --- | --- |
-| Linux | `clang` (and `lld` for WebAssembly) | prints the command for your distribution's package manager |
+| Linux | `clang`, and `lld` (which links faster, and links WebAssembly) | prints the command for your distribution's package manager |
 | macOS | Xcode's command line tools | offers to run `xcode-select --install` |
 | Windows | LLVM, and Visual Studio's C++ build tools (the libraries clang links with) | offers to install both with `winget` |
 

@@ -263,7 +263,7 @@ public static partial class Pipeline
 
     // what the program asked a module for, with a cache, went into a fork
     // of it (see TypeChecker.ForkWrites), which is what gets compiled
-    var forks = programChecker!.Forks.ToDictionary(f => f.Key, f => f.Value, ReferenceEqualityComparer.Instance);
+    var forks = new Dictionary<TypeChecker, TypeChecker>(programChecker!.Forks, ReferenceEqualityComparer.Instance);
     return (program, programChecker, [.. modules.Select(m => forks.GetValueOrDefault(m, m))], warnings, null);
   }
 }

@@ -53,7 +53,19 @@ public static class NativeBuild
   public static bool IsSupported => OperatingSystem.IsLinux() || OperatingSystem.IsWindows() || OperatingSystem.IsMacOS();
 
   private static string[] SystemLibraries =>
-    OperatingSystem.IsWindows() ? WindowsLibraries : OperatingSystem.IsMacOS() ? MacLibraries : LinuxLibraries;
+    OperatingSystem.IsWindows() ? WindowsLibraries
+    : OperatingSystem.IsMacOS() ? MacLibraries
+    : HasLld() ? ["-fuse-ld=lld", .. LinuxLibraries]
+    : LinuxLibraries;
+
+  // Whether LLVM's linker is there on Linux (ld.lld on the PATH or next to
+  // clang), which clang then links with rather than the system's: it links
+  // a large program's debug build in a quarter of the time (weatherapi's in
+  // 0.08 s rather than 0.33 s), and a rebuild of one changed part links the
+  // whole program again.
+  private static bool HasLld() =>
+    OnPath("ld.lld")
+    || FindOnPath("clang") is { } clang && File.Exists(Path.Combine(Path.GetDirectoryName(clang)!, "ld.lld"));
 
   // The runtime's static library, named as cargo names it on this system.
   private static string LibraryName => OperatingSystem.IsWindows() ? "fors_runtime.lib" : "libfors_runtime.a";

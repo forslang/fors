@@ -264,21 +264,19 @@ public sealed class CommandRunTests : IDisposable
     Assert.Equal(ExitCode.Success, Invoke("setup"));
   }
 
-  // The package manager's command for clang, by the distribution, or what
-  // it is like.
+  // The package manager's command for clang and lld, by the distribution,
+  // or what it is like.
   [Theory]
-  [InlineData("ID=ubuntu\nID_LIKE=debian\n", false, "sudo apt install clang libc6-dev")]
-  [InlineData("ID=debian\n", true, "sudo apt install clang libc6-dev lld")]
-  [InlineData("NAME=\"Fedora Linux\"\nID=fedora\n", true, "sudo dnf install clang lld")]
-  [InlineData("ID=\"rocky\"\nID_LIKE=\"rhel centos fedora\"\n", false, "sudo dnf install clang")]
-  [InlineData("ID=endeavouros\nID_LIKE=arch\n", false, "sudo pacman -S clang")]
-  [InlineData("ID=\"opensuse-tumbleweed\"\nID_LIKE=\"opensuse suse\"\n", false, "sudo zypper install clang")]
-  [InlineData("ID=alpine\n", false, "sudo apk add clang musl-dev")]
-  [InlineData("ID=nixos\n", true, "install clang and lld with your system's package manager")]
-  [InlineData("", false, "install clang with your system's package manager")]
-  public void Setup_NamesThePackageManagersCommand(string osRelease, bool wasm, string expected)
+  [InlineData("ID=ubuntu\nID_LIKE=debian\n", "sudo apt install clang lld libc6-dev")]
+  [InlineData("NAME=\"Fedora Linux\"\nID=fedora\n", "sudo dnf install clang lld")]
+  [InlineData("ID=\"rocky\"\nID_LIKE=\"rhel centos fedora\"\n", "sudo dnf install clang lld")]
+  [InlineData("ID=endeavouros\nID_LIKE=arch\n", "sudo pacman -S clang lld")]
+  [InlineData("ID=\"opensuse-tumbleweed\"\nID_LIKE=\"opensuse suse\"\n", "sudo zypper install clang lld")]
+  [InlineData("ID=alpine\n", "sudo apk add clang lld musl-dev")]
+  [InlineData("", "install clang and lld with your system's package manager")]
+  public void Setup_NamesThePackageManagersCommand(string osRelease, string expected)
   {
-    Assert.Equal(expected, SetupCommand.LinuxCommand(osRelease, wasm));
+    Assert.Equal(expected, SetupCommand.LinuxCommand(osRelease));
   }
 
   // The option for the VM isn't offered, but is there.
