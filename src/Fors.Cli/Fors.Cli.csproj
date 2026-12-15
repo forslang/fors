@@ -34,6 +34,9 @@
             <WasmRuntimeLibrary Include="..\..\runtime\target\wasm32-unknown-unknown\release\libfors_runtime.a" Condition="Exists('..\..\runtime\target\wasm32-unknown-unknown\release\libfors_runtime.a')"/>
         </ItemGroup>
         <Copy SourceFiles="@(WasmRuntimeLibrary)" DestinationFolder="$(PublishDir)runtime\wasm32" SkipUnchangedFiles="true"/>
+        <!-- and lldb's script for Fors values in a debug build (the VS Code
+             extension's), in runtime/lldb, for debugging without the editor -->
+        <Copy SourceFiles="..\..\editors\vscode\lldb\fors_lldb.py" DestinationFolder="$(PublishDir)runtime\lldb" SkipUnchangedFiles="true"/>
     </Target>
 
 </Project>

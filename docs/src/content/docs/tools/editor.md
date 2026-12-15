@@ -108,12 +108,15 @@ The debugger supports:
 - the call stack
 - locals and globals, each seen only in the block it is declared in, with its Fors type and as Fors
   prints it (`Health(status: "ok")`, `[1, 2, 3]`), in the Variables panel and on hover
+- a struct's fields, a list's or a set's items, a map's values (named by their keys), a tuple's
+  elements and an enum case's values, expanded
 
-A long value is cut short. Lists, maps and structs can't be expanded yet. The debug console takes
-lldb's commands. A variable whose value was handed on at its last use shows as `(empty)`.
+A long value is cut short, and a list, a set or a map shows its first 1000 items. The debug console
+takes lldb's commands. A variable whose value was passed on to a call at its last use, which may
+change it in place, shows as `(empty)` after it.
 
-With `fors.debugger.engine` set to `vm`, the debugger runs the program on the VM instead. It
-expands lists, maps and structs, shows each task as a thread of its own, evaluates any Fors expression in the debug console, in watches and hovers, and takes
+With `fors.debugger.engine` set to `vm`, the debugger runs the program on the VM instead. It shows
+each task as a thread of its own, evaluates any Fors expression in the debug console, in watches and hovers, and takes
 breakpoints with conditions, hit counts and log messages (`{expressions}` in them are filled in).
 
 ## Other editors

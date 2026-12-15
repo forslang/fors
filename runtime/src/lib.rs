@@ -30,8 +30,8 @@
 //!   and clock, and `std.project.path`.
 //! - [`net`]: `std.system`'s TCP primitives and percent-decoding, which
 //!   `std.http` is written over.
-//! - [`debug`]: `fors_debug_show`, which a debugger calls to show a value
-//!   as Fors prints it.
+//! - [`debug`]: `fors_debug_show` and `fors_debug_item`, which a debugger
+//!   calls to show a value as Fors prints it and to find a map's items.
 //! - [`desc`]: what a container knows about its items, which the compiler
 //!   writes once per type.
 //! - [`list`]: what a list is at the boundary, its reference counting, and

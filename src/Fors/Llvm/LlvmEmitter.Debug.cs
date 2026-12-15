@@ -32,6 +32,8 @@ internal sealed partial class LlvmEmitter
   private readonly Dictionary<TypeSymbol, string?> _debugTypes = [];
   private readonly List<string> _debugGlobals = [];
   private readonly SortedSet<string> _debugDescs = new(StringComparer.Ordinal);
+  private readonly Queue<TypeSymbol> _debugShapesWanted = [];
+  private readonly List<string> _debugShapes = [];
   private string? _debugUnit;
 
   // A node of its own (a subprogram, a variable), by its number.
@@ -281,6 +283,7 @@ internal sealed partial class LlvmEmitter
     {
       var desc = Desc(type);
       _debugDescs.Add(desc);
+      _debugShapesWanted.Enqueue(type);
       // a struct without members either way, so a debugger shows only
       // what the script gives (not an address first) and no children
       var held = SharedDebugNode($"!DICompositeType(tag: DW_TAG_structure_type, "
@@ -295,9 +298,88 @@ internal sealed partial class LlvmEmitter
     return node;
   }
 
+  // What a value of each type described holds, for a debugger to show as
+  // its children: a struct named `fors.<kind>.desc.N` whose members are
+  // them, each named and of its type, at its offset in the value's block (a
+  // struct's, an enum case's) or in the value itself (a tuple's, an
+  // optional's). Kept in the compile unit's retained types, as no variable
+  // has them. Each member's type is described too, which may want more.
+  //
+  //   struct    the fields, after the block's count
+  //   tuple     the elements
+  //   optional  `value`: in its slot, or after the flag saying it's there
+  //   list      `item`, of the item type (the items follow the list's header)
+  //   set       `item`, as a list
+  //   map       `key` and `value`, as in an entry
+  //   enum      a member per case, in order, of a struct of its values,
+  //             after the block's count and the case's number
+  private void DescribeShapes()
+  {
+    if (!DebugInfo)
+    {
+      return;
+    }
+
+    while (_debugShapesWanted.TryDequeue(out var type))
+    {
+      var desc = Desc(type)[1..];
+      var shape = type switch
+      {
+        StructTypeSymbol s => ("struct", ShapeMembers([TypeSymbol.Int, .. s.Fields.Select(f => f.Type)],
+          [null, .. s.Fields.Select(f => f.Name)])),
+        TupleTypeSymbol t => ("tuple", ShapeMembers(t.Elements, [.. t.Elements.Select((_, i) => (string?)$"{i}")])),
+        OptionalTypeSymbol o when IsPointer(o.Inner) => ("optional", ShapeMembers([o.Inner], ["value"])),
+        OptionalTypeSymbol o when !IsVoid(o.Inner) => ("optional", ShapeMembers([TypeSymbol.Bool, o.Inner], [null, "value"])),
+        ListTypeSymbol l => ("list", ShapeMembers([l.Element], ["item"])),
+        SetTypeSymbol s => ("set", ShapeMembers([s.Element], ["item"])),
+        MapTypeSymbol m => ("map", ShapeMembers([m.Key, m.Value], ["key", "value"])),
+        EnumTypeSymbol e => ("enum", e.Definition.Cases.Select(c =>
+        {
+          var values = e.ValueTypes(c);
+          var names = c.Declaration.ValueNames?.Select(n => n.Text).ToList();
+          var fields = ShapeMembers([TypeSymbol.Int, TypeSymbol.Int, .. values],
+            [null, null, .. values.Select((_, i) => (string?)(names is { } named && i < named.Count ? named[i] : $"{i}"))]);
+          var block = SharedDebugNode($"!DICompositeType(tag: DW_TAG_structure_type, name: {DebugString($"fors.case.{desc}.{c.Index}")}, "
+                                      + $"size: 0, elements: {SharedDebugNode($"!{{{string.Join(", ", fields)}}}")})");
+          return SharedDebugNode($"!DIDerivedType(tag: DW_TAG_member, name: {DebugString(c.Name)}, baseType: {block}, size: 0, offset: 0)");
+        }).ToList()),
+        _ => (null, []),
+      };
+      if (shape is (string kind, var members))
+      {
+        _debugShapes.Add(SharedDebugNode($"!DICompositeType(tag: DW_TAG_structure_type, name: {DebugString($"fors.{kind}.{desc}")}, "
+                                         + $"size: 0, elements: {SharedDebugNode($"!{{{string.Join(", ", members)}}}")})"));
+      }
+    }
+  }
+
+  // Members for the named values of a block laid out as C would lay out
+  // the types (a null name is there only for the offsets: a count, a case's
+  // number, an optional's flag), of the types a debugger can show.
+  private List<string> ShapeMembers(IReadOnlyList<TypeSymbol> types, IReadOnlyList<string?> names)
+  {
+    var members = new List<string>();
+    var offset = 0;
+    for (var i = 0; i < types.Count; i++)
+    {
+      var (size, align) = Layout(types[i]);
+      offset = (offset + align - 1) / align * align;
+      if (names[i] is { } name && !IsVoid(types[i]) && DebugType(types[i]) is { } typeNode)
+      {
+        members.Add(SharedDebugNode($"!DIDerivedType(tag: DW_TAG_member, name: {DebugString(name)}, baseType: {typeNode}, "
+                                    + $"size: {(size * 8).ToString(CultureInfo.InvariantCulture)}, "
+                                    + $"offset: {(offset * 8).ToString(CultureInfo.InvariantCulture)})"));
+      }
+
+      offset += size;
+    }
+
+    return members;
+  }
+
   // What the debugger's script calls, kept by the linker (which drops what
-  // nothing uses): the runtime's fors_debug_show, and the descriptors of the
-  // types described.
+  // nothing uses): the runtime's fors_debug_show and fors_debug_item, and the
+  // descriptors of the types described.
   private string DebugKept()
   {
     if (_debugDescs.Count == 0)
@@ -305,9 +387,9 @@ internal sealed partial class LlvmEmitter
       return "";
     }
 
-    var kept = string.Join(", ", _debugDescs.Prepend("@fors_debug_show").Select(name => $"ptr {name}"));
-    return "declare ptr @fors_debug_show(ptr, ptr, i64)\n"
-           + $"@fors.debug.kept = internal constant [{(_debugDescs.Count + 1).ToString(CultureInfo.InvariantCulture)} x ptr] [{kept}]\n"
+    var kept = string.Join(", ", _debugDescs.Prepend("@fors_debug_item").Prepend("@fors_debug_show").Select(name => $"ptr {name}"));
+    return "declare ptr @fors_debug_show(ptr, ptr, i64)\ndeclare ptr @fors_debug_item(ptr, i64)\n"
+           + $"@fors.debug.kept = internal constant [{(_debugDescs.Count + 2).ToString(CultureInfo.InvariantCulture)} x ptr] [{kept}]\n"
            + "@llvm.used = appending global [1 x ptr] [ptr @fors.debug.kept], section \"llvm.metadata\"\n";
   }
 
@@ -320,10 +402,11 @@ internal sealed partial class LlvmEmitter
       return "";
     }
 
+    var retained = _debugShapes.Count > 0 ? $", retainedTypes: {SharedDebugNode($"!{{{string.Join(", ", _debugShapes)}}}")}" : "";
     var globals = _debugGlobals.Count > 0 ? $", globals: {SharedDebugNode($"!{{{string.Join(", ", _debugGlobals)}}}")}" : "";
     _debugNodes[int.Parse(_debugUnit[1..], CultureInfo.InvariantCulture)] =
       $"distinct !DICompileUnit(language: DW_LANG_C, file: {DebugFile(new Position(0, 1, 1))}, producer: \"fors\", "
-      + $"isOptimized: false, runtimeVersion: 0, emissionKind: FullDebug{globals})";
+      + $"isOptimized: false, runtimeVersion: 0, emissionKind: FullDebug{globals}{retained})";
     var format = DebugNode(OperatingSystem.IsWindows() ? "!{i32 2, !\"CodeView\", i32 1}" : "!{i32 7, !\"Dwarf Version\", i32 5}");
     var version = DebugNode("!{i32 2, !\"Debug Info Version\", i32 3}");
     var text = new StringBuilder();

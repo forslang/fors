@@ -1,4 +1,5 @@
-//! What a debugger asks a paused program: a value as Fors shows it.
+//! What a debugger asks a paused program: a value as Fors shows it, and
+//! where a map's or a set's items are.
 //!
 //! A debug build describes each variable's type to the debugger along
 //! with its type's [`Desc`] (see the compiler's `LlvmEmitter.Debug`), and
@@ -9,6 +10,7 @@
 use crate::builder::{self, fors_builder_finish, fors_builder_limited};
 use crate::desc::Desc;
 use crate::text::fors_text_release;
+use crate::tree::{self, Tree};
 use std::cell::RefCell;
 
 thread_local! {
@@ -41,4 +43,20 @@ pub unsafe extern "C" fn fors_debug_show(desc: *const Desc, slot: *const u8, lim
         shown.push(0);
         shown.as_ptr()
     })
+}
+
+/// The address of a map's or a set's item at `index` in order (a map's is
+/// its `(key, value)` entry), or null past the last: their items are kept
+/// in chunks the debugger can't read itself.
+///
+/// # Safety
+///
+/// `tree` must point to a live map or set.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn fors_debug_item(tree: *const Tree, index: i64) -> *const u8 {
+    if index < 0 {
+        return std::ptr::null();
+    }
+    // SAFETY: the caller guarantees a live tree
+    unsafe { tree::item_at(tree, index as usize) }
 }

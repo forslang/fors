@@ -96,6 +96,27 @@ unsafe fn items(tree: *const Tree) -> impl Iterator<Item = *mut u8> {
     }
 }
 
+/// The address of the item at `index` in order, or null past the last,
+/// for a debugger showing a map's or a set's items.
+///
+/// # Safety
+///
+/// `tree` must point to a live tree.
+pub(crate) unsafe fn item_at(tree: *const Tree, index: usize) -> *const u8 {
+    let mut index = index;
+    // SAFETY: the caller guarantees a live tree
+    for &chunk in unsafe { chunks(tree) }.iter() {
+        // SAFETY: a tree's chunks are live lists
+        let length = unsafe { list::length(chunk) };
+        if index < length {
+            // SAFETY: within the chunk
+            return unsafe { list::slot(chunk, index) };
+        }
+        index -= length;
+    }
+    std::ptr::null()
+}
+
 /// Where `key` is, or would go: the chunk, the place in it, and whether an
 /// item with that key is there. In an empty tree, chunk 0 at 0.
 ///

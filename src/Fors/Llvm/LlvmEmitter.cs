@@ -201,6 +201,8 @@ internal sealed partial class LlvmEmitter(string file, NativeInputs inputs, Diag
     }
 
     EmitInstances(functions);
+    // before the helpers are written: describing a type makes its descriptor
+    DescribeShapes();
 
     if (diagnostics.Any())
     {

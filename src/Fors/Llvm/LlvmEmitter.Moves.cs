@@ -52,6 +52,41 @@ internal sealed partial class LlvmEmitter
   {
     _lastUses = LastUses(roots);
     _overwritten = OverwrittenReads(roots);
+    if (DebugInfo)
+    {
+      // With debug information, a last read that only looks at the value
+      // (a field read, a `for`'s list, a comparison, an interpolation)
+      // leaves it with the variable, for a debugger to show, rather than
+      // hand it over, which there would only free it sooner. Elsewhere it
+      // still hands over: a call may change the value in place.
+      var (_, parents) = EvaluationOrder(roots);
+      foreach (var read in _lastUses.Keys.Where(read => OnlyLookedAt(read, parents)).ToList())
+      {
+        _lastUses.Remove(read);
+      }
+    }
+  }
+
+  // Whether what reads the value only looks at it, never keeping it or
+  // changing it: a field read's target, a `for`'s list, a comparison's
+  // operand, an interpolation's part.
+  private static bool OnlyLookedAt(NameExpression read, Dictionary<object, object> parents)
+  {
+    object node = read;
+    while (parents.TryGetValue(node, out var parent) && parent is ParenthesizedExpression)
+    {
+      node = parent;
+    }
+
+    return parents.TryGetValue(node, out var above) && above switch
+    {
+      FieldExpression field => ReferenceEquals(field.Target, node),
+      ForExpression loop => ReferenceEquals(loop.Iterable, node),
+      BinaryExpression { Operator: BinaryOperator.Equal or BinaryOperator.NotEqual or BinaryOperator.Less
+        or BinaryOperator.Greater or BinaryOperator.LessEqual or BinaryOperator.GreaterEqual } => true,
+      InterpolatedStringExpression => true,
+      _ => false,
+    };
   }
 
   // Rule (c): for each statement `… => x` (or `… => (x, …)`), the last read

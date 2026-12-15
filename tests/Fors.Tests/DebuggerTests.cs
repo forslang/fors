@@ -6,8 +6,8 @@ namespace Fors.Tests;
 
 // A debug build in a native debugger: lldb, with the script for Fors values
 // the VS Code extension loads (editors/vscode/lldb/fors_lldb.py), shows
-// each variable with its Fors type and as Fors prints it, and a loop's
-// variables only in the loop. Skipped without clang, cargo or lldb, and on
+// each variable with its Fors type and as Fors prints it, with its parts
+// to expand, and a loop's variables only in the loop. Skipped without clang, cargo or lldb, and on
 // Windows, whose debug information is CodeView.
 public sealed class DebuggerTests : IDisposable
 {
@@ -132,6 +132,24 @@ public sealed class DebuggerTests : IDisposable
   }
 
   [Fact]
+  public void Values_ExpandIntoTheirParts()
+  {
+    var (output, ran) = Debug("breakpoint set -f program.fors -l 30", "run",
+      "target variable health counts pair numbers");
+    if (!ran)
+    {
+      return;
+    }
+
+    var lines = output.ReplaceLineEndings("\n");
+    Assert.Contains("\n  status = \"ok\"\n", lines);
+    Assert.Contains("\n    [1] = Point(x: 3, y: 4) {\n      x = 3\n      y = 4\n", lines);
+    Assert.Contains("\n  [\"a\"] = 1\n  [\"b\"] = 2\n", lines);
+    Assert.Contains("\n  0 = 1\n  1 = \"two\"\n", lines);
+    Assert.Contains("\n  [0] = 1\n  [1] = 2\n  [2] = 3\n", lines);
+  }
+
+  [Fact]
   public void ALoopsVariables_AreSeenOnlyInTheLoop()
   {
     var (output, ran) = Debug("breakpoint set -f program.fors -l 15", "breakpoint set -f program.fors -l 17", "run",
@@ -147,6 +165,8 @@ public sealed class DebuggerTests : IDisposable
     Assert.Contains("(int) doubled = 2", stops[1]);
     Assert.Contains("(int) sum = 0", stops[1]);
     Assert.Contains("(int) sum = 6", stops[2]);
+    // the loop only read the list, which a debug build leaves with xs
+    Assert.Contains("([int]) xs = [1, 2]", stops[2]);
     Assert.DoesNotContain("doubled", stops[2].Split("frame variable")[1]);
   }
 }
