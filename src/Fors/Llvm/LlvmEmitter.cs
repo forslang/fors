@@ -240,7 +240,9 @@ internal sealed partial class LlvmEmitter(string file, NativeInputs inputs, Diag
       output.Append(DebugMetadata());
     }
 
-    return DropUselessPairs(output.ToString());
+    var ir = DropUselessPairs(output.ToString());
+    // a debug build keeps the frames of calls that can't recurse
+    return DebugInfo ? LlvmTailCalls.KeepFrames(ir) : ir;
   }
 
   // What each task has of its own (natively a task runs on one worker
@@ -721,7 +723,8 @@ internal sealed partial class LlvmEmitter(string file, NativeInputs inputs, Diag
   // is the function's last instruction, so deep recursion runs in constant
   // stack as on the VM. A call to a function with the same parameter types
   // is a musttail call, which LLVM always makes one; any other is a tail
-  // call, which an optimized build usually does.
+  // call, which the backend usually does. A debug build keeps the mark
+  // only on calls that can recurse (see LlvmTailCalls).
   private void StartBody(IEnumerable<string> parameterTypes, Expression body)
   {
     _f.Signature = string.Join(", ", parameterTypes);

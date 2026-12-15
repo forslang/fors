@@ -67,7 +67,9 @@ public sealed class DebuggerTests : IDisposable
     """;
 
   // lldb run in batch: the commands, then the program killed.
-  private (string Output, bool Ran) Debug(params string[] commands)
+  private (string Output, bool Ran) Debug(params string[] commands) => DebugProgram(Program, commands);
+
+  private (string Output, bool Ran) DebugProgram(string program, params string[] commands)
   {
     if (OperatingSystem.IsWindows() || !LlvmTests.ToolsAreThere() || !Installed("lldb"))
     {
@@ -75,8 +77,8 @@ public sealed class DebuggerTests : IDisposable
     }
 
     var source = Path.Combine(_folder, "program.fors");
-    File.WriteAllText(source, Program);
-    var emitted = Pipeline.EmitLlvm(Program, source, debugInfo: true);
+    File.WriteAllText(source, program);
+    var emitted = Pipeline.EmitLlvm(program, source, debugInfo: true);
     Assert.Empty(emitted.Diagnostics);
     var ir = Path.Combine(_folder, "program.ll");
     var executable = Path.Combine(_folder, "program");
@@ -192,14 +194,55 @@ public sealed class DebuggerTests : IDisposable
     }
 
     var stack = output.Split("(lldb) bt 4")[1];
-    // a generic function's copy by its name, the lambda that calls it (one
-    // whose last thing is the call has made way for it, as a tail call), and
+    // a generic function's copy by its name, the lambda that calls it, and
     // the standard library's function that calls the lambda, with its module
     Assert.Contains("`twice(x=1) at program.fors:36", stack);
     Assert.Contains("`fn(n=1) at program.fors:39", stack);
     Assert.Contains("`std.lists.map(items=[1, 2], ", stack);
     Assert.Contains("`main at program.fors:39", stack);
     Assert.DoesNotContain("·", stack);
+  }
+
+  [Fact]
+  public void ACallThatCantRecurse_KeepsItsCallersFrame_AndARecursionRunsInOne()
+  {
+    const string program = """
+      fn inc(n: int): int {
+        n + 1
+      }
+
+      fn twice(n: int): int {
+        n >> inc
+      }
+
+      fn even(n: int): bool {
+        if n == 0 { true } else { n - 1 >> odd }
+      }
+
+      fn odd(n: int): bool {
+        if n == 0 { false } else { n - 1 >> even }
+      }
+
+      1 >> twice >> print
+      3 >> even >> print
+      """;
+    var (output, ran) = DebugProgram(program, "breakpoint set -n inc", "breakpoint set -n odd -c \"n == 0\"", "run",
+      "bt 3", "continue", "bt 3");
+    if (!ran)
+    {
+      return;
+    }
+
+    var stops = output.Split("(lldb) bt 3");
+    Assert.Equal(3, stops.Length);
+    // twice's last thing is a call to inc, which can't call twice again: its
+    // frame stays
+    Assert.Contains("`twice(n=1) at program.fors:6", stops[1]);
+    // even and odd call each other as their last thing: each call takes the
+    // place of the one before, so a deep recursion runs in one frame
+    Assert.Contains("`odd(n=0) at program.fors:", stops[2]);
+    Assert.DoesNotContain("`even(", stops[2]);
+    Assert.Contains("`main at program.fors:18", stops[2]);
   }
 
   // The command the relay gives lldb for a breakpoint's Fors condition, hit
