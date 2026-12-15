@@ -9,24 +9,63 @@ namespace Fors.Llvm;
 // is wanted, and the small functions written once per type for what depends
 // on it: retaining and releasing what it holds, `==`, ordering, and writing
 // it as text. A container's items are handled by the runtime through a
-// descriptor of their type (`@desc.N`), whose functions take the address of
+// descriptor of their type (`@desc.<id>`), whose functions take the address of
 // a value.
 internal sealed partial class LlvmEmitter
 {
-  private readonly Dictionary<TypeSymbol, int> _typeIds = [];
+  private readonly Dictionary<TypeSymbol, string> _typeIds = [];
+  private readonly Dictionary<TypeSymbol, string> _typeKeys = [];
+  private readonly Dictionary<string, TypeSymbol> _keyedTypes = [];
   private readonly HashSet<string> _made = [];
   private readonly StringBuilder _typeDefinitions = new();
   private readonly StringBuilder _helpers = new();
 
-  private int TypeId(TypeSymbol type)
+  // A type's part of the names of what is written for it (`@desc.<id>`,
+  // `@release.<id>`): a token of its key, the same in every build.
+  private string TypeId(TypeSymbol type)
   {
     if (!_typeIds.TryGetValue(type, out var id))
     {
-      id = _typeIds.Count;
+      id = Token($"type {TypeKey(type)}");
       _typeIds[type] = id;
     }
 
     return id;
+  }
+
+  // A type written out, a struct or an enum with the file it is declared
+  // in (two modules may each have a Point); two types written alike (two
+  // structs of one name in one file) each a number of their own.
+  private string TypeKey(TypeSymbol type)
+  {
+    if (_typeKeys.TryGetValue(type, out var key))
+    {
+      return key;
+    }
+
+    string Arguments(IEnumerable<TypeSymbol> types) => string.Join(", ", types.Select(TypeKey));
+    string Declared(Span span) => $"{span.Start.File}#{span.Start.Derived}";
+    key = type switch
+    {
+      StructTypeSymbol s => $"struct {s.Name} {Declared(s.Declaration.Span)}[{Arguments(s.TypeArguments)}]",
+      EnumTypeSymbol e => $"enum {e.Name} {Declared(e.Definition.Declaration.Span)}[{Arguments(e.TypeArguments)}]",
+      ListTypeSymbol l => $"[{TypeKey(l.Element)}]",
+      SetTypeSymbol s => $"set[{TypeKey(s.Element)}]",
+      MapTypeSymbol m => $"[{TypeKey(m.Key)}: {TypeKey(m.Value)}]",
+      OptionalTypeSymbol o => $"{TypeKey(o.Inner)}?",
+      TupleTypeSymbol t => $"({Arguments(t.Elements)})",
+      FunctionTypeSymbol f => $"fn({Arguments(f.Parameters)}): {TypeKey(f.ReturnType)}",
+      _ => $"{type.GetType().Name} {type}",
+    };
+    var written = key;
+    for (var n = 1; _keyedTypes.TryGetValue(key, out var other) && other != type; n++)
+    {
+      key = $"{written}#{n}";
+    }
+
+    _keyedTypes[key] = type;
+    _typeKeys[type] = key;
+    return key;
   }
 
   // How values are held

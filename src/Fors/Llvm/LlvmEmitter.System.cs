@@ -99,7 +99,7 @@ internal sealed partial class LlvmEmitter
 
     if (!_onceGlobals.TryGetValue(key.Value, out var global))
     {
-      global = $"@once.{_next++}";
+      global = $"@once.{Token($"once {key.Value}")}";
       _onceGlobals[key.Value] = global;
       _globalDefinitions.Append($"{global} = internal global {Ir(resultType)} {Zero(resultType)}\n");
       _globalDefinitions.Append($"{global}.state = internal global i32 0\n");

@@ -125,9 +125,13 @@ code as before.
 `--rebuild` compiles everything again, using nothing earlier builds kept, comptime results from
 the cache included (`fors run` and `fors test` take it too).
 
-A large program's debug build is compiled in parts side by side, one for each core (the `linking`
-line says `in 8 parts`); `build/debug/<name>.parts/` holds them. A release build is compiled as a
-whole, so clang can optimize across all of it.
+A debug build of a large program is compiled in parts of about 512 KB of IR, side by side (the
+`linking` line says `in 46 parts`). `build/debug/<name>.parts/` keeps each part's IR and compiled
+code, and the next build compiles only the parts that changed (`2 of 46 parts changed`). A change
+to a function's body changes its own part; a new function, type or generic copy changes a few
+more. Adding or removing a top-level variable changes them all, since each part lists the
+program's variables for the debugger. A release build is compiled as a whole, so clang can
+optimize across all of it.
 
 The runtime is compiled in, so the executable runs on its own, with nothing to install where it
 runs. Run through `fors run`, its runtime errors are shown in the same frames as the VM's; run on

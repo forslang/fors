@@ -1,5 +1,7 @@
 using System.Diagnostics;
+using System.Text.RegularExpressions;
 using Fors.Cli;
+using Fors.Llvm;
 
 namespace Fors.Tests;
 
@@ -162,15 +164,20 @@ public sealed class LlvmTests : IDisposable
     Assert.Contains("fors_list_retain", Body(ir, "each"));
   }
 
+  // The constant a text literal is.
+  private static string Text(string ir, string text) =>
+    Regex.Match(ir, $@"(@text\.\w+) = private unnamed_addr constant .* c""{Regex.Escape(text)}""").Groups[1].Value;
+
   [Fact]
   public void ALiteral_IsAConstantWithTheHeaderOfAnyText()
   {
     var ir = Ir("\"hello\" >> print\n\"hello\" >> print");
 
-    Assert.Contains("@text.0 = private unnamed_addr constant { i64, i64, [5 x i8] } "
+    var hello = Text(ir, "hello");
+    Assert.Contains($"{hello} = private unnamed_addr constant {{ i64, i64, [5 x i8] }} "
                     + "{ i64 -1, i64 5, [5 x i8] c\"hello\" }, align 8", ir);
-    Assert.DoesNotContain("@text.1", ir);
-    Assert.Contains("call void @fors_print_text(ptr @text.0)", ir);
+    Assert.Single(Regex.Matches(ir, @"@text\.\w+ = "));
+    Assert.Equal(2, ir.Split($"call void @fors_print_text(ptr {hello})").Length - 1);
   }
 
   [Fact]
@@ -184,7 +191,8 @@ public sealed class LlvmTests : IDisposable
   [Fact]
   public void Joining_CallsTheRuntime()
   {
-    Assert.Contains("call ptr @fors_text_append_owned(ptr @text.0, ptr @text.1)", Ir("\"a\" ++ \"b\" >> print"));
+    var ir = Ir("\"a\" ++ \"b\" >> print");
+    Assert.Contains($"call ptr @fors_text_append_owned(ptr {Text(ir, "a")}, ptr {Text(ir, "b")})", ir);
   }
 
   [Fact]
@@ -211,8 +219,8 @@ public sealed class LlvmTests : IDisposable
   {
     var ir = Ir("(\"a\" == \"b\") >> print\n(\"a\" != \"b\") >> print\n\"abc\" >> length >> print");
 
-    Assert.Equal(2, ir.Split("call zeroext i1 @fors_text_equal(ptr @text.0, ptr @text.1)").Length - 1);
-    Assert.Contains("call i64 @fors_text_length(ptr @text.2)", ir);
+    Assert.Equal(2, ir.Split($"call zeroext i1 @fors_text_equal(ptr {Text(ir, "a")}, ptr {Text(ir, "b")})").Length - 1);
+    Assert.Contains($"call i64 @fors_text_length(ptr {Text(ir, "abc")})", ir);
   }
 
   [Fact]
@@ -221,8 +229,7 @@ public sealed class LlvmTests : IDisposable
     var ir = Ir("fn shout(s: string): string { s ++ \"!\" }\n\"hi\" -> mut t\nt >> shout => t\nt >> print");
 
     Assert.Contains("define internal ptr @fn.shout(ptr %p.s)", ir);
-    Assert.Contains("@g.t.", ir);
-    Assert.Contains("internal global ptr null", ir);
+    Assert.Contains("@g.t = internal global ptr null", ir);
   }
 
   [Fact]
@@ -2791,6 +2798,63 @@ public sealed class LlvmTests : IDisposable
     var vmError = vmErrors.Select(e => $"{path}:{e.Span.Start.Line}:{e.Span.Start.Column}: error: {e.Message}\n");
     Assert.Equal(vmDebug + string.Concat(vmError), errors);
     Assert.Equal(ExitStatus(vmExit ?? (vmErrors.Count == 0 ? 0 : 1)), exitCode);
+  }
+
+  // A program of 40 functions, the 20th's body as given, on its line, and
+  // a main calling each.
+  private static string ManyFunctions(string twentieth) =>
+    string.Concat(Enumerable.Range(0, 40).Select(i =>
+      $"fn f{i}(x: int): string {{ {(i == 20 ? twentieth : $"\"f{i} \" ++ (x >> string)")} }}\n"))
+    + string.Concat(Enumerable.Range(0, 40).Select(i => $"f{i}({i}) >> print\n"));
+
+  // Split as a large program is (see LlvmSplitter): a function changed,
+  // with a literal of its own now, changes its part and no other, though
+  // what the emitter numbers (temporaries, constants, metadata) is
+  // numbered differently after it.
+  [Fact]
+  public void AChangedFunction_ChangesItsPartAndNoOther()
+  {
+    var path = Path.Combine(_folder, "program.fors");
+    var before = LlvmSplitter.Split(Pipeline.EmitLlvm(ManyFunctions("\"f20 \" ++ (x >> string)"), path,
+      debugInfo: true).Text, 2048);
+    var after = LlvmSplitter.Split(Pipeline.EmitLlvm(ManyFunctions("\"changed \" ++ (x * 2 >> string) ++ \"!\""),
+      path, debugInfo: true).Text, 2048);
+
+    Assert.True(before.Count > 5, $"{before.Count} parts");
+    Assert.Equal(before.Count, after.Count);
+    Assert.Contains("c\"changed \"", Assert.Single(after.Except(before)));
+  }
+
+  // A build in parts keeps each part's object file, and the next compiles
+  // only the parts whose IR changed: the executable is as it would be.
+  [Fact]
+  public void ABuildInParts_CompilesOnlyThePartsThatChanged()
+  {
+    var path = Path.Combine(_folder, "program.fors");
+    var ir = Path.Combine(_folder, "program.ll");
+    var executable = NativeBuild.ExecutableName(Path.Combine(_folder, "program"));
+    var emitted = Pipeline.EmitLlvm(ManyFunctions("\"f20 \" ++ (x >> string)"), path, debugInfo: true);
+    if (!ToolsAreThere(RuntimeFunctionsCalled(emitted.Text)))
+    {
+      return;
+    }
+
+    File.WriteAllText(ir, emitted.Text);
+    Assert.True(NativeBuild.TryLink(ir, executable, out var error, NativeConfiguration.Debug, partSize: 2048), error);
+    var objects = Path.Combine(_folder, "program.parts");
+    var first = Directory.GetFiles(objects, "*.o").ToDictionary(f => f, File.GetLastWriteTimeUtc);
+    Assert.Contains("f20 20\n", Execute(executable).Output);
+
+    File.WriteAllText(ir, Pipeline.EmitLlvm(ManyFunctions("\"changed \" ++ (x * 2 >> string)"), path,
+      debugInfo: true).Text);
+    Assert.True(NativeBuild.TryLink(ir, executable, out error, NativeConfiguration.Debug, partSize: 2048), error);
+    var second = Directory.GetFiles(objects, "*.o");
+    Assert.Equal(first.Count, second.Length);
+    Assert.Single(second.Except(first.Keys));
+    Assert.All(second.Intersect(first.Keys), kept => Assert.Equal(first[kept], File.GetLastWriteTimeUtc(kept)));
+    var (exitCode, output, _) = Execute(executable);
+    Assert.Equal(0, exitCode);
+    Assert.Contains("f19 19\nchanged 40\nf21 21\n", output);
   }
 
   // Traced, natively and on the VM: the same output, and the same trace.

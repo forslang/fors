@@ -24,7 +24,8 @@ internal sealed partial class LlvmEmitter
   // Each copy of a generic (or standard) function, by its declaration and
   // types, and the copies still to write.
   private readonly Dictionary<string, Function> _instances = [];
-  private readonly Dictionary<FunctionDeclaration, int> _declarationIds = new(ReferenceEqualityComparer.Instance);
+  private readonly Dictionary<FunctionDeclaration, string> _declarationKeys = new(ReferenceEqualityComparer.Instance);
+  private readonly Dictionary<string, FunctionDeclaration> _keyedDeclarations = [];
   private readonly Queue<(FunctionDeclaration Declaration, Function Function, Dictionary<string, TypeSymbol> Bindings)>
     _pending = new();
 
@@ -79,10 +80,19 @@ internal sealed partial class LlvmEmitter
       bindings.TryAdd(parameter.Name, number ? TypeSymbol.Int : TypeSymbol.Unknown);
     }
 
-    if (!_declarationIds.TryGetValue(declaration, out var id))
+    // a declaration by its name and file, the same in every build; two of
+    // one name in one file (two impls' functions) each a number of their own
+    if (!_declarationKeys.TryGetValue(declaration, out var id))
     {
-      id = _declarationIds.Count;
-      _declarationIds[declaration] = id;
+      var written = $"{name} {declaration.Span.Start.File}#{declaration.Span.Start.Derived}";
+      id = written;
+      for (var n = 1; _keyedDeclarations.ContainsKey(id); n++)
+      {
+        id = $"{written}#{n}";
+      }
+
+      _keyedDeclarations[id] = declaration;
+      _declarationKeys[declaration] = id;
     }
 
     // every type parameter the copy is for: its own, and those around it
@@ -99,7 +109,7 @@ internal sealed partial class LlvmEmitter
     if (!_instances.TryGetValue(key, out var function))
     {
       var type = (FunctionTypeSymbol)TypeSymbol.Substitute(signature, bindings);
-      function = new Function($"@fn.{Mangle(name)}.{_instances.Count}", type, IsLibrary(declaration.Span));
+      function = new Function($"@fn.{Mangle(name)}.{Token($"fn {key}")}", type, IsLibrary(declaration.Span));
       _instances[key] = function;
       _pending.Enqueue((declaration, function, bindings));
     }
@@ -133,7 +143,7 @@ internal sealed partial class LlvmEmitter
     // one block per compiled function: two impls' `show`s are two blocks
     if (!_functionBlocks.TryGetValue(function.Symbol, out var block))
     {
-      block = $"@closure.{_functionBlocks.Count}";
+      block = Named(function.Symbol, ".closure");
       _functionBlocks[function.Symbol] = block;
       var parameters = function.Type.Parameters.Select((p, i) => $"{Ir(p)} %a{i}").ToList();
       var returns = ReturnIr(function.Type.ReturnType);
@@ -197,7 +207,7 @@ internal sealed partial class LlvmEmitter
     var cacheKey = $"{key} {TypeId(type)}";
     if (!_functionBlocks.TryGetValue(cacheKey, out var block))
     {
-      block = $"@closure.{_functionBlocks.Count}";
+      block = $"@closure.{Token($"closure {cacheKey}")}";
       _functionBlocks[cacheKey] = block;
       var code = "null";
       if (!type.Parameters.Any(p => p == TypeSymbol.Unknown || HasUnknown(p))
@@ -205,7 +215,7 @@ internal sealed partial class LlvmEmitter
       {
         code = $"{block}.code";
         var saved = SaveState();
-        StartFunction(inMain: false, type.ReturnType);
+        StartFunction(inMain: false, type.ReturnType, code);
         // its errors are reported where it is called from, as the VM does
         _f.Library = true;
         var incoming = new List<string> { "ptr %env" };
@@ -452,12 +462,12 @@ internal sealed partial class LlvmEmitter
       }
     }
 
-    var id = _next++;
+    var id = Inner("group");
     var blockIr = $"{{ i64, ptr, ptr, ptr{string.Concat(captured.Select(c => $", {Ir(c.Variable.Type)}"))} }}";
     var size = Layout([TypeSymbol.Int, TypeSymbol.Int, TypeSymbol.Int, TypeSymbol.Int,
       .. captured.Select(c => c.Variable.Type)]).Size;
-    var release = $"@group.{id}.release";
-    var codes = members.Select((m, i) => (m.Function.Name, (Code: $"@group.{id}.{i}", m.Type)))
+    var release = Named(id, ".release");
+    var codes = members.Select((m, i) => (m.Function.Name, (Code: Named(id, $".{i}"), m.Type)))
       .ToDictionary(m => m.Name, m => m.Item2);
     var group = new LocalGroup(blockIr, size, release, captured, codes);
 
@@ -465,7 +475,7 @@ internal sealed partial class LlvmEmitter
     foreach (var (function, type) in members)
     {
       var saved = SaveState();
-      StartFunction(inMain: false, type.ReturnType);
+      StartFunction(inMain: false, type.ReturnType, codes[function.Name].Code);
       StartSubprogram(function.Name, function.Span);
       _group = group;
       FindMoves([function.Body]);
@@ -570,15 +580,14 @@ internal sealed partial class LlvmEmitter
       .Select(n => (Name: n, Variable: LookupLocal(n))).Where(c => c.Variable is not null)
       .Select(c => (c.Name, Variable: c.Variable!)).ToList();
 
-    var id = _next++;
-    var code = $"@lambda.{id}";
+    var code = Inner("lambda");
     var fields = string.Concat(captured.Select(c => $", {Ir(c.Variable.Type)}"));
     var blockIr = $"{{ i64, ptr, ptr, ptr{fields} }}";
     var size = Layout([TypeSymbol.Int, TypeSymbol.Int, TypeSymbol.Int, TypeSymbol.Int,
       .. captured.Select(c => c.Variable.Type)]).Size;
 
     var saved = SaveState();
-    StartFunction(inMain: false, type.ReturnType);
+    StartFunction(inMain: false, type.ReturnType, code);
     StartSubprogram(self ?? "fn", e.Body.Span);
     FindMoves([e.Body]);
     var incoming = new List<string> { "ptr %env" };

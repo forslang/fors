@@ -2,15 +2,16 @@
 
 A debug build describes each variable whose value isn't an int, a float or
 a bool as a typedef named by its Fors type ("Health", "[int]") of a typedef
-named by its type's descriptor ("desc.4"), the constant the runtime writes
-values of that type with, of a struct of the value's size without members
-("fors.pointer" for a value held by a pointer). For a value of such a type:
+named by its type's descriptor ("desc.0f3a9c21be"), the constant the
+runtime writes values of that type with, of a struct of the value's size
+without members ("fors.pointer" for a value held by a pointer). For a
+value of such a type:
 
 - its summary has the paused program call the runtime's fors_debug_show
   with the descriptor and the value's address, and reads the text it gives
   back;
 - its children come from the type's shape, a struct named
-  "fors.<kind>.desc.N" (see the compiler's LlvmEmitter.DescribeShapes):
+  "fors.<kind>.desc.<id>" (see the compiler's LlvmEmitter.DescribeShapes):
   a struct's fields, a tuple's elements, an optional's value's parts, a
   list's or a set's items, a map's values (named by their keys), an enum
   case's values. Each is a Fors value again, shown and expanded the same
@@ -47,16 +48,16 @@ LENGTH_OFFSET = 8
 # An enum case's number, after the block's count.
 CASE_OFFSET = 8
 
-DESCRIPTOR = re.compile(r"^desc\.[0-9]+$")
+DESCRIPTOR = re.compile(r"^desc\.[0-9a-z]+$")
 KINDS = ("struct", "tuple", "optional", "list", "set", "map", "enum")
 
 
 def __lldb_init_module(debugger, _internal_dict):
     debugger.HandleCommand(
-        'type summary add --category fors --expand --python-function fors_lldb.summary --regex "^desc\\.[0-9]+$"'
+        'type summary add --category fors --expand --python-function fors_lldb.summary --regex "^desc\\.[0-9a-z]+$"'
     )
     debugger.HandleCommand(
-        'type synthetic add --category fors --python-class fors_lldb.Children --regex "^desc\\.[0-9]+$"'
+        'type synthetic add --category fors --python-class fors_lldb.Children --regex "^desc\\.[0-9a-z]+$"'
     )
     debugger.HandleCommand("type category enable fors")
     debugger.HandleCommand("command script add -o -f fors_lldb.fors_command fors")

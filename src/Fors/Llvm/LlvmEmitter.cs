@@ -80,6 +80,14 @@ internal sealed partial class LlvmEmitter(string file, NativeInputs inputs, Diag
     public string Label = "entry";
     public bool Terminated;
 
+    // The count its temporaries, labels and allocas are numbered by, and
+    // the name of the function, which its lambdas' and local functions'
+    // names begin with: a function's names don't change with the code
+    // before it, so a part of the program that didn't change gives the same
+    // IR (see LlvmSplitter).
+    public int Next;
+    public string Owner = "";
+
     // The calls in tail position (see MarkTailCalls), and the function's
     // parameter types in LLVM, which a call must share to be a musttail
     // call; null in main and in tests, which have no tail calls.
@@ -168,7 +176,7 @@ internal sealed partial class LlvmEmitter(string file, NativeInputs inputs, Diag
   private bool _inMain;
   private int _blockDepth;
   private TypeSymbol _returns = TypeSymbol.None;
-  private int _next;
+  private readonly Dictionary<string, int> _globalBinds = [];
   private readonly Dictionary<string, string> _onceGlobals = [];
 
   // The program as LLVM IR whose main runs its top-level code; with tests,
@@ -514,7 +522,7 @@ internal sealed partial class LlvmEmitter(string file, NativeInputs inputs, Diag
   // first, then the statements, then exit code 0.
   private string EmitMain(IReadOnlyList<Statement> statements)
   {
-    StartFunction(inMain: true, TypeSymbol.None);
+    StartFunction(inMain: true, TypeSymbol.None, "@fors.main");
     StartSubprogram("main", statements is [var first, ..] ? first.Span : new Span(new Position(0, 1, 1), new Position(0, 1, 1)));
     FindMoves([.. inputs.ModulePrograms.SelectMany(m => m.Statements), .. statements]);
     var (name, length) = String(file);
@@ -583,7 +591,7 @@ internal sealed partial class LlvmEmitter(string file, NativeInputs inputs, Diag
   // function nothing calls, so the globals the file's functions read exist.
   private string EmitTestMain(ProgramNode program)
   {
-    StartFunction(inMain: true, TypeSymbol.None);
+    StartFunction(inMain: true, TypeSymbol.None, "@fors.main");
     var (name, length) = String(file);
     Emit($"call void @fors_set_file(ptr {name}, i64 {length})");
     SetFiles();
@@ -592,7 +600,7 @@ internal sealed partial class LlvmEmitter(string file, NativeInputs inputs, Diag
     EmitModuleValues();
 
     var main = SaveState();
-    StartFunction(inMain: true, TypeSymbol.None);
+    StartFunction(inMain: true, TypeSymbol.None, "@fors.top");
     FindMoves(program.Statements);
     foreach (var statement in program.Statements)
     {
@@ -627,7 +635,7 @@ internal sealed partial class LlvmEmitter(string file, NativeInputs inputs, Diag
   // A test's body, as a function taking nothing and giving none.
   private string EmitTest(TestDeclaration test, int index)
   {
-    StartFunction(inMain: false, TypeSymbol.None);
+    StartFunction(inMain: false, TypeSymbol.None, $"@fors.test.{index}");
     StartSubprogram($"test {test.Name}", test.Span);
     FindMoves([test.Body]);
     var value = EmitBlock(test.Body, used: false);
@@ -661,7 +669,7 @@ internal sealed partial class LlvmEmitter(string file, NativeInputs inputs, Diag
   private string EmitFunction(FunctionDeclaration declaration, Function function)
   {
     var returns = function.Type.ReturnType;
-    StartFunction(inMain: false, returns);
+    StartFunction(inMain: false, returns, function.Symbol);
     StartSubprogram(declaration.Name, declaration.Span);
     FindMoves([declaration.Body]);
     var parameters = new List<string>();
@@ -921,9 +929,10 @@ internal sealed partial class LlvmEmitter(string file, NativeInputs inputs, Diag
     return V.Never;
   }
 
-  private void StartFunction(bool inMain, TypeSymbol returns)
+  // A function's start, owner its symbol (see Body.Owner).
+  private void StartFunction(bool inMain, TypeSymbol returns, string owner = "")
   {
-    _f = new Body { Checks = Recovering && !inMain, ReturnIr = ReturnIr(returns) };
+    _f = new Body { Checks = Recovering && !inMain, ReturnIr = ReturnIr(returns), Owner = owner };
     _scopes.Clear();
     _owned.Clear();
     PushScope();
@@ -1617,7 +1626,10 @@ internal sealed partial class LlvmEmitter(string file, NativeInputs inputs, Diag
   // A new global for a top-level bind; binding the name again makes another.
   private Variable Global(string name, TypeSymbol type, bool mutable = false)
   {
-    var pointer = $"@g.{Mangle(name)}.{_next++}";
+    // the second bind of a name has .1, … (in the order of main's code)
+    var count = _globalBinds.GetValueOrDefault(name);
+    _globalBinds[name] = count + 1;
+    var pointer = $"@g.{Mangle(name)}{(count == 0 ? "" : $".{count}")}";
     _globalDefinitions.Append($"{pointer} = internal global {Ir(type)} {Zero(type)}{DescribeGlobal(name, type)}\n");
     var variable = new Variable(pointer, type);
     _globals[name] = variable;
@@ -1669,7 +1681,7 @@ internal sealed partial class LlvmEmitter(string file, NativeInputs inputs, Diag
 
   private string Alloca(string type, string name)
   {
-    var pointer = $"%v.{Mangle(name)}.{_next++}";
+    var pointer = $"%v.{Mangle(name)}.{_f.Next++}";
     _f.Allocas.Append($"  {pointer} = alloca {type}\n");
     return pointer;
   }
@@ -1700,7 +1712,7 @@ internal sealed partial class LlvmEmitter(string file, NativeInputs inputs, Diag
     }
 
     var (bytes, length) = Bytes(text);
-    var name = $"@s.{_strings.Count}";
+    var name = $"@s.{Token($"s {text}")}";
     _stringDefinitions.Append($"{name} = private unnamed_addr constant [{length} x i8] {bytes}\n");
     _strings[text] = (name, length);
     return (name, length);
@@ -1716,7 +1728,7 @@ internal sealed partial class LlvmEmitter(string file, NativeInputs inputs, Diag
     }
 
     var (bytes, length) = Bytes(text);
-    var name = $"@text.{_texts.Count}";
+    var name = $"@text.{Token($"text {text}")}";
     _stringDefinitions.Append($"{name} = private unnamed_addr constant {{ i64, i64, [{length} x i8] }} "
                               + $"{{ i64 -1, i64 {length}, [{length} x i8] {bytes} }}, align 8\n");
     _texts[text] = name;
@@ -1728,7 +1740,12 @@ internal sealed partial class LlvmEmitter(string file, NativeInputs inputs, Diag
   private string BytesConstant(byte[] data)
   {
     var (bytes, length) = Bytes(data);
-    var name = $"@bytes.{_next++}";
+    var name = $"@bytes.{Token($"bytes {Convert.ToHexString(data)}")}";
+    if (!_made.Add(name))
+    {
+      return name;
+    }
+
     _stringDefinitions.Append($"{name} = private unnamed_addr constant {{ i64, i64, [{length} x i8] }} "
                               + $"{{ i64 -1, i64 {length}, [{length} x i8] {bytes} }}, align 8\n");
     return name;
@@ -1798,9 +1815,46 @@ internal sealed partial class LlvmEmitter(string file, NativeInputs inputs, Diag
     _f.Terminated = false;
   }
 
-  private string Temp() => $"%t{_next++}";
+  private string Temp() => $"%t{_f.Next++}";
 
-  private string NewLabel(string hint) => $"{hint}.{_next++}";
+  private string NewLabel(string hint) => $"{hint}.{_f.Next++}";
+
+  // The name of a function written for the one being written, a lambda or
+  // a group of local functions: its own, followed by suffix and a count of
+  // its own.
+  private string Inner(string kind) =>
+    _f.Owner.Length > 0 ? Named(_f.Owner, $".{kind}{_f.Next++}") : $"@{kind}.{_unowned++}";
+
+  private int _unowned;
+
+  // A symbol with a suffix, inside its quotes if it has them.
+  private static string Named(string symbol, string suffix) =>
+    symbol.EndsWith('"') ? $"{symbol[..^1]}{suffix}\"" : $"{symbol}{suffix}";
+
+  // A short name for key, the same in every build of the program (unlike a
+  // count of the ones before it), so the code using it is the same IR when
+  // it didn't change (see LlvmSplitter). Two keys with one hash, which is
+  // all but impossible, get one more character.
+  private readonly Dictionary<string, string> _tokens = [];
+  private readonly HashSet<string> _taken = [];
+
+  private string Token(string key)
+  {
+    if (_tokens.TryGetValue(key, out var token))
+    {
+      return token;
+    }
+
+    var hash = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(key)));
+    token = hash[..10];
+    for (var n = 1; !_taken.Add(token); n++)
+    {
+      token = $"{hash[..10]}x{n}";
+    }
+
+    _tokens[key] = token;
+    return token;
+  }
 
   private bool IsDead(V value) => _f.Terminated || value.Type == TypeSymbol.Never;
 

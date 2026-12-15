@@ -279,7 +279,9 @@ public static class NativeBuild
     }
 
     var linked = TryLinkProgram(emitted.Text, target, createFolder, configuration,
-      progress ? () => ConsoleWriter.WriteStatus(Console.Out, "linking", LinkingLine(emitted.Text, compiled, configuration))
+      progress
+        ? (parts, changed) => ConsoleWriter.WriteStatus(Console.Out, "linking",
+          LinkingLine(emitted.Text, compiled, configuration, parts, changed))
         : null);
     if (linked is not null && key is not null && emitted.Inputs is { } read && !emitted.Warnings.Any())
     {
@@ -290,13 +292,17 @@ public static class NativeBuild
   }
 
   // `linking with clang (compiled in 1.20s, 9.1 MB of IR, optimizing)`, or
-  // `..., in 8 parts` for a debug build compiled side by side.
-  private static string LinkingLine(string ir, TimeSpan compiled, NativeConfiguration configuration)
+  // `..., in 14 parts` for a debug build compiled side by side, `..., 2 of
+  // 14 parts changed` when the others' object files were kept.
+  private static string LinkingLine(string ir, TimeSpan compiled, NativeConfiguration configuration, int parts,
+    int changed)
   {
     var megabytes = ir.Length / (1024.0 * 1024.0);
     var size = megabytes >= 1 ? $"{megabytes:F1} MB" : $"{ir.Length / 1024} KB";
-    var parts = PartsFor(ir, configuration);
-    var how = configuration == NativeConfiguration.Release ? ", optimizing" : parts > 1 ? $", in {parts} parts" : "";
+    var how = configuration == NativeConfiguration.Release ? ", optimizing"
+      : parts <= 1 ? ""
+      : changed < parts ? $", {changed} of {parts} parts changed"
+      : $", in {parts} parts";
     return $"with clang (compiled in {compiled.TotalSeconds:F2}s, {size} of IR{how})";
   }
 
@@ -309,7 +315,7 @@ public static class NativeBuild
   // Windows), unless the one there is up to date, and gives its path; null
   // when it can't (the reason printed).
   public static string? TryLinkProgram(string programIr, string output, bool createFolder,
-    NativeConfiguration configuration, Action? linking = null)
+    NativeConfiguration configuration, Action<int, int>? linking = null)
   {
     output = ExecutableName(output);
     if (output.EndsWith(FileExtensions.Source, StringComparison.OrdinalIgnoreCase))
@@ -357,9 +363,8 @@ public static class NativeBuild
       return null;
     }
 
-    linking?.Invoke();
-    if (!TryCompileAndLink(ir, programIr, library, output, configuration, PartsFor(programIr, configuration),
-          out error))
+    if (!TryCompileAndLink(ir, programIr, library, output, configuration, PartSizeFor(programIr, configuration),
+          linking, out error))
     {
       ConsoleWriter.Fail(error);
       return null;
@@ -487,47 +492,64 @@ public static class NativeBuild
 
   // Builds the runtime and links the IR with it into the executable,
   // optimized unless configuration says debug, compiled in parts side by
-  // side when asked for more than one.
+  // side when asked for more than one, or for parts of partSize bytes.
   public static bool TryLink(string ir, string output, out string error,
-    NativeConfiguration configuration = NativeConfiguration.Release, int parts = 1) =>
-    TryRuntimeLibrary(out var library, out error)
-    && TryCompileAndLink(ir, parts > 1 ? File.ReadAllText(ir) : "", library, output, configuration, parts, out error);
-
-  // How many parts a program's IR is compiled in, side by side (see
-  // LlvmSplitter): a debug build of more than a few MB of IR, a part of 2 MB
-  // or more for each core, up to 16. An optimized build is one module, so
-  // clang can inline across the whole program.
-  private static int PartsFor(string ir, NativeConfiguration configuration) =>
-    configuration == NativeConfiguration.Debug
-      ? Math.Max(1, Math.Min(Math.Min(Environment.ProcessorCount, 16), ir.Length / PartSize))
-      : 1;
-
-  private const int PartSize = 2 * 1024 * 1024;
-
-  // clang compiling the IR file and linking it, or with parts, writing
-  // them into a folder next to the executable (program.parts for program),
-  // compiling each to an object file there, all at once, and linking those.
-  // The object files stay: on macOS the debugger reads the debug
-  // information from them.
-  private static bool TryCompileAndLink(string ir, string programIr, string library, string output,
-    NativeConfiguration configuration, int parts, out string error)
+    NativeConfiguration configuration = NativeConfiguration.Release, int parts = 1, int partSize = 0)
   {
-    if (parts <= 1)
+    if (!TryRuntimeLibrary(out var library, out error))
     {
+      return false;
+    }
+
+    var programIr = parts > 1 || partSize > 0 ? File.ReadAllText(ir) : "";
+    return TryCompileAndLink(ir, programIr, library, output, configuration,
+      partSize > 0 ? partSize : parts > 1 ? programIr.Length / parts + 1 : 0, null, out error);
+  }
+
+  // The size of the parts a program's IR is compiled in, side by side (see
+  // LlvmSplitter), on average, for a debug build of more than 1 MB of IR; 0
+  // for one module. Small parts make an edit's part quick to compile again,
+  // and the largest part, which the others wait for, small; a part repeats
+  // only a little of the others (2% of the IR at 512 KB). An optimized
+  // build is one module, so clang can inline across the whole program.
+  private static int PartSizeFor(string ir, NativeConfiguration configuration) =>
+    configuration == NativeConfiguration.Debug && ir.Length > 2 * PartSize ? PartSize : 0;
+
+  private const int PartSize = 512 * 1024;
+
+  // clang compiling the IR file and linking it, or in parts of partSize
+  // bytes on average, the object file of each in a folder next to the
+  // executable (program.parts for program), named by the part's IR and
+  // clang's options: the parts with none yet are written there and
+  // compiled, all at once, and all are linked. The others' were compiled
+  // in an earlier build (unless --rebuild), and are as they would be now;
+  // the object files no part has any more go. They stay otherwise: on macOS
+  // the debugger reads the debug information from them. starting is told
+  // how many parts there are and how many are compiled.
+  private static bool TryCompileAndLink(string ir, string programIr, string library, string output,
+    NativeConfiguration configuration, int partSize, Action<int, int>? starting, out string error)
+  {
+    if (partSize <= 0)
+    {
+      starting?.Invoke(1, 1);
       return TryRun("clang", LinkArguments(ir, library, output, configuration), out error);
     }
 
     var folder = Path.ChangeExtension(ir, ".parts");
-    var texts = Llvm.LlvmSplitter.Split(programIr, parts);
-    var objects = new string[texts.Count];
+    var texts = Llvm.LlvmSplitter.Split(programIr, partSize);
+    var options = LinkOptions(configuration);
+    var names = new string[texts.Count];
+    Parallel.For(0, texts.Count, i => names[i] = PartName(texts[i], options));
     try
     {
       Directory.CreateDirectory(folder);
-      foreach (var stale in Directory.EnumerateFiles(folder, "part*"))
+      if (Rebuild)
       {
-        File.Delete(stale);
+        foreach (var kept in Directory.EnumerateFiles(folder))
+        {
+          File.Delete(kept);
+        }
       }
-
     }
     catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
     {
@@ -535,25 +557,26 @@ public static class NativeBuild
       return false;
     }
 
-    // each part written and compiled on a thread of its own
-    var errors = new string[texts.Count];
-    Parallel.For(0, texts.Count, new ParallelOptions { MaxDegreeOfParallelism = texts.Count }, i =>
-    {
-      var source = Path.Combine(folder, $"part{i}.ll");
-      objects[i] = Path.Combine(folder, $"part{i}.o");
-      try
-      {
-        File.WriteAllText(source, texts[i]);
-      }
-      catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-      {
-        errors[i] = $"can't write to '{source}': {ex.Message}";
-        return;
-      }
+    var objects = names.Select(n => Path.Combine(folder, n + ".o")).ToArray();
+    var changed = Enumerable.Range(0, texts.Count).Where(i => !File.Exists(objects[i])).ToList();
+    starting?.Invoke(texts.Count, changed.Count);
 
-      TryRun("clang", [.. LinkOptions(configuration), "-c", source, "-o", objects[i]], out errors[i]);
-    });
-    if (errors.FirstOrDefault(e => e.Length > 0) is { } failed)
+    // the parts written and compiled on a thread for each core (of their
+    // own: a pool thread waiting for clang would hold up the pool), each to
+    // a file of its own first, so a build stopped halfway leaves no object
+    // file that isn't whole
+    var errors = new string[texts.Count];
+    var queue = new System.Collections.Concurrent.ConcurrentQueue<int>(changed);
+    var threads = Enumerable.Range(0, Math.Min(changed.Count, Environment.ProcessorCount)).Select(_ => new Thread(() =>
+    {
+      while (queue.TryDequeue(out var i))
+      {
+        errors[i] = CompilePart(texts[i], Path.Combine(folder, names[i] + ".ll"), objects[i], options);
+      }
+    })).ToList();
+    threads.ForEach(t => t.Start());
+    threads.ForEach(t => t.Join());
+    if (errors.FirstOrDefault(e => e is { Length: > 0 }) is { } failed)
     {
       error = failed;
       return false;
@@ -561,7 +584,59 @@ public static class NativeBuild
 
     // -g, for the linker to keep the debug information (on Windows, a PDB)
     string[] debug = configuration == NativeConfiguration.Debug ? ["-g"] : [];
-    return TryRun("clang", [.. debug, .. objects, library, .. SystemLibraries, "-o", output], out error);
+    if (!TryRun("clang", [.. debug, .. objects, library, .. SystemLibraries, "-o", output], out error))
+    {
+      return false;
+    }
+
+    var current = names.SelectMany(n => new[] { n + ".o", n + ".ll" }).ToHashSet();
+    try
+    {
+      foreach (var stale in Directory.EnumerateFiles(folder)
+                 .Where(f => Path.GetExtension(f) is ".o" or ".ll" && !current.Contains(Path.GetFileName(f))))
+      {
+        File.Delete(stale);
+      }
+    }
+    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+    {
+      // left for the next build
+    }
+
+    return true;
+  }
+
+  // A part written to source and compiled to an object file; why it
+  // couldn't be, or "".
+  private static string CompilePart(string text, string source, string objectFile, string[] options)
+  {
+    var compiling = $"{objectFile}.{Environment.ProcessId}";
+    try
+    {
+      File.WriteAllText(source, text);
+      if (!TryRun("clang", [.. options, "-c", source, "-o", compiling], out var error))
+      {
+        return error;
+      }
+
+      File.Move(compiling, objectFile, overwrite: true);
+      return "";
+    }
+    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+    {
+      return $"can't write to '{Path.GetDirectoryName(source)}': {ex.Message}";
+    }
+  }
+
+  // A part's files' name: a hash of its IR and the options it is compiled
+  // with.
+  private static string PartName(string text, string[] options)
+  {
+    using var hash = System.Security.Cryptography.IncrementalHash.CreateHash(
+      System.Security.Cryptography.HashAlgorithmName.SHA256);
+    hash.AppendData(System.Text.Encoding.UTF8.GetBytes(string.Join(' ', options) + "\n"));
+    hash.AppendData(System.Text.Encoding.UTF8.GetBytes(text));
+    return Convert.ToHexStringLower(hash.GetHashAndReset())[..20];
   }
 
   // The runtime crate's folder: FORS_RUNTIME, or a runtime/ next to a folder

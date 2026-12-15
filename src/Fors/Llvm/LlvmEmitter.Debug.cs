@@ -14,11 +14,11 @@ namespace Fors.Llvm;
 // program's top-level code is the subprogram "main". Locals and top-level
 // variables are described with their types: an int, a float and a bool as
 // they are; any other value as a typedef named by its Fors type, of a
-// typedef named by its type's descriptor (`desc.N`), of a struct of its
-// size without members (`fors.pointer` for one held by a pointer). The debugger's script for Fors values
-// (editors/vscode/lldb/fors.py) finds the descriptor by that name and has
-// the paused program write the value (the runtime's fors_debug_show), so
-// it shows as Fors prints it.
+// typedef named by its type's descriptor (`desc.<id>`), of a struct of
+// its size without members (`fors.pointer` for one held by a pointer). The
+// debugger's script for Fors values (editors/vscode/lldb/fors_lldb.py)
+// finds the descriptor by that name and has the paused program write the
+// value (the runtime's fors_debug_show), so it shows as Fors prints it.
 internal sealed partial class LlvmEmitter
 {
   // Whether to write debug information.
@@ -322,7 +322,7 @@ internal sealed partial class LlvmEmitter
   }
 
   // What a value of each type described holds, for a debugger to show as
-  // its children: a struct named `fors.<kind>.desc.N` whose members are
+  // its children: a struct named `fors.<kind>.desc.<id>` whose members are
   // them, each named and of its type, at its offset in the value's block (a
   // struct's, an enum case's) or in the value itself (a tuple's, an
   // optional's). Kept in the compile unit's retained types, as no variable
