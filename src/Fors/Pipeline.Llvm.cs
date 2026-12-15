@@ -9,8 +9,10 @@ namespace Fors;
 // doesn't support yet.
 // Refused: the program compiles, but the native backend doesn't support
 // something in it yet; its Diagnostics say what.
+// Inputs: what the build read (see BuildInputs), or null when building
+// again could give another program (its comptime code read the clock).
 public sealed record LlvmResult(string Text, IReadOnlyList<Diagnostic> Diagnostics, IReadOnlyList<Diagnostic> Warnings,
-  bool Refused = false);
+  bool Refused = false, IReadOnlyList<BuildInput>? Inputs = null);
 
 public static partial class Pipeline
 {
@@ -30,14 +32,29 @@ public static partial class Pipeline
     // the trace's columns as wide as the VM's, measured in the program
     // compiled for it with the trace
     var widths = (0, 0);
-    var (program, checker, modules, warnings, diagnostics) = CheckProgramWithChecker(source, sourceName,
-      (loaded, _) =>
-      {
-        foreach (var module in loaded.Where(m => !IsStandardLibraryFile(m.File)))
+    _comptimeFacts = [];
+    _recordingBuild = true;
+    (ProgramNode? Program, TypeChecker? Checker, IReadOnlyList<TypeChecker> Modules, IReadOnlyList<Diagnostic> Warnings,
+      IReadOnlyList<Diagnostic>? Diagnostics) checkedProgram;
+    List<BuildInput>? comptimeFacts;
+    try
+    {
+      checkedProgram = CheckProgramWithChecker(source, sourceName,
+        (loaded, _) =>
         {
-          sources[module.File] = module.Source;
-        }
-      }, trace ? MeasureTrace : null);
+          foreach (var module in loaded.Where(m => !IsStandardLibraryFile(m.File)))
+          {
+            sources[module.File] = module.Source;
+          }
+        }, trace ? MeasureTrace : null);
+    }
+    finally
+    {
+      comptimeFacts = _recordingBuild ? _comptimeFacts : null;
+      (_comptimeFacts, _recordingBuild) = (null, false);
+    }
+
+    var (program, checker, modules, warnings, diagnostics) = checkedProgram;
     void MeasureTrace(Bytecode.Chunk chunk)
     {
       var layout = Runtime.TraceLayout.Measure(chunk);
@@ -59,7 +76,9 @@ public static partial class Pipeline
     }.Emit(program, tests);
     return text is null
       ? new LlvmResult("", [.. bag.OrderBy(d => d.Span.Start.Index)], warnings, Refused: true)
-      : new LlvmResult(text, [], warnings);
+      : new LlvmResult(text, [], warnings, Inputs: comptimeFacts is null
+        ? null
+        : BuildInputsOf(sourceName, sources.Where(s => s.Key.Length > 0).Select(s => (s.Key, s.Value)), comptimeFacts));
   }
 
   // The program as the checker checked it, with the type it found for each

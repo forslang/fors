@@ -46,6 +46,8 @@ public class TestCommand : Command
 
   private readonly Option<string> _configuration = ConfigurationOption.Create(NativeConfiguration.Debug);
 
+  private readonly Option<bool> _rebuild = RebuildOption.Create();
+
   public TestCommand() : base("test", "runs the tests in Fors files")
   {
     Add(_paths);
@@ -54,6 +56,7 @@ public class TestCommand : Command
     Add(_errorFormat);
     Add(_vm);
     Add(_configuration);
+    Add(_rebuild);
     SetAction(Run);
     Validators.Add(result =>
     {
@@ -72,6 +75,7 @@ public class TestCommand : Command
     var exact = result.GetValue(_exact);
     var vm = result.GetValue(_vm);
     var configuration = ConfigurationOption.Parse(result.GetValue(_configuration));
+    RebuildOption.Apply(result.GetValue(_rebuild));
     Pipeline.BuildConfiguration = ConfigurationOption.Name(configuration);
     Func<string, bool> only = filter is null ? _ => true
       : exact ? name => name == filter

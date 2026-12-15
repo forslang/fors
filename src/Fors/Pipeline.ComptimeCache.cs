@@ -16,6 +16,10 @@ public static partial class Pipeline
   // Where results are kept (the CLI sets it); null keeps none.
   public static string? ComptimeCacheFolder { get; set; }
 
+  // Whether comptime code runs even when the cache has its results
+  // (`--rebuild`), which are kept again.
+  public static bool IgnoreComptimeCache { get; set; }
+
   // A folder for this thread only, over the one above (for tests).
   [ThreadStatic] internal static string? ThreadComptimeCacheFolder;
 
@@ -87,17 +91,18 @@ public static partial class Pipeline
         return false;
       }
 
-      var read = new List<(string Kind, string Key)>();
+      var read = new List<(string Kind, string Key, string Fact)>();
       for (var facts = reader.ReadInt32(); facts > 0; facts--)
       {
         var kind = reader.ReadString();
         var key = reader.ReadString();
-        if (ComptimeInputs.Fact(kind, key) != reader.ReadString())
+        var fact = reader.ReadString();
+        if (ComptimeInputs.Fact(kind, key) != fact)
         {
           return false;
         }
 
-        read.Add((kind, key));
+        read.Add((kind, key, fact));
       }
 
       for (var n = reader.ReadInt32(); n > 0; n--)
@@ -112,7 +117,8 @@ public static partial class Pipeline
         values[i] = ReadValue(reader);
       }
 
-      NoteComptimeReads(read);
+      NoteComptimeReads(read.Select(r => (r.Kind, r.Key)));
+      NoteBuildFacts(read, unrepeatable: false);
       return true;
     }
     catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or EndOfStreamException

@@ -52,6 +52,18 @@ public partial class RunCommand : Command
 
   private readonly Option<string> _configuration = ConfigurationOption.Create(NativeConfiguration.Debug);
 
+  private readonly Option<bool> _rebuild = RebuildOption.Create();
+
+  // `--no-build`, as `dotnet run --no-build`: the executable the last build
+  // left, run as it is, nothing checked or compiled (the project's other
+  // programs neither).
+  private readonly Option<bool> _noBuild = new("--no-build")
+  {
+    Description = "run the executable the last build left, without building"
+  };
+
+  private bool _skipBuild;
+
   private readonly Option<string> _target = ConfigurationOption.CreateTarget();
 
   private readonly Option<bool> _watch = new("--watch", "-w")
@@ -104,6 +116,8 @@ public partial class RunCommand : Command
     Add(_errorFormat);
     Add(_vm);
     Add(_configuration);
+    Add(_rebuild);
+    Add(_noBuild);
     Add(_target);
     Add(_watch);
     Add(_hot);
@@ -164,6 +178,8 @@ public partial class RunCommand : Command
     }
 
     var configuration = ConfigurationOption.Parse(result.GetValue(_configuration));
+    RebuildOption.Apply(result.GetValue(_rebuild));
+    _skipBuild = result.GetValue(_noBuild);
     Pipeline.BuildConfiguration = ConfigurationOption.Name(configuration);
     _envFileGiven = result.GetValue(_envFile);
     if (dumpKind == DumpKind.None && !LoadEnvironment(path))
@@ -188,7 +204,7 @@ public partial class RunCommand : Command
     }
 
     // the project's other programs first, when this is its main file
-    if (dumpKind == DumpKind.None && !ProjectPrograms.BuildFor(path, configuration, _format))
+    if (dumpKind == DumpKind.None && !_skipBuild && !ProjectPrograms.BuildFor(path, configuration, _format))
     {
       return ExitCode.Failure;
     }
@@ -448,6 +464,19 @@ public partial class RunCommand : Command
         Path.GetFileNameWithoutExtension(path) + "-trace");
     }
 
+    if (_skipBuild)
+    {
+      var executable = NativeBuild.ExecutableName(output);
+      if (File.Exists(executable))
+      {
+        return new NativeBuildResult(executable, null, UpToDate: true);
+      }
+
+      ConsoleWriter.Fail($"there's no {ConfigurationOption.Name(configuration)} build of "
+                         + $"{ConsoleWriter.FormatPath(path)} to run: run it without --no-build");
+      return NativeBuildResult.Failed;
+    }
+
     return NativeBuild.TryBuild(path, source, output, true, _format, configuration, warningsFirst: true,
       trace: _tracing);
   }
@@ -577,6 +606,16 @@ public partial class RunCommand : Command
     if (ConfigurationOption.Misplaced(result, _configuration, _vm) is { } misplaced)
     {
       result.AddError(misplaced);
+      return;
+    }
+
+    if (result.GetValue(_noBuild)
+        && (result.GetValue(_rebuild) || result.GetValue(_vm) || result.GetValue(_watch) || result.GetValue(_hot)
+            || result.GetValue(_hotReload) || result.GetValue(_target) == "wasm"
+            || _dumps.Any(dump => result.GetValue(dump.Option))))
+    {
+      result.AddError("--no-build runs the last native build; it can't be used with --rebuild, --vm, --watch, --hot, "
+                      + "--target wasm, --tokens, --ast or --bytecode");
       return;
     }
 

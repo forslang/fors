@@ -86,7 +86,7 @@ public static class WasmBuild
     }
 
     var hash = Stamp(emitted.Text, library, configuration, Loader(Path.GetFileName(wasm)));
-    if (File.Exists(wasm) && File.Exists(loader) && ReadStamp(stamp) == hash)
+    if (!NativeBuild.Rebuild && File.Exists(wasm) && File.Exists(loader) && ReadStamp(stamp) == hash)
     {
       return wasm;
     }

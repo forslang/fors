@@ -2757,7 +2757,8 @@ public sealed class LlvmTests : IDisposable
 
   // Built as `fors build` builds by default, with debug information (which
   // clang checks, as it is written for every function and variable) and
-  // unoptimized: the same.
+  // unoptimized, in parts compiled side by side, as a large program is
+  // (see LlvmSplitter): the same.
   [Theory]
   [MemberData(nameof(Programs))]
   public void AProgram_WithDebugInformation_PrintsWhatTheVmPrints(string source) =>
@@ -2778,7 +2779,7 @@ public sealed class LlvmTests : IDisposable
     var executable = NativeBuild.ExecutableName(Path.Combine(_folder, "program"));
     File.WriteAllText(ir, emitted.Text);
     Assert.True(NativeBuild.TryLink(ir, executable, out var error,
-      debug ? NativeConfiguration.Debug : NativeConfiguration.Release), error);
+      debug ? NativeConfiguration.Debug : NativeConfiguration.Release, parts: debug ? 3 : 1), error);
 
     var vmOutput = new StringWriter { NewLine = "\n" };
     var vmDebug = new StringWriter { NewLine = "\n" };

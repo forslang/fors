@@ -21,6 +21,8 @@ public class BuildCommand : Command
 
   private readonly Option<string> _configuration = ConfigurationOption.Create(NativeConfiguration.Debug);
 
+  private readonly Option<bool> _rebuild = RebuildOption.Create();
+
   private readonly Option<string> _target = ConfigurationOption.CreateTarget();
 
   public BuildCommand() : base("build", $"builds a {FileExtensions.Source} file into an executable")
@@ -29,6 +31,7 @@ public class BuildCommand : Command
     Add(_output);
     Add(_errorFormat);
     Add(_configuration);
+    Add(_rebuild);
     Add(_target);
     SetAction(Run);
 
@@ -69,6 +72,7 @@ public class BuildCommand : Command
     }
 
     var configuration = ConfigurationOption.Parse(result.GetValue(_configuration));
+    RebuildOption.Apply(result.GetValue(_rebuild));
     Pipeline.BuildConfiguration = ConfigurationOption.Name(configuration);
     var output = result.GetValue(_output);
     var createFolder = false;

@@ -132,7 +132,7 @@ public static partial class Pipeline
   private static void RunComptime(IReadOnlyList<ComptimeExpression> expressions, DiagnosticBag bag,
     List<Diagnostic> found, string? cacheFile, Func<Chunk> compile)
   {
-    if (cacheFile is not null && TryLoadComptime(cacheFile, expressions.Count, out var cached, out var cachedPrinted))
+    if (cacheFile is not null && !IgnoreComptimeCache && TryLoadComptime(cacheFile, expressions.Count, out var cached, out var cachedPrinted))
     {
       ReportPrinted(expressions, found, cachedPrinted);
       for (var i = 0; i < expressions.Count; i++)
@@ -166,6 +166,11 @@ public static partial class Pipeline
       // what it read, whether or not it worked: a fix to a file it read is a
       // reason to build again
       NoteComptimeReads(inputs.Facts.Keys);
+      NoteBuildFacts(inputs.Facts.Select(f => (f.Key.Kind, f.Key.Key, f.Value)), inputs.Unrepeatable);
+    }
+    else
+    {
+      NoteBuildFacts([], unrepeatable: true);
     }
 
     if (!finished)

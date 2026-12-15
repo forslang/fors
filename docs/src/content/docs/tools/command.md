@@ -60,6 +60,8 @@ Building needs `clang`; without it, `fors run` fails and says so, and
 | Option | What it does |
 | --- | --- |
 | `-c debug` / `-c release` | how to build: debug (the default, quick to build, with debug information) or release (optimized) |
+| `--rebuild` | compile everything again, using nothing earlier builds kept (see [`fors build`](#fors-build)) |
+| `--no-build` | run the executable the last build left, as it is, without building (it fails if there's none) |
 | `-w`, `--watch` | run again whenever a source file changes; see [watch and hot reload](../../experimental/hot-reload/) |
 | `--hot` | take changed functions while the program runs |
 | `--env-file <path>` | read environment variables from this file instead of the project's `.env` files |
@@ -113,7 +115,19 @@ linking with clang (compiled in 2.93s, 8.6 MB of IR, optimizing)
 build succeeded in 11.43s: main.fors → build/release/weatherapi-fors
 ```
 
-The `linking` line is left out when the executable is already up to date.
+A build that would make the same executable makes nothing: none of the program's files, the
+`.fors` files beside them, `fors.project` and `fors.lock`, or what [comptime](../../experimental/comptime/)
+code read has changed since the last build. It is done in a moment, and says only `build succeeded`.
+A program whose comptime code reads the clock, or that has warnings (so they show each time), is
+always compiled again. The `linking` line is also left out when the program compiled to the same
+code as before.
+
+`--rebuild` compiles everything again, using nothing earlier builds kept, comptime results from
+the cache included (`fors run` and `fors test` take it too).
+
+A large program's debug build is compiled in parts side by side, one for each core (the `linking`
+line says `in 8 parts`); `build/debug/<name>.parts/` holds them. A release build is compiled as a
+whole, so clang can optimize across all of it.
 
 The runtime is compiled in, so the executable runs on its own, with nothing to install where it
 runs. Run through `fors run`, its runtime errors are shown in the same frames as the VM's; run on

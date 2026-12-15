@@ -138,6 +138,56 @@ public sealed class CommandRunTests : IDisposable
     Assert.Equal(5, Invoke("run", "--vm", source));
   }
 
+  // `run --no-build` runs the executable the last build left, as it is;
+  // with none, it fails.
+  [Fact]
+  public void RunWithNoBuild_RunsTheLastBuild_WithoutBuilding()
+  {
+    if (NativeBuild.Unavailable() is not null)
+    {
+      return;
+    }
+
+    WriteProject("site");
+    var main = WriteSource("main.fors", "3 >> exit");
+    Assert.Equal(ExitCode.Failure, Invoke("run", "--no-build", main));
+
+    Assert.Equal(3, Invoke("run", main));
+    WriteSource("main.fors", "4 >> exit");
+    Assert.Equal(3, Invoke("run", "--no-build", main));
+    Assert.Equal(4, Invoke("run", main));
+  }
+
+  // `--rebuild` compiles everything again, though nothing changed; without
+  // it, nothing is.
+  [Fact]
+  public void BuildWithRebuild_CompilesAgain()
+  {
+    if (NativeBuild.Unavailable() is not null)
+    {
+      return;
+    }
+
+    var main = WriteProject("site");
+    var ir = Path.Combine(_folder, "build", "debug", "site.ll");
+    Assert.Equal(ExitCode.Success, Invoke("build", main));
+    var built = File.GetLastWriteTimeUtc(ir);
+
+    Assert.Equal(ExitCode.Success, Invoke("build", main));
+    Assert.Equal(built, File.GetLastWriteTimeUtc(ir));
+    Assert.Equal(ExitCode.Success, Invoke("build", "--rebuild", main));
+    Assert.NotEqual(built, File.GetLastWriteTimeUtc(ir));
+  }
+
+  [Fact]
+  public void NoBuild_WithAnOptionThatBuilds_IsAnError()
+  {
+    var source = WriteSource("prog.fors", "1 -> x");
+    Assert.Empty(new ForsCommand().Parse(["run", "--no-build", source]).Errors);
+    Assert.NotEmpty(new ForsCommand().Parse(["run", "--no-build", "--rebuild", source]).Errors);
+    Assert.NotEmpty(new ForsCommand().Parse(["run", "--no-build", "--watch", source]).Errors);
+  }
+
   // A project's other programs are built into folders of their own with
   // its main program, and before `run` runs it (on the VM too); `run` of
   // another file builds only that file.

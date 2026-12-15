@@ -13,7 +13,8 @@ namespace Fors.Cli;
 // built natively here (clang missing, or something the native backend
 // doesn't support yet), for the caller to fail with (see Unbuildable); or
 // neither, when it failed with its reasons printed.
-public sealed record NativeBuildResult(string? Executable, string? Fallback)
+// UpToDate: the executable was already built from the same inputs.
+public sealed record NativeBuildResult(string? Executable, string? Fallback, bool UpToDate = false)
 {
   public static readonly NativeBuildResult Failed = new(null, null);
 }
@@ -191,10 +192,17 @@ public static class NativeBuild
     return ExitCode.Success;
   }
 
+  // Whether builds compile everything again (`--rebuild`), using neither
+  // the inputs nor the stamp kept beside an executable.
+  public static bool Rebuild { get; set; }
+
   // Builds the executable (see NativeBuildResult). Like dotnet and cargo, it
-  // builds only what changed: a stamp next to the executable holds a hash of
-  // the program's IR and the runtime library, and when they are the same,
-  // clang isn't run again. When the program can't be built natively here,
+  // builds only what changed: next to the executable, program.inputs holds
+  // what the last build read (Pipeline.BuildInputs), and while all of it is
+  // unchanged nothing is compiled again; else a stamp holds a hash of the
+  // program's IR and the runtime library, and when they are the same,
+  // clang isn't run again. A build with warnings keeps no inputs, so they
+  // show each time. When the program can't be built natively here,
   // nothing is printed: the caller says why. With progress, a line says
   // when compiling starts and another when clang starts (`fors build`, whose
   // log is often a container's or CI's, where a silent clang looks hung).
@@ -205,6 +213,16 @@ public static class NativeBuild
     if (Unavailable() is { } unavailable)
     {
       return new NativeBuildResult(null, unavailable);
+    }
+
+    var target = ExecutableName(output ?? Path.ChangeExtension(path, null));
+    var inputs = Stem(target) + ".inputs";
+    var key = TryRuntimeLibrary(out var library, out _)
+      ? Pipeline.BuildKey(path, source, $"{Linked(library, configuration)}{trace}\n{Path.GetFullPath(target)}")
+      : null;
+    if (!Rebuild && key is not null && File.Exists(target) && Pipeline.BuildInputsUnchanged(inputs, key))
+    {
+      return new NativeBuildResult(target, null, UpToDate: true);
     }
 
     var started = Stopwatch.StartNew();
@@ -251,19 +269,35 @@ public static class NativeBuild
     }
 
     var compiled = started.Elapsed;
-    var linked = TryLinkProgram(emitted.Text, output ?? Path.ChangeExtension(path, null), createFolder, configuration,
+    try
+    {
+      File.Delete(inputs);
+    }
+    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+    {
+      // linking may fail to write the executable too, which says why
+    }
+
+    var linked = TryLinkProgram(emitted.Text, target, createFolder, configuration,
       progress ? () => ConsoleWriter.WriteStatus(Console.Out, "linking", LinkingLine(emitted.Text, compiled, configuration))
         : null);
+    if (linked is not null && key is not null && emitted.Inputs is { } read && !emitted.Warnings.Any())
+    {
+      Pipeline.SaveBuildInputs(inputs, key, read);
+    }
+
     return new NativeBuildResult(linked, null);
   }
 
-  // `linking with clang (compiled in 1.20s, 9.1 MB of IR, optimizing)`.
+  // `linking with clang (compiled in 1.20s, 9.1 MB of IR, optimizing)`, or
+  // `..., in 8 parts` for a debug build compiled side by side.
   private static string LinkingLine(string ir, TimeSpan compiled, NativeConfiguration configuration)
   {
     var megabytes = ir.Length / (1024.0 * 1024.0);
     var size = megabytes >= 1 ? $"{megabytes:F1} MB" : $"{ir.Length / 1024} KB";
-    var optimizing = configuration == NativeConfiguration.Release ? ", optimizing" : "";
-    return $"with clang (compiled in {compiled.TotalSeconds:F2}s, {size} of IR{optimizing})";
+    var parts = PartsFor(ir, configuration);
+    var how = configuration == NativeConfiguration.Release ? ", optimizing" : parts > 1 ? $", in {parts} parts" : "";
+    return $"with clang (compiled in {compiled.TotalSeconds:F2}s, {size} of IR{how})";
   }
 
   // What the native backend refused first, with its place.
@@ -298,11 +332,11 @@ public static class NativeBuild
 
     // next to the executable, without its .exe: program.ll and
     // program.stamp for program.exe
-    var stem = output.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ? output[..^4] : output;
+    var stem = Stem(output);
     var ir = stem + ".ll";
     var stamp = stem + ".stamp";
     var hash = Stamp(programIr, library, configuration);
-    if (File.Exists(output) && ReadStamp(stamp) == hash)
+    if (!Rebuild && File.Exists(output) && ReadStamp(stamp) == hash)
     {
       return output;
     }
@@ -324,7 +358,8 @@ public static class NativeBuild
     }
 
     linking?.Invoke();
-    if (!TryRun("clang", LinkArguments(ir, library, output, configuration), out error))
+    if (!TryCompileAndLink(ir, programIr, library, output, configuration, PartsFor(programIr, configuration),
+          out error))
     {
       ConsoleWriter.Fail(error);
       return null;
@@ -384,11 +419,21 @@ public static class NativeBuild
   // linked with, and how it is linked.
   private static string Stamp(string ir, string library, NativeConfiguration configuration)
   {
-    var file = new FileInfo(library);
-    var linked = $"{string.Join(' ', LinkOptions(configuration))}\n{file.FullName}\n{file.Length}\n{file.LastWriteTimeUtc.Ticks}\n";
-    var bytes = System.Text.Encoding.UTF8.GetBytes(linked + ir);
+    var bytes = System.Text.Encoding.UTF8.GetBytes(Linked(library, configuration) + ir);
     return Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes));
   }
+
+  // How a program is linked: clang's options and which runtime library.
+  private static string Linked(string library, NativeConfiguration configuration)
+  {
+    var file = new FileInfo(library);
+    return $"{string.Join(' ', LinkOptions(configuration))}\n{file.FullName}\n{file.Length}\n{file.LastWriteTimeUtc.Ticks}\n";
+  }
+
+  // An executable's path without its .exe, which the files built beside it
+  // are named after.
+  private static string Stem(string executable) =>
+    executable.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ? executable[..^4] : executable;
 
   private static string? ReadStamp(string stamp)
   {
@@ -441,11 +486,83 @@ public static class NativeBuild
   }
 
   // Builds the runtime and links the IR with it into the executable,
-  // optimized unless configuration says debug.
+  // optimized unless configuration says debug, compiled in parts side by
+  // side when asked for more than one.
   public static bool TryLink(string ir, string output, out string error,
-    NativeConfiguration configuration = NativeConfiguration.Release) =>
+    NativeConfiguration configuration = NativeConfiguration.Release, int parts = 1) =>
     TryRuntimeLibrary(out var library, out error)
-    && TryRun("clang", LinkArguments(ir, library, output, configuration), out error);
+    && TryCompileAndLink(ir, parts > 1 ? File.ReadAllText(ir) : "", library, output, configuration, parts, out error);
+
+  // How many parts a program's IR is compiled in, side by side (see
+  // LlvmSplitter): a debug build of more than a few MB of IR, a part of 2 MB
+  // or more for each core, up to 16. An optimized build is one module, so
+  // clang can inline across the whole program.
+  private static int PartsFor(string ir, NativeConfiguration configuration) =>
+    configuration == NativeConfiguration.Debug
+      ? Math.Max(1, Math.Min(Math.Min(Environment.ProcessorCount, 16), ir.Length / PartSize))
+      : 1;
+
+  private const int PartSize = 2 * 1024 * 1024;
+
+  // clang compiling the IR file and linking it, or with parts, writing
+  // them into a folder next to the executable (program.parts for program),
+  // compiling each to an object file there, all at once, and linking those.
+  // The object files stay: on macOS the debugger reads the debug
+  // information from them.
+  private static bool TryCompileAndLink(string ir, string programIr, string library, string output,
+    NativeConfiguration configuration, int parts, out string error)
+  {
+    if (parts <= 1)
+    {
+      return TryRun("clang", LinkArguments(ir, library, output, configuration), out error);
+    }
+
+    var folder = Path.ChangeExtension(ir, ".parts");
+    var texts = Llvm.LlvmSplitter.Split(programIr, parts);
+    var objects = new string[texts.Count];
+    try
+    {
+      Directory.CreateDirectory(folder);
+      foreach (var stale in Directory.EnumerateFiles(folder, "part*"))
+      {
+        File.Delete(stale);
+      }
+
+    }
+    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+    {
+      error = $"can't write to '{folder}': {ex.Message}";
+      return false;
+    }
+
+    // each part written and compiled on a thread of its own
+    var errors = new string[texts.Count];
+    Parallel.For(0, texts.Count, new ParallelOptions { MaxDegreeOfParallelism = texts.Count }, i =>
+    {
+      var source = Path.Combine(folder, $"part{i}.ll");
+      objects[i] = Path.Combine(folder, $"part{i}.o");
+      try
+      {
+        File.WriteAllText(source, texts[i]);
+      }
+      catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+      {
+        errors[i] = $"can't write to '{source}': {ex.Message}";
+        return;
+      }
+
+      TryRun("clang", [.. LinkOptions(configuration), "-c", source, "-o", objects[i]], out errors[i]);
+    });
+    if (errors.FirstOrDefault(e => e.Length > 0) is { } failed)
+    {
+      error = failed;
+      return false;
+    }
+
+    // -g, for the linker to keep the debug information (on Windows, a PDB)
+    string[] debug = configuration == NativeConfiguration.Debug ? ["-g"] : [];
+    return TryRun("clang", [.. debug, .. objects, library, .. SystemLibraries, "-o", output], out error);
+  }
 
   // The runtime crate's folder: FORS_RUNTIME, or a runtime/ next to a folder
   // above the CLI's own (the repository it was built in), found through a

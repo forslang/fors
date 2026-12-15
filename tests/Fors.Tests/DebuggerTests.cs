@@ -78,7 +78,9 @@ public sealed class DebuggerTests : IDisposable
     var ir = Path.Combine(_folder, "program.ll");
     var executable = Path.Combine(_folder, "program");
     File.WriteAllText(ir, emitted.Text);
-    Assert.True(NativeBuild.TryLink(ir, executable, out var error, NativeConfiguration.Debug), error);
+    // in parts, as a large program is built, so what the debugger shows
+    // comes from several compile units
+    Assert.True(NativeBuild.TryLink(ir, executable, out var error, NativeConfiguration.Debug, parts: 3), error);
 
     var start = new ProcessStartInfo("lldb")
     {

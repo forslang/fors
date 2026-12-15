@@ -110,4 +110,5 @@ The results are kept in Fors's cache folder, keyed by the program's sources, the
 library and the Fors build. A program compiled again with nothing changed reuses them without
 running anything. The cache also records what each run read (each file's contents, environment
 variables), and a result is reused only while those read the same. A run that read the clock is
-never reused.
+never reused. `--rebuild` (on `fors build`, `run` and `test`) runs it again anyway, and keeps what it
+gives for next time.
