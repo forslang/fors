@@ -1,4 +1,6 @@
-﻿using System.Diagnostics;
+﻿using System.Collections.Concurrent;
+using System.Diagnostics;
+using System.Runtime.CompilerServices;
 using Fors.Syntax;
 
 namespace Fors.Checking;
@@ -212,19 +214,18 @@ internal partial class TypeChecker(
     _diagnostics.UseInsertion = Compiling.Compiler.UseInsertionOf(_program);
     // The prelude's enums first, so a native may give a Result.
     RegisterPreludeEnums();
+    var nativeTypes = NativeTypes.GetValue(_preludeEnumTable, _ => new(ReferenceEqualityComparer.Instance));
     foreach (var ((module, name), shapes) in _natives)
     {
+      var (type, typedShapes) = nativeTypes.GetOrAdd(shapes,
+        s => (NativeType(s, _preludeEnumTable), NativeShapes(s, _preludeEnumTable)));
       if (module is not null)
       {
-        var key = $"{module}.{name}";
-        _moduleNatives[key] = new Variable(NativeType(shapes, _preludeEnumTable), false,
-          Shapes: NativeShapes(shapes, _preludeEnumTable),
-          Declarations: shapes);
+        _moduleNatives[$"{module}.{name}"] = new Variable(type, false, Shapes: typedShapes, Declarations: shapes);
         continue;
       }
 
-      Globals[name] = new Variable(NativeType(shapes, _preludeEnumTable), false,
-        Shapes: NativeShapes(shapes, _preludeEnumTable), Declarations: shapes);
+      Globals[name] = new Variable(type, false, Shapes: typedShapes, Declarations: shapes);
     }
 
     _todo = Globals.GetValueOrDefault("todo");
@@ -3133,6 +3134,13 @@ internal partial class TypeChecker(
       new FunctionTypeSymbol([.. Enumerable.Repeat(TypeSymbol.Unknown, shapes[0].Parameters.Count)], returnType),
       NoBindings);
   }
+
+  // The natives' types and shapes, by their declarations, for each prelude
+  // (whose enums they may give): the same for every file checked, so worked
+  // out once.
+  private static readonly ConditionalWeakTable<Dictionary<string, EnumDefinition>,
+      ConcurrentDictionary<IReadOnlyList<NativeFunctionDeclaration>, (TypeSymbol Type, IReadOnlyList<FunctionTypeSymbol> Shapes)>>
+    NativeTypes = new();
 
   private static IReadOnlyList<FunctionTypeSymbol> NativeShapes(IReadOnlyList<NativeFunctionDeclaration> shapes,
     IReadOnlyDictionary<string, EnumDefinition>? enums = null)

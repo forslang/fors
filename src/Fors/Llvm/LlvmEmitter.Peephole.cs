@@ -1,5 +1,4 @@
 using System.Text;
-using System.Text.RegularExpressions;
 
 namespace Fors.Llvm;
 
@@ -14,20 +13,13 @@ namespace Fors.Llvm;
 // equality and order, and the compiler's equality helpers. Any other call
 // (the program's code, which could reassign a global that held the value)
 // or any other release (which could free a block the value is inside) keeps
-// every pair open across it as it was.
+// every pair open across it as it was, as does a call whose function isn't
+// a plain name (a pointer, a quoted name).
 internal sealed partial class LlvmEmitter
 {
-  private static readonly Regex RetainCall =
-    new(@"^\s*call void @(fors_text_retain|fors_list_retain|fors_object_retain)\(ptr (%[\w.]+)\)(, !dbg ![0-9]+)?\s*$");
-
-  private static readonly Regex ReleaseCall =
-    new(@"^\s*call void @(fors_text_release|fors_list_release|release\.\d+)\(ptr (%[\w.]+)\)(, !dbg ![0-9]+)?\s*$");
-
-  private static readonly Regex CalledFunction = new(@"\bcall\b[^@%]*([@%][\w.]+)\(");
-
-  private static readonly Regex Value = new(@"%[\w.]+");
-
   // Runtime functions that only read their arguments and free nothing.
+  private static bool OnlyReads(ReadOnlySpan<char> function) => OnlyReads(function.ToString());
+
   private static bool OnlyReads(string function) =>
     function.StartsWith("@llvm.", StringComparison.Ordinal)
     || function.StartsWith("@equal.", StringComparison.Ordinal)
@@ -40,53 +32,63 @@ internal sealed partial class LlvmEmitter
     || function.StartsWith("@fors_text_", StringComparison.Ordinal) && function is not "@fors_text_release"
       and not "@fors_text_append_owned";
 
+  // It reads the IR a line at a time, as spans of it: a program's IR is
+  // hundreds of thousands of lines.
   private static string DropUselessPairs(string ir)
   {
-    var lines = ir.Split('\n');
-    var dropped = new bool[lines.Length];
+    // the lines dropped, by where they start
+    var dropped = new HashSet<int>();
     // retains still open in this block: the value, and the line
     var open = new Dictionary<string, int>();
-    for (var i = 0; i < lines.Length; i++)
+    var openSpans = open.GetAlternateLookup<ReadOnlySpan<char>>();
+    for (var at = 0; at < ir.Length;)
     {
-      var line = lines[i];
-      if (RetainCall.Match(line) is { Success: true } retain)
+      var end = ir.IndexOf('\n', at);
+      end = end < 0 ? ir.Length : end;
+      var line = ir.AsSpan(at, end - at);
+      var start = at;
+      at = end + 1;
+      var trimmed = line.TrimStart();
+      if (trimmed.StartsWith("call void @") && PairCall(trimmed) is var (function, value))
       {
-        // a second retain of the same value: the first stays as it is
-        open[retain.Groups[2].Value] = i;
-        continue;
-      }
-
-      if (ReleaseCall.Match(line) is { Success: true } release)
-      {
-        if (open.Remove(release.Groups[2].Value, out var at))
+        if (function is "fors_text_retain" or "fors_list_retain" or "fors_object_retain")
         {
-          dropped[at] = true;
-          dropped[i] = true;
+          // a second retain of the same value: the first stays as it is
+          open[value] = start;
+          continue;
         }
 
-        // any other release could free what an open value is inside
-        open.Clear();
-        continue;
+        if (function is "fors_text_release" or "fors_list_release" || function.StartsWith("release."))
+        {
+          if (open.Remove(value, out var retained))
+          {
+            dropped.Add(retained);
+            dropped.Add(start);
+          }
+
+          // any other release could free what an open value is inside
+          open.Clear();
+          continue;
+        }
       }
 
-      var trimmed = line.TrimStart();
-      if (trimmed.Length == 0 || trimmed.StartsWith(';'))
+      if (trimmed.Length == 0 || trimmed[0] == ';')
       {
         continue;
       }
 
       // a label, a branch, a return or a function's end: the block ends
-      if (!line.StartsWith("  ", StringComparison.Ordinal) || trimmed.StartsWith("br ", StringComparison.Ordinal)
-          || trimmed.StartsWith("ret", StringComparison.Ordinal) || trimmed.StartsWith("switch", StringComparison.Ordinal)
-          || trimmed.StartsWith("unreachable", StringComparison.Ordinal))
+      if (!line.StartsWith("  ") || trimmed.StartsWith("br ") || trimmed.StartsWith("ret")
+          || trimmed.StartsWith("switch") || trimmed.StartsWith("unreachable"))
       {
         open.Clear();
         continue;
       }
 
-      if (CalledFunction.Match(line) is { Success: true } call)
+      if (Calls(trimmed, out var called))
       {
-        if (!OnlyReads(call.Groups[1].Value))
+        // a callee not read (a pointer's, a quoted name) may do anything
+        if (called.IsEmpty || !OnlyReads(called))
         {
           open.Clear();
         }
@@ -98,41 +100,102 @@ internal sealed partial class LlvmEmitter
       // puts it in an aggregate, chooses it) keeps that one's pair
       if (open.Count > 0 && !IsReading(trimmed))
       {
-        foreach (Match used in Value.Matches(line))
+        for (var i = trimmed.IndexOf('%'); i >= 0 && open.Count > 0;)
         {
-          open.Remove(used.Value);
+          var name = NameAt(trimmed, i);
+          openSpans.Remove(name);
+          var next = trimmed[(i + name.Length)..].IndexOf('%');
+          i = next < 0 ? -1 : i + name.Length + next;
         }
       }
     }
 
-    var output = new StringBuilder(ir.Length);
-    for (var i = 0; i < lines.Length; i++)
+    if (dropped.Count == 0)
     {
-      if (dropped[i])
+      return ir;
+    }
+
+    var output = new StringBuilder(ir.Length);
+    for (var at = 0; at < ir.Length;)
+    {
+      var end = ir.IndexOf('\n', at);
+      end = end < 0 ? ir.Length : end + 1;
+      if (!dropped.Contains(at))
       {
-        continue;
+        output.Append(ir, at, end - at);
       }
 
-      output.Append(lines[i]);
-      if (i < lines.Length - 1)
-      {
-        output.Append('\n');
-      }
+      at = end;
     }
 
     return output.ToString();
   }
 
-  // Plain instructions that read a value without handing it on.
-  private static bool IsReading(string instruction)
+  // `call void @function(ptr %value)`, with a !dbg or not: the function's
+  // name without its @, and the value.
+  private static (string Function, string Value)? PairCall(ReadOnlySpan<char> call)
   {
-    var operation = instruction.Contains(" = ", StringComparison.Ordinal)
-      ? instruction[(instruction.IndexOf(" = ", StringComparison.Ordinal) + 3)..]
-      : instruction;
-    return operation.StartsWith("icmp", StringComparison.Ordinal)
-           || operation.StartsWith("getelementptr", StringComparison.Ordinal)
-           || operation.StartsWith("load", StringComparison.Ordinal)
-           || operation.StartsWith("ptrtoint", StringComparison.Ordinal)
-           || operation.StartsWith("extractvalue", StringComparison.Ordinal);
+    var rest = call["call void @".Length..];
+    var open = rest.IndexOf("(ptr %");
+    if (open < 0)
+    {
+      return null;
+    }
+
+    var function = rest[..open];
+    var argument = rest[(open + "(ptr ".Length)..];
+    var value = NameAt(argument, 0);
+    var after = argument[value.Length..];
+    if (!after.StartsWith(")"))
+    {
+      return null;
+    }
+
+    after = after[1..].TrimEnd();
+    return after.IsEmpty || after.StartsWith(", !dbg !") ? (function.ToString(), value.ToString()) : null;
+  }
+
+  // Whether the instruction is a call, and the function it calls, with its
+  // @ or %; empty when it isn't a name read here.
+  private static bool Calls(ReadOnlySpan<char> instruction, out ReadOnlySpan<char> callee)
+  {
+    callee = [];
+    var call = instruction.IndexOf("call ");
+    if (call < 0 || call > 0 && instruction[call - 1] is not (' ' or '='))
+    {
+      return false;
+    }
+
+    // after the result's type: the first name, which the arguments follow
+    var rest = instruction[(call + "call ".Length)..];
+    var name = rest.IndexOfAny('@', '%');
+    if (name >= 0)
+    {
+      var found = NameAt(rest, name);
+      callee = name + found.Length < rest.Length && rest[name + found.Length] == '(' ? found : [];
+    }
+
+    return true;
+  }
+
+  // The `%name` or `@name` at start (letters, digits, `.`, `_`, `$`, `-`).
+  private static ReadOnlySpan<char> NameAt(ReadOnlySpan<char> text, int start)
+  {
+    var stop = start + 1;
+    while (stop < text.Length && (char.IsAsciiLetterOrDigit(text[stop]) || text[stop] is '.' or '_' or '$' or '-'))
+    {
+      stop++;
+    }
+
+    return text[start..stop];
+  }
+
+  // Plain instructions that read a value without handing it on.
+  private static bool IsReading(ReadOnlySpan<char> instruction)
+  {
+    var equals = instruction.IndexOf(" = ");
+    var operation = equals >= 0 ? instruction[(equals + 3)..] : instruction;
+    return operation.StartsWith("icmp") || operation.StartsWith("getelementptr") || operation.StartsWith("load")
+           || operation.StartsWith("ptrtoint") || operation.StartsWith("extractvalue");
   }
 }

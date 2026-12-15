@@ -987,11 +987,27 @@ internal sealed partial class LlvmEmitter
 
   // A module's function used as a value (`common.half`, or `half` brought
   // in by `use`): its declaration.
-  private FunctionDeclaration? ModuleFunctionAt(Expression expression) =>
-    DefinitionOf(expression) is { } definition
-      ? inputs.ModulePrograms.SelectMany(p => p.Functions)
-        .FirstOrDefault(f => f.NameSpan == definition && signatures.ContainsKey(f))
-      : null;
+  private FunctionDeclaration? ModuleFunctionAt(Expression expression)
+  {
+    if (DefinitionOf(expression) is not { } definition)
+    {
+      return null;
+    }
+
+    if (_moduleFunctions is null)
+    {
+      _moduleFunctions = [];
+      foreach (var function in inputs.ModulePrograms.SelectMany(p => p.Functions).Where(signatures.ContainsKey))
+      {
+        _moduleFunctions.TryAdd(function.NameSpan, function);
+      }
+    }
+
+    return _moduleFunctions.GetValueOrDefault(definition);
+  }
+
+  // The modules' functions by where their names are declared.
+  private Dictionary<Span, FunctionDeclaration>? _moduleFunctions;
 
   // Where a name from another file is declared, as the checker resolved it.
   private Span? DefinitionOf(Expression expression)

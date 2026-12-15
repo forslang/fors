@@ -253,9 +253,13 @@ public sealed class LlvmTests : IDisposable
     var main = Ir("\"a\" ++ \"b\" -> x\n(x == \"ab\") >> print\nx >> length >> print")
       .Split("define internal i32 @fors.main")[1];
     var kept = Ir(KeptAcrossACall).Split("define internal i32 @fors.main")[1];
+    // a struct's, released by its type's own function
+    var field = Ir("struct Point { x: int, y: int }\nPoint(x: 1, y: 2) -> p\np.x >> print")
+      .Split("define internal i32 @fors.main")[1];
 
     Assert.DoesNotContain("@fors_text_retain(", main);
     Assert.Contains("@fors_text_retain(", kept);
+    Assert.DoesNotContain("@fors_object_retain(", field);
   }
 
   // g reassigns x while x's value is being compared: the retain keeps it

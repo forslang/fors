@@ -190,13 +190,7 @@ internal partial class TypeChecker : IComptimeHost
 
   private void MakeComptimeCopies()
   {
-    foreach (var owner in _ownersToFinish)
-    {
-      owner.NoteWrite(this);
-      owner.CheckCopies();
-    }
-
-    _ownersToFinish.Clear();
+    FinishOwners();
 
     foreach (var function in _inPlace.Where(f => !InPlaceBodies.TryGetValue(f, out _)))
     {
@@ -262,7 +256,7 @@ internal partial class TypeChecker : IComptimeHost
         var copy = writable.CopyFor(function, signature, types, known, _askedFrom.GetValueOrDefault(call, call.Span));
         if (writable != this)
         {
-          writable.CheckCopies();
+          _ownersToFinish.Add(writable);
         }
 
         var at = Generated(call.Callee.Span.Start);
@@ -288,6 +282,10 @@ internal partial class TypeChecker : IComptimeHost
         SpreadRewrites.Set(call, rewritten);
         _copyCalls.Add((call, rewritten));
       }
+
+      // the other modules' copies checked once all the calls asked for
+      // theirs: checking a module's copies resolves all it recorded again
+      FinishOwners();
 
       foreach (var (copy, function, signature, types) in _copiesToCheck.ToList())
       {
@@ -372,6 +370,20 @@ internal partial class TypeChecker : IComptimeHost
         _typeParameters = NoTypeParameters;
       }
     }
+  }
+
+  // The modules this one asked for copies (another module's function's
+  // for a comptime call, a trait's default body's for an impl), their
+  // copies checked.
+  private void FinishOwners()
+  {
+    foreach (var owner in _ownersToFinish.ToList())
+    {
+      owner.NoteWrite(this);
+      owner.CheckCopies();
+    }
+
+    _ownersToFinish.Clear();
   }
 
   // Whether two spans cover the same text, one of them maybe in a copy.
