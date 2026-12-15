@@ -16,11 +16,16 @@ values of that type with, of a struct of the value's size without members
   case's values. Each is a Fors value again, shown and expanded the same
   way.
 
+It also evaluates breakpoints' conditions and log messages written in Fors
+(see stop_when, which the VS Code extension sets on each breakpoint that
+has one).
+
 Load it with `command script import <path to this file>`; the VS Code
 extension does when it starts lldb-dap. A published fors has it next to
 it, in runtime/lldb.
 """
 
+import math
 import re
 
 import lldb
@@ -139,6 +144,12 @@ def summary(valobj, _internal_dict):
         # after it was moved out at its last use
         return "none" if valobj.GetTypeName().endswith("?") else "(empty)"
 
+    return _show(valobj, descriptor, slot, LIMIT)
+
+
+def _show(valobj, descriptor, slot, limit):
+    """The value as Fors prints it, about `limit` bytes of it, or None."""
+    target = valobj.GetTarget()
     desc = _address(target, descriptor)
     show = _address(target, "fors_debug_show")
     if desc is None or show is None:
@@ -146,13 +157,13 @@ def summary(valobj, _internal_dict):
 
     text = _call(
         valobj,
-        f"((const char *(*)(void *, void *, long)){show:#x})((void *){desc:#x}, (void *){slot:#x}, {LIMIT})",
+        f"((const char *(*)(void *, void *, long)){show:#x})((void *){desc:#x}, (void *){slot:#x}, {limit})",
     )
     if text is None:
         return None
 
     error = lldb.SBError()
-    shown = process.ReadCStringFromMemory(text, 64 * 1024, error)
+    shown = target.GetProcess().ReadCStringFromMemory(text, limit + 64 * 1024, error)
     return shown if error.Success() else None
 
 
@@ -260,3 +271,541 @@ class Children:
         key = valobj.CreateValueFromAddress("key", address + key_offset, key_type)
         shown = key.GetSummary() or key.GetValue() or str(index)
         return valobj.CreateValueFromAddress(f"[{shown}]", address + value_offset, value_type)
+
+
+# Breakpoint conditions and log messages, in Fors.
+#
+# A condition is a Fors expression over what the paused program holds, read
+# from its memory: its variables (locals, parameters, then globals), their
+# fields (`health.status`, `pair.0`), literals (ints, floats, text without
+# interpolation, true, false, none), `!` and `-`, `* / %`, `+ - ++`, the
+# comparisons, `&&` and `||`, `??`, parentheses, an enum's cases without
+# values (`Dot`), and the pipe stages `length` and `get` (a list's item, a
+# map's value). Ints, floats, bools and text compare as themselves, an
+# optional as its value or none, anything else (a struct, a list, an enum)
+# by how Fors prints it. Calling a function would run the program's code,
+# so a condition can't.
+
+ENOUGH = 1 << 20  # how much of a value a comparison reads
+
+
+class ConditionError(Exception):
+    """Why a condition couldn't be evaluated: the breakpoint stops, saying so."""
+
+
+class Case:
+    """An enum's case without values (`Dot`), which compares by its name."""
+
+    def __init__(self, name):
+        self.name = name
+
+    def shown(self):
+        return self.name
+
+
+class Value:
+    """A value other than an int, a float, a bool, text or none."""
+
+    def __init__(self, valobj):
+        self.valobj = valobj
+
+    def shown(self):
+        valobj = self.valobj.GetNonSyntheticValue()
+        descriptor = _descriptor(valobj.GetType())
+        shown = descriptor and _show(valobj, descriptor, valobj.GetLoadAddress(), ENOUGH)
+        if shown is None:
+            raise ConditionError(f"can't read {self.valobj.GetName()}")
+        return shown
+
+
+# How many times each breakpoint's condition held, by the key its callback
+# was given.
+_hits = {}
+
+HIT_CONDITION = re.compile(r"^\s*(==|>=|>|<=|<|%)?\s*([0-9]+)\s*$")
+
+
+def stop_when(frame, bp_loc, extra_args, _internal_dict):
+    """A breakpoint's callback, with any of: its condition, its hit condition
+    (the condition's hits counted under `key`) and its log message, printed
+    instead of stopping. They come hex-coded, so the command setting them
+    needs no quoting.
+
+    A hit condition is a number, from which hit on it stops (as lldb-dap's
+    is), or one with ==, >=, >, <=, < or % (every so many hits).
+
+    Each is an x and its UTF-8 bytes in hex: lldb would read hex of only
+    digits as a number."""
+    condition = _extra(extra_args, "condition")
+    hits = _extra(extra_args, "hits")
+    message = _extra(extra_args, "log")
+    try:
+        if condition is not None and not _truth(evaluate(frame, condition)):
+            return False
+        if hits is not None:
+            key = _extra(extra_args, "key")
+            _hits[key] = count = _hits.get(key, 0) + 1
+            if not _hit(hits, count):
+                return False
+        if message is not None:
+            print(_interpolate(frame, message), flush=True)
+            return False
+        return True
+    except ConditionError as error:
+        location = f"{bp_loc.GetAddress().GetLineEntry().GetFileSpec().GetFilename()}:" \
+                   f"{bp_loc.GetAddress().GetLineEntry().GetLine()}"
+        print(f"stopped at the breakpoint at {location}: {error}", flush=True)
+        return True
+
+
+def _hit(condition, count):
+    found = HIT_CONDITION.match(condition)
+    if not found:
+        raise ConditionError(f"the hit condition '{condition}' isn't a number, or one after ==, >=, >, <=, < or %")
+    op, number = found.group(1) or ">=", int(found.group(2))
+    if op == "%":
+        return number > 0 and count % number == 0
+    return {"==": count == number, ">=": count >= number, ">": count > number,
+            "<=": count <= number, "<": count < number}[op]
+
+
+def _extra(extra_args, key):
+    value = extra_args.GetValueForKey(key)
+    if not value.IsValid():
+        return None
+    text = value.GetStringValue(1 << 16)
+    return bytes.fromhex(text[1:]).decode("utf-8")
+
+
+def _truth(value):
+    if not isinstance(value, bool):
+        raise ConditionError(f"the condition is {_format(value)}, not true or false")
+    return value
+
+
+def _interpolate(frame, message):
+    """A log message with each {expression} in it as Fors shows it."""
+    out = []
+    i = 0
+    while i < len(message):
+        if message.startswith("{{", i) or message.startswith("}}", i):
+            out.append(message[i])
+            i += 2
+        elif message[i] == "{":
+            end = message.find("}", i)
+            if end < 0:
+                raise ConditionError("a { in the log message isn't closed")
+            out.append(_format(evaluate(frame, message[i + 1:end])))
+            i = end + 1
+        else:
+            out.append(message[i])
+            i += 1
+    return "".join(out)
+
+
+def _format(value):
+    """A value as Fors interpolates it into text."""
+    if value is None:
+        return "none"
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, float):
+        # as Fors prints it: 1e21 and 1e-7, where Python writes 1e+21, 1e-07
+        return re.sub(r"e([+-])0*(\d)", lambda m: "e" + ("-" if m.group(1) == "-" else "") + m.group(2), repr(value))
+    if isinstance(value, (Value, Case)):
+        return value.shown()
+    return str(value)
+
+
+TOKEN = re.compile(r"""
+    \s*(?:
+      (?P<float>[0-9]+(?:\.[0-9]+)?[eE][+-]?[0-9]+|[0-9]+\.[0-9]+)
+    | (?P<int>[0-9]+)
+    | (?P<text>"(?:[^"\\]|\\.)*")
+    | (?P<name>[A-Za-z_][A-Za-z0-9_]*)
+    | (?P<op>>>|\?\?|==|!=|<=|>=|&&|\|\||\+\+|[-+*/%<>!().])
+    )""", re.VERBOSE)
+
+ESCAPES = {"n": "\n", "t": "\t", "r": "\r", "0": "\0", '"': '"', "\\": "\\", "{": "{", "}": "}"}
+
+
+def _tokens(source):
+    tokens = []
+    at = 0
+    source = source.rstrip()
+    while at < len(source):
+        # after a `.`, a number is a tuple's element, never a float (`p.0.1`)
+        if tokens and tokens[-1] == ("op", "."):
+            digits = re.match(r"\s*([0-9]+)", source[at:])
+            if digits:
+                tokens.append(("int", int(digits.group(1))))
+                at += digits.end()
+                continue
+        match = TOKEN.match(source, at)
+        if not match or match.end() == at:
+            raise ConditionError(f"can't read the condition at '{source[at:].strip()}'")
+        at = match.end()
+        kind = match.lastgroup
+        text = match.group(kind)
+        if kind == "float":
+            tokens.append(("value", float(text)))
+        elif kind == "int":
+            tokens.append(("value", int(text)))
+        elif kind == "text":
+            tokens.append(("value", _unescape(text[1:-1])))
+        elif kind == "name" and text in ("true", "false", "none"):
+            tokens.append(("value", {"true": True, "false": False, "none": None}[text]))
+        else:
+            tokens.append((kind, text))
+    return tokens
+
+
+def _unescape(text):
+    out = []
+    i = 0
+    while i < len(text):
+        if text[i] == "{":
+            raise ConditionError("text with {interpolation} isn't supported in a condition")
+        if text[i] == "\\" and i + 1 < len(text):
+            if text[i + 1] not in ESCAPES:
+                raise ConditionError(f"'\\{text[i + 1]}' isn't an escape")
+            out.append(ESCAPES[text[i + 1]])
+            i += 2
+        else:
+            out.append(text[i])
+            i += 1
+    return "".join(out)
+
+
+def shown(frame, source):
+    """A Fors expression's value as Fors shows it, or why it has none."""
+    try:
+        return _format(evaluate(frame, source))
+    except ConditionError as error:
+        return str(error)
+
+
+def evaluate(frame, source):
+    """A Fors expression's value in the frame: an int, a float, a bool, a
+    str, None, a Case or a Value."""
+    parser = _Parser(_tokens(source))
+    node = parser.expression()
+    if parser.at < len(parser.tokens):
+        raise ConditionError(f"can't read the condition at '{parser.tokens[parser.at][1]}'")
+    return _evaluate(frame, node)[0]
+
+
+class _Parser:
+    """Parses with Fors's precedence: || below &&, below one comparison,
+    below the pipe and ??, below + - ++, below * / %, below ! and unary -,
+    below fields. A node is a tuple: ("value", v), ("name", n),
+    ("field", node, name), ("unary", op, node), ("binary", op, left, right),
+    ("length", node) or ("get", node, key)."""
+
+    def __init__(self, tokens):
+        self.tokens = tokens
+        self.at = 0
+
+    def peek(self, *ops):
+        if self.at < len(self.tokens) and self.tokens[self.at][0] in ("op", "name") \
+                and self.tokens[self.at][1] in ops:
+            return self.tokens[self.at][1]
+        return None
+
+    def take(self, *ops):
+        found = self.peek(*ops)
+        if found:
+            self.at += 1
+        return found
+
+    def expression(self):
+        return self.binary(self.conjunction, "||")
+
+    def conjunction(self):
+        return self.binary(self.comparison, "&&")
+
+    def binary(self, operand, *ops):
+        left = operand()
+        while True:
+            op = self.take(*ops)
+            if not op:
+                return left
+            left = ("binary", op, left, operand())
+
+    def comparison(self):
+        left = self.pipe()
+        op = self.take("==", "!=", "<", ">", "<=", ">=")
+        if not op:
+            return left
+        right = self.pipe()
+        if self.peek("==", "!=", "<", ">", "<=", ">="):
+            raise ConditionError("comparisons don't chain: use && between them")
+        return ("binary", op, left, right)
+
+    def pipe(self):
+        node = self.additive()
+        while True:
+            if self.take("??"):
+                node = ("binary", "??", node, self.additive())
+            elif self.take(">>"):
+                stage = self.tokens[self.at] if self.at < len(self.tokens) else None
+                if stage not in (("name", "length"), ("name", "get")):
+                    raise ConditionError("a condition's pipe can only go to length or get "
+                                         "(other functions would run the program)")
+                self.at += 1
+                if stage[1] == "length":
+                    node = ("length", node)
+                    continue
+                if not self.take("("):
+                    raise ConditionError("get takes an index or a key: get(1)")
+                key = self.expression()
+                if not self.take(")"):
+                    raise ConditionError("a ( isn't closed")
+                node = ("get", node, key)
+            else:
+                return node
+
+    def additive(self):
+        return self.binary(self.multiplicative, "+", "-", "++")
+
+    def multiplicative(self):
+        return self.binary(self.unary, "*", "/", "%")
+
+    def unary(self):
+        op = self.take("!", "-")
+        if op:
+            return ("unary", op, self.unary())
+        return self.postfix()
+
+    def postfix(self):
+        node = self.primary()
+        while self.take("."):
+            if self.at >= len(self.tokens) or self.tokens[self.at][0] not in ("name", "int"):
+                raise ConditionError("a field's name goes after the .")
+            node = ("field", node, str(self.tokens[self.at][1]))
+            self.at += 1
+        return node
+
+    def primary(self):
+        if self.at >= len(self.tokens):
+            raise ConditionError("the condition ends too soon")
+        kind, text = self.tokens[self.at]
+        self.at += 1
+        if kind in ("value", "name"):
+            return (kind, text)
+        if (kind, text) == ("op", "("):
+            node = self.expression()
+            if not self.take(")"):
+                raise ConditionError("a ( isn't closed")
+            return node
+        raise ConditionError(f"can't read the condition at '{text}'")
+
+
+def _evaluate(frame, node):
+    """A node's value, and the variable it was read from (for its fields), or
+    None. && and || read their right side only when it decides, as in Fors."""
+    kind = node[0]
+    if kind == "value":
+        return node[1], None
+    if kind == "name":
+        valobj = _variable(frame, node[1])
+        return (Case(node[1]), None) if valobj is None else (_python(valobj), valobj)
+    if kind == "field":
+        _, valobj = _evaluate(frame, node[1])
+        child = _field(valobj, node[2], _written(node[1]))
+        return _python(child), child
+    if kind == "length":
+        return _length(_evaluate(frame, node[1])[0]), None
+    if kind == "get":
+        child = _get(_evaluate(frame, node[1])[0], _evaluate(frame, node[2])[0])
+        return (None, None) if child is None else (_python(child), child)
+    if kind == "unary":
+        value = _evaluate(frame, node[2])[0]
+        if node[1] == "!":
+            return not _truth(value), None
+        if not _number(value):
+            raise ConditionError(f"- needs a number, not {_format(value)}")
+        return -value, None
+
+    op, left_node, right_node = node[1], node[2], node[3]
+    left = _evaluate(frame, left_node)[0]
+    if op == "&&":
+        return _truth(left) and _truth(_evaluate(frame, right_node)[0]), None
+    if op == "||":
+        return _truth(left) or _truth(_evaluate(frame, right_node)[0]), None
+    if op == "??":
+        return (_evaluate(frame, right_node)[0] if left is None else left), None
+    right = _evaluate(frame, right_node)[0]
+    if op in ("==", "!=", "<", ">", "<=", ">="):
+        return _compare(op, left, right), None
+    return _arithmetic(op, left, right), None
+
+
+def _variable(frame, name):
+    valobj = frame.FindVariable(name)
+    if not valobj.IsValid():
+        valobj = frame.GetThread().GetProcess().GetTarget().FindFirstGlobalVariable(name)
+    if not valobj.IsValid():
+        if name[0].isupper():
+            # an enum's case
+            return None
+        raise ConditionError(f"there's no {name} here")
+    return valobj
+
+
+def _written(node):
+    """A variable's or a field's name as written (`health.points`)."""
+    if node[0] == "name":
+        return node[1]
+    if node[0] == "field":
+        return f"{_written(node[1])}.{node[2]}"
+    return "the value"
+
+
+def _field(valobj, name, written):
+    if valobj is None:
+        raise ConditionError(f"only a variable's fields can be read: .{name}")
+    children = Children(valobj.GetNonSyntheticValue(), None)
+    children.update()
+    index = children.get_child_index(name) if children.count else -1
+    child = children.get_child_at_index(index) if index >= 0 else None
+    if child is None or not child.IsValid():
+        if children.count and children.kind in ("list", "set", "map") and name.isdigit():
+            raise ConditionError(f"{written} has no {name}: read a list's item with get")
+        raise ConditionError(f"{written} has no {name}")
+    return child
+
+
+def _python(valobj):
+    """A variable's value: an int, a float, a bool or a str as itself, an
+    optional as its value or None, anything else as a Value."""
+    valobj = valobj.GetNonSyntheticValue()
+    name = valobj.GetTypeName()
+    process = valobj.GetTarget().GetProcess()
+    slot = valobj.GetLoadAddress()
+    if name == "int":
+        return valobj.GetValueAsSigned()
+    if name == "float":
+        return float(valobj.GetValue())
+    if name == "bool":
+        return valobj.GetValueAsUnsigned() != 0
+    if slot == lldb.LLDB_INVALID_ADDRESS:
+        raise ConditionError(f"can't read {valobj.GetName()}")
+    if name.endswith("?"):
+        descriptor = _descriptor(valobj.GetType())
+        found = descriptor and _shape(valobj.GetTarget(), descriptor)
+        if not found:
+            raise ConditionError(f"can't read {valobj.GetName()}")
+        member, offset, sbtype = _members(found[1])[0]
+        if _held(valobj) and not _read(process, slot, 8) or not _held(valobj) and not _read(process, slot, 1):
+            return None
+        return _python(valobj.CreateValueFromAddress(valobj.GetName(), slot + offset, sbtype))
+    if _held(valobj) and not _read(process, slot, 8):
+        raise ConditionError(f"{valobj.GetName()} was passed on at its last use, so it's empty here")
+    if name == "string":
+        block = _read(process, slot, 8)
+        length = _read(process, block + 8, 8)
+        error = lldb.SBError()
+        data = process.ReadMemory(block + 16, length, error) if length else b""
+        if error.Fail():
+            raise ConditionError(f"can't read {valobj.GetName()}")
+        return data.decode("utf-8", errors="replace")
+    return Value(valobj)
+
+
+def _get(value, key):
+    """A list's item at the index, or a map's value for the key (as `get`
+    gives them), or None."""
+    valobj = value.valobj.GetNonSyntheticValue() if isinstance(value, Value) else None
+    descriptor = valobj and _descriptor(valobj.GetType())
+    found = descriptor and _shape(valobj.GetTarget(), descriptor)
+    if not found or found[0] not in ("list", "map"):
+        raise ConditionError(f"get reads a list's item or a map's value, not {_format(value)}'s")
+    children = Children(valobj, None)
+    children.update()
+    if found[0] == "list":
+        if _kind(key) != "int":
+            raise ConditionError(f"a list's index is an int, not {_format(key)}")
+        length = _read(valobj.GetTarget().GetProcess(), children.base + LENGTH_OFFSET, 8) or 0
+        return children._child(key) if 0 <= key < length else None
+    # a map's values are named by their keys as Fors shows them
+    shown = _quoted(key) if isinstance(key, str) else _format(key)
+    index = children.get_child_index(f"[{shown}]")
+    return children.get_child_at_index(index) if index >= 0 else None
+
+
+def _quoted(text):
+    """Text as Fors shows it in a collection."""
+    escaped = text.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n").replace("\t", "\\t") \
+        .replace("\r", "\\r")
+    return f'"{escaped}"'
+
+
+def _length(value):
+    if isinstance(value, str):
+        return len(value)
+    if isinstance(value, Value):
+        valobj = value.valobj.GetNonSyntheticValue()
+        descriptor = _descriptor(valobj.GetType())
+        found = descriptor and _shape(valobj.GetTarget(), descriptor)
+        if found and found[0] in ("list", "set", "map"):
+            process = valobj.GetTarget().GetProcess()
+            return _read(process, _read(process, valobj.GetLoadAddress(), 8) + LENGTH_OFFSET, 8)
+    raise ConditionError(f"length needs text, a list, a set or a map, not {_format(value)}")
+
+
+def _number(value):
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def _kind(value):
+    """A value's type, as far as a condition tells them apart."""
+    if value is None:
+        return "none"
+    if isinstance(value, bool):
+        return "bool"
+    if isinstance(value, int):
+        return "int"
+    if isinstance(value, float):
+        return "float"
+    if isinstance(value, str):
+        return "string"
+    return "value"
+
+
+def _compare(op, left, right):
+    if op in ("==", "!=") and (left is None or right is None):
+        # an optional against none
+        same = left is None and right is None
+    elif _kind(left) != _kind(right):
+        raise ConditionError(f"{op} compares values of one type, not {_format(left)} and {_format(right)}")
+    elif op in ("==", "!="):
+        same = _format(left) == _format(right) if _kind(left) == "value" else left == right
+    elif _kind(left) in ("int", "float", "string"):
+        return {"<": left < right, ">": left > right, "<=": left <= right, ">=": left >= right}[op]
+    else:
+        raise ConditionError(f"{op} compares numbers or text, not {_format(left)} and {_format(right)}")
+    return same if op == "==" else not same
+
+
+def _arithmetic(op, left, right):
+    if op == "++":
+        if isinstance(left, str) and isinstance(right, str):
+            return left + right
+        raise ConditionError(f"++ joins text, not {_format(left)} and {_format(right)}")
+    if not (_number(left) and _number(right) and _kind(left) == _kind(right)):
+        raise ConditionError(f"{op} needs two ints or two floats, not {_format(left)} and {_format(right)}")
+    if op in ("+", "-", "*"):
+        result = left + right if op == "+" else left - right if op == "-" else left * right
+        if isinstance(result, int) and not -(1 << 63) <= result < (1 << 63):
+            raise ConditionError(f"{_format(left)} {op} {_format(right)} is too large for an int")
+        return result
+    if isinstance(left, float):
+        if right == 0:
+            return math.copysign(math.inf, left) * math.copysign(1, right) if left and op == "/" else math.nan
+        return left / right if op == "/" else math.fmod(left, right)
+    if right == 0:
+        raise ConditionError("dividing by zero")
+    # ints divide toward zero, and % takes the left's sign, as in Fors
+    quotient = abs(left) // abs(right) * (1 if (left < 0) == (right < 0) else -1)
+    return quotient if op == "/" else left - right * quotient

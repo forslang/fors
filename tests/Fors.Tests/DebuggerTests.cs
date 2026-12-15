@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Runtime.CompilerServices;
+using System.Text;
 using Fors.Cli;
 
 namespace Fors.Tests;
@@ -7,7 +8,9 @@ namespace Fors.Tests;
 // A debug build in a native debugger: lldb, with the script for Fors values
 // the VS Code extension loads (editors/vscode/lldb/fors_lldb.py), shows
 // each variable with its Fors type and as Fors prints it, with its parts
-// to expand, a loop's variables only in the loop, and the calls as written.
+// to expand, a loop's variables only in the loop, and the calls as written;
+// breakpoints' conditions and log messages are Fors, which the script
+// evaluates (the extension's relay gives them to it as these tests do).
 // Skipped without clang, cargo or lldb, and on Windows, whose debug
 // information is CodeView.
 public sealed class DebuggerTests : IDisposable
@@ -198,4 +201,132 @@ public sealed class DebuggerTests : IDisposable
     Assert.Contains("`main at program.fors:39", stack);
     Assert.DoesNotContain("·", stack);
   }
+
+  // The command the relay gives lldb for a breakpoint's Fors condition, hit
+  // condition or log message: each value an x and its UTF-8 bytes in hex.
+  private static string Conditions(int breakpoint, string? condition = null, string? hits = null, string? log = null)
+  {
+    var options = new[] { ("condition", condition), ("hits", hits), ("key", hits is null ? null : $"{breakpoint}"), ("log", log) }
+      .Where(o => o.Item2 is not null)
+      .Select(o => $"-k {o.Item1} -v x{Convert.ToHexString(Encoding.UTF8.GetBytes(o.Item2!))}");
+    return $"breakpoint command add -F fors_lldb.stop_when {string.Join(" ", options)} {breakpoint}";
+  }
+
+  private static int Stops(string output) => output.Split("stop reason = breakpoint").Length - 1;
+
+  [Fact]
+  public void ACondition_StopsOnlyWhereItHolds()
+  {
+    var (output, ran) = Debug("breakpoint set -f program.fors -l 15", Conditions(1, condition: "x == 2 && sum > 0"),
+      "run", "frame variable x sum");
+    if (!ran)
+    {
+      return;
+    }
+
+    Assert.Equal(1, Stops(output));
+    Assert.Contains("(int) x = 2", output);
+    Assert.Contains("(int) sum = 2", output);
+  }
+
+  [Fact]
+  public void ALogMessage_PrintsTheValues_WithoutStopping()
+  {
+    var (output, ran) = Debug("breakpoint set -f program.fors -l 15", Conditions(1, log: "x is {x}, sum {{sum}} {sum}"),
+      "run");
+    if (!ran)
+    {
+      return;
+    }
+
+    Assert.Equal(0, Stops(output));
+    Assert.Contains("x is 1, sum {sum} 0", output);
+    Assert.Contains("x is 2, sum {sum} 2", output);
+    Assert.Contains("[\"hello\", \"ok\"]", output);
+  }
+
+  [Theory]
+  [InlineData("health.status == \"ok\" && health.points >> length == 2", true)]
+  [InlineData("numbers >> get(2) == 3 && numbers >> get(3) == none && numbers >> get(-1) == none", true)]
+  [InlineData("counts >> get(\"b\") ?? 0 == 2 && counts >> get(\"c\") == none", true)]
+  [InlineData("maybe ?? 0 == 1 && nothing == none && (nothing ?? \"-\") == \"-\"", true)]
+  [InlineData("pair.1 ++ \"!\" == \"two!\" && greeting >> length == 5 && greeting < \"help\"", true)]
+  [InlineData("counts == counts && numbers >> length > 3 || ratio * 2.0 == 5.0", true)]
+  [InlineData("health.status != \"ok\" || nothing != none", false)]
+  public void AConditionReads_FieldsTextOptionalsAndLengths(string condition, bool stops)
+  {
+    var (output, ran) = Debug("breakpoint set -f program.fors -l 30", Conditions(1, condition: condition), "run");
+    if (!ran)
+    {
+      return;
+    }
+
+    Assert.DoesNotContain("stopped at the breakpoint", output);
+    Assert.Equal(stops ? 1 : 0, Stops(output));
+  }
+
+  [Theory]
+  [InlineData("nope > 1", "there's no nope here")]
+  [InlineData("greeting == 1", "== compares values of one type, not hello and 1")]
+  [InlineData("numbers >> std.lists.first", "a condition's pipe can only go to length or get")]
+  [InlineData("health.points.1", "health.points has no 1: read a list's item with get")]
+  [InlineData("sum +", "the condition ends too soon")]
+  public void ABadCondition_Stops_AndSaysWhy(string condition, string error)
+  {
+    var (output, ran) = Debug("breakpoint set -f program.fors -l 30", Conditions(1, condition: condition), "run");
+    if (!ran)
+    {
+      return;
+    }
+
+    Assert.Equal(1, Stops(output));
+    Assert.Contains($"stopped at the breakpoint at program.fors:30: {error}", output);
+  }
+
+  [Fact]
+  public void AHitCondition_CountsTheHits_WhereTheConditionHolds()
+  {
+    // the loop body runs for 1 and 2; the hit condition counts only the hits
+    // where x > 1, of which the first stops
+    var (output, ran) = Debug("breakpoint set -f program.fors -l 15", Conditions(1, condition: "x > 1", hits: "1"),
+      "breakpoint set -n twice", Conditions(2, hits: "== 2"), "run", "frame variable x", "continue",
+      "frame variable x");
+    if (!ran)
+    {
+      return;
+    }
+
+    var stops = output.Split("stop reason = breakpoint");
+    Assert.Equal(3, stops.Length);
+    Assert.Contains("(int) x = 2", stops[1]);
+    Assert.Contains("twice(x=2)", stops[2]);
+  }
+
+  [Theory]
+  [InlineData("-7 / 2", "-3")]
+  [InlineData("-7 % 2", "-1")]
+  [InlineData("1 + 2 * 3 - (4 - 1)", "4")]
+  [InlineData("1.0 / 0.0", "inf")]
+  [InlineData("1e300 * 1e300 == 1.0 / 0.0", "true")]
+  [InlineData("2.5e-3 * 2.0", "0.005")]
+  [InlineData("9223372036854775807 + 1", "9223372036854775807 + 1 is too large for an int")]
+  [InlineData("1 + 1.0", "+ needs two ints or two floats, not 1 and 1.0")]
+  [InlineData("0.1 + 0.2", "0.30000000000000004")]
+  [InlineData("\"a\\tb\" >> length", "3")]
+  [InlineData("!(1 < 2) || false", "false")]
+  [InlineData("1 < 2 < 3", "comparisons don't chain")]
+  public void Arithmetic_IsFors(string expression, string shown)
+  {
+    var (output, ran) = Debug("breakpoint set -f program.fors -l 30", "run",
+      $"script print('=', fors_lldb.shown(lldb.frame, {Python(expression)}))");
+    if (!ran)
+    {
+      return;
+    }
+
+    Assert.Contains($"= {shown}", output);
+  }
+
+  private static string Python(string text) =>
+    "'" + text.Replace("\\", "\\\\").Replace("'", "\\'") + "'";
 }

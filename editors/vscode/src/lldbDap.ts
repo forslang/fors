@@ -17,6 +17,11 @@ import { DebugAdapter, DebugProtocolMessage, Event, EventEmitter } from "vscode"
 //   lldb script sets that), and a step that returns into one steps on to
 //   the program's code, such as a lambda's next call or the code after the
 //   call; past the program's last line it runs to the end.
+// - Breakpoints' conditions, hit conditions and log messages, in a Fors
+//   file or on a function, are Fors, which lldb doesn't read: they are taken
+//   off before lldb-dap sees them, and given to the lldb script's callback
+//   for the breakpoint (fors_lldb.stop_when), which evaluates them in the
+//   paused program and keeps it running when it shouldn't stop.
 export class LldbDap implements DebugAdapter {
   private readonly sent = new EventEmitter<DebugProtocolMessage>();
   readonly onDidSendMessage: Event<DebugProtocolMessage> = this.sent.event;
@@ -42,6 +47,10 @@ export class LldbDap implements DebugAdapter {
   // While a step goes on through the standard library: the thread, and
   // what is waiting for its next stop.
   private held: { threadId: number; resolve: (stop: any) => void } | undefined;
+
+  // The Fors conditions of the breakpoints VS Code set, by the request's
+  // number, until lldb-dap answers with the breakpoints' numbers.
+  private readonly conditions = new Map<number, (ForsCondition | undefined)[]>();
 
   constructor(command: string) {
     this.process = spawn(command, [], { stdio: ["pipe", "pipe", "ignore"] });
@@ -82,6 +91,20 @@ export class LldbDap implements DebugAdapter {
         case "pause":
           this.stepping.clear();
           break;
+        case "setBreakpoints":
+        case "setFunctionBreakpoints": {
+          const path: unknown = request.arguments?.source?.path;
+          const breakpoints: any[] | undefined = request.arguments?.breakpoints;
+          if (
+            Array.isArray(breakpoints) &&
+            (request.command === "setFunctionBreakpoints" || (typeof path === "string" && path.endsWith(".fors")))
+          ) {
+            this.conditions.set(request.seq, breakpoints.map(forsCondition));
+            this.write({ ...request, arguments: { ...request.arguments, breakpoints: breakpoints.map(withoutConditions) } });
+            return;
+          }
+          break;
+        }
       }
     }
 
@@ -160,6 +183,12 @@ export class LldbDap implements DebugAdapter {
       return;
     }
 
+    if (message?.type === "response" && this.conditions.has(message.request_seq)) {
+      const conditions = this.conditions.get(message.request_seq)!;
+      this.conditions.delete(message.request_seq);
+      this.attach(message, conditions);
+    }
+
     if (message?.type === "response" && message.command === "stackTrace" && this.stackRequests.has(message.request_seq)) {
       const asked = this.stackRequests.get(message.request_seq)!;
       this.stackRequests.delete(message.request_seq);
@@ -222,6 +251,36 @@ export class LldbDap implements DebugAdapter {
     this.sent.fire(adjust(current));
   }
 
+  // Each breakpoint lldb-dap made gets the lldb script's callback with its
+  // Fors conditions, or loses one it had. The commands go to lldb-dap
+  // before VS Code hears of the breakpoints, so they are in place before it
+  // starts the program; their answers are dropped.
+  private attach(response: any, conditions: (ForsCondition | undefined)[]) {
+    const breakpoints: any[] = response.success ? (response.body?.breakpoints ?? []) : [];
+    breakpoints.forEach((breakpoint, index) => {
+      if (typeof breakpoint?.id !== "number") {
+        return;
+      }
+
+      const condition = conditions[index];
+      if (!condition) {
+        void this.request("evaluate", { expression: `\`breakpoint command delete ${breakpoint.id}`, context: "repl" });
+        return;
+      }
+
+      // a hit condition counts afresh each time breakpoints are set
+      const values = { ...condition, key: condition.hits === undefined ? undefined : `${response.request_seq}.${index}` };
+      const options = Object.entries(values)
+        .filter(([, value]) => value !== undefined)
+        .map(([key, value]) => `-k ${key} -v x${Buffer.from(value!, "utf8").toString("hex")}`)
+        .join(" ");
+      void this.request("evaluate", {
+        expression: `\`breakpoint command add -F fors_lldb.stop_when ${options} ${breakpoint.id}`,
+        context: "repl",
+      });
+    });
+  }
+
   // The next stop of the thread, held back from VS Code, or the program's
   // end; other messages go on as they come.
   private nextStop(threadId: number): Promise<any> {
@@ -266,6 +325,24 @@ export class LldbDap implements DebugAdapter {
   private output(category: string, output: string) {
     this.sent.fire({ type: "event", event: "output", seq: 0, body: { category, output } } as DebugProtocolMessage);
   }
+}
+
+// A breakpoint's condition, hit condition and log message, in Fors.
+interface ForsCondition {
+  condition?: string;
+  hits?: string;
+  log?: string;
+}
+
+function forsCondition(breakpoint: any): ForsCondition | undefined {
+  const given = (value: unknown) => (typeof value === "string" && value.trim() !== "" ? value : undefined);
+  const condition = { condition: given(breakpoint?.condition), hits: given(breakpoint?.hitCondition), log: given(breakpoint?.logMessage) };
+  return condition.condition || condition.hits || condition.log ? condition : undefined;
+}
+
+function withoutConditions(breakpoint: any): any {
+  const { condition: _condition, hitCondition: _hits, logMessage: _log, ...rest } = breakpoint ?? {};
+  return rest;
 }
 
 // What VS Code asked a stackTrace for.
