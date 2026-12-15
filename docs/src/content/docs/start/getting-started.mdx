@@ -1,0 +1,281 @@
+---
+title: "Getting started"
+description: "Install Fors, make a project, run it and test it."
+---
+
+import { Steps, Tabs, TabItem } from '@astrojs/starlight/components';
+
+## Install
+
+Each [release](https://github.com/forslang/fors/releases) has an archive for Linux (x64), macOS
+(Apple silicon) and Windows (x64). It holds `fors`, the language server `fors-language-server`,
+the standard library (`Std`) and the runtime. Keep the folder together: `fors` reads the standard
+library and the runtime from next to itself. Fors builds your programs into native executables
+with `clang`, so that is installed too.
+
+<Tabs syncKey="os">
+<TabItem label="Linux">
+
+<Steps>
+
+1. Download `fors-0.1.5-linux-x64.tar.gz` from the
+   [releases](https://github.com/forslang/fors/releases). It runs on distributions with glibc
+   2.34 or later: Debian 12, Ubuntu 22.04, Fedora 35, RHEL 9 and newer.
+
+2. Unpack it, and link `fors` into a folder on your `PATH`:
+
+   ```sh
+   mkdir -p ~/.local/share ~/.local/bin
+   tar -xzf ~/Downloads/fors-0.1.5-linux-x64.tar.gz -C ~/.local/share
+   ln -s ~/.local/share/fors-0.1.5-linux-x64/fors ~/.local/bin/fors
+   ```
+
+   Most distributions have `~/.local/bin` on the `PATH`. If `fors --version` isn't found, add
+   `export PATH="$HOME/.local/bin:$PATH"` to `~/.bashrc` (or your shell's file) and open a new
+   terminal.
+
+3. Install `clang` (version 15 or later) with your package manager:
+
+   ```sh
+   sudo apt install clang libc6-dev   # Debian, Ubuntu
+   sudo dnf install clang             # Fedora, RHEL
+   sudo pacman -S clang               # Arch
+   ```
+
+   Packages are fetched with `git`, so install that too if you'll use them.
+
+4. Check that everything is there:
+
+   ```sh
+   fors setup
+   ```
+
+   It ends with `Native builds work here.`, or says what is missing and the command that
+   installs it on your distribution.
+
+</Steps>
+
+</TabItem>
+<TabItem label="macOS">
+
+<Steps>
+
+1. Download `fors-0.1.5-macos-arm64.tar.gz` from the
+   [releases](https://github.com/forslang/fors/releases). It is for Apple silicon (M1 and later);
+   there is no archive for Intel Macs yet.
+
+2. Unpack it. The executables aren't signed yet, and macOS refuses to run what is in an archive
+   downloaded with a browser, so clear its quarantine:
+
+   ```sh
+   mkdir -p ~/.local/share
+   tar -xzf ~/Downloads/fors-0.1.5-macos-arm64.tar.gz -C ~/.local/share
+   xattr -dr com.apple.quarantine ~/.local/share/fors-0.1.5-macos-arm64
+   ```
+
+3. Put its folder on your `PATH`, then open a new terminal:
+
+   ```sh
+   echo 'export PATH="$HOME/.local/share/fors-0.1.5-macos-arm64:$PATH"' >> ~/.zprofile
+   ```
+
+4. Install Xcode's command line tools, which bring `clang` (and `lldb`, for debugging):
+
+   ```sh
+   xcode-select --install
+   ```
+
+5. Check that everything is there:
+
+   ```sh
+   fors setup
+   ```
+
+   It ends with `Native builds work here.`, or says what is missing and offers to start its
+   installer.
+
+</Steps>
+
+</TabItem>
+<TabItem label="Windows">
+
+<Steps>
+
+1. Download `fors-0.1.5-windows-x64.zip` from the
+   [releases](https://github.com/forslang/fors/releases).
+
+2. Unpack it in PowerShell. The executables aren't signed yet, so unblock the archive first, or
+   SmartScreen asks before each one first runs:
+
+   ```powershell
+   Unblock-File $HOME\Downloads\fors-0.1.5-windows-x64.zip
+   Expand-Archive $HOME\Downloads\fors-0.1.5-windows-x64.zip -DestinationPath $env:LOCALAPPDATA\Programs
+   ```
+
+3. Put its folder on your `PATH`, then open a new terminal:
+
+   ```powershell
+   $fors = "$env:LOCALAPPDATA\Programs\fors-0.1.5-windows-x64"
+   $path = [Environment]::GetEnvironmentVariable("Path", "User")
+   [Environment]::SetEnvironmentVariable("Path", "$path;$fors", "User")
+   ```
+
+4. Install [LLVM](https://github.com/llvm/llvm-project/releases), for `clang`, and Visual Studio's
+   C++ build tools, whose libraries programs are linked with. `fors setup` offers to start both
+   installers with `winget`:
+
+   ```powershell
+   fors setup
+   ```
+
+   Or start them yourself:
+
+   ```powershell
+   winget install --id LLVM.LLVM --exact
+   winget install --id Microsoft.VisualStudio.2022.BuildTools --exact --override "--wait --passive --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended"
+   ```
+
+   `fors` finds `clang` in LLVM's folder (`C:\Program Files\LLVM\bin`) when the installer
+   didn't put it on the `PATH`.
+
+5. When the installers are done, open a new terminal and check:
+
+   ```powershell
+   fors setup
+   ```
+
+   It ends with `Native builds work here.`
+
+</Steps>
+
+</TabItem>
+</Tabs>
+
+To build in a container instead, the image `ghcr.io/forslang/fors:0.1.5` has `fors`, `clang` and
+`git` installed; see [deploying](../../tools/deploying/).
+
+### Build from source
+
+You need the [.NET 10 SDK](https://dotnet.microsoft.com/download), `clang`, and a Rust toolchain
+(`cargo`), which builds the runtime. From a clone of the repository, publish the command-line tool:
+
+```sh
+dotnet publish src/Fors.Cli -c Release
+```
+
+This makes a native executable in `src/Fors.Cli/bin/Release/net10.0/<system>/publish/`, with the
+standard library (`Std`) next to it, which `fors` reads from there. Link or copy it as `fors`
+somewhere on your `PATH`:
+
+<Tabs syncKey="os">
+<TabItem label="Linux">
+
+```sh
+ln -s "$PWD/src/Fors.Cli/bin/Release/net10.0/linux-x64/publish/Fors.Cli" ~/.local/bin/fors
+```
+
+</TabItem>
+<TabItem label="macOS">
+
+```sh
+mkdir -p ~/.local/bin
+ln -s "$PWD/src/Fors.Cli/bin/Release/net10.0/osx-arm64/publish/Fors.Cli" ~/.local/bin/fors
+```
+
+`~/.local/bin` isn't on a Mac's `PATH` by default: add
+`export PATH="$HOME/.local/bin:$PATH"` to `~/.zprofile`.
+
+</TabItem>
+<TabItem label="Windows">
+
+Put the folder on your `PATH` as in the steps above, and call `Fors.Cli.exe` as `fors` by copying
+it to `fors.exe` in the same folder:
+
+```powershell
+$publish = "$PWD\src\Fors.Cli\bin\Release\net10.0\win-x64\publish"
+Copy-Item "$publish\Fors.Cli.exe" "$publish\fors.exe"
+```
+
+</TabItem>
+</Tabs>
+
+## Make a project
+
+```sh
+fors new hello
+cd hello
+fors run
+```
+
+```text title="Output"
+Hello from hello!
+```
+
+`fors new` makes a folder with three files:
+
+- `fors.project`, which says this folder is a project: `Project(name: "hello")`.
+- `main.fors`, the file `fors run` starts from.
+- `.gitignore`, which leaves out the `build/` folder that builds go into, and a `.env` file of
+  local settings.
+
+`main.fors` is one line:
+
+```fors title="main.fors"
+"Hello from hello!" >> print
+```
+
+That is the whole idea of Fors in small: a value, then `>>`, then what happens to it.
+
+## Write some flow
+
+Replace `main.fors` with this:
+
+```fors title="main.fors"
+use std.lists
+use std.strings
+
+"the quick brown fox jumps over the lazy dog"
+  >> strings.words
+  >> for word { "{word} has {word >> length} letters" }
+  >> lists.take(3)
+  >> for line { line >> print }
+```
+
+```text title="Output"
+the has 3 letters
+quick has 5 letters
+brown has 5 letters
+```
+
+Read it top to bottom: the text is split into words, each word becomes a line of text, the first
+three are kept, and each is printed. The [guide](../../guide/flow/) explains each piece.
+
+## Test it
+
+Tests live next to the code they test, in `test` blocks:
+
+```fors title="main.fors"
+fn double(n: int): int { n * 2 }
+
+test "doubles a number" {
+  21 >> double >> assert_eq(42)
+}
+```
+
+```sh
+fors test
+```
+
+```text title="Output"
+main.fors
+  ✓ doubles a number
+1 test in 1 file: 1 passed, 0 failed
+```
+
+`fors test` runs the tests of every `.fors` file under the current folder; `fors run` leaves them
+out.
+
+## Next steps
+
+- Read the [guide](../../guide/flow/), which teaches the language in order.
+- Set up [editor support](../../tools/editor/) for highlighting, errors as you type, hover and completion.

@@ -50,14 +50,16 @@ The guide and the standard library reference are at <https://fors.sebastianvalli
 
 ## Installing
 
-Releases for Linux x64 are on the [releases page](https://github.com/forslang/fors/releases), and
-`ghcr.io/forslang/fors` is an image to build Fors programs in. The docs explain
-[installing and deploying](https://fors.sebastianvallin.se/docs/tools/deploying/).
+Releases for Linux x64, macOS (Apple silicon) and Windows x64 are on the
+[releases page](https://github.com/forslang/fors/releases), and `ghcr.io/forslang/fors` is an image
+to build Fors programs in. [Getting started](https://fors.sebastianvallin.se/docs/start/getting-started/)
+has the steps for each system, and the docs explain
+[deploying](https://fors.sebastianvallin.se/docs/tools/deploying/).
 
 ## Building it
 
-You need the [.NET 10 SDK](https://dotnet.microsoft.com/download). Native builds also need
-`clang` and `cargo`; without them, `fors run` uses the VM.
+You need the [.NET 10 SDK](https://dotnet.microsoft.com/download), and for building programs
+`clang` and `cargo`; without them, `fors run` and `fors test` fail and say so.
 
 ```sh
 dotnet publish src/Fors.Cli -c Release
