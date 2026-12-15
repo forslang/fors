@@ -54,7 +54,8 @@ Releases for Linux x64, macOS (Apple silicon) and Windows x64 are on the
 [releases page](https://github.com/forslang/fors/releases), and `ghcr.io/forslang/fors` is an image
 to build Fors programs in. [Getting started](https://fors.sebastianvallin.se/docs/start/getting-started/)
 has the steps for each system, and the docs explain
-[deploying](https://fors.sebastianvallin.se/docs/tools/deploying/).
+[deploying](https://fors.sebastianvallin.se/docs/tools/deploying/). Once installed,
+`fors self update` moves to the latest release.
 
 ## Building it
 

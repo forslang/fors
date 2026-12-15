@@ -1,6 +1,6 @@
 ---
 title: "The fors command"
-description: "new, run, build, test, fmt, doc, setup and the package commands."
+description: "new, run, build, test, fmt, doc, setup, self update and the package commands."
 ---
 
 `fors` is the whole toolchain: one command for making projects, running, building, testing and
@@ -230,6 +230,32 @@ To build programs, install what is missing:
 
 On Windows, `fors` also finds clang in LLVM's usual folder (`C:\Program Files\LLVM\bin`) when it
 isn't on the `PATH`. `--yes` starts the installers without asking.
+
+## fors self update
+
+```sh
+fors self update            # the latest version
+fors self update 0.1.5      # that version, also an older one
+fors self update --check    # only says whether there is a newer one
+```
+
+Installs another release of `fors` in place of the one running. It downloads the release's
+archive for your system from GitHub, checks it against the release's `SHA256SUMS`, unpacks it
+next to the folder `fors` runs from (`fors-0.1.6-linux-x64` beside `fors-0.1.5-linux-x64`),
+checks that it runs, and switches to it:
+
+- the links on your `PATH` that lead into the old folder (`~/.local/bin/fors`, and
+  `fors-language-server` when you linked it too) are pointed into the new one;
+- a line of your shell's profile that puts the old folder on the `PATH` (as the macOS install
+  steps do, in `~/.zprofile`) is changed to name the new one;
+- on Windows, the old folder in your user `Path` is replaced by the new one.
+
+A changed profile or `Path` applies to terminals opened afterwards. The version replaced is kept,
+so `fors self update 0.1.5` goes back to it without downloading; older ones are removed.
+
+It only updates a `fors` installed from a release archive. A build from the repository updates
+with `git pull` and `dotnet publish`, and the [container image](../deploying/) by pulling a newer
+one. (`fors update` is the project's packages'.)
 
 ## fors fmt
 

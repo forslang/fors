@@ -30,9 +30,23 @@ public class UpdateCommand : Command
   public UpdateCommand() : base("update", "moves the project's packages to their latest versions")
   {
     Add(_names);
-    SetAction(result => PackageCommands.Here() is var (root, project)
-      ? Update(root, project, result.GetValue(_names) ?? [])
-      : ExitCode.Failure);
+    SetAction(Run);
+  }
+
+  private int Run(ParseResult result)
+  {
+    if (PackageCommands.Here() is var (root, project))
+    {
+      return Update(root, project, result.GetValue(_names) ?? []);
+    }
+
+    // outside a project, the update meant may be fors's own
+    if (Pipeline.FindProject(Path.Combine(Directory.GetCurrentDirectory(), FileExtensions.Source)) is null)
+    {
+      ConsoleWriter.WriteNote("`fors self update` updates fors itself");
+    }
+
+    return ExitCode.Failure;
   }
 
   public static int Update(string root, ProjectFile project, string[] names)
