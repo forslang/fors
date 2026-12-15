@@ -40,6 +40,7 @@ pub fn write_to(stream: i32, bytes: &[u8]) {
 
 /// Ends the program with the exit code, after writing out what was printed.
 pub fn exit_with(code: i32) -> ! {
+    crate::debug::ending(&format!("it would end the program, with exit code {code}"));
     #[cfg(target_family = "wasm")]
     // SAFETY: the loader's exit never returns
     unsafe {

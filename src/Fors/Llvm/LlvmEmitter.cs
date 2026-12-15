@@ -679,7 +679,7 @@ internal sealed partial class LlvmEmitter(string file, NativeInputs inputs, Diag
     var value = EmitBlock(declaration.Body, used: !IsVoid(returns));
     FinishBody(value, returns, declaration.Body.Span);
     return $"define internal {ReturnIr(returns)} {function.Symbol}({string.Join(", ", parameters)}){DebugAttachment} {{\n"
-           + $"entry:\n{BodyText()}}}\n\n";
+           + $"entry:\n{BodyText()}}}\n\n" + DebugEntries(function.Symbol, function.Type);
   }
 
   // A function's end: its body's value returned, or dropped when it

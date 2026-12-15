@@ -132,6 +132,8 @@ pub unsafe extern "C" fn fors_fail(
 ) {
     // SAFETY: the caller guarantees what # Safety above asks
     let message = unsafe { utf8(message, length as usize) };
+    // a debugger's call stops here, even inside the paused code's recover
+    crate::debug::ending(message);
     let name = file_name(file);
     if crate::tasks::recovering() {
         crate::tasks::keep(crate::tasks::Failure::Error {

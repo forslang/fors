@@ -28,6 +28,8 @@ it, in runtime/lldb.
 
 import math
 import re
+import struct
+import time
 
 import lldb
 
@@ -284,10 +286,10 @@ class Children:
 # interpolation, true, false, none), `!` and `-`, `* / %`, `+ - ++`, the
 # comparisons, `&&` and `||`, `??`, parentheses, an enum's cases without
 # values (`Dot`), and the pipe stages `length` and `get` (a list's item, a
-# map's value). Ints, floats, bools and text compare as themselves, an
-# optional as its value or none, anything else (a struct, a list, an enum)
-# by how Fors prints it. Calling a function would run the program's code,
-# so an expression can't.
+# map's value), and calls of the program's functions (see Calls below).
+# Ints, floats, bools and text compare as themselves, an optional as its
+# value or none, anything else (a struct, a list, an enum) by how Fors
+# prints it.
 
 ENOUGH = 1 << 20  # how much of a value a comparison reads
 
@@ -340,6 +342,10 @@ def stop_when(frame, bp_loc, extra_args, _internal_dict):
 
     Each is an x and its UTF-8 bytes in hex: lldb would read hex of only
     digits as a number."""
+    return _evaluated(lambda: _stop_when(frame, bp_loc, extra_args))
+
+
+def _stop_when(frame, bp_loc, extra_args):
     condition = _extra(extra_args, "condition")
     hits = _extra(extra_args, "hits")
     message = _extra(extra_args, "log")
@@ -427,7 +433,7 @@ TOKEN = re.compile(r"""
     | (?P<int>[0-9]+)
     | (?P<text>"(?:[^"\\]|\\.)*")
     | (?P<name>[A-Za-z_][A-Za-z0-9_]*)
-    | (?P<op>>>|\?\?|==|!=|<=|>=|&&|\|\||\+\+|[-+*/%<>!().])
+    | (?P<op>>>|\?\?|==|!=|<=|>=|&&|\|\||\+\+|[-+*/%<>!().,])
     )""", re.VERBOSE)
 
 ESCAPES = {"n": "\n", "t": "\t", "r": "\r", "0": "\0", '"': '"', "\\": "\\", "{": "{", "}": "}"}
@@ -502,12 +508,16 @@ def fors_command(debugger, command, exe_ctx, result, _internal_dict):
     if not frame.IsValid():
         result.SetError("the program isn't paused")
         return
-    try:
+    def show():
         value = evaluate(frame, command)
+        return _quoted(value) if isinstance(value, str) else _format(value)
+
+    try:
+        shown_value = _evaluated(show)
     except ExpressionError as error:
         result.SetError(str(error))
         return
-    result.AppendMessage(_quoted(value) if isinstance(value, str) else _format(value))
+    result.AppendMessage(shown_value)
     result.SetStatus(lldb.eReturnStatusSuccessFinishResult)
 
 
@@ -528,7 +538,7 @@ def _is_command(debugger, frame, text):
 def shown(frame, source):
     """A Fors expression's value as Fors shows it, or why it has none."""
     try:
-        return _format(evaluate(frame, source))
+        return _evaluated(lambda: _format(evaluate(frame, source)))
     except ExpressionError as error:
         return str(error)
 
@@ -597,19 +607,25 @@ class _Parser:
                 node = ("binary", "??", node, self.additive())
             elif self.take(">>"):
                 stage = self.tokens[self.at] if self.at < len(self.tokens) else None
-                if stage not in (("name", "length"), ("name", "get")):
-                    raise ExpressionError("a pipe here can only go to length or get "
-                                         "(other functions would run the program)")
-                self.at += 1
+                if stage is None or stage[0] != "name":
+                    raise ExpressionError("a function's name goes after >>")
                 if stage[1] == "length":
+                    self.at += 1
                     node = ("length", node)
                     continue
-                if not self.take("("):
-                    raise ExpressionError("get takes an index or a key: get(1)")
-                key = self.expression()
-                if not self.take(")"):
-                    raise ExpressionError("a ( isn't closed")
-                node = ("get", node, key)
+                if stage[1] == "get":
+                    self.at += 1
+                    if not self.take("("):
+                        raise ExpressionError("get takes an index or a key: get(1)")
+                    key = self.expression()
+                    if not self.take(")"):
+                        raise ExpressionError("a ( isn't closed")
+                    node = ("get", node, key)
+                    continue
+                # `a >> f(b)` is f(a, b), and `a >> f` f(a)
+                name = self.path()
+                arguments = self.arguments() if self.peek("(") else []
+                node = ("call", name, [node] + arguments)
             else:
                 return node
 
@@ -627,12 +643,41 @@ class _Parser:
 
     def postfix(self):
         node = self.primary()
-        while self.take("."):
-            if self.at >= len(self.tokens) or self.tokens[self.at][0] not in ("name", "int"):
-                raise ExpressionError("a field's name goes after the .")
-            node = ("field", node, str(self.tokens[self.at][1]))
+        while True:
+            if self.take("."):
+                if self.at >= len(self.tokens) or self.tokens[self.at][0] not in ("name", "int"):
+                    raise ExpressionError("a field's name goes after the .")
+                node = ("field", node, str(self.tokens[self.at][1]))
+                self.at += 1
+            elif self.peek("(") and _path_of(node) is not None:
+                # a function's name, with its module (`std.lists.sum`)
+                node = ("call", _path_of(node), self.arguments())
+            else:
+                return node
+
+    def path(self):
+        """A function's name, with its module: `sum`, `lists.sum`."""
+        parts = []
+        while True:
+            if self.at >= len(self.tokens) or self.tokens[self.at][0] != "name":
+                raise ExpressionError("a function's name goes after >>")
+            parts.append(self.tokens[self.at][1])
             self.at += 1
-        return node
+            if not self.take("."):
+                return ".".join(parts)
+
+    def arguments(self):
+        """A call's arguments, in parentheses."""
+        self.take("(")
+        arguments = []
+        if self.take(")"):
+            return arguments
+        while True:
+            arguments.append(self.expression())
+            if self.take(")"):
+                return arguments
+            if not self.take(","):
+                raise ExpressionError("a call's arguments are split by commas, and end with )")
 
     def primary(self):
         if self.at >= len(self.tokens):
@@ -649,6 +694,16 @@ class _Parser:
         raise ExpressionError(f"can't read the expression at '{text}'")
 
 
+def _path_of(node):
+    """A name or a field of a name, as written (`std.lists.sum`), or None."""
+    if node[0] == "name":
+        return node[1]
+    if node[0] == "field" and not node[2].isdigit():
+        inner = _path_of(node[1])
+        return inner and f"{inner}.{node[2]}"
+    return None
+
+
 def _evaluate(frame, node):
     """A node's value, and the variable it was read from (for its fields), or
     None. && and || read their right side only when it decides, as in Fors."""
@@ -662,6 +717,8 @@ def _evaluate(frame, node):
         _, valobj = _evaluate(frame, node[1])
         child = _field(valobj, node[2], _written(node[1]))
         return _python(child), child
+    if kind == "call":
+        return _call_function(frame, node[1], [_evaluate(frame, argument) for argument in node[2]])
     if kind == "length":
         return _length(_evaluate(frame, node[1])[0]), None
     if kind == "get":
@@ -687,6 +744,238 @@ def _evaluate(frame, node):
     if op in ("==", "!=", "<", ">", "<=", ">="):
         return _compare(op, left, right), None
     return _arithmetic(op, left, right), None
+
+
+# Calls. A debug build has, for each of its functions, an entry a debugger
+# calls it through (see the compiler's LlvmEmitter.DebugEntries):
+# `<symbol>.debug(args, result)` takes an array of pointers to the
+# arguments' slots, takes its own references to them, and stores what the
+# function gives in the result's slot; `<symbol>.debug.release(result)`
+# gives that up, once the expression has been shown.
+
+# What to undo when the expression is done: the results to release, the
+# memory to give back.
+_cleanups = None
+
+# lldb's error for an expression that gives no value (UserExpression's
+# kNoResult), which a call through an entry is.
+NO_RESULT = 0x1001
+
+# How long a call may run before it is stopped and undone.
+CALL_TIMEOUT = 3_000_000
+
+
+def _evaluated(work):
+    """Runs work (which evaluates an expression and shows what it needs to),
+    then releases what its calls gave and gives back their memory."""
+    global _cleanups
+    saved, _cleanups = _cleanups, []
+    try:
+        return work()
+    finally:
+        cleanups, _cleanups = _cleanups, saved
+        for cleanup in reversed(cleanups):
+            try:
+                cleanup()
+            except Exception:  # noqa: BLE001 - undoing goes on with the rest
+                pass
+
+
+def _cleanup(undo):
+    """Undoes something when the expression is done (outside _evaluated, as
+    when a test evaluates directly, it is left)."""
+    if _cleanups is not None:
+        _cleanups.append(undo)
+
+
+def _functions(target, name):
+    """The program's functions by the name, tried with std. before it and,
+    for a module's function, by its own name: the copies of a generic one."""
+    tried = [name, f"std.{name}"]
+    if "." in name:
+        tried.append(name.rsplit(".", 1)[1])
+    for candidate in tried:
+        found = target.FindFunctions(candidate)
+        functions = [found.GetContextAtIndex(i).GetFunction() for i in range(found.GetSize())]
+        functions = [f for f in functions if f.IsValid() and f.GetName() == candidate]
+        if functions:
+            return functions
+    return []
+
+
+def _type_of(value, valobj):
+    """The Fors type of an argument, or None for none (any optional fits)."""
+    if valobj is not None:
+        return valobj.GetNonSyntheticValue().GetTypeName()
+    if value is None:
+        return None
+    if isinstance(value, bool):
+        return "bool"
+    if isinstance(value, int):
+        return "int"
+    if isinstance(value, float):
+        return "float"
+    if isinstance(value, str):
+        return "string"
+    if isinstance(value, Value):
+        return value.valobj.GetNonSyntheticValue().GetTypeName()
+    return "?"
+
+
+def _fits(parameter, argument):
+    if argument is None:
+        return parameter.GetName().endswith("?")
+    name = parameter.GetName()
+    # a value held by a pointer is its optional's value too
+    return name == argument or name == f"{argument}?" and parameter.GetCanonicalType().GetName() == "fors.pointer"
+
+
+def _call_function(frame, name, arguments):
+    target = frame.GetThread().GetProcess().GetTarget()
+    functions = _functions(target, name)
+    if not functions:
+        raise ExpressionError(f"there's no function {name} in the program (only the functions it calls are)")
+    types = [_type_of(value, valobj) for value, valobj in arguments]
+    fitting = []
+    for function in functions:
+        parameters = function.GetType().GetFunctionArgumentTypes()
+        if parameters.GetSize() == len(arguments) and all(
+                _fits(parameters.GetTypeAtIndex(i), types[i]) for i in range(len(arguments))):
+            fitting.append(function)
+    if not fitting:
+        given = ", ".join(t or "none" for t in types)
+        copies = "; ".join(
+            "(" + ", ".join(f.GetType().GetFunctionArgumentTypes().GetTypeAtIndex(i).GetName()
+                            for i in range(f.GetType().GetFunctionArgumentTypes().GetSize())) + ")"
+            for f in functions)
+        raise ExpressionError(f"{name} isn't called with ({given}) in the program, only with {copies}")
+    function = fitting[0]
+    symbol = target.ResolveLoadAddress(function.GetStartAddress().GetLoadAddress(target)).GetSymbol().GetName()
+    entry = _address(target, f"{symbol}.debug")
+    release = _address(target, f"{symbol}.debug.release")
+    if entry is None or release is None:
+        raise ExpressionError(f"{name} can't be called here: build the program again (fors build)")
+
+    process = target.GetProcess()
+    parameters = function.GetType().GetFunctionArgumentTypes()
+    slots = [_slot(process, value, valobj, parameters.GetTypeAtIndex(i))
+             for i, (value, valobj) in enumerate(arguments)]
+    args = _allocate(process, 8 * max(len(slots), 1))
+    _write(process, args, b"".join(slot.to_bytes(8, "little") for slot in slots))
+    returns = function.GetType().GetFunctionReturnType()
+    gives = returns.IsValid() and returns.GetName() != "void"
+    result = _allocate(process, max(returns.GetByteSize() if gives else 0, 8))
+    _invoke(frame, entry, args, result)
+    if not gives:
+        return None, None
+    _cleanup(lambda: _invoke(frame, release, args, result))
+    valobj = target.CreateValueFromAddress(name, lldb.SBAddress(result, target), returns)
+    return _python(valobj), valobj
+
+
+def _allocate(process, size):
+    """Zeroed memory in the program, given back when the expression is done."""
+    error = lldb.SBError()
+    address = process.AllocateMemory(size, lldb.ePermissionsReadable | lldb.ePermissionsWritable, error)
+    if error.Fail():
+        raise ExpressionError(f"can't make room for a call's values: {error.GetCString()}")
+    _write(process, address, bytes(size))
+    _cleanup(lambda: process.DeallocateMemory(address))
+    return address
+
+
+def _write(process, address, data):
+    error = lldb.SBError()
+    process.WriteMemory(address, data, error)
+    if error.Fail():
+        raise ExpressionError(f"can't write a call's values: {error.GetCString()}")
+
+
+def _slot(process, value, valobj, parameter):
+    """Where an argument is: its variable's (or field's, or result's) slot,
+    or one written for it."""
+    if valobj is not None and valobj.GetLoadAddress() != lldb.LLDB_INVALID_ADDRESS:
+        return valobj.GetLoadAddress()
+    slot = _allocate(process, max(parameter.GetByteSize(), 8))
+    if value is None:
+        return slot
+    if isinstance(value, bool):
+        _write(process, slot, bytes([1 if value else 0]))
+    elif isinstance(value, int):
+        _write(process, slot, value.to_bytes(8, "little", signed=True))
+    elif isinstance(value, float):
+        _write(process, slot, struct.pack("<d", value))
+    elif isinstance(value, str):
+        _write(process, slot, _text(process, value).to_bytes(8, "little"))
+    else:
+        raise ExpressionError(f"{_format(value)} can't be given to a call here: give it a name in the program")
+    return slot
+
+
+def _text(process, value):
+    """A text block for the value, a constant (its count -1, so the program
+    never frees it, and it is never given back: the program may keep it)."""
+    data = value.encode("utf-8")
+    error = lldb.SBError()
+    block = process.AllocateMemory(16 + len(data) + 1, lldb.ePermissionsReadable | lldb.ePermissionsWritable, error)
+    if error.Fail():
+        raise ExpressionError(f"can't make room for text: {error.GetCString()}")
+    _write(process, block, (-1).to_bytes(8, "little", signed=True) + len(data).to_bytes(8, "little") + data + b"\0")
+    return block
+
+
+def _invoke(frame, entry, args, result):
+    """Runs a function's entry in the paused program, through the runtime's
+    fors_debug_call, with the program's breakpoints ignored. A runtime error
+    or an exit in it aborts the call, and lldb undoes a call that aborts,
+    crashes or runs too long, leaving the program as it was paused."""
+    target = frame.GetThread().GetProcess().GetTarget()
+    call = _address(target, "fors_debug_call")
+    if call is None:
+        raise ExpressionError("calls need the runtime's fors_debug_call: build the program again (fors build)")
+    options = lldb.SBExpressionOptions()
+    options.SetLanguage(lldb.eLanguageTypeC)
+    options.SetUnwindOnError(True)
+    options.SetIgnoreBreakpoints(True)
+    options.SetStopOthers(True)
+    options.SetTryAllThreads(False)
+    options.SetTimeoutInMicroSeconds(CALL_TIMEOUT)
+    started = time.monotonic()
+    value = frame.EvaluateExpression(
+        f"((void (*)(void *, void *, void *)){call:#x})((void *){entry:#x}, (void *){args:#x}, (void *){result:#x})",
+        options)
+    error = value.GetError()
+    # a call of void gives no value, which lldb says as an error of its own
+    if error.Success() or error.GetError() == NO_RESULT:
+        return
+    reason = _call_end(frame)
+    if reason:
+        raise ExpressionError(f"the call stopped: {reason}")
+    # lldb halts a call that runs too long, and says so in several ways
+    if time.monotonic() - started >= CALL_TIMEOUT / 1_000_000:
+        raise ExpressionError(f"the call ran longer than {CALL_TIMEOUT // 1_000_000} s and was stopped")
+    raise ExpressionError(f"the call didn't finish: {(error.GetCString() or '').strip()}")
+
+
+def _call_end(frame):
+    """Why the runtime ended the last call, or None; the thread is out of
+    the call after it."""
+    target = frame.GetThread().GetProcess().GetTarget()
+    end = _address(target, "fors_debug_call_end")
+    if end is None:
+        return None
+    options = lldb.SBExpressionOptions()
+    options.SetLanguage(lldb.eLanguageTypeC)
+    options.SetUnwindOnError(True)
+    options.SetIgnoreBreakpoints(True)
+    options.SetTimeoutInMicroSeconds(500_000)
+    reason = frame.EvaluateExpression(f"((const char *(*)(void)){end:#x})()", options)
+    pointer = reason.GetValueAsUnsigned(0) if reason.GetError().Success() else 0
+    if not pointer:
+        return None
+    error = lldb.SBError()
+    text = frame.GetThread().GetProcess().ReadCStringFromMemory(pointer, 4096, error)
+    return text if error.Success() else None
 
 
 def _variable(frame, name):

@@ -115,7 +115,10 @@ internal sealed partial class LlvmEmitter
 
     var fileNode = DebugFile(span.Start);
     _f.SubprogramFile = fileNode;
-    var type = SharedDebugNode("!DISubroutineType(types: !{null})");
+    // its type has its result's (the parameters' come from their
+    // variables), so a debugger can call it and read what it gives
+    var result = IsVoid(_returns) || _returns == TypeSymbol.Never ? null : DebugType(_returns);
+    var type = SharedDebugNode($"!DISubroutineType(types: !{{{result ?? "null"}}})");
     var line = span.Start.Line.ToString(CultureInfo.InvariantCulture);
     _f.Subprogram = DebugNode($"!DISubprogram(name: {DebugString(name)}, "
                               + $"scope: {fileNode}, file: {fileNode}, line: {line}, type: {type}, scopeLine: {line}, "
@@ -402,16 +405,92 @@ internal sealed partial class LlvmEmitter
   // descriptors of the types described.
   private string DebugKept()
   {
-    if (_debugDescs.Count == 0)
+    if (_debugDescs.Count == 0 && _debugEntries.Count == 0)
     {
       return "";
     }
 
-    var kept = string.Join(", ", _debugDescs.Prepend("@fors_debug_item").Prepend("@fors_debug_show").Select(name => $"ptr {name}"));
+    string[] runtime = ["@fors_debug_show", "@fors_debug_item", "@fors_debug_call", "@fors_debug_call_end"];
+    var names = runtime.Concat(_debugDescs).Concat(_debugEntries).ToList();
+    var kept = string.Join(", ", names.Select(name => $"ptr {name}"));
     return "declare ptr @fors_debug_show(ptr, ptr, i64)\ndeclare ptr @fors_debug_item(ptr, i64)\n"
-           + $"@fors.debug.kept = internal constant [{(_debugDescs.Count + 2).ToString(CultureInfo.InvariantCulture)} x ptr] [{kept}]\n"
+           + "declare void @fors_debug_call(ptr, ptr, ptr)\ndeclare ptr @fors_debug_call_end()\n"
+           + $"@fors.debug.kept = internal constant [{names.Count.ToString(CultureInfo.InvariantCulture)} x ptr] [{kept}]\n"
            + "@llvm.used = appending global [1 x ptr] [ptr @fors.debug.kept], section \"llvm.metadata\"\n";
   }
+
+  // The entries a debugger calls a function through (see DebugEntries).
+  private readonly List<string> _debugEntries = [];
+
+  // For a debugger to call the function, in a debug build: `<symbol>.debug
+  // (ptr %args, ptr %result)` reads each argument from the slot the
+  // pointer at its place in %args points to, takes a reference to it (the
+  // function owns its arguments, and the debugger's are only lent), calls
+  // the function and stores what it gives in %result; `<symbol>.debug.
+  // release(ptr %args, ptr %result)` gives that up. Through them a debugger
+  // needs no calling convention but C's for two pointers, whatever the
+  // function's values are (an optional or a tuple goes in registers as LLVM
+  // sees fit); it runs them with the runtime's fors_debug_call.
+  private string DebugEntries(string symbol, FunctionTypeSymbol type)
+  {
+    if (!DebugInfo)
+    {
+      return "";
+    }
+
+    var entry = EntryName(symbol, ".debug");
+    var release = EntryName(symbol, ".debug.release");
+    var returns = type.ReturnType;
+    var saved = _f;
+    StartFunction(inMain: false, TypeSymbol.None);
+    var arguments = new List<string>();
+    for (var i = 0; i < type.Parameters.Count; i++)
+    {
+      var parameter = type.Parameters[i];
+      var at = Temp();
+      Emit($"{at} = getelementptr inbounds ptr, ptr %args, i64 {i.ToString(CultureInfo.InvariantCulture)}");
+      var slot = Temp();
+      Emit($"{slot} = load ptr, ptr {at}");
+      var value = Temp();
+      Emit($"{value} = load {Ir(parameter)}, ptr {slot}");
+      Retain(new V(value, parameter));
+      arguments.Add($"{Ir(parameter)} {value}");
+    }
+
+    var call = $"call {ReturnIr(returns)} {symbol}({string.Join(", ", arguments)})";
+    if (IsVoid(returns))
+    {
+      Emit(call);
+    }
+    else
+    {
+      var result = Temp();
+      Emit($"{result} = {call}");
+      Emit($"store {Ir(returns)} {result}, ptr %result");
+    }
+
+    Terminate("ret void");
+    var text = $"define internal void {entry}(ptr %args, ptr %result) {{\nentry:\n{BodyText()}}}\n\n";
+
+    StartFunction(inMain: false, TypeSymbol.None);
+    if (!IsVoid(returns))
+    {
+      var value = Temp();
+      Emit($"{value} = load {Ir(returns)}, ptr %result");
+      Release(new V(value, returns));
+    }
+
+    Terminate("ret void");
+    text += $"define internal void {release}(ptr %args, ptr %result) {{\nentry:\n{BodyText()}}}\n\n";
+    _f = saved;
+    _debugEntries.Add(entry);
+    _debugEntries.Add(release);
+    return text;
+  }
+
+  // `@name.debug`, or `@"name.debug"` for a quoted name.
+  private static string EntryName(string symbol, string suffix) =>
+    symbol.EndsWith('"') ? $"{symbol[..^1]}{suffix}\"" : $"{symbol}{suffix}";
 
   // The metadata, after the functions: the compile unit and the module's
   // flags saying which debug information to write.

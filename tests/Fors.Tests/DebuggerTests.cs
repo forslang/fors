@@ -245,6 +245,107 @@ public sealed class DebuggerTests : IDisposable
     Assert.Contains("`main at program.fors:18", stops[2]);
   }
 
+  private const string Calls = """
+    fn half(n: int): int {
+      10 / n
+    }
+
+    fn spin(n: int): int {
+      n -> mut i
+      while i >= 0 {
+        i + 1 => i
+      }
+      i
+    }
+
+    fn shout(s: string): string {
+      s ++ "!"
+    }
+
+    fn count(xs: [string]): int {
+      xs >> length
+    }
+
+    fn leave(n: int): int {
+      exit(n)
+    }
+
+    ["a", "b"] -> words
+    "hey" -> word
+    if words >> length > 5 {
+      [2 >> half >> string, 0 >> spin >> string, word >> shout, words >> count >> string, 0 >> leave >> string] >> print
+    }
+    [word, words >> length >> string, words >> std.lists.first ?? "-"] >> print
+    """;
+
+  // What the script shows for each expression, as a watch would, after the
+  // commands; a line `=> <shown>` each.
+  private (string Output, bool Ran) Watch(string program, string[] commands, params string[] expressions) =>
+    DebugProgram(program, [.. commands, .. expressions.Select(e => $"script print('=>', fors_lldb.shown(lldb.frame, {Python(e)}))")]);
+
+  [Fact]
+  public void Calls_RunTheProgramsFunctions_AndLeaveItsValuesAsTheyWere()
+  {
+    var (output, ran) = Watch(Calls, ["breakpoint set -f program.fors -l 29", "run"],
+      "count(words)", "half(2) + count(words)", "words >> count", "word >> shout >> shout",
+      "std.lists.first(words) ?? \"-\"", "shout(\"hi\") == \"hi!\"", "words >> lists.first", "half(1.5)",
+      "nope(1)");
+    if (!ran)
+    {
+      return;
+    }
+
+    string[] shown =
+    [
+      "2", "7", "2", "hey!!", "a", "true", "a",
+      "half isn't called with (float) in the program, only with (int)",
+      "there's no function nope in the program (only the functions it calls are)",
+    ];
+    var lines = output.ReplaceLineEndings("\n").Split('\n').Where(l => l.StartsWith("=> ")).ToList();
+    Assert.Equal(shown.Select(s => $"=> {s}"), lines);
+  }
+
+  [Fact]
+  public void ACallThatFails_EndsOrRunsOn_IsUndone()
+  {
+    var (output, ran) = Watch(Calls, ["breakpoint set -f program.fors -l 29", "run"],
+      "half(0)", "leave(3)", "spin(1)", "half(2)");
+    if (!ran)
+    {
+      return;
+    }
+
+    var lines = output.ReplaceLineEndings("\n").Split('\n').Where(l => l.StartsWith("=> ")).ToList();
+    Assert.Equal(
+      [
+        "=> the call stopped: division by zero",
+        "=> the call stopped: it would end the program, with exit code 3",
+        "=> the call ran longer than 3 s and was stopped",
+        "=> 5",
+      ], lines);
+  }
+
+  [Fact]
+  public void AfterCalls_TheProgramRunsOn_AsItWould()
+  {
+    // a condition with calls in it, and calls of every kind at the stop,
+    // then the program's own end: its values weren't changed or freed
+    var (output, ran) = DebugProgram(Calls, "breakpoint set -f program.fors -l 29",
+      Conditions(1, condition: "half(5) == 2 && count(words) == 2 && word >> shout == \"hey!\""), "run",
+      "script print('=>', fors_lldb.shown(lldb.frame, 'half(0)'), fors_lldb.shown(lldb.frame, 'word >> shout'))",
+      "frame variable words word", "continue");
+    if (!ran)
+    {
+      return;
+    }
+
+    Assert.Equal(1, Stops(output));
+    Assert.Contains("=> the call stopped: division by zero hey!", output);
+    Assert.Contains("([string]) words = [\"a\", \"b\"]", output);
+    Assert.Contains("[\"hey\", \"2\", \"a\"]", output);
+    Assert.Contains("exited with status = 0", output);
+  }
+
   // `fors -x <hex>` (a watch) or `fors -r <hex>` (the debug console), as
   // the relay sends them.
   private static string Fors(string mode, string expression) =>
@@ -373,7 +474,7 @@ public sealed class DebuggerTests : IDisposable
   [Theory]
   [InlineData("nope > 1", "there's no nope here")]
   [InlineData("greeting == 1", "== compares values of one type, not hello and 1")]
-  [InlineData("numbers >> std.lists.first", "a pipe here can only go to length or get")]
+  [InlineData("numbers >> std.lists.first", "1 isn't true or false")]
   [InlineData("health.points.1", "health.points has no 1: read a list's item with get")]
   [InlineData("sum +", "the expression ends too soon")]
   public void ABadCondition_Stops_AndSaysWhy(string condition, string error)

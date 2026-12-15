@@ -116,7 +116,7 @@ The debugger supports:
   elements and an enum case's values, expanded
 - breakpoints with conditions, hit counts and log messages, in Fors (below)
 - watches, hovers and the debug console in Fors: `health.points >> length`, `counts >> get("a") ??
-  0`, `pair.0`
+  0`, `pair.0`, and calls of the program's functions (`items >> total`)
 
 A long value is cut short, and a list, a set or a map shows its first 1000 items. A variable whose value was passed on to a call at its last use, which may
 change it in place, shows as `(empty)` after it.
@@ -133,8 +133,20 @@ An expression reads what the program holds: variables and their fields (`pair.0`
 literals, `!`, the arithmetic and comparison operators, `++`, `&&` and `||` (which read their right
 side only when it decides, as in Fors), `??`, an enum's cases without values, and the stages
 `>> length` and `>> get(index or key)`. Ints, floats, bools and text compare as themselves; a
-struct, a list or an enum compares by how Fors prints it. It can't call other functions, which
-would run the program's code.
+struct, a list or an enum compares by how Fors prints it.
+
+It can call the program's functions and the standard library's, written as in the program: `f(x)`,
+`x >> f(y)`, `xs >> std.lists.sum` or `xs >> lists.sum`. The call runs the program's own code, in
+the paused program:
+
+- Only functions the program calls are built into it, and a generic one only for the types it is
+  called with: `nope(1)` and `twice(1.5)` say so. The functions the compiler writes in place, such
+  as `contains` and `string`, can't be called; `length` and `get` work as above.
+- What the call does, it does: it prints, writes files and changes what it is given in place as it
+  would.
+- The program's breakpoints don't stop a call. A call that fails, would end the program (`exit`) or
+  runs longer than 3 seconds is undone, and says why (`the call stopped: division by zero`); the
+  program is left as it was paused.
 
 #### Conditions and log messages
 
@@ -159,9 +171,9 @@ Fors shows it: `x is {x}, total {total}`. `{{` and `}}` print braces.
 #### The VM's debugger
 
 With `fors.debugger.engine` set to `vm`, the debugger runs the program on the VM instead. It shows
-each task as a thread of its own, evaluates any Fors expression in the debug console, in watches and
-hovers, including calls, and takes breakpoints with conditions, hit counts and log messages of any
-Fors expression, calls too.
+each task as a thread of its own, and evaluates any Fors expression (a lambda, a list, a call of a
+function the program doesn't call) in the debug console, in watches and hovers, and in breakpoints'
+conditions and log messages.
 
 ## Other editors
 
