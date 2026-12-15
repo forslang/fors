@@ -115,10 +115,26 @@ The debugger supports:
 - a struct's fields, a list's or a set's items, a map's values (named by their keys), a tuple's
   elements and an enum case's values, expanded
 - breakpoints with conditions, hit counts and log messages, in Fors (below)
+- watches, hovers and the debug console in Fors: `health.points >> length`, `counts >> get("a") ??
+  0`, `pair.0`
 
-A long value is cut short, and a list, a set or a map shows its first 1000 items. The debug console
-takes lldb's commands. A variable whose value was passed on to a call at its last use, which may
+A long value is cut short, and a list, a set or a map shows its first 1000 items. A variable whose value was passed on to a call at its last use, which may
 change it in place, shows as `(empty)` after it.
+
+#### Expressions
+
+Watches, hovers and the debug console take Fors expressions, evaluated in the frame selected in the
+call stack and shown as Fors shows them (text in quotes). A variable or a field by name
+(`health.points`) has its parts to expand, as in the Variables panel. In the debug console, input
+that starts with one of lldb's commands (`bt`, `frame variable`) rather than a variable's name runs
+as the command; a backtick before it (`` `p x ``) always does.
+
+An expression reads what the program holds: variables and their fields (`pair.0` for a tuple's),
+literals, `!`, the arithmetic and comparison operators, `++`, `&&` and `||` (which read their right
+side only when it decides, as in Fors), `??`, an enum's cases without values, and the stages
+`>> length` and `>> get(index or key)`. Ints, floats, bools and text compare as themselves; a
+struct, a list or an enum compares by how Fors prints it. It can't call other functions, which
+would run the program's code.
 
 #### Conditions and log messages
 
@@ -131,27 +147,21 @@ counts >> get("retries") ?? 0 >= 3
 shape == Dot || maybe == none
 ```
 
-A condition reads what the program holds: variables and their fields (`pair.0` for a tuple's),
-literals, `!`, the arithmetic and comparison operators, `++`, `&&` and `||` (which read their right
-side only when it decides, as in Fors), `??`, an enum's cases without values, and the stages
-`>> length` and `>> get(index or key)`. Ints, floats, bools and text compare as themselves; a
-struct, a list or an enum compares by how Fors prints it. It can't call other functions, which
-would run the program's code. A condition that can't be evaluated (a name that isn't there, `1 ==
+It is an expression as above. A condition that can't be evaluated (a name that isn't there, `1 ==
 "1"`) stops the program at the breakpoint, and the Debug Console says why.
 
 A hit count stops from that hit on (`3`), or with `==`, `>=`, `>`, `<=` or `<` before the number,
 or every so many hits (`% 10`). With a condition, only the hits where it holds count.
 
-A log message (a logpoint) prints instead of stopping, with each `{expression}` in it, of the same
-kind as a condition's, filled in as Fors shows it: `x is {x}, total {total}`. `{{` and `}}` print
-braces.
+A log message (a logpoint) prints instead of stopping, with each `{expression}` in it filled in as
+Fors shows it: `x is {x}, total {total}`. `{{` and `}}` print braces.
 
 #### The VM's debugger
 
 With `fors.debugger.engine` set to `vm`, the debugger runs the program on the VM instead. It shows
 each task as a thread of its own, evaluates any Fors expression in the debug console, in watches and
 hovers, including calls, and takes breakpoints with conditions, hit counts and log messages of any
-Fors expression.
+Fors expression, calls too.
 
 ## Other editors
 

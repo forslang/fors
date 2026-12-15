@@ -22,6 +22,12 @@ import { DebugAdapter, DebugProtocolMessage, Event, EventEmitter } from "vscode"
 //   off before lldb-dap sees them, and given to the lldb script's callback
 //   for the breakpoint (fors_lldb.stop_when), which evaluates them in the
 //   paused program and keeps it running when it shouldn't stop.
+// - Watches, hovers and the debug console's input are Fors too: a path of
+//   names (`health.status`) goes to lldb-dap, which gives its parts to
+//   expand, and anything else (or a path lldb-dap can't read) goes to the
+//   lldb script's `fors` command. In the debug console, input that starts
+//   with lldb's command rather than a variable's name runs as the command,
+//   and a backtick before it always does.
 export class LldbDap implements DebugAdapter {
   private readonly sent = new EventEmitter<DebugProtocolMessage>();
   readonly onDidSendMessage: Event<DebugProtocolMessage> = this.sent.event;
@@ -90,6 +96,11 @@ export class LldbDap implements DebugAdapter {
         case "continue":
         case "pause":
           this.stepping.clear();
+          break;
+        case "evaluate":
+          if (this.evaluate(request)) {
+            return;
+          }
           break;
         case "setBreakpoints":
         case "setFunctionBreakpoints": {
@@ -251,6 +262,46 @@ export class LldbDap implements DebugAdapter {
     this.sent.fire(adjust(current));
   }
 
+  // A watch's, a hover's or the debug console's expression, evaluated as
+  // Fors and answered to VS Code here; false for one lldb-dap answers as it
+  // is (a command after a backtick, or with no paused frame).
+  private evaluate(request: any): boolean {
+    const expression: unknown = request.arguments?.expression;
+    const context: unknown = request.arguments?.context;
+    const frameId: unknown = request.arguments?.frameId;
+    if (typeof expression !== "string" || typeof frameId !== "number" || expression.startsWith("`")) {
+      return false;
+    }
+
+    const console = context === "repl";
+    void (async () => {
+      let answer: any;
+      if (!console && NAME_PATH.test(expression.trim())) {
+        answer = await this.request("evaluate", { ...request.arguments, expression: expression.trim() });
+      }
+
+      if (!answer?.success) {
+        const hex = Buffer.from(expression, "utf8").toString("hex");
+        answer = await this.request("evaluate", {
+          expression: `\`fors ${console ? "-r" : "-x"} ${hex}`,
+          context: "repl",
+          frameId,
+        });
+        const result: unknown = answer?.body?.result;
+        if (answer?.success && typeof result === "string") {
+          // the command's error is the evaluation's
+          const error = /^error: (.*)$/s.exec(result.trimEnd());
+          answer = error
+            ? { ...answer, success: false, message: error[1], body: { error: { id: 0, format: error[1] } } }
+            : { ...answer, body: { ...answer.body, result: result.replace(/\n$/, "") } };
+        }
+      }
+
+      this.sent.fire({ ...answer, seq: 0, request_seq: request.seq, command: "evaluate" } as DebugProtocolMessage);
+    })();
+    return true;
+  }
+
   // Each breakpoint lldb-dap made gets the lldb script's callback with its
   // Fors conditions, or loses one it had. The commands go to lldb-dap
   // before VS Code hears of the breakpoints, so they are in place before it
@@ -359,6 +410,9 @@ const WHOLE_STACK = 2000;
 // How many steps a step through the standard library takes at most before
 // it stops there anyway.
 const MOST_STEPS = 500;
+
+// A variable and its fields by name, which lldb-dap reads with their parts.
+const NAME_PATH = /^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*$/;
 
 // The relay's own requests' numbers start here, far from VS Code's.
 const OWN_REQUESTS = 1_000_000_000;

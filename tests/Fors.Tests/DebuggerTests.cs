@@ -245,6 +245,68 @@ public sealed class DebuggerTests : IDisposable
     Assert.Contains("`main at program.fors:18", stops[2]);
   }
 
+  // `fors -x <hex>` (a watch) or `fors -r <hex>` (the debug console), as
+  // the relay sends them.
+  private static string Fors(string mode, string expression) =>
+    $"fors {mode} {Convert.ToHexString(Encoding.UTF8.GetBytes(expression))}";
+
+  // What lldb printed for the command, up to the next prompt.
+  private static string After(string output, string command)
+  {
+    var start = output.IndexOf($"(lldb) {command}\n", StringComparison.Ordinal);
+    Assert.True(start >= 0, $"no {command} in {output}");
+    start += command.Length + 8;
+    var end = output.IndexOf("(lldb) ", start, StringComparison.Ordinal);
+    return output[start..(end < 0 ? output.Length : end)].Trim();
+  }
+
+  [Fact]
+  public void Watches_AreFors_InTheSelectedFrame()
+  {
+    string[] commands =
+    [
+      "fors x * 10 + sum", Fors("-x", "xs >> get(1) ?? 0"), "up", Fors("-x", "health.status ++ \"!\""),
+      Fors("-x", "pair.0"), Fors("-x", "pair"), Fors("-x", "health.points >> length"),
+    ];
+    var (output, ran) = Debug(["breakpoint set -f program.fors -l 15", "run", .. commands]);
+    if (!ran)
+    {
+      return;
+    }
+
+    output = output.ReplaceLineEndings("\n");
+    Assert.Equal("10", After(output, commands[0]));
+    Assert.Equal("2", After(output, commands[1]));
+    // text in quotes, as Fors shows it in a list
+    Assert.Equal("\"ok!\"", After(output, commands[3]));
+    Assert.Equal("1", After(output, commands[4]));
+    Assert.Equal("(1, \"two\")", After(output, commands[5]));
+    Assert.Equal("2", After(output, commands[6]));
+  }
+
+  [Fact]
+  public void TheDebugConsole_RunsLldbsCommands_ButReadsAVariableFirst()
+  {
+    // x is lldb's command too (memory read), but here it's the variable;
+    // `frame variable` and `bt` are commands; an error ends lldb's batch, so
+    // it is last
+    string[] commands =
+    [
+      Fors("-r", "x"), Fors("-r", "frame variable sum"), Fors("-r", "bt 1"), Fors("-r", "x + nope"),
+    ];
+    var (output, ran) = Debug(["breakpoint set -f program.fors -l 15", "run", .. commands]);
+    if (!ran)
+    {
+      return;
+    }
+
+    output = output.ReplaceLineEndings("\n");
+    Assert.Equal("1", After(output, commands[0]));
+    Assert.Equal("(int) sum = 0", After(output, commands[1]));
+    Assert.Contains("`total(xs=[1, 2]) at program.fors:15", After(output, commands[2]));
+    Assert.Contains("error: there's no nope here", output);
+  }
+
   // The command the relay gives lldb for a breakpoint's Fors condition, hit
   // condition or log message: each value an x and its UTF-8 bytes in hex.
   private static string Conditions(int breakpoint, string? condition = null, string? hits = null, string? log = null)
@@ -311,9 +373,9 @@ public sealed class DebuggerTests : IDisposable
   [Theory]
   [InlineData("nope > 1", "there's no nope here")]
   [InlineData("greeting == 1", "== compares values of one type, not hello and 1")]
-  [InlineData("numbers >> std.lists.first", "a condition's pipe can only go to length or get")]
+  [InlineData("numbers >> std.lists.first", "a pipe here can only go to length or get")]
   [InlineData("health.points.1", "health.points has no 1: read a list's item with get")]
-  [InlineData("sum +", "the condition ends too soon")]
+  [InlineData("sum +", "the expression ends too soon")]
   public void ABadCondition_Stops_AndSaysWhy(string condition, string error)
   {
     var (output, ran) = Debug("breakpoint set -f program.fors -l 30", Conditions(1, condition: condition), "run");
