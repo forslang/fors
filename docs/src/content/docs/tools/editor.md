@@ -106,14 +106,14 @@ The debugger supports:
 
 - breakpoints, and step over, into and out
 - the call stack
-- locals and globals, each seen only in the block it is declared in
+- locals and globals, each seen only in the block it is declared in, with its Fors type and as Fors
+  prints it (`Health(status: "ok")`, `[1, 2, 3]`), in the Variables panel and on hover
 
-An `int`, a `float` or a `bool` shows as itself; anything else (text, lists, structs) shows as a
-pointer for now. The debug console takes lldb's commands.
+A long value is cut short. Lists, maps and structs can't be expanded yet. The debug console takes
+lldb's commands. A variable whose value was handed on at its last use shows as `(empty)`.
 
-With `fors.debugger.engine` set to `vm`, the debugger runs the program on the VM instead. It shows
-every value as Fors prints it, with lists, maps and structs expandable, shows each task as a thread
-of its own, evaluates any Fors expression in the debug console, in watches and hovers, and takes
+With `fors.debugger.engine` set to `vm`, the debugger runs the program on the VM instead. It
+expands lists, maps and structs, shows each task as a thread of its own, evaluates any Fors expression in the debug console, in watches and hovers, and takes
 breakpoints with conditions, hit counts and log messages (`{expressions}` in them are filled in).
 
 ## Other editors

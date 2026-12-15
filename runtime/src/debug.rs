@@ -1,0 +1,44 @@
+//! What a debugger asks a paused program: a value as Fors shows it.
+//!
+//! A debug build describes each variable's type to the debugger along
+//! with its type's [`Desc`] (see the compiler's `LlvmEmitter.Debug`), and
+//! the debugger's script for Fors values (`editors/vscode/lldb/fors.py`)
+//! calls [`fors_debug_show`] in the paused program with the descriptor and
+//! the variable's address, reading the text it gives back.
+
+use crate::builder::{self, fors_builder_finish, fors_builder_limited};
+use crate::desc::Desc;
+use crate::text::fors_text_release;
+use std::cell::RefCell;
+
+thread_local! {
+    /// The last value shown on this thread, ending in a zero byte, kept
+    /// until the next for the debugger to read.
+    static SHOWN: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
+}
+
+/// The value at `slot` written as it shows inside a list (texts quoted),
+/// cut after about `limit` bytes, as a C string that stays until the next
+/// call on this thread.
+///
+/// # Safety
+///
+/// `desc` must be a type's descriptor and `slot` the address of a value of
+/// that type.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn fors_debug_show(desc: *const Desc, slot: *const u8, limit: i64) -> *const u8 {
+    let made = fors_builder_limited(limit);
+    // SAFETY: the caller guarantees the value's type and address
+    unsafe { ((*desc).write)(made, slot) };
+    // SAFETY: made above, not finished yet
+    let written = unsafe { builder::bytes(made) }.clone();
+    // SAFETY: as above; the text it gives is released at once
+    unsafe { fors_text_release(fors_builder_finish(made)) };
+    SHOWN.with(|shown| {
+        let mut shown = shown.borrow_mut();
+        shown.clear();
+        shown.extend_from_slice(&written);
+        shown.push(0);
+        shown.as_ptr()
+    })
+}

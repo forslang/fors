@@ -233,6 +233,7 @@ internal sealed partial class LlvmEmitter(string file, NativeInputs inputs, Diag
     if (DebugInfo)
     {
       output.Append("\ndeclare void @llvm.dbg.declare(metadata, metadata, metadata)\n");
+      output.Append(DebugKept());
       output.Append(DebugMetadata());
     }
 

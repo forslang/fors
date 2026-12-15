@@ -13,7 +13,12 @@ namespace Fors.Llvm;
 // instruction in it has the place of the statement it was written for; the
 // program's top-level code is the subprogram "main". Locals and top-level
 // variables are described with their types: an int, a float and a bool as
-// they are, anything held by a pointer as a pointer named by its Fors type.
+// they are; any other value as a typedef named by its Fors type, of a
+// typedef named by its type's descriptor (`desc.N`), of a struct of its
+// size without members (`fors.pointer` for one held by a pointer). The debugger's script for Fors values
+// (editors/vscode/lldb/fors.py) finds the descriptor by that name and has
+// the paused program write the value (the runtime's fors_debug_show), so
+// it shows as Fors prints it.
 internal sealed partial class LlvmEmitter
 {
   // Whether to write debug information.
@@ -26,6 +31,7 @@ internal sealed partial class LlvmEmitter
   private readonly Dictionary<string, string> _debugFiles = [];
   private readonly Dictionary<TypeSymbol, string?> _debugTypes = [];
   private readonly List<string> _debugGlobals = [];
+  private readonly SortedSet<string> _debugDescs = new(StringComparer.Ordinal);
   private string? _debugUnit;
 
   // A node of its own (a subprogram, a variable), by its number.
@@ -206,6 +212,13 @@ internal sealed partial class LlvmEmitter
       scope = InnermostDebugScope().Node;
     }
 
+    if (argument == 0 && Ir(type) is "ptr" or ['{', ..])
+    {
+      // empty from the function's start, so one shown before it is given
+      // a value isn't shown from whatever was in its memory
+      _f.Allocas.Append($"  store {Ir(type)} {Zero(type)}, ptr {pointer}\n");
+    }
+
     var span = _f.Statement;
     var line = span is { } s1 && !IsLibrary(s1) ? s1.Start.Line : 0;
     var fileNode = span is { } s ? DebugFile(s.Start) : DebugFile(new Position(0, 1, 1));
@@ -251,23 +264,51 @@ internal sealed partial class LlvmEmitter
     string? node = null;
     if (type == TypeSymbol.Int)
     {
-      node = SharedDebugNode("!DIBasicType(name: \"int\", size: 64, encoding: DW_ATE_signed)");
+      // a typedef, as lldb names a basic type as C would (long)
+      node = SharedDebugNode("!DIDerivedType(tag: DW_TAG_typedef, name: \"int\", "
+                             + $"baseType: {SharedDebugNode("!DIBasicType(name: \"int\", size: 64, encoding: DW_ATE_signed)")})");
     }
     else if (type == TypeSymbol.Float)
     {
-      node = SharedDebugNode("!DIBasicType(name: \"float\", size: 64, encoding: DW_ATE_float)");
+      node = SharedDebugNode("!DIDerivedType(tag: DW_TAG_typedef, name: \"float\", "
+                             + $"baseType: {SharedDebugNode("!DIBasicType(name: \"float\", size: 64, encoding: DW_ATE_float)")})");
     }
     else if (type == TypeSymbol.Bool)
     {
       node = SharedDebugNode("!DIBasicType(name: \"bool\", size: 8, encoding: DW_ATE_boolean)");
     }
-    else if (Ir(type) == "ptr")
+    else if (Ir(type) is var ir && (ir == "ptr" || ir.StartsWith('{')))
     {
-      node = SharedDebugNode($"!DIDerivedType(tag: DW_TAG_pointer_type, name: {name}, baseType: null, size: {PointerSize * 8})");
+      var desc = Desc(type);
+      _debugDescs.Add(desc);
+      // a struct without members either way, so a debugger shows only
+      // what the script gives (not an address first) and no children
+      var held = SharedDebugNode($"!DICompositeType(tag: DW_TAG_structure_type, "
+                                 + $"name: {(ir == "ptr" ? "\"fors.pointer\"" : "\"fors.value\"")}, "
+                                 + $"size: {(Layout(type).Size * 8).ToString(CultureInfo.InvariantCulture)}, "
+                                 + $"elements: {SharedDebugNode("!{}")})");
+      var described = SharedDebugNode($"!DIDerivedType(tag: DW_TAG_typedef, name: {DebugString(desc[1..])}, baseType: {held})");
+      node = SharedDebugNode($"!DIDerivedType(tag: DW_TAG_typedef, name: {name}, baseType: {described})");
     }
 
     _debugTypes[type] = node;
     return node;
+  }
+
+  // What the debugger's script calls, kept by the linker (which drops what
+  // nothing uses): the runtime's fors_debug_show, and the descriptors of the
+  // types described.
+  private string DebugKept()
+  {
+    if (_debugDescs.Count == 0)
+    {
+      return "";
+    }
+
+    var kept = string.Join(", ", _debugDescs.Prepend("@fors_debug_show").Select(name => $"ptr {name}"));
+    return "declare ptr @fors_debug_show(ptr, ptr, i64)\n"
+           + $"@fors.debug.kept = internal constant [{(_debugDescs.Count + 1).ToString(CultureInfo.InvariantCulture)} x ptr] [{kept}]\n"
+           + "@llvm.used = appending global [1 x ptr] [ptr @fors.debug.kept], section \"llvm.metadata\"\n";
   }
 
   // The metadata, after the functions: the compile unit and the module's

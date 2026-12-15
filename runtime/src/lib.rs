@@ -30,6 +30,8 @@
 //!   and clock, and `std.project.path`.
 //! - [`net`]: `std.system`'s TCP primitives and percent-decoding, which
 //!   `std.http` is written over.
+//! - [`debug`]: `fors_debug_show`, which a debugger calls to show a value
+//!   as Fors prints it.
 //! - [`desc`]: what a container knows about its items, which the compiler
 //!   writes once per type.
 //! - [`list`]: what a list is at the boundary, its reference counting, and
@@ -55,6 +57,7 @@ pub mod binary;
 pub mod builder;
 #[cfg(not(target_family = "wasm"))]
 pub mod crypto;
+pub mod debug;
 pub mod desc;
 pub mod errors;
 pub mod host;

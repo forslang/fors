@@ -156,6 +156,11 @@ class ForsConfigurations implements DebugConfigurationProvider {
       // lldb-dap's would stop before the runtime starts: this stops at the
       // program's first statement, as the VM's debugger does
       stopOnEntry: false,
+      // values as Fors prints them (see lldb/fors_lldb.py)
+      initCommands: [
+        `command script import ${JSON.stringify(this.context.asAbsolutePath(path.join("lldb", "fors_lldb.py")))}`,
+        ...(config.initCommands ?? []),
+      ],
       preRunCommands: [
         ...(config.preRunCommands ?? []),
         ...(stopOnEntry ? ["breakpoint set --name fors.main --one-shot true"] : []),

@@ -131,8 +131,14 @@ gdb build/debug/app
 ```
 
 A variable declared in a loop or a block shows only while stopped inside it. An `int`, a `float`
-or a `bool` shows as itself. Anything else (text, lists, structs) shows as a
-pointer for now. The standard library's functions have no lines, so stepping goes over them.
+or a `bool` shows as itself. In lldb, anything else (text, lists, structs) shows as Fors prints it
+once the script for Fors values is loaded, which the VS Code extension does by itself:
+
+```sh
+(lldb) command script import editors/vscode/lldb/fors_lldb.py
+```
+
+The standard library's functions have no lines, so stepping goes over them.
 
 ### WebAssembly
 
