@@ -121,11 +121,20 @@ public sealed class FileTests : IDisposable
   [Fact]
   public void ARelativePath_IsResolvedAgainstTheCurrentFolder()
   {
-    var path = WriteFile("relative.txt", "found it");
-    var relative = Path.GetRelativePath(Environment.CurrentDirectory, path).Replace('\\', '/');
-    Assert.False(Path.IsPathRooted(relative), "the temporary folder should be reachable by a relative path");
-
-    Assert.Equal("found it", Read(relative));
+    // in the current folder, since on Windows the temporary one may be on
+    // another drive, which no relative path leads to
+    var name = $"fors-relative-{Guid.NewGuid():N}.txt";
+    var path = Path.Combine(Environment.CurrentDirectory, name);
+    File.WriteAllText(path, "found it");
+    try
+    {
+      Assert.Equal("found it", Read(name));
+      Assert.Equal("found it", Read($"../{Path.GetFileName(Environment.CurrentDirectory)}/{name}"));
+    }
+    finally
+    {
+      File.Delete(path);
+    }
   }
 
   // Failing, as a Result

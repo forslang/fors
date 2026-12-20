@@ -3601,6 +3601,14 @@ public sealed class LlvmTests : IDisposable
       return;
     }
 
+    // on Windows, clang is found in LLVM's usual folder without the PATH
+    // too, so it can't be hidden where it is installed there
+    if (OperatingSystem.IsWindows() && File.Exists(Path.Combine(
+          Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "LLVM", "bin", "clang.exe")))
+    {
+      return;
+    }
+
     File.WriteAllText(InFolder("plain.fors"), "fn double(n: int): int { n * 2 }\n21 >> double >> print\n"
                                               + "test \"doubles\" { 2 >> double >> assert_eq(4) }\n");
     var cli = typeof(Fors.Cli.Commands.ForsCommand).Assembly.Location;

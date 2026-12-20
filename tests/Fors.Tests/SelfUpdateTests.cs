@@ -96,7 +96,10 @@ public sealed class SelfUpdateTests : IDisposable
   private static void Script(string file, string version)
   {
     File.WriteAllText(file, $"#!/bin/sh\necho {version}\n");
-    File.SetUnixFileMode(file, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+    if (!OperatingSystem.IsWindows())
+    {
+      File.SetUnixFileMode(file, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+    }
   }
 
   // A release of that version on the server, latest or not, with its

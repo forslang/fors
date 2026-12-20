@@ -253,6 +253,7 @@ public sealed class SqliteTests : IDisposable
         sqlite.open("{{path}}")? -> again
         again >> sqlite.query("select text from notes", none)? -> texts: [string]
         texts >> print
+        again >> sqlite.close
         Ok(none)
       }
       go() -> _

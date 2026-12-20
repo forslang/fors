@@ -65,7 +65,8 @@ public sealed class ProjectPathTests : IDisposable
   {
     var main = Write("main.fors", "use std.project\n\"a/../b.txt\" >> project.path >> print\n\"/x/y\" >> project.path >> print\n");
 
-    Assert.Equal($"{Path.Combine(_folder, "b.txt")}\n{Path.GetFullPath("/x/y")}\n", Runs(main));
+    // on Windows, /x/y is on the drive of the program's folder
+    Assert.Equal($"{Path.Combine(_folder, "b.txt")}\n{Path.GetFullPath("/x/y", _folder)}\n", Runs(main));
   }
 
   [Fact]
