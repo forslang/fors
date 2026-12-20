@@ -6,8 +6,9 @@ namespace Fors.Tests;
 // zones read from the system's tz database or the copy Fors carries
 // (FORS_TZDATA=embedded), parsed from TZif in Fors, with the POSIX rule
 // after the last change; checked by hand around Stockholm's 2026 changes
-// and against .NET's TimeZoneInfo (which reads the system's files) over
-// thousands of moments and every local time around a change.
+// and against .NET's TimeZoneInfo (which reads the system's files, or the
+// registry on Windows) over thousands of moments and every local time
+// around a change.
 public class TimeZoneTests
 {
   private const string Uses =
@@ -215,14 +216,22 @@ public class TimeZoneTests
   private static readonly string[] Compared =
   [
     "Europe/Stockholm", "America/New_York", "Australia/Sydney", "Australia/Lord_Howe",
-    "Asia/Tokyo", "Asia/Kolkata", "Africa/Casablanca", "Pacific/Chatham", "America/St_Johns", "Pacific/Apia",
+    "Asia/Tokyo", "Asia/Kolkata", "Pacific/Chatham", "America/St_Johns", "Pacific/Apia",
     "Europe/Dublin", "Asia/Tehran", "America/Sao_Paulo",
+    // Windows misses Ramadans when Morocco's clocks went back, and its
+    // staying at +01:00 from October 2018
+    .. OperatingSystem.IsWindows() ? Array.Empty<string>() : ["Africa/Casablanca"],
   ];
 
-  // Moments from 1950 to 2150, a little over three days apart, with
-  // seconds that aren't round.
+  // Moments from 1950 to 2150, about a month apart, with seconds that
+  // aren't round. From 2007 on Windows, whose registry has the rules of
+  // later years only and gives the years before them the oldest one
+  // (summer time in Stockholm in 1950).
   private static readonly long[] Moments =
-    [.. Enumerable.Range(0, 2400).Select(i => -631152000L + i * 2629747L + i % 61)];
+  [
+    .. Enumerable.Range(0, 2400).Select(i => -631152000L + i * 2629747L + i % 61)
+      .Where(s => !OperatingSystem.IsWindows() || s >= new DateTimeOffset(2007, 1, 1, 0, 0, 0, TimeSpan.Zero).ToUnixTimeSeconds()),
+  ];
 
   [Theory]
   [MemberData(nameof(Sources))]
