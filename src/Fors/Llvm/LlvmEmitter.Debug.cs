@@ -5,8 +5,9 @@ using Fors.Syntax;
 
 namespace Fors.Llvm;
 
-// Debug information (DWARF, or CodeView on Windows) for a debug build, so a
-// native debugger (lldb, gdb, Visual Studio's) can stop at a line of the
+// Debug information (DWARF, on Windows too: CodeView, what its own tools
+// read, has no typedefs, which Fors's types are named by) for a debug
+// build, so a native debugger (lldb, gdb) can stop at a line of the
 // program, step through it, show the calls that led there and the local
 // variables. Each function of the program and its modules (not the
 // standard library's, whose source isn't on disk) is a subprogram, and each
@@ -506,7 +507,7 @@ internal sealed partial class LlvmEmitter
     _debugNodes[int.Parse(_debugUnit[1..], CultureInfo.InvariantCulture)] =
       $"distinct !DICompileUnit(language: DW_LANG_C, file: {DebugFile(new Position(0, 1, 1))}, producer: \"fors\", "
       + $"isOptimized: false, runtimeVersion: 0, emissionKind: FullDebug{globals}{retained})";
-    var format = DebugNode(OperatingSystem.IsWindows() ? "!{i32 2, !\"CodeView\", i32 1}" : "!{i32 7, !\"Dwarf Version\", i32 5}");
+    var format = DebugNode("!{i32 7, !\"Dwarf Version\", i32 5}");
     var version = DebugNode("!{i32 2, !\"Debug Info Version\", i32 3}");
     var text = new StringBuilder();
     text.Append('\n');

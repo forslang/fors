@@ -11,8 +11,7 @@ namespace Fors.Tests;
 // to expand, a loop's variables only in the loop, and the calls as written;
 // breakpoints' conditions and log messages are Fors, which the script
 // evaluates (the extension's relay gives them to it as these tests do).
-// Skipped without clang, cargo or lldb, and on Windows, whose debug
-// information is CodeView.
+// Skipped without clang, cargo or lldb.
 public sealed class DebuggerTests : IDisposable
 {
   private readonly string _folder = Directory.CreateTempSubdirectory("fors-debugger-").FullName;
@@ -71,7 +70,7 @@ public sealed class DebuggerTests : IDisposable
 
   private (string Output, bool Ran) DebugProgram(string program, params string[] commands)
   {
-    if (OperatingSystem.IsWindows() || !LlvmTests.ToolsAreThere() || !Installed("lldb"))
+    if (!LlvmTests.ToolsAreThere() || !Installed("lldb"))
     {
       return ("", false);
     }
@@ -81,7 +80,7 @@ public sealed class DebuggerTests : IDisposable
     var emitted = Pipeline.EmitLlvm(program, source, debugInfo: true);
     Assert.Empty(emitted.Diagnostics);
     var ir = Path.Combine(_folder, "program.ll");
-    var executable = Path.Combine(_folder, "program");
+    var executable = Path.Combine(_folder, NativeBuild.ExecutableName("program"));
     File.WriteAllText(ir, emitted.Text);
     // in parts, as a large program is built, so what the debugger shows
     // comes from several compile units

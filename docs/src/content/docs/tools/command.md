@@ -137,9 +137,10 @@ The runtime is compiled in, so the executable runs on its own, with nothing to i
 runs. Run through `fors run`, its runtime errors are shown in the same frames as the VM's; run on
 its own, it prints them one to a line, `file:line:column: error: …`.
 
-A debug build has debug information (DWARF; CodeView on Windows), so a native debugger such as
-lldb or gdb can stop at a line of your code, step through it, and show the call stack and each
-function's local and top-level variables:
+A debug build has debug information (DWARF, on Windows too), so a native debugger such as lldb or
+gdb can stop at a line of your code, step through it, and show the call stack and each function's
+local and top-level variables. (Visual Studio's debugger doesn't read DWARF: on Windows, use lldb,
+which comes with LLVM.)
 
 ```sh
 fors build

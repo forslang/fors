@@ -446,7 +446,7 @@ public static class NativeBuild
   private static string Linked(string library, NativeConfiguration configuration)
   {
     var file = new FileInfo(library);
-    return $"{string.Join(' ', LinkOptions(configuration))}\n{file.FullName}\n{file.Length}\n{file.LastWriteTimeUtc.Ticks}\n";
+    return $"{string.Join(' ', [.. LinkOptions(configuration), .. KeepDebugInfo(configuration)])}\n{file.FullName}\n{file.Length}\n{file.LastWriteTimeUtc.Ticks}\n";
   }
 
   // An executable's path without its .exe, which the files built beside it
@@ -467,12 +467,23 @@ public static class NativeBuild
   }
 
   private static string[] LinkOptions(NativeConfiguration configuration) =>
-    configuration == NativeConfiguration.Release ? ["-O2", "-Wno-override-module"] : ["-O0", "-g", "-Wno-override-module"];
+    configuration == NativeConfiguration.Release ? ["-O2", "-Wno-override-module"]
+    : OperatingSystem.IsWindows() ? ["-O0", "-Wno-override-module"]
+    : ["-O0", "-g", "-Wno-override-module"];
+
+  // For the linker to keep a debug build's debug information. On Windows,
+  // -g would write a PDB, which is for CodeView: DWARF goes in the
+  // executable, in sections with names longer than Windows's own, which
+  // the linker would warn of.
+  private static string[] KeepDebugInfo(NativeConfiguration configuration) =>
+    configuration == NativeConfiguration.Release ? []
+    : OperatingSystem.IsWindows() ? ["-Wl,/debug:dwarf", "-Wl,/ignore:longsections"]
+    : ["-g"];
 
   private static List<string> LinkArguments(string ir, string library, string output,
     NativeConfiguration configuration) =>
   [
-    .. LinkOptions(configuration), ir, library,
+    .. LinkOptions(configuration), .. KeepDebugInfo(configuration), ir, library,
     .. SystemLibraries, "-o", output,
   ];
 
@@ -596,9 +607,7 @@ public static class NativeBuild
       return false;
     }
 
-    // -g, for the linker to keep the debug information (on Windows, a PDB)
-    string[] debug = configuration == NativeConfiguration.Debug ? ["-g"] : [];
-    if (!TryRun("clang", [.. debug, .. objects, library, .. SystemLibraries, "-o", output], out error))
+    if (!TryRun("clang", [.. KeepDebugInfo(configuration), .. objects, library, .. SystemLibraries, "-o", output], out error))
     {
       return false;
     }
