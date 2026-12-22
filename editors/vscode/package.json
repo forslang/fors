@@ -63,7 +63,7 @@
         "fors.debugger.lldbDap": {
           "type": "string",
           "default": "",
-          "description": "Path to lldb-dap, for debugging natively. Leave empty to find it on the PATH (or, on macOS, with xcrun)."
+          "description": "Path to lldb-dap, for debugging natively. Leave empty to find it on the PATH (or, on macOS, with xcrun, and on Windows, in LLVM's folder under Program Files)."
         }
       }
     },

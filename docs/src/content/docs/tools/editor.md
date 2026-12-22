@@ -79,7 +79,7 @@ Then, in VS Code, run **Developer: Install Extension from Location…** and pick
 | `fors.cli.path` | the `fors` command for running, building and testing (`fors` if it is on the `PATH`) |
 | `fors.trace.server` | log the messages between VS Code and the server: `off`, `messages` or `verbose` |
 | `fors.debugger.engine` | how F5 debugs: `native` (the default, with lldb-dap) or `vm` |
-| `fors.debugger.lldbDap` | the path to `lldb-dap`, when it isn't on the `PATH` |
+| `fors.debugger.lldbDap` | the path to `lldb-dap`, when it isn't on the `PATH` or where LLVM or Xcode installs it |
 
 ### Running, building and testing
 
@@ -101,8 +101,8 @@ program gets the environment variables `fors run` gives it: `fors.project`'s `ru
 F5 builds the program in debug, as `fors build` does, and debugs the executable with `lldb-dap`,
 the debug adapter that comes with LLVM's debugger lldb. Install lldb to use it: on Fedora `sudo dnf
 install lldb`, on Debian and Ubuntu `sudo apt install lldb`; on macOS it comes with Xcode's command
-line tools. Build errors land in the Problems panel and the program's output in the Debug Console.
-The debugger supports:
+line tools, and on Windows with LLVM, which has `clang` too. Build errors land in the Problems panel
+and the program's output in the Debug Console. The debugger supports:
 
 - breakpoints, and step over, into and out; a step stays in the program's code, going through the
   standard library's functions (into a lambda one of them calls, say)

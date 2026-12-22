@@ -206,7 +206,9 @@ function runEnvironment(
 }
 
 // lldb-dap: the setting, else on the PATH (as lldb-vscode before LLVM 18),
-// else on macOS where Xcode's tools are.
+// else on macOS where Xcode's tools are, and on Windows in LLVM's usual
+// folder, which its installer leaves off the PATH unless asked (as fors
+// finds clang).
 function findLldbDap(): string | undefined {
   const configured = workspace.getConfiguration("fors").get<string>("debugger.lldbDap")?.trim();
   if (configured) {
@@ -221,6 +223,11 @@ function findLldbDap(): string | undefined {
         return candidate;
       }
     }
+  }
+
+  if (process.platform === "win32") {
+    const installed = path.join(process.env.ProgramFiles ?? "C:\\Program Files", "LLVM", "bin", "lldb-dap.exe");
+    return existsSync(installed) ? installed : undefined;
   }
 
   if (process.platform === "darwin") {
