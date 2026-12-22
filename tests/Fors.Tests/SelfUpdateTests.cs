@@ -284,6 +284,64 @@ public sealed class SelfUpdateTests : IDisposable
     Assert.DoesNotContain("No link on the PATH", _output.ToString());
   }
 
+  // On Windows, the user's Path is switched as the registry has it, its
+  // other entries' variables not filled in: here a Path of the test's own.
+  [Fact]
+  public void OnWindows_ThePathIsSwitched_AndItsVariablesKept()
+  {
+    if (!OperatingSystem.IsWindows())
+    {
+      return;
+    }
+
+    var older = Installed("0.1.5");
+    var current = Installed("0.2.0");
+    var key = $@"Software\fors-self-{Guid.NewGuid():N}";
+    try
+    {
+      using var variables = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(key);
+      variables.SetValue("Path", $@"%USERPROFILE%\bin;{current};C:\other", Microsoft.Win32.RegistryValueKind.ExpandString);
+      var updater = new SelfUpdate(new HttpClient(), _address, _output) { Home = Home, UserVariables = key };
+      Assert.True(updater.SwitchPath(SelfUpdate.InstallationOf(Path.Combine(current, "fors.exe"))!,
+        SelfUpdate.InstallationOf(Path.Combine(older, "fors.exe"))!));
+
+      Assert.Equal($@"%USERPROFILE%\bin;{older};C:\other",
+        variables.GetValue("Path", "", Microsoft.Win32.RegistryValueOptions.DoNotExpandEnvironmentNames));
+      Assert.Equal(Microsoft.Win32.RegistryValueKind.ExpandString, variables.GetValueKind("Path"));
+      Assert.Contains("your Path to it", _output.ToString());
+    }
+    finally
+    {
+      Microsoft.Win32.Registry.CurrentUser.DeleteSubKeyTree(key, throwOnMissingSubKey: false);
+    }
+  }
+
+  [Fact]
+  public void ThePath_HasTheNewFolder_WhereItHadTheOldOne()
+  {
+    var current = SelfUpdate.InstallationOf(Path.Combine(Share, "fors-0.1.6-windows-x64", "fors"))!;
+    var target = SelfUpdate.InstallationOf(Path.Combine(Share, "fors-0.1.7-windows-x64", "fors"))!;
+    string? Switched(string path) => SelfUpdate.SwitchedPath(path, current, target);
+
+    Assert.Equal($"%A%;{target.Folder};;b", Switched($"%A%;{current.Folder};;b"));
+    Assert.Equal(target.Folder, Switched($"\"{current.Folder}{Path.DirectorySeparatorChar}\""));
+    Assert.Null(Switched($"%A%;{current.Folder}-old;{target.Folder}"));
+    Assert.Null(Switched(""));
+
+    // named through a variable, it still is
+    var name = $"FORS_TEST_{Guid.NewGuid():N}";
+    Environment.SetEnvironmentVariable(name, Share);
+    try
+    {
+      var separator = Path.DirectorySeparatorChar;
+      Assert.Equal($"%{name}%{separator}fors-0.1.7-windows-x64", Switched($"%{name}%{separator}fors-0.1.6-windows-x64"));
+    }
+    finally
+    {
+      Environment.SetEnvironmentVariable(name, null);
+    }
+  }
+
   [Fact]
   public void Check_SaysWhetherThereIsANewerVersion()
   {

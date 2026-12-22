@@ -249,7 +249,8 @@ checks that it runs, and switches to it:
   `fors-language-server` when you linked it too) are pointed into the new one;
 - a line of your shell's profile that puts the old folder on the `PATH` (as the macOS install
   steps do, in `~/.zprofile`) is changed to name the new one;
-- on Windows, the old folder in your user `Path` is replaced by the new one.
+- on Windows, the old folder in your user `Path` is replaced by the new one, and the other entries
+  stay as they are.
 
 A changed profile or `Path` applies to terminals opened afterwards. The version replaced is kept,
 so `fors self update 0.1.7` goes back to it without downloading; older ones are removed.

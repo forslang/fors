@@ -2,9 +2,11 @@ using System.Diagnostics;
 using System.Formats.Tar;
 using System.IO.Compression;
 using System.Reflection;
+using System.Runtime.Versioning;
 using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using Microsoft.Win32;
 
 namespace Fors.Cli;
 
@@ -529,34 +531,57 @@ public sealed partial class SelfUpdate(HttpClient http, string releases, TextWri
     return false;
   }
 
-  // On Windows, current's folder in the user's Path replaced by target's.
-  private bool SwitchPath(Installation current, Installation target)
-  {
-    var userPath = Environment.GetEnvironmentVariable("Path", EnvironmentVariableTarget.User) ?? "";
-    var entries = userPath.Split(';').ToList();
-    var found = false;
-    for (var i = 0; i < entries.Count; i++)
-    {
-      if (string.Equals(Path.TrimEndingDirectorySeparator(entries[i].Trim().Trim('"')), current.Folder,
-            StringComparison.OrdinalIgnoreCase))
-      {
-        entries[i] = target.Folder;
-        found = true;
-      }
-    }
+  // Where the user's variables are in the registry, under
+  // HKEY_CURRENT_USER.
+  public string UserVariables { get; init; } = "Environment";
 
-    if (!found)
+  // On Windows, current's folder in the user's Path replaced by target's.
+  // The registry's own value is read and written: Environment's gives
+  // entries such as %USERPROFILE%\bin with the variables filled in, and
+  // would write them back so.
+  [SupportedOSPlatform("windows")]
+  public bool SwitchPath(Installation current, Installation target)
+  {
+    using var variables = Registry.CurrentUser.OpenSubKey(UserVariables, writable: true);
+    var before = variables?.GetValue("Path", "", RegistryValueOptions.DoNotExpandEnvironmentNames) as string ?? "";
+    if (variables is null || SwitchedPath(before, current, target) is not { } after)
     {
       output.WriteLine($"Your Path doesn't name {ConsoleWriter.FormatPath(current.Folder)}, so put "
                        + $"{ConsoleWriter.FormatPath(target.Folder)} on it in its place.");
       return true;
     }
 
-    Environment.SetEnvironmentVariable("Path", string.Join(';', entries), EnvironmentVariableTarget.User);
+    variables.SetValue("Path", after, variables.GetValueKind("Path"));
+    // tells the programs running that the variables changed, as setting one
+    // does, so terminals they open have the new Path (this one isn't there)
+    Environment.SetEnvironmentVariable("FORS_SELF_UPDATE", null, EnvironmentVariableTarget.User);
     ConsoleWriter.WriteStatus(output, "changed", "your Path to it: terminals opened from now on run it");
     output.WriteLine($"fors {Show(current.Version)} stays in {ConsoleWriter.FormatPath(current.Folder)}: "
                      + $"`fors self update {Show(current.Version)}` goes back to it.");
     return true;
+  }
+
+  // The Path with target's folder in place of current's, every other entry
+  // as it was, or null when none names current's. One that names it through
+  // a variable (%LOCALAPPDATA%\Programs\fors-0.1.6-windows-x64) still does.
+  public static string? SwitchedPath(string path, Installation current, Installation target)
+  {
+    var entries = path.Split(';');
+    var found = false;
+    for (var i = 0; i < entries.Length; i++)
+    {
+      var entry = Path.TrimEndingDirectorySeparator(entries[i].Trim().Trim('"'));
+      if (string.Equals(Environment.ExpandEnvironmentVariables(entry), current.Folder, StringComparison.OrdinalIgnoreCase))
+      {
+        var name = Path.GetFileName(current.Folder);
+        entries[i] = entry.EndsWith(name, StringComparison.OrdinalIgnoreCase)
+          ? entry[..^name.Length] + Path.GetFileName(target.Folder)
+          : target.Folder;
+        found = true;
+      }
+    }
+
+    return found ? string.Join(';', entries) : null;
   }
 
   // The other versions beside the two, removed: only the one replaced is

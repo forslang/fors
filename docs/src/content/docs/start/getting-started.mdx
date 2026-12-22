@@ -119,9 +119,12 @@ with `clang`, so that is installed too.
 
    ```powershell
    $fors = "$env:LOCALAPPDATA\Programs\fors-0.1.7-windows-x64"
-   $path = [Environment]::GetEnvironmentVariable("Path", "User")
-   [Environment]::SetEnvironmentVariable("Path", "$path;$fors", "User")
+   $path = (Get-Item HKCU:\Environment).GetValue("Path", "", "DoNotExpandEnvironmentNames")
+   Set-ItemProperty HKCU:\Environment Path "$path;$fors" -Type ExpandString
+   [Environment]::SetEnvironmentVariable("FORS_INSTALL", $null, "User")
    ```
+
+   The last line only tells Windows that your variables changed, so new terminals see the `PATH`.
 
 4. Install [LLVM](https://github.com/llvm/llvm-project/releases), for `clang`, and Visual Studio's
    C++ build tools, whose libraries programs are linked with. `fors setup` offers to start both
