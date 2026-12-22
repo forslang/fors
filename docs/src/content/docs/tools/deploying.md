@@ -14,8 +14,8 @@ library programs are linked with. Unpack it anywhere and put `fors` on your `PAT
 other files next to it:
 
 ```sh
-curl -sSfL https://github.com/forslang/fors/releases/download/v0.1.6/fors-0.1.6-linux-x64.tar.gz | tar -xz
-ln -s "$PWD/fors-0.1.6-linux-x64/fors" ~/.local/bin/fors
+curl -sSfL https://github.com/forslang/fors/releases/download/v0.1.7/fors-0.1.7-linux-x64.tar.gz | tar -xz
+ln -s "$PWD/fors-0.1.7-linux-x64/fors" ~/.local/bin/fors
 ```
 
 To build native executables, `fors` also needs `clang` (version 15 or later) on the `PATH`,
@@ -31,7 +31,7 @@ Use it as the build stage, and run the executable on `debian:bookworm-slim`, whi
 glibc:
 
 ```dockerfile title="Dockerfile"
-FROM ghcr.io/forslang/fors:0.1.6 AS build
+FROM ghcr.io/forslang/fors:0.1.7 AS build
 WORKDIR /app
 COPY . .
 RUN fors test && fors build -c release

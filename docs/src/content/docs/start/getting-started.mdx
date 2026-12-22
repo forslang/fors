@@ -18,7 +18,7 @@ with `clang`, so that is installed too.
 
 <Steps>
 
-1. Download `fors-0.1.6-linux-x64.tar.gz` from the
+1. Download `fors-0.1.7-linux-x64.tar.gz` from the
    [releases](https://github.com/forslang/fors/releases). It runs on distributions with glibc
    2.34 or later: Debian 12, Ubuntu 22.04, Fedora 35, RHEL 9 and newer.
 
@@ -26,8 +26,8 @@ with `clang`, so that is installed too.
 
    ```sh
    mkdir -p ~/.local/share ~/.local/bin
-   tar -xzf ~/Downloads/fors-0.1.6-linux-x64.tar.gz -C ~/.local/share
-   ln -s ~/.local/share/fors-0.1.6-linux-x64/fors ~/.local/bin/fors
+   tar -xzf ~/Downloads/fors-0.1.7-linux-x64.tar.gz -C ~/.local/share
+   ln -s ~/.local/share/fors-0.1.7-linux-x64/fors ~/.local/bin/fors
    ```
 
    Most distributions have `~/.local/bin` on the `PATH`. If `fors --version` isn't found, add
@@ -63,7 +63,7 @@ with `clang`, so that is installed too.
 
 <Steps>
 
-1. Download `fors-0.1.6-macos-arm64.tar.gz` from the
+1. Download `fors-0.1.7-macos-arm64.tar.gz` from the
    [releases](https://github.com/forslang/fors/releases). It is for Apple silicon (M1 and later);
    there is no archive for Intel Macs yet.
 
@@ -72,14 +72,14 @@ with `clang`, so that is installed too.
 
    ```sh
    mkdir -p ~/.local/share
-   tar -xzf ~/Downloads/fors-0.1.6-macos-arm64.tar.gz -C ~/.local/share
-   xattr -dr com.apple.quarantine ~/.local/share/fors-0.1.6-macos-arm64
+   tar -xzf ~/Downloads/fors-0.1.7-macos-arm64.tar.gz -C ~/.local/share
+   xattr -dr com.apple.quarantine ~/.local/share/fors-0.1.7-macos-arm64
    ```
 
 3. Put its folder on your `PATH`, then open a new terminal:
 
    ```sh
-   echo 'export PATH="$HOME/.local/share/fors-0.1.6-macos-arm64:$PATH"' >> ~/.zprofile
+   echo 'export PATH="$HOME/.local/share/fors-0.1.7-macos-arm64:$PATH"' >> ~/.zprofile
    ```
 
 4. Install Xcode's command line tools, which bring `clang` (and `lldb`, for debugging):
@@ -104,21 +104,21 @@ with `clang`, so that is installed too.
 
 <Steps>
 
-1. Download `fors-0.1.6-windows-x64.zip` from the
+1. Download `fors-0.1.7-windows-x64.zip` from the
    [releases](https://github.com/forslang/fors/releases).
 
 2. Unpack it in PowerShell. The executables aren't signed yet, so unblock the archive first, or
    SmartScreen asks before each one first runs:
 
    ```powershell
-   Unblock-File $HOME\Downloads\fors-0.1.6-windows-x64.zip
-   Expand-Archive $HOME\Downloads\fors-0.1.6-windows-x64.zip -DestinationPath $env:LOCALAPPDATA\Programs
+   Unblock-File $HOME\Downloads\fors-0.1.7-windows-x64.zip
+   Expand-Archive $HOME\Downloads\fors-0.1.7-windows-x64.zip -DestinationPath $env:LOCALAPPDATA\Programs
    ```
 
 3. Put its folder on your `PATH`, then open a new terminal:
 
    ```powershell
-   $fors = "$env:LOCALAPPDATA\Programs\fors-0.1.6-windows-x64"
+   $fors = "$env:LOCALAPPDATA\Programs\fors-0.1.7-windows-x64"
    $path = [Environment]::GetEnvironmentVariable("Path", "User")
    [Environment]::SetEnvironmentVariable("Path", "$path;$fors", "User")
    ```
@@ -157,7 +157,7 @@ with `clang`, so that is installed too.
 Later, `fors self update` installs a newer release in its place; see
 [the command](../../tools/command/#fors-self-update).
 
-To build in a container instead, the image `ghcr.io/forslang/fors:0.1.6` has `fors`, `clang` and
+To build in a container instead, the image `ghcr.io/forslang/fors:0.1.7` has `fors`, `clang` and
 `git` installed; see [deploying](../../tools/deploying/).
 
 ### Build from source

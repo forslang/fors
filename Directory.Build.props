@@ -2,6 +2,6 @@
   <!-- One version for the compiler, the command and the language server. A release build sets
        it from the tag (tools/packaging/build-linux.sh); raise this one after each release. -->
   <PropertyGroup>
-    <Version>0.1.6</Version>
+    <Version>0.1.7</Version>
   </PropertyGroup>
 </Project>

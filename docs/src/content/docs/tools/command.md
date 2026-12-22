@@ -236,13 +236,13 @@ isn't on the `PATH`. `--yes` starts the installers without asking.
 
 ```sh
 fors self update            # the latest version
-fors self update 0.1.6      # that version, also an older one
+fors self update 0.1.7      # that version, also an older one
 fors self update --check    # only says whether there is a newer one
 ```
 
 Installs another release of `fors` in place of the one running. It downloads the release's
 archive for your system from GitHub, checks it against the release's `SHA256SUMS`, unpacks it
-next to the folder `fors` runs from (`fors-0.1.7-linux-x64` beside `fors-0.1.6-linux-x64`),
+next to the folder `fors` runs from (`fors-0.1.8-linux-x64` beside `fors-0.1.7-linux-x64`),
 checks that it runs, and switches to it:
 
 - the links on your `PATH` that lead into the old folder (`~/.local/bin/fors`, and
@@ -252,7 +252,7 @@ checks that it runs, and switches to it:
 - on Windows, the old folder in your user `Path` is replaced by the new one.
 
 A changed profile or `Path` applies to terminals opened afterwards. The version replaced is kept,
-so `fors self update 0.1.6` goes back to it without downloading; older ones are removed.
+so `fors self update 0.1.7` goes back to it without downloading; older ones are removed.
 
 It only updates a `fors` installed from a release archive. A build from the repository updates
 with `git pull` and `dotnet publish`, and the [container image](../deploying/) by pulling a newer
